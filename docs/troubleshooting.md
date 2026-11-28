@@ -428,11 +428,21 @@ must not replace the previous audio media. For an accepted update, inspect
 and the video relay counters. A re-INVITE 2xx also requires ACK; HA terminates
 the dialog if that ACK never arrives.
 
+A successful answer can reject only the video stream with a zero video port.
+Its accepted audio address, codec and packet-time limits still apply. The call
+keeps its audio connection while the camera request reports that video was
+declined; unused video sockets and reservations are released.
+
 ## No audio
 
 - Confirm RTP ports are reachable in both directions.
 - Check selected TX/RX formats in the SIP snapshot.
 - Check RTP packet/byte counters on both HA and ESP.
+- A provider can announce a media hostname on a different host from SIP
+  signaling. HA resolves media hostnames during negotiation and pins one
+  selected IPv4 address for that media generation, consistently for sending
+  and source admission. A later negotiation gets a fresh DNS snapshot. The
+  original SDP is retained, and unrelated packet sources remain excluded.
 - For HA bridge calls, inspect relay logs for conversion/drop messages.
 - Capture WAV from the HA websocket probe or a SIP softphone. Counters that
   increase do not prove audible audio.
