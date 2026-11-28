@@ -25,9 +25,10 @@ membership or registration as transport encryption.
 
 Home Assistant supports multiple named provider/PBX trunks and separately acts
 as a Digest-authenticating registrar for local SIP endpoints. ESP registered
-accounts and HA trunks have different settings and lifecycles. HA's SIP surfaces
-share one RFC 7616/8760 Digest implementation supporting MD5, SHA-256 and
+accounts and HA trunks have different settings and lifecycles. HA's SIP clients
+use the shared RFC 7616/8760 Digest implementation with MD5, SHA-256 and
 SHA-512-256, including `auth` and `auth-int` where the request body is available.
+The local registrar currently challenges phones with MD5 and `auth` only.
 Stale nonces are challenged explicitly; authentication retries use a new client
 transaction.
 

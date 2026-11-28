@@ -443,6 +443,10 @@ declined; unused video sockets and reservations are released.
   selected IPv4 address for that media generation, consistently for sending
   and source admission. A later negotiation gets a fresh DNS snapshot. The
   original SDP is retained, and unrelated packet sources remain excluded.
+  Hostname preparation has an eight-second default timeout; local re-INVITEs
+  use their remaining signaling deadline instead. A hostname without a usable
+  IPv4 address cannot be committed. Resolution failure rejects an incoming
+  offer, or ends the dialog if its final answer has already been accepted.
 - For HA bridge calls, inspect relay logs for conversion/drop messages.
 - Capture WAV from the HA websocket probe or a SIP softphone. Counters that
   increase do not prove audible audio.
