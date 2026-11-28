@@ -254,14 +254,35 @@ export class VoipStackPopup extends HTMLElement {
     const connection = this._connection;
     const key = JSON.stringify([binding.binding_id, binding.endpoint_id, binding.enabled]);
     try {
-      if (this._bindingServerSynced !== key) {
-        const server = await this._hass.callWS({ type: "voip_stack/ha_popup_binding", binding_id: binding.binding_id });
+      const needsSync = this._bindingServerSynced !== key;
+      let server, phone;
+      if (needsSync) {
+        server = await this._hass.callWS({ type: "voip_stack/ha_popup_binding", binding_id: binding.binding_id });
+        this.syncPreference();
         if (binding !== this.binding || connection !== this._connection) return;
         if (binding.enabled && server?.enabled === false) {
           localStorage.setItem(PREFERENCE, JSON.stringify({ ...binding, enabled: false }));
           this.syncPreference();
           return;
         }
+      }
+      if (binding.enabled) {
+        const phones = await this.listPhones();
+        this.syncPreference();
+        if (binding !== this.binding || connection !== this._connection) return;
+        // HA preserves the native device identity when an account's endpoint
+        // key migrates. Resolve only that authorized device, never a label or
+        // an arbitrary server endpoint, before writing an enabled binding.
+        const matches = phones.filter(item => item.device_id === binding.device_id);
+        phone = matches.length === 1 ? matches[0] : null;
+        if (!phone) { this.release(); this.error = "The selected SIP account is unavailable."; return; }
+        if (phone.endpoint_id !== binding.endpoint_id) {
+          localStorage.setItem(PREFERENCE, JSON.stringify({ ...binding, endpoint_id: phone.endpoint_id }));
+          this.syncPreference();
+          return;
+        }
+      }
+      if (needsSync) {
         if (!server || server.endpoint_id !== binding.endpoint_id || server.enabled !== binding.enabled) {
           await this.persistBinding(binding);
           if (binding !== this.binding || connection !== this._connection) return;
@@ -269,11 +290,6 @@ export class VoipStackPopup extends HTMLElement {
         this._bindingServerSynced = key;
       }
       if (!binding.enabled) return;
-      const phones = await this.listPhones();
-      this.syncPreference();
-      if (binding !== this.binding || connection !== this._connection) return;
-      const phone = phones.find(item => item.device_id === binding.device_id && item.endpoint_id === binding.endpoint_id);
-      if (!phone) { this.release(); this.error = "The selected SIP account is unavailable."; return; }
       this.phone = phone;
       if (this._unsubscribe) return;
       engine.configure(this._hass);

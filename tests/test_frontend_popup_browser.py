@@ -770,6 +770,44 @@ def test_saved_phone_bootstraps_after_reopen_without_a_card(popup_page):
     assert page.evaluate("mics") == 0
 
 
+@pytest.mark.parametrize("legacy_optin", [False, True])
+def test_migrated_popup_preference_keeps_native_device_and_receives_calls(popup_page, legacy_optin):
+    """An account migration preserves browser opt-in without another settings save."""
+    page = popup_page
+    page.evaluate("""async legacy => {
+      phone={...phone,softphone:false,endpoint_id:'Desk',kind:'sip_account',ha_client_supported:true};
+      current={...current,endpoint_id:phone.endpoint_id};
+      const saved={device_id:phone.device_id,endpoint_id:'browser:desk',enabled:true,
+        binding_id:'browser-migration-1234567890'};
+      if(legacy){delete saved.enabled;delete saved.binding_id;}
+      else popupBindings[saved.binding_id]={...saved,endpoint_id:'Desk'};
+      const original=hass.callWS;
+      hass.callWS=request=>{
+        if(request.type==='voip_stack/set_ha_popup_binding'&&request.enabled&&request.endpoint_id!=='Desk')
+          throw Error('unknown_endpoint');
+        return original(request);
+      };
+      localStorage.setItem('voip_stack_popup_phone',JSON.stringify(saved));
+      __voipStackPopup.syncPreference(true);
+      await __voipStackPopup.resolveBinding();
+    }""", legacy_optin)
+    page.wait_for_function("!!__voipStackPopup._unsubscribe")
+    saved = page.evaluate("JSON.parse(localStorage.voip_stack_popup_phone)")
+    assert saved["device_id"] == "desk-device"
+    assert saved["endpoint_id"] == "Desk"
+    assert saved["enabled"] is True
+    if not legacy_optin:
+        assert saved["binding_id"] == "browser-migration-1234567890"
+        assert page.evaluate("bindingRequests.filter(r=>r.type==='voip_stack/set_ha_popup_binding')") == []
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    assert page.evaluate("mics") == 0
+    incoming(page, "incoming-after-migration")
+    assert page.evaluate("__voipStackPopup.state.endpoint_id") == "Desk"
+    page.evaluate("push({state:'idle',call_id:'incoming-after-migration'})")
+    page.wait_for_function("!__voipStackPopup.dialog._dialog.open")
+    assert page.evaluate("services") == []
+
+
 def test_optout_keeps_phone_and_survives_restart_pageshow_and_reload(popup_page):
     page = popup_page
     enable(page)
@@ -1156,6 +1194,25 @@ def test_server_popup_optout_is_respected_on_reconnect(popup_page):
     page.wait_for_function("__voipStackPopup.binding.enabled===false")
     assert page.evaluate("!__voipStackPopup._unsubscribe")
     assert page.evaluate("popupBindings[__voipStackPopup.binding.binding_id].enabled") is False
+
+
+def test_explicit_popup_optin_can_reenable_server_optout(popup_page):
+    page = popup_page
+    enable(page)
+    binding_id = page.evaluate("__voipStackPopup.binding.binding_id")
+    page.evaluate("""() => {
+      popupBindings[__voipStackPopup.binding.binding_id].enabled=false;
+      hass.connection.dispatchEvent(new Event('ready'));
+    }""")
+    page.wait_for_function("__voipStackPopup.binding.enabled===false&&!__voipStackPopup._unsubscribe")
+    page.wait_for_function("!settings._enabled.checked")
+    page.get_by_label("Receive call popups on this device").check()
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.wait_for_function("__voipStackPopup.binding.enabled&&!!__voipStackPopup._unsubscribe")
+    assert page.evaluate("__voipStackPopup.binding.binding_id") == binding_id
+    assert page.evaluate("popupBindings[__voipStackPopup.binding.binding_id].enabled") is True
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    assert page.evaluate("mics") == 0
 
 
 def test_sip_call_is_shared_observation_without_browser_capture(popup_page):
