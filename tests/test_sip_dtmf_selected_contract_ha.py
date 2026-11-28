@@ -48,8 +48,8 @@ def response_for(client, answer):
         ("Content-Type", "application/sdp")], answer.encode()))
 
 
-def commit(client, answer):
-    return client._commit_200_ok(response_for(client, answer), "phone", "127.0.0.2", 5060,
+async def commit(client, answer):
+    return await client._commit_200_ok(response_for(client, answer), "phone", "127.0.0.2", 5060,
         "sip:phone@127.0.0.2:5060", "sip:HA@127.0.0.1:5060", "sip:phone@127.0.0.2:5060")
 
 
@@ -69,12 +69,12 @@ async def test_answer_adapters_keep_selected_dtmf_contract(adapter, offered, ans
     answer = description("127.0.0.2", 41000, **answered)
     if adapter == "initial":
         client = client_for(offer)
-        assert commit(client, answer)
+        assert await commit(client, answer)
         candidate = client.dialog
         assert [sip.parse_message(data).method for data, _ in client.transport.sent] == ["ACK"]
     else:
         client = client_for(description("127.0.0.1", 40000, event_clock=0))
-        assert commit(client, description("127.0.0.2", 41000, event_clock=0))
+        assert await commit(client, description("127.0.0.2", 41000, event_clock=0))
         if adapter == "delayed":
             ack = sip.parse_message(sip.build_request("ACK", "sip:HA@127.0.0.1:5060", [
                 ("From", "<sip:phone@127.0.0.2>;tag=remote"),
@@ -104,7 +104,7 @@ async def test_answer_adapters_keep_selected_dtmf_contract(adapter, offered, ans
 
 async def test_capability_only_adapter_uses_the_core_without_manufacturing_an_offer():
     client = client_for("")
-    assert commit(client, description("127.0.0.2", 41000))
+    assert await commit(client, description("127.0.0.2", 41000))
     events = client.dialog.dtmf_direction
     assert events is not None
     assert events.send.payload_type == events.recv.payload_type == 101

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .peer_media_profile import legacy_pcm_compatibility
+from .media_address import MediaAddressError, async_normalize_media_contract
 from .core.media.payload_map import PayloadMap
 
 import asyncio
@@ -349,8 +350,13 @@ class SipIncomingInvites:
                     extra_headers=(("Accept", "application/sdp"),),
                 )
                 return
-            previous = self._parse_invite(reliable.request, reliable.addr)
-            updated = self._parse_invite(request, addr)
+            pending = self.pending_invites.get(call_id)
+            previous = ((pending.media_contract or pending.identity) if pending is not None else None)
+            if not isinstance(previous, SipInvite):
+                previous = await self._async_parse_invite(reliable.request, reliable.addr)
+            updated = await self._async_parse_invite(request, addr)
+            if self._reliable_provisionals.get(call_id) is not reliable:
+                return
             if (
                 previous is not None
                 and updated is not None
@@ -516,7 +522,7 @@ class SipIncomingInvites:
         if (request.body and invite is None) or (not request.body and self.on_offerless_invite is None):
             self._send_response(request, addr, 488, "Not Acceptable Here", to_tag=sip.make_tag())
             return
-        signaling_invite = invite or initial_invite
+        signaling_invite = initial_invite
         if len(self.pending_invites) >= self.max_pending_invites:
             self._send_response(
                 request,
@@ -533,7 +539,17 @@ class SipIncomingInvites:
         delayed_plan: UasDelayedOfferPlan | None = None
         try:
             if invite is not None:
-                result = await self.on_invite(invite)
+                try:
+                    invite = await async_normalize_media_contract(invite)
+                except MediaAddressError:
+                    invite = None
+                if self.pending_invites.get(call_id) is not pending:
+                    return
+                if invite is None:
+                    result = SipInviteResult(488, "Not Acceptable Here")
+                else:
+                    pending.identity = invite
+                    result = await self.on_invite(invite)
             else:
                 assert initial_invite is not None
                 assert self.on_offerless_invite is not None
@@ -942,6 +958,17 @@ class SipIncomingInvites:
             return replace(initial, codec_policy=policy)
         except Exception as err:
             _LOGGER.info("SIP initial INVITE parse failed: %s", err)
+            return None
+
+
+    async def _async_parse_invite(self, request, addr, **kwargs):
+        """Resolve a parsed offer before handing it to any live media owner."""
+        candidate = self._parse_invite(request, addr, **kwargs)
+        if candidate is None:
+            return None
+        try:
+            return await async_normalize_media_contract(candidate)
+        except MediaAddressError:
             return None
 
 

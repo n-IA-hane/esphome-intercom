@@ -11,6 +11,8 @@ from .core.sip_dialog import apply_remote_offer_media, notify_media_commit
 from .core.sip_transaction import SessionTimerDriver
 from .audio_rtcp import remote_audio_rtcp_fields
 from .inbound_identity import identity_fields
+from .media_address import async_normalize_media_contract, MediaAddressError
+from .session_cleanup import async_wait_for_cleanup
 import logging
 
 from .sip_server_state import (SipInvite, SipInviteResult, _ActiveDialog, _PendingDelayedOffer)
@@ -49,6 +51,7 @@ class SipServerOffers:
         ):
             return None
         previous = dialog.invite
+        deadline = asyncio.get_running_loop().time() + max(0.0, float(timeout))
         direction = (
             "inactive" if int(local_video_rtp_port) == 0 else video_direction
         )
@@ -149,12 +152,8 @@ class SipServerOffers:
                 if video_send is not None
                 else None
             )
-            if int(local_video_rtp_port) > 0 and remote_video is None:
-                _LOGGER.warning(
-                    "SIP local video re-INVITE video answer incompatible call_id=%s",
-                    call_id,
-                )
-                return None
+            # A rejected video stream does not undo the accepted audio answer.
+            # Its port, payloads and timing must reach the same atomic commit.
             candidate = replace(
                 previous,
                 remote_sdp=response.body,
@@ -180,6 +179,22 @@ class SipServerOffers:
                     remote_video, rtcp_mux=False
                 ).as_remote_video_fields(),
             )
+            try:
+                candidate = await async_normalize_media_contract(candidate,
+                    timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
+            except MediaAddressError:
+                # The final answer is already ACKed. Keeping the previous media
+                # contract here would contradict the completed negotiation.
+                if self.active_dialogs.get(call_id) is dialog and dialog.invite is previous:
+                    await self._terminate_dialog(call_id, "media_incompatible")
+                return None
+            except asyncio.CancelledError:
+                if self.active_dialogs.get(call_id) is dialog and dialog.invite is previous:
+                    await async_wait_for_cleanup(asyncio.create_task(
+                        self._terminate_dialog(call_id, "media_incompatible")))
+                raise
+            if self.active_dialogs.get(call_id) is not dialog or dialog.invite is not previous:
+                return None
             dialog.prepared_video_reinvite = (previous, candidate, offer)
             dialog.local_sdp_session_version = next_version
             prepared = True
@@ -295,6 +310,24 @@ class SipServerOffers:
                 target_route=initial.target_route,
                 initial_response_sent=True,
             )
+        if updated_invite is not None:
+            try:
+                updated_invite = await async_normalize_media_contract(updated_invite)
+            except MediaAddressError:
+                updated_invite = None
+            except asyncio.CancelledError:
+                async def release_accepted_answer():
+                    try:
+                        await self._rollback_delayed_offer(delayed)
+                    finally:
+                        if self.active_dialogs.get(call_id) is dialog:
+                            await self._terminate_dialog(call_id, "media_incompatible")
+
+                await async_wait_for_cleanup(asyncio.create_task(release_accepted_answer()))
+                raise
+            if self.active_dialogs.get(call_id) is not dialog:
+                await self._rollback_delayed_offer(delayed)
+                return False
         result = SipInviteResult(488, "Not Acceptable Here")
         accept_answer = delayed.accept_answer
         if accept_answer is None and self.on_media_update is not None:

@@ -14,7 +14,7 @@ from .core.sip_transaction import reinvite_retry_delay
 from .core.sdp import DEFAULT_VIDEO_FORMATS, browser_video_send_supported
 from .endpoint_lifecycle import call_registry
 from .media_ports import RtpPortReservation, reserve_sip_video_media
-from .media_session_updates import commit_video_session_update, committed_video_format_state
+from .media_session_updates import commit_audio_session_update, commit_video_session_update, committed_video_format_state
 from .runtime_data import require_runtime_data, sip_endpoint_manager
 from .call_events import fire_call_event as _fire_call_event
 from .browser_phone_data import _ha_softphone_store
@@ -354,6 +354,23 @@ async def _async_apply_send_video_intent(
             return False
         media["invite"] = prepared.candidate
         media["camera_send_authorized"] = bool(enabled)
+        browser_media = require_runtime_data(hass).media
+        audio_session = browser_media.sessions_for("audio").get((call_id, endpoint_id))
+        # Preserve an unchanged audio pipeline on a video-only renegotiation.
+        # An accepted audio delta must wake its existing media owner as well as
+        # replacing the signaling DTO, even when the peer rejects video.
+        if audio_session is not None and any(
+            getattr(prepared.candidate, name, None) != getattr(previous, name, None)
+            for name in ("send_format", "recv_format", "recv_formats", "send_formats",
+                         "dtmf_direction", "audio_payloads", "remote_rtp_host", "remote_rtp_port",
+                         "remote_audio_rtcp_host", "remote_audio_rtcp_port", "audio_rtcp_allowed",
+                         "local_audio_direction", "remote_audio_connection_held")
+        ):
+            events = prepared.candidate.recv_dtmf_format
+            commit_audio_session_update(audio_session, prepared.candidate,
+                dtmf_payload_type=events.payload_type if events is not None else None,
+                dtmf_events=events.events if events is not None else frozenset())
+        accepted_video = prepared.candidate.video_format is not None
         remote_video = sdp.parse_video_sdp(prepared.candidate.remote_sdp)
         negotiated_direction = (
             sdp.local_direction_for_offer(str(remote_video["direction"]))
@@ -361,15 +378,28 @@ async def _async_apply_send_video_intent(
             else "inactive"
         )
         media["video_direction"] = negotiated_direction
-        video_session = require_runtime_data(hass).media.sessions_for("video").get((call_id, endpoint_id))
-        if video_session is not None and prepared.candidate.video_format is not None:
+        video_session = browser_media.sessions_for("video").get((call_id, endpoint_id))
+        if video_session is not None and accepted_video:
             video_session.camera_send_enabled = bool(enabled)
             commit_video_session_update(
                 video_session,
                 prepared.candidate,
                 local_direction=negotiated_direction,
             )
-        if reservation is not None:
+        elif video_session is not None:
+            video_session.removed = True
+            video_session.media_generation += 1
+            video_session.update_event.set()
+        if not accepted_video:
+            for key in ("video_rtp_socket", "video_rtcp_socket"):
+                previous_socket = media.pop(key, None)
+                if previous_socket is not None and video_session is None:
+                    previous_socket.close()
+            previous_reservation = media.pop("video_rtp_reservation", None)
+            if previous_reservation is not None:
+                previous_reservation.release()
+            media["local_video_rtp_port"] = 0
+        if reservation is not None and accepted_video:
             media["local_video_rtp_port"] = port
             media["video_rtp_reservation"] = reservation
             media["video_rtp_socket"] = rtp_socket
@@ -382,11 +412,12 @@ async def _async_apply_send_video_intent(
                 hass,
                 endpoint_id,
                 enabled=enabled,
-                accepted=prepared.candidate.video_format is not None,
+                accepted=accepted_video,
                 direction=negotiated_direction,
+                reason="" if accepted_video or not enabled else "video_rejected",
                 negotiated=prepared.candidate,
             )
-        return True
+        return accepted_video or not enabled
     finally:
         if rtp_socket is not None:
             rtp_socket.close()

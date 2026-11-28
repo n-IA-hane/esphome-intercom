@@ -1390,7 +1390,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 b"",
             )
         )
-        compatible = client._commit_200_ok(
+        compatible = await client._commit_200_ok(
             response,
             "ESP",
             "127.0.0.2",
@@ -1453,7 +1453,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertFalse(
-            client._commit_200_ok(
+            await client._commit_200_ok(
                 response,
                 "ESP",
                 "127.0.0.2",
@@ -1473,7 +1473,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             task.cancel()
         await asyncio.gather(*bye_tasks, return_exceptions=True)
 
-    def test_invite_200_commits_directional_audio_and_dtmf_payloads(self) -> None:
+    async def test_invite_200_commits_directional_audio_and_dtmf_payloads(self) -> None:
         class FakeTransport:
             def __init__(self) -> None:
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
@@ -1544,7 +1544,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(
-            client._commit_200_ok(
+            await client._commit_200_ok(
                 response,
                 "ESP",
                 "127.0.0.2",
@@ -1570,7 +1570,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             ["ACK"],
         )
 
-    def test_zoiper_200_replay_commits_dialog_without_defensive_bye(self) -> None:
+    async def test_zoiper_200_replay_commits_dialog_without_defensive_bye(self) -> None:
         """A sanitized Zoiper answer must establish, not tear down, the call."""
 
         class FakeTransport:
@@ -1622,7 +1622,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(
-            client._commit_200_ok(
+            await client._commit_200_ok(
                 response,
                 "peer",
                 "192.0.2.20",
@@ -1638,7 +1638,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             ["ACK"],
         )
 
-    def test_invite_200_routes_ack_and_bye_through_reversed_record_route(self) -> None:
+    async def test_invite_200_routes_ack_and_bye_through_reversed_record_route(self) -> None:
         class FakeTransport:
             def __init__(self) -> None:
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
@@ -1691,7 +1691,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertTrue(
-            client._commit_200_ok(
+            await client._commit_200_ok(
                 response,
                 "ESP",
                 "127.0.0.2",
@@ -1714,7 +1714,7 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(client.bye())
             await asyncio.sleep(0)
 
-        asyncio.run(start_bye())
+        await start_bye()
 
         messages = [sip.parse_message(raw) for raw, _addr in transport.sent]
         self.assertEqual([message.method for message in messages], ["ACK", "BYE"])

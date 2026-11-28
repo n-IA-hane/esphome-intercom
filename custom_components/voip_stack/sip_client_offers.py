@@ -12,6 +12,7 @@ import logging
 
 from .sip_client_types import (SipDialog, _audio_payload_update, _video_payload_update)
 from .peer_media_profile import legacy_pcm_compatibility
+from .media_address import MediaAddressError, async_normalize_media_contract
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -183,7 +184,13 @@ class SipLocalOffers:
                                 ),
                                 session_version=session_version,
                             )
-                            if early_candidate is None:
+                            if early_candidate is not None:
+                                try:
+                                    early_candidate = await async_normalize_media_contract(
+                                        early_candidate, timeout=max(0, deadline - asyncio.get_running_loop().time()))
+                                except MediaAddressError:
+                                    early_candidate = None
+                            if early_candidate is None or self._closing or self._closed:
                                 raise ConnectionAbortedError("invalid_early_answer")
 
                     def capture_final(_message, addr) -> None:
@@ -231,6 +238,14 @@ class SipLocalOffers:
                             if message.body
                             else early_candidate
                         )
+                        if candidate is not None:
+                            try:
+                                candidate = await async_normalize_media_contract(
+                                    candidate, timeout=max(0, deadline - asyncio.get_running_loop().time()))
+                            except MediaAddressError:
+                                candidate = None
+                        if self._closing or self._closed:
+                            candidate = None
                         remote_tag = sip.extract_tag(message.header("To"))
                         ack_target = (
                             candidate.remote_target_uri
@@ -407,7 +422,7 @@ class SipLocalOffers:
         self.dialog = None
 
 
-    def _commit_200_ok(
+    async def _commit_200_ok(
         self,
         msg: sip.SipMessage,
         target: str,
@@ -513,6 +528,32 @@ class SipLocalOffers:
                     route_set=route_set,
                 )
             return False
+        expected_dialog = self.dialog
+
+        async def normalize(candidate):
+            try:
+                candidate = await async_normalize_media_contract(candidate)
+            except asyncio.CancelledError:
+                if not provisional:
+                    self._reject_confirmed_dialog(
+                        remote_tag=remote_tag, remote_host=remote_host,
+                        remote_sip_port=remote_sip_port, remote_target_uri=remote_target_uri,
+                        local_uri=local_uri, remote_uri=remote_uri, route_set=route_set,
+                    )
+                raise
+            except MediaAddressError:
+                candidate = None
+            if (candidate is None or self._closing or self._closed
+                    or self.dialog is not expected_dialog):
+                if not provisional:
+                    self._reject_confirmed_dialog(
+                        remote_tag=remote_tag, remote_host=remote_host,
+                        remote_sip_port=remote_sip_port, remote_target_uri=remote_target_uri,
+                        local_uri=local_uri, remote_uri=remote_uri, route_set=route_set,
+                    )
+                return None
+            return candidate
+
         if self._initial_delayed_offer and (
             not provisional or "100rel" in sip.option_tags(msg, "Require")
         ):
@@ -565,6 +606,9 @@ class SipLocalOffers:
                     )
                 return False
             candidate, answer = prepared
+            candidate = await normalize(candidate)
+            if candidate is None:
+                return False
             candidate.peer_supports_from_change = sip.supports_option(
                 msg, "from-change"
             )
@@ -699,13 +743,6 @@ class SipLocalOffers:
                     )
                 return False
         now = asyncio.get_running_loop().time() if session_timer else 0.0
-        if not provisional:
-            self.dialog_ids.remote_tag = remote_tag
-            if (
-                self._dialog_termination_task is not None
-                and self._dialog_termination_task.done()
-            ):
-                self._dialog_termination_task = None
         from .audio_rtcp import remote_audio_rtcp_fields
         candidate = SipDialog(
             audio_rtcp_min_interval=self.audio_rtcp_min_interval,
@@ -798,6 +835,14 @@ class SipLocalOffers:
             peer_supports_from_change=sip.supports_option(msg, "from-change"),
             session_timer=sip.SipSessionTimer(),
         )
+        candidate = await normalize(candidate)
+        if candidate is None:
+            return False
+        if not provisional:
+            self.dialog_ids.remote_tag = remote_tag
+            if (self._dialog_termination_task is not None
+                    and self._dialog_termination_task.done()):
+                self._dialog_termination_task = None
         candidate.session_timer.configure(session_timer, local_role="uac", now=now)
         _LOGGER.info(
             "SIP %s media selected call_id=%s tx=%s rx=%s answer=[%s]",

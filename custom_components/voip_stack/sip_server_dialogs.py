@@ -793,7 +793,7 @@ class SipServerDialogs:
 
         if not request.body:
             if request.method == "INVITE":
-                self._offer_in_dialog(request, addr, request_cseq, dialog, refreshed_remote_target)
+                await self._offer_in_dialog(request, addr, request_cseq, dialog, refreshed_remote_target)
             else:
                 self._refresh_dialog(request, addr, request_cseq, call_id, dialog, refreshed_remote_target)
             return
@@ -807,10 +807,10 @@ class SipServerDialogs:
                 to_tag=dialog.to_tag,
             )
             return
-        previous_invite = dialog.invite or self._parse_invite(
+        previous_invite = dialog.invite or await self._async_parse_invite(
             dialog.request, dialog.addr
         )
-        updated_invite = self._parse_invite(
+        updated_invite = await self._async_parse_invite(
             request,
             addr,
             peer_profile=(
@@ -819,6 +819,8 @@ class SipServerDialogs:
                 else ""
             ),
         )
+        if self.active_dialogs.get(call_id) is not dialog:
+            return
         media_unchanged = bool(
             previous_invite is not None
             and updated_invite is not None
@@ -891,10 +893,12 @@ class SipServerDialogs:
         )
 
 
-    def _offer_in_dialog(self, request, addr, request_cseq, dialog, refreshed_remote_target) -> None:
-        previous_invite = dialog.invite or self._parse_invite(
+    async def _offer_in_dialog(self, request, addr, request_cseq, dialog, refreshed_remote_target) -> None:
+        previous_invite = dialog.invite or await self._async_parse_invite(
             dialog.request, dialog.addr
         )
+        if self.active_dialogs.get(request.header("Call-ID")) is not dialog:
+            return
         if previous_invite is None or not dialog.answer_sdp:
             self._send_response(
                 request,

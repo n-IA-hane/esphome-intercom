@@ -123,7 +123,7 @@ class SipInviteTransactions:
                     # RFC 3262: ignore an out-of-order reliable response.
                     # It is not a failed PRACK transaction or a call failure.
                     return True
-            if process_early_media and response.body and not self._commit_200_ok(
+            if process_early_media and response.body and not await self._commit_200_ok(
                 response,
                 self._pending_target,
                 self._pending_remote_host or addr[0],
@@ -597,7 +597,7 @@ class SipInviteTransactions:
             return "prack_failed"
         if (msg.status_code > 100 and msg.body and msg.header("Content-Type").split(";", 1)[0].strip().lower() == "application/sdp"
                 and "100rel" not in sip.option_tags(msg, "Require")):
-            self._commit_200_ok(msg, exchange.target, exchange.host, exchange.port,
+            await self._commit_200_ok(msg, exchange.target, exchange.host, exchange.port,
                 exchange.request_uri, self._pending_local_uri, self._pending_remote_uri, provisional=True)
         candidate = self.early_dialogs.get(remote_tag)
         if (candidate is not None and self.on_provisional_media is not None
@@ -630,7 +630,7 @@ class SipInviteTransactions:
         except (OSError, RuntimeError, TimeoutError, sip.SipError) as error:
             return self._transport_failure(error, exchange.target, exchange.host, exchange.port)
         self._commit_dialog_signaling_target(prepared)
-        if not self._commit_200_ok(
+        if not await self._commit_200_ok(
             msg, exchange.target, exchange.host, exchange.port, exchange.request_uri,
             self._pending_local_uri, self._pending_remote_uri,
         ):

@@ -361,7 +361,7 @@ class SipDialogRequests:
                 except (OSError, RuntimeError, TimeoutError, sip.SipError):
                     return "transport_unreachable"
                 self._commit_dialog_signaling_target(prepared)
-                committed = self._commit_200_ok(
+                committed = await self._commit_200_ok(
                     msg,
                     self._pending_target,
                     self._pending_remote_host or addr[0],

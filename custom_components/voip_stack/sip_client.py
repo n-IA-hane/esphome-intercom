@@ -16,6 +16,7 @@ from .sip_client_types import (
     _audio_payload_update as _audio_payload_update,
     _video_payload_update as _video_payload_update,
 )
+from .media_address import MediaAddressError, async_normalize_media_contract
 from .sip_client_invite import SipInviteTransactions
 from .sip_client_offers import SipLocalOffers
 from .sip_client_requests import SipDialogRequests
@@ -1111,6 +1112,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         if delayed is None:
             return None
         content_type = request.header("Content-Type").split(";", 1)[0].lower()
+        expected_dialog = self.dialog
         prepared = (
             self._answer_remote_offer(
                 request,
@@ -1119,6 +1121,14 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             if request.body and content_type == "application/sdp"
             else None
         )
+        if prepared is not None:
+            try:
+                candidate = await async_normalize_media_contract(prepared[0])
+                prepared = (candidate, prepared[1])
+            except MediaAddressError:
+                prepared = None
+        if self.dialog is not expected_dialog or self._closing or self._closed:
+            return "remote_hangup" if self.dialog is None else None
         if prepared is None or self.dialog is None:
             await self._terminate_confirmed_dialog()
             return "media_incompatible"
@@ -1808,6 +1818,15 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             reason = "Unsupported Media Type"
         else:
             prepared = self._answer_remote_offer(request, advertise_media=False)
+            if prepared is not None:
+                try:
+                    candidate = await async_normalize_media_contract(prepared[0])
+                    prepared = (candidate, prepared[1])
+                except MediaAddressError:
+                    prepared = None
+            if self.dialog is not expected_dialog or self._closing or self._closed:
+                self._send_response_to_request(request, host, port, 481, "Call/Transaction Does Not Exist")
+                return "remote_hangup" if self.dialog is None else None
             if prepared is None or self.dialog is None:
                 status = 488
                 reason = "Not Acceptable Here"
