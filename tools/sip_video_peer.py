@@ -422,6 +422,14 @@ def _offer(
     return ("\r\n".join(lines) + "\r\n").encode()
 
 
+def _audio_direction_offer(*, audio_direction: str, version: int, **local) -> bytes:
+    """Change audio direction while retaining this peer's active video offer."""
+    if audio_direction not in {"sendonly", "inactive", "sendrecv"}:
+        raise ValueError("unsupported qualification audio direction")
+    offer = _offer(audio_direction=audio_direction, **local)
+    return sdp.rewrite_sdp_origin(offer, 1, version).encode()
+
+
 def _camera_direction_answer(offer: bytes, previous: bytes, *, version: int, **local) -> bytes:
     """Answer a camera toggle without changing the running peer media sockets."""
     if sdp.parse_sdp(offer) != sdp.parse_sdp(previous):
@@ -594,8 +602,9 @@ async def _send_audio_silence(
         packet = rtp.build_packet(
             rtp.RtpPacket(payload_type, sequence, timestamp, ssrc, payload)
         )
-        await loop.sock_sendto(sock, packet, destination)
-        counters["audio_tx_packets"] += 1
+        if counters.get("audio_send_enabled", True):
+            await loop.sock_sendto(sock, packet, destination)
+            counters["audio_tx_packets"] += 1
         sequence = (sequence + 1) & 0xFFFF
         timestamp = (timestamp + frame_samples) & 0xFFFFFFFF
         next_send += 0.020
@@ -729,8 +738,9 @@ async def _send_audio_process(
         sleep_for = next_send - loop.time()
         if sleep_for > 0:
             await asyncio.sleep(sleep_for)
-        await loop.sock_sendto(sock, packet, destination)
-        counters["audio_tx_packets"] += 1
+        if counters.get("audio_send_enabled", True):
+            await loop.sock_sendto(sock, packet, destination)
+            counters["audio_tx_packets"] += 1
         sequence = (sequence + 1) & 0xFFFF
         timestamp = (timestamp + frame_samples) & 0xFFFFFFFF
         next_send += frame_delay
@@ -1610,17 +1620,23 @@ async def async_main(args: argparse.Namespace) -> int:
                     content_type="application/sdp",
                     user_agent=peer_user_agent,
                 ),
-                _offer(
+                _audio_direction_offer(
                     local_ip=local_ip,
                     audio_port=audio_port,
-                    video_port=0,
-                    codec="audio",
+                    video_port=video_port,
+                    codec=args.codec,
                     direction=args.direction,
                     video_profile=args.video_profile,
                     audio_direction=direction,
+                    version=request_cseq,
                     audio_codec=args.audio_codec,
                 ),
             )
+            result.setdefault("audio_transitions", []).append({
+                "name": prefix + "_before", "elapsed_s": round(time.monotonic() - started, 3),
+                **{key: result[key] for key in ("audio_rx_packets", "video_rx_packets", "video_rx_frames")},
+            })
+            result[f"{prefix}_offer_sdp"] = sip.parse_message(request).body.decode()
             invite_transactions[request_cseq] = request
             await loop.sock_sendto(sip_socket, request, (args.host, args.port))
             statuses: list[int] = []
@@ -1694,6 +1710,12 @@ async def async_main(args: argparse.Namespace) -> int:
             result[f"{prefix}_answer_direction"] = str(
                 sdp.parse_sdp(final_response.body)["direction"]
             )
+            result["audio_send_enabled"] = direction in {"sendonly", "sendrecv"}
+
+            result["audio_transitions"].append({
+                "name": prefix + "_after", "elapsed_s": round(time.monotonic() - started, 3),
+                **{key: result[key] for key in ("audio_rx_packets", "video_rx_packets", "video_rx_frames")},
+            })
 
         while loop.time() < call_deadline:
             if not reinvite_done and loop.time() >= reinvite_at:
@@ -1717,7 +1739,7 @@ async def async_main(args: argparse.Namespace) -> int:
                 if remote_bye:
                     break
             if not hold_done and loop.time() >= hold_at:
-                await _change_audio_direction("sendonly", "hold")
+                await _change_audio_direction(getattr(args, "audio_hold_direction", "sendonly"), "hold")
                 hold_done = True
                 resume_at = loop.time() + args.audio_hold_seconds
                 if remote_bye:
@@ -2064,6 +2086,10 @@ def main() -> int:
         help="send an audio sendonly hold re-INVITE after this many seconds",
     )
     parser.add_argument(
+        "--audio-hold-direction", choices=("sendonly", "inactive"), default="sendonly",
+        help="audio direction during hold; an active JPEG video stream is preserved",
+    )
+    parser.add_argument(
         "--audio-hold-seconds",
         type=float,
         default=2,
@@ -2124,12 +2150,11 @@ def main() -> int:
     if args.video_rx_file and args.readd_video_after >= 0:
         parser.error("video capture is not supported across a remove/re-add cycle")
     if args.audio_hold_after >= 0 and (
-        args.codec != "audio"
-        or args.add_video_after >= 0
-        or args.activate_video_after >= 0
+        args.codec not in {"audio", "jpeg"}
+        or bool(transition_times)
     ):
         parser.error(
-            "audio hold qualification requires --codec audio without video re-INVITE"
+            "audio hold qualification requires --codec audio or jpeg without video transitions"
         )
     if args.audio_hold_seconds <= 0:
         parser.error("--audio-hold-seconds must be greater than zero")

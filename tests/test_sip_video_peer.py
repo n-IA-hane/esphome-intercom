@@ -553,3 +553,37 @@ def test_video_recorder_gets_interrupt_to_finalize_container() -> None:
     asyncio.run(peer._stop_process(process, finalize_output=True))
 
     assert process.signals == [signal.SIGINT]
+
+
+@pytest.mark.parametrize("direction", ["sendonly", "inactive", "sendrecv"])
+def test_audio_reoffer_preserves_active_jpeg_media_contract(direction):
+    peer = _load_tool()
+    local = dict(local_ip="192.0.2.1", audio_port=40000, video_port=40002,
+                 codec="jpeg", direction="sendrecv", video_profile="RTP/AVP", audio_codec="pcma")
+    initial = peer._offer(**local)
+    changed = peer._audio_direction_offer(**local, audio_direction=direction, version=2)
+    assert peer.sdp.parse_video_sdp(changed) == peer.sdp.parse_video_sdp(initial)
+    audio = peer.sdp.parse_sdp(changed)
+    assert audio["direction"] == direction and audio["media_port"] == 40000
+    assert peer.sdp.offered_pcm_formats(changed) == peer.sdp.offered_pcm_formats(initial)
+    assert b"o=- 1 2 IN IP4 192.0.2.1" in changed
+    wire = peer.sip.build_request("INVITE", "sip:peer@192.0.2.2", [("Content-Type", "application/sdp")], changed)
+    assert peer.sip.parse_message(wire).body == changed
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_peer_audio_publication_obeys_committed_inactive_direction(monkeypatch, enabled):
+    peer = _load_tool()
+    async def scenario():
+        reader = asyncio.StreamReader()
+        reader.feed_data(bytes(640)); reader.feed_eof()
+        sent = []
+        async def publish(sock, packet, address):
+            sent.append(packet)
+        monkeypatch.setattr(asyncio.get_running_loop(), "sock_sendto", publish)
+        counters = {"audio_tx_packets": 0, "audio_send_enabled": enabled}
+        await peer._send_audio_process(types.SimpleNamespace(stdout=reader), object(),
+            ("192.0.2.1", 40000), asyncio.Event(), counters,
+            payload_type=96, frame_samples=160, frame_bytes=320, frame_ms=10)
+        assert len(sent) == counters["audio_tx_packets"] == (2 if enabled else 0)
+    asyncio.run(scenario())
