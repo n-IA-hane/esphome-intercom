@@ -576,7 +576,8 @@ def test_peer_audio_publication_obeys_committed_inactive_direction(monkeypatch, 
     peer = _load_tool()
     async def scenario():
         reader = asyncio.StreamReader()
-        reader.feed_data(bytes(640)); reader.feed_eof()
+        reader.feed_data(bytes(640))
+        reader.feed_eof()
         sent = []
         async def publish(sock, packet, address):
             sent.append(packet)
