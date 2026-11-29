@@ -49,7 +49,7 @@ alone does not take ownership or disable the phone's normal fallback.
 | Play information and end the call | [Information line](#say-a-message-and-end-the-call) |
 | Choose where a call rings based on presence or time | [Initial routing](#override-the-initial-destination) |
 | Ring a phone first, then try Assist | [No-answer forwarding](#forward-an-unanswered-ha-call-to-assist) |
-| Offer "press 1 or 2" choices | [Keypad menu](#build-a-small-keypad-menu) |
+| Offer "press 1 or 2" choices | [Template-free keypad menu](#build-a-one-key-menu-in-the-editor) |
 | Ring Home or check a PIN for a demo gate | [Welcome menu with a PIN](#build-a-welcome-menu-with-a-pin) |
 | Allow or block trunk calls for one phone | [External call access](#control-external-calls-per-phone) |
 | Act on a key during a conversation | [In-call DTMF](#dtmf-during-a-connected-call) |
@@ -1355,6 +1355,70 @@ actions:
       message: "Our office opens at nine. Thank you for calling."
 ```
 
+## Build a one-key menu in the editor
+
+For a simple menu, use the normal automation editor from start to finish:
+
+1. Choose **VoIP call received**, with `Welcome` as its Automation contact.
+2. Add **Speak to the caller** and enter the greeting.
+3. Add **Wait for keypad input**. Its default collects one key.
+4. Add **Choose**. For the first option, select **Caller keypad input matches**,
+   choose **Digits received**, and enter `1` under **Expected digits**.
+5. Add **Forward call** to that option and select `Home`.
+6. Add another option for digit `2`, forwarding to `Support`.
+
+The first key selects its option immediately. Leave response variables empty.
+The actions and conditions already share this call and its collected input.
+The same configuration in YAML contains no templates:
+
+```yaml
+alias: VoIP - Simple Welcome menu
+mode: parallel
+triggers:
+  - trigger: voip_stack.call_received
+    options:
+      destination: Welcome
+actions:
+  - action: voip_stack.tts_say
+    data:
+      tts_entity_id: tts.piper
+      message: "Welcome. Press one for Home or two for Support."
+  - action: voip_stack.wait_for_dtmf
+    data:
+      timeout: 15
+  - choose:
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: received
+              digits: "1"
+        sequence:
+          - action: voip_stack.forward
+            data:
+              destination: Home
+              on_failure: terminate
+      - conditions:
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: received
+              digits: "2"
+        sequence:
+          - action: voip_stack.forward
+            data:
+              destination: Support
+              on_failure: terminate
+    default:
+      - action: voip_stack.tts_say
+        data:
+          tts_entity_id: tts.piper
+          message: "No valid selection was entered. Goodbye."
+```
+
+Replace the TTS provider and destinations with your own. This menu also works
+when callers dial Welcome directly. For a PIN, use the native conditions in the
+[Welcome and PIN walkthrough](#build-a-welcome-menu-with-a-pin). The next recipe
+adds variable-length extension dialing and uses the returned digits explicitly.
+
 ## Build a small keypad menu
 
 This menu is an ordinary HA automation controlling an Automation contact.
@@ -1460,7 +1524,8 @@ negotiated DTMF path for ordinary in-call keys.
 
 This alternative Welcome menu offers two choices: **1** forwards the same call
 to `Home`; **2** asks for a numeric PIN before opening a demonstration cover in
-Home Assistant. It uses ordinary HA actions and the native call context.
+Home Assistant. It uses native HA actions and conditions with the current call context.
+No Jinja expressions or response variables are needed.
 
 Create an **Automation** contact named `Welcome` in the phonebook and select it
 as your trunk's incoming destination, or as the destination of the relevant DID
@@ -1485,8 +1550,6 @@ actions in the UI, use an editor-managed demonstration without a secret tag.
 ```yaml
 alias: VoIP - Welcome Home and demo gate
 mode: parallel
-variables:
-  gate_pin: !secret voip_gate_pin
 triggers:
   - trigger: voip_stack.call_received
     options:
@@ -1501,19 +1564,22 @@ actions:
       timeout: 15
       max_digits: 1
       terminator: ""
-    response_variable: menu
   - choose:
       - conditions:
-          - condition: template
-            value_template: "{{ menu.digits == '1' }}"
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: received
+              digits: "1"
         sequence:
           - action: voip_stack.forward
             data:
               destination: Home
               on_failure: terminate
       - conditions:
-          - condition: template
-            value_template: "{{ menu.digits == '2' }}"
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: received
+              digits: "2"
         sequence:
           - action: voip_stack.tts_say
             data:
@@ -1525,11 +1591,18 @@ actions:
               inter_digit_timeout: 3
               max_digits: 32
               terminator: "#"
-            response_variable: pin
           - choose:
               - conditions:
-                  - condition: template
-                    value_template: "{{ pin.digits is match('^[0-9]{1,32}$') and pin.digits == (gate_pin | string) }}"
+                  - condition: or
+                    conditions:
+                      - condition: voip_stack.is_dtmf_result
+                        options:
+                          status: received
+                          digits: !secret voip_gate_pin
+                      - condition: voip_stack.is_dtmf_result
+                        options:
+                          status: timeout
+                          digits: !secret voip_gate_pin
                   - condition: voip_stack.is_call_state
                     options:
                       state: in_call
@@ -1553,6 +1626,19 @@ actions:
           message: "No valid selection was entered. Goodbye."
 ```
 
+In the visual editor, each **Choose** branch uses **Caller keypad input
+matches**. Set **Result: Received** and **Expected digits: 1** for Home, or
+**Expected digits: 2** for the PIN branch. Leave the action's response-variable
+field empty. The triggering call and the latest collected input are already
+available to these native conditions.
+
+For the PIN, use an ordinary **Or** group with two **Caller keypad input
+matches** conditions. Both use the same expected PIN: one accepts **Received**
+for confirmation with `#`, the other **Timeout** for completion after the gap.
+Enter the expected PIN directly in these editor fields for an editor-managed
+automation. The file-managed example above instead resolves `!secret` in those
+same fields. Neither method needs a template or a helper entity.
+
 The first wait collects one key, so `1` or `2` selects its branch immediately.
 The PIN wait collects the whole input for up to 15 seconds. `#` confirms early
 and is excluded from the returned digits; it is optional because a three-second
@@ -1570,15 +1656,15 @@ Choice 1 instead transfers ownership to `Home`, so the conversation continues
 on the same call; `on_failure: terminate` ends it if forwarding fails.
 
 These native Home Assistant screens show the destination picker, the Welcome
-trigger and the two menu branches with the PIN collection settings:
+trigger and the keypad condition used to choose a menu branch:
 
-![Native Home Assistant Welcome menu setup: trunk destination, trigger and PIN input actions](images/ivr-welcome-walkthrough.png)
+![Native Home Assistant Welcome menu setup: trunk destination, trigger and keypad condition](images/ivr-welcome-walkthrough.png)
 
-The screenshots use the lab-only virtual cover. That editor-managed
-demonstration reads a password-mode helper through
-`{{ states('input_text.voip_demo_gate_pin') }}` in its `gate_pin` variable.
-Its test code controls no physical access. The file-managed recipe above uses
-`!secret` instead; the editor does not resolve that tag.
+The action screenshot shows an unsaved editor draft using native keypad
+conditions, without templates, response variables or helper entities. Its
+demonstration cover has no connection to physical access. The file-managed
+recipe above uses `!secret` for the expected PIN; the editor does not resolve
+that tag.
 
 <details>
 <summary>Full native screenshots</summary>
@@ -1587,7 +1673,7 @@ Its test code controls no physical access. The file-managed recipe above uses
 
 ![Native call-received trigger filtered to Welcome](images/ivr-welcome-trigger-full.png)
 
-![Native menu branches and PIN input settings](images/ivr-welcome-actions-full.png)
+![Native menu branches and expected keypad digits](images/ivr-welcome-actions-full.png)
 
 </details>
 
