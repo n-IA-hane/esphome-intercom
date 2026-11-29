@@ -45,10 +45,22 @@ select:
           args:
           - x.c_str()
       - esp_audio_stack.stop: null
-      - esp_aec.set_mode:
-          id: aec_processor
-          mode: !lambda |-
-            return x;
+      - wait_until:
+          condition:
+            esp_audio_stack.is_idle: {}
+          timeout: 2s
+      - if:
+          condition:
+            esp_audio_stack.is_idle: {}
+          then:
+          - esp_aec.set_mode:
+              id: aec_processor
+              mode: !lambda |-
+                return x;
+          else:
+          - logger.log:
+              level: WARN
+              format: 'Cannot switch AEC mode: audio shutdown has not completed; keeping the current mode'
       - esp_audio_stack.start: null
   - lambda: id(aec_mode_select).publish_state(id(aec_processor).get_mode_name());
 external_components:
