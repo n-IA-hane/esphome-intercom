@@ -1313,32 +1313,32 @@
   "issues": {
     "account_route_conflict": {
       "title": "Risolvi il conflitto di instradamento dell'Account SIP",
-      "description": "The SIP account {phone} conflicts with the configured route {route}. Open the repair, choose the account and correct its SIP username or extension. The migration retains existing Home Assistant references.",
+      "description": "L'account SIP {phone} è in conflitto con la destinazione {route}. Apri la riparazione, seleziona l'account e correggi il nome utente SIP o l'interno. I riferimenti già usati in Home Assistant vengono conservati.",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Choose the SIP account to repair",
-            "description": "Select a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.",
+            "title": "Scegli l'account SIP da correggere",
+            "description": "Seleziona l'account segnalato. Il suo dispositivo, le entità e i collegamenti in Home Assistant vengono conservati.",
             "data": {
-              "account": "SIP account"
+              "account": "Account SIP"
             }
           },
           "edit_account": {
-            "title": "Correct the account settings",
-            "description": "Choose a distinct SIP username and optional extension, then submit to retry the complete migration.",
+            "title": "Correggi le impostazioni dell'account",
+            "description": "Imposta un nome utente SIP e, se presente, un interno che non siano già usati da altre destinazioni. Salva per riprovare l'aggiornamento degli account.",
             "data": {
-              "name": "Name",
-              "username": "SIP username",
-              "extension": "Optional extension"
+              "name": "Nome",
+              "username": "Nome utente SIP",
+              "extension": "Interno (facoltativo)"
             }
           },
           "confirm": {
-            "title": "Retry account migration",
-            "description": "Retry after resolving the reported configuration conflict."
+            "title": "Riprova l'aggiornamento degli account",
+            "description": "Dopo aver corretto il conflitto segnalato, conferma per riprovare l'aggiornamento."
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry."
+          "migration_retry_failed": "L'aggiornamento è ancora bloccato. Correggi le impostazioni dell'account o il conflitto indicato nella riparazione, poi riprova."
         }
       }
     },
@@ -1358,46 +1358,46 @@
       }
     },
     "phone_identity_conflict": {
-      "title": "L'identità del telefono richiede un recupero",
-      "description": "The saved references for {phone} require reconciliation (native: {canonical}, previous: {legacy}). Open the repair to correct the account settings and retry migration while preserving its Home Assistant device, entities and bindings.",
+      "title": "Recupera i riferimenti del telefono",
+      "description": "L'aggiornamento del telefono {phone} è bloccato da riferimenti salvati in conflitto (attuale: {canonical}; precedente: {legacy}). Apri la riparazione per verificare il problema e seguire i passaggi di recupero.",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Choose the SIP account to repair",
-            "description": "Conflitto registrato: {phone}\nIdentità nativa: {canonical}\nRiferimento precedente: {legacy}\n\nSelect a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.\n\nSe questi riferimenti identificano due dispositivi o entità Home Assistant dello stesso account, cambiare soltanto lo username potrebbe non risolvere il conflitto. Conserva i record finché non è stata verificata la loro appartenenza.",
+            "title": "Scegli l'account SIP da recuperare",
+            "description": "Telefono: {phone}\nRiferimento attuale: {canonical}\nRiferimento precedente: {legacy}\n\nSeleziona l'account segnalato. Il suo dispositivo, le entità e i collegamenti in Home Assistant vengono conservati.\n\nSe il conflitto riguarda due dispositivi o due entità Home Assistant dello stesso account, cambiare solo il nome utente potrebbe non bastare. Non cancellarli a tentativi: prima verifica a quale telefono appartengono.",
             "data": {
-              "account": "SIP account"
+              "account": "Account SIP"
             }
           },
           "edit_account": {
-            "title": "Correct the account settings",
-            "description": "Conflitto registrato: {phone}\nIdentità nativa: {canonical}\nRiferimento precedente: {legacy}\n\nChoose a distinct SIP username and optional extension, then submit to retry the complete migration.\n\nSe questi riferimenti identificano due dispositivi o entità Home Assistant dello stesso account, cambiare soltanto lo username potrebbe non risolvere il conflitto. Conserva i record finché non è stata verificata la loro appartenenza.",
+            "title": "Correggi le impostazioni dell'account",
+            "description": "Telefono: {phone}\nRiferimento attuale: {canonical}\nRiferimento precedente: {legacy}\n\nImposta un nome utente SIP e, se presente, un interno che non siano già usati da altre destinazioni. Salva per riprovare l'aggiornamento degli account.\n\nSe il conflitto riguarda due dispositivi o due entità Home Assistant dello stesso account, cambiare solo il nome utente potrebbe non bastare. Non cancellarli a tentativi: prima verifica a quale telefono appartengono.",
             "data": {
-              "name": "Name",
-              "username": "SIP username",
-              "extension": "Optional extension"
+              "name": "Nome",
+              "username": "Nome utente SIP",
+              "extension": "Interno (facoltativo)"
             }
           },
           "confirm": {
-            "title": "Retry account migration",
-            "description": "Retry after resolving the reported configuration conflict."
+            "title": "Riprova l'aggiornamento degli account",
+            "description": "Dopo aver corretto il conflitto segnalato, conferma per riprovare l'aggiornamento."
           },
           "retire_legacy_sensor": {
-            "title": "Retire the duplicate legacy call-state sensor",
-            "description": "Old sensor to retire: {legacy_entity}\nCurrent sensor to keep: {current_entity}\n\nThese two sensors belong to the same phone. Before continuing, update any automations, scripts or dashboards that use the old sensor to use the current sensor instead.\n\nConfirm to remove only the old sensor and retry the upgrade. The current sensor, phone device, account and SIP credentials are retained. Cancel to leave both sensors unchanged.",
+            "title": "Rimuovi il vecchio sensore duplicato",
+            "description": "Vecchio sensore da rimuovere: {legacy_entity}\nSensore attuale da mantenere: {current_entity}\n\nI due sensori appartengono allo stesso telefono. Prima di continuare, sostituisci il vecchio sensore con quello attuale nelle automazioni, negli script e nelle dashboard che lo usano.\n\nConfermando, verrà rimosso solo il vecchio sensore e verrà riprovato l'aggiornamento. Il sensore attuale, il dispositivo del telefono, l'account e le credenziali SIP vengono conservati. Se annulli, entrambi i sensori restano invariati.",
             "data": {
-              "confirm_retirement": "I have updated the old sensor references and want to retire it"
+              "confirm_retirement": "Ho aggiornato i riferimenti al vecchio sensore e confermo la sua rimozione"
             }
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry.",
-          "confirm_retirement_required": "Confirm that you have updated the old sensor references before retiring it.",
-          "retirement_selection_changed": "Nothing was removed. The displayed sensors or their account changed. Close and reopen this Repair to review the current selection.",
-          "sensor_retired_migration_failed": "The old sensor was retired, but the upgrade is still blocked. Review the remaining Repairs, correct the reported conflict and retry. The old sensor will not be recreated."
+          "migration_retry_failed": "L'aggiornamento è ancora bloccato. Correggi le impostazioni dell'account o il conflitto indicato nella riparazione, poi riprova.",
+          "confirm_retirement_required": "Prima di rimuovere il vecchio sensore, conferma di aver aggiornato le automazioni, gli script e le dashboard che lo usano.",
+          "retirement_selection_changed": "Non è stato rimosso nulla. I sensori mostrati o il loro account sono cambiati. Chiudi e riapri questa riparazione per controllare i dati aggiornati.",
+          "sensor_retired_migration_failed": "Il vecchio sensore è stato rimosso, ma un altro problema blocca ancora l'aggiornamento. Controlla le riparazioni rimaste, correggi il conflitto segnalato e riprova. Il vecchio sensore non verrà ricreato."
         },
         "abort": {
-          "retirement_selection_changed": "The sensor selection changed. Reopen this Repair to review it again."
+          "retirement_selection_changed": "I sensori selezionati sono cambiati. Riapri questa riparazione per controllare i dati aggiornati."
         }
       }
     },
