@@ -1545,6 +1545,8 @@ rejected before routing, and the original call's generation and permissions
 remain in force. The normal destination, outgoing-trunk policy and failure
 handling still apply.
 
+![Native Forward call action with Destination empty and Use collected keypad input enabled](images/ivr-collected-input.png)
+
 ## Build a welcome menu with a PIN
 
 This alternative Welcome menu offers two choices: **1** forwards the same call
