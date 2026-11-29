@@ -255,6 +255,7 @@ ha_tests=(
   tests/test_pbx_defaults_ha.py
   tests/test_parking_lot_ha.py
   tests/test_source_video_updates_ha.py
+  tests/test_media_signaling_contract_ha.py
   tests/test_atomic_bridge_media_ha.py
   tests/test_parking_video_lifecycle_ha.py
   tests/test_parking_video_transcode_ha.py

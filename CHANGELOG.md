@@ -2,6 +2,13 @@
 
 ## 2026.12.0-dev
 
+- Keep audio connected when a hostname or outbound proxy sends symmetric RTP
+  from the selected SIP peer. Media source filtering uses that peer's numeric
+  address while retaining the logical SIP destination and rejecting strangers.
+- Wait for audio shutdown before changing AEC mode. If shutdown times out,
+  keep the current mode instead of reconfiguring a processor still in use.
+- Complete the Italian account-recovery Repair instructions, including explicit
+  retirement of a duplicate legacy call-state sensor.
 - Start a Welcome menu once when the call reaches that Automation contact.
   Forwarding to a ringing phone no longer starts the IVR again; a call sent
   back to Welcome can enter the menu again.

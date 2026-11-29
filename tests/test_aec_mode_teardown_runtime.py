@@ -17,6 +17,8 @@ import yaml
 from tests.native_profile import PackageLoader
 
 
+pytestmark = [pytest.mark.integration, pytest.mark.slow]
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = (
     "features/voip/devices/generic-s3-phone-single.yaml",
