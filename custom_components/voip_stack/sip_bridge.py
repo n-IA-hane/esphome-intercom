@@ -426,7 +426,7 @@ def dialog_rtp_peer(dialog: SipDialog) -> RtpPeer:
             and not dialog.remote_audio_connection_held
         ),
         connection_held=dialog.remote_audio_connection_held,
-        signaling_host=dialog.remote_host,
+        signaling_host=dialog.signaling_host or dialog.remote_host,
     )
 
 
@@ -463,7 +463,7 @@ def dialog_video_rtp_peer(dialog: SipDialog) -> VideoRtpPeer:
         ),
         video_format=dialog.video_format,
         local_video_format=dialog.recv_video_format,
-        signaling_host=dialog.remote_host,
+        signaling_host=dialog.signaling_host or dialog.remote_host,
         connection_held=dialog.remote_video_connection_held,
     )
 

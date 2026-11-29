@@ -401,7 +401,7 @@ def _active_video_session(
         video_format=dialog.video_format,
         local_video_format=dialog.recv_video_format,
         local_direction=str(dialog.local_video_direction or "inactive"),
-        signaling_host=str(dialog.remote_host),
+        signaling_host=str(dialog.signaling_host or dialog.remote_host),
         remote_video_payload_types=tuple(dialog.remote_video_payload_types),
         remote_connection_held=bool(dialog.remote_video_connection_held),
         camera_send_enabled=client.video_direction in {"sendonly", "sendrecv"},

@@ -69,7 +69,7 @@ class LocalAudioContract:
             name: getattr(dialog, name) for name in cls.__dataclass_fields__
             if name not in {"remote_sdp", "source_host"}
         }
-        return cls(**fields, source_host=dialog.remote_host)
+        return cls(**fields, source_host=dialog.signaling_host or dialog.remote_host)
 
 
 @dataclass(frozen=True, slots=True)

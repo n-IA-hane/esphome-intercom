@@ -297,6 +297,101 @@ def offer(host, port):
             "a=rtpmap:8 PCMA/8000\r\na=ptime:20\r\na=sendrecv\r\n").encode()
 
 
+@pytest.mark.parametrize("routing", ["direct", "outbound-proxy", "registered-flow"])
+async def test_hostname_uac_accepts_symmetric_rtp_from_selected_signaling_peer_only(routing):
+    """A logical SIP name cannot replace its selected flow address in RTP admission."""
+    loop = asyncio.get_running_loop()
+    source, destination, bound_left, bound_right = (udp() for _ in range(4))
+    stranger = udp("127.0.0.3")
+    failures = []
+
+    class Peer(asyncio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.transport = transport
+
+        def datagram_received(self, raw, address):
+            try:
+                request = sip.parse_message(raw)
+                if request.is_response or request.method == "ACK":
+                    return
+                body = offer("127.0.0.2", source.getsockname()[1]) if request.method == "INVITE" else b""
+                self.transport.sendto(sip.build_uas_response(request, 200, "OK", to_tag="symmetric",
+                    contact_uri=f"sip:peer@127.0.0.1:{self.transport.get_extra_info('sockname')[1]}",
+                    body=body), address)
+            except BaseException as error:
+                failures.append(error)
+
+    signaling, _ = await loop.create_datagram_endpoint(Peer, local_addr=("127.0.0.1", 0))
+    signal_port = signaling.get_extra_info("sockname")[1]
+    nominal_host = "192.0.2.71" if routing == "outbound-proxy" else "localhost"
+    wire = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+    client = sip_client.SipCallClient(local_ip="127.0.0.1", local_name="HA",
+        local_sip_port=0, local_rtp_port=bound_right.getsockname()[1],
+        outbound_proxy=f"sip:localhost:{signal_port}" if routing == "outbound-proxy" else "",
+        supported_send_rtp_formats=(wire,), supported_recv_rtp_formats=(wire,),
+        supported_formats=[audio_format.AudioFormat(8000, frame_ms=20)])
+    relay = None
+    trunk = None
+    try:
+        if routing == "registered-flow":
+            from .voip_phase1_support import sip_trunk, _load_intercom_module
+            trunk = sip_trunk.SipTrunkClient(config=sip_trunk.SipTrunkConfig(
+                enabled=True, transport="udp", server="127.0.0.1", port=signal_port,
+                domain="fixture.test", username="line", auth_username="", password="",
+                expires=300, options_interval=30), local_ip="127.0.0.1", local_sip_port=5060)
+            await trunk._connect_udp()
+            trunk._ensure_receive_task()
+            assert await trunk.register(timeout=1) == "registered"
+            assert _load_intercom_module("trunk_signaling").reuse_registered_trunk_flow(trunk, client)
+        assert await client.invite(target="peer", remote_host=nominal_host, remote_sip_port=signal_port,
+            request_uri=f"sip:peer@{nominal_host}:{signal_port}", timeout=1) == "in_call"
+        # Registered flow borrowing already pins its network target; the
+        # logical To/Request-URI remains independent in all three routes.
+        assert client.dialog.remote_host == ("127.0.0.1" if trunk is not None else nominal_host)
+        assert sip.parse_sip_uri(client.dialog.remote_uri).host == nominal_host
+        assert client.dialog.remote_rtp_host == "127.0.0.2"
+        assert client._resolved_signaling_target == ("127.0.0.1", signal_port)
+        peer = sip_bridge.dialog_rtp_peer(client.dialog)
+        assert not peer.accepts_source_host("192.0.2.71")
+        video_contract = replace(client.dialog, video_format=sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", clock_rate=90000),
+            remote_video_rtp_host="127.0.0.2", remote_video_rtp_port=40002)
+        video_peer = sip_bridge.dialog_video_rtp_peer(video_contract)
+        assert video_peer.accepts_rtp_source_host("127.0.0.1")
+        assert video_peer.accepts_rtcp_source_host("127.0.0.1")
+        assert not video_peer.accepts_rtp_source_host("192.0.2.71")
+        assert not video_peer.accepts_rtcp_source_host("127.0.0.3")
+        fmt = client.dialog.recv_format
+        relay = sip_rtp_bridge.SipRtpRelay(
+            left=sip_rtp_bridge.RtpPeer("127.0.0.1", destination.getsockname()[1],
+                fmt.payload_type, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt),
+            right=peer, left_port=bound_left.getsockname()[1], right_port=bound_right.getsockname()[1])
+        relay.adopt_audio_sockets((bound_left, bound_right))
+        await relay.start()
+        packet = rtp.build_packet(rtp.RtpPacket(8, 100, 16000, 0x12345678, bytes([0x55]) * 160))
+        await loop.sock_sendto(source, packet, ("127.0.0.1", relay.right_port))
+        async with asyncio.timeout(1):
+            forwarded, _ = await loop.sock_recvfrom(destination, 4096)
+        assert rtp.parse_packet(forwarded).payload == bytes([0x55]) * 160
+        assert relay.right_rx_packets == 1 and relay.dropped == 0
+        await loop.sock_sendto(stranger, packet, ("127.0.0.1", relay.right_port))
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.05):
+                await loop.sock_recvfrom(destination, 4096)
+        assert relay.right_rx_packets == 1 and relay.dropped == 1
+        assert not failures
+    finally:
+        if relay is not None:
+            await relay.stop()
+        await client.close()
+        if trunk is not None:
+            assert trunk.transport is not None and not trunk.transport.is_closing()
+            trunk.registered = False
+            await trunk.stop()
+        signaling.close()
+        for sock in (source, destination, bound_left, bound_right, stranger):
+            sock.close()
+
+
 @pytest.mark.parametrize("advertised", ["127.0.0.1", "localhost", "voip-stack-f4-test.invalid"])
 async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_source(advertised):
     """Use real SIP ingress, real DNS and independent UDP send/receive oracles."""

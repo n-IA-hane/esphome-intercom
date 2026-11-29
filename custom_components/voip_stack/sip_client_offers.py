@@ -578,6 +578,7 @@ class SipLocalOffers:
                 audio_rtcp_min_interval=self.audio_rtcp_min_interval,
                 target=target,
                 remote_host=remote_host,
+                signaling_host=self._signaling_target(remote_host, remote_sip_port)[0],
                 remote_sip_port=int(remote_sip_port),
                 remote_rtp_host="",
                 remote_rtp_port=0,
@@ -751,6 +752,7 @@ class SipLocalOffers:
             peer_supports_update=any("UPDATE" in {token.strip().upper() for token in value.split(",")}
                                      for value in msg.header_values("Allow")),
             remote_host=remote_host,
+            signaling_host=self._signaling_target(remote_host, remote_sip_port)[0],
             remote_sip_port=int(remote_sip_port),
             remote_rtp_host=parsed["connection_ip"],
             remote_rtp_port=int(parsed["media_port"]),

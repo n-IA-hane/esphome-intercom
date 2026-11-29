@@ -643,7 +643,7 @@ def _active_softphone_media_session(
                 recv_formats=getattr(dialog, "recv_formats", ()),
                 send_formats=getattr(dialog, "send_formats", ()),
                 match_received_codec=getattr(dialog, "match_received_codec", False),
-                signaling_host=dialog.remote_host,
+                signaling_host=dialog.signaling_host or dialog.remote_host,
                 local_audio_direction=str(dialog.local_audio_direction),
                 remote_audio_connection_held=bool(
                     dialog.remote_audio_connection_held

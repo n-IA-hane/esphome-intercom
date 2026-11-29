@@ -271,7 +271,7 @@ class ConferenceRoom:
                 endpoint_id="",
                 remote_host=dialog.remote_rtp_host,
                 advertised_host=dialog.remote_rtp_host,
-                signaling_host=dialog.remote_host,
+                signaling_host=dialog.signaling_host or dialog.remote_host,
                 remote_port=int(dialog.remote_rtp_port),
                 local_ports=local_ports,
                 transport=transport,

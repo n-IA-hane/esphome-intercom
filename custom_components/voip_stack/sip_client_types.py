@@ -49,6 +49,9 @@ class SipDialog(DialogSignalingState):
     remote_uri: str
     send_format: sdp.RtpPcmFormat
     recv_format: sdp.RtpPcmFormat
+    # The logical SIP target may be a DNS name or sit behind an outbound proxy.
+    # Media source admission uses the address selected for its signaling flow.
+    signaling_host: str = field(default="", kw_only=True)
     remote_tag: str = ""
     recv_dtmf_formats: tuple[sdp.RtpDtmfFormat, ...] = ()
     send_dtmf_formats: tuple[sdp.RtpDtmfFormat, ...] = ()
