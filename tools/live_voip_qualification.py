@@ -44,9 +44,15 @@ except (
     websockets = None
 
 
+try:
+    from tools.qualification_paths import configured_path
+except ModuleNotFoundError:
+    from qualification_paths import configured_path
+
+
 DEFAULT_HA_URL = os.environ.get("HA_URL", "http://127.0.0.1:18123").rstrip("/")
-DEFAULT_TOKEN_FILE = Path("/home/codex/.secrets/esphome-intercom/ha_token_codex")
-DEFAULT_AUTH_FILE = Path("/home/codex/.secrets/esphome-intercom/ha_home_auth.json")
+DEFAULT_TOKEN_FILE = configured_path("HA_TOKEN_FILE")
+DEFAULT_AUTH_FILE = configured_path("HA_AUTH_FILE")
 OUT = Path("test_captures/live_voip_qualification")
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -90,21 +96,21 @@ def qualification_token(args: argparse.Namespace) -> str:
     """Load a live-test token without persisting a refreshed credential."""
     if args.token:
         return str(args.token).strip()
-    if args.auth_file.is_file():
+    if args.auth_file is not None and args.auth_file.is_file():
         return _refresh_ha_token(args.auth_file)
+    if args.token_file is not None:
+        return args.token_file.read_text(encoding="utf-8").strip()
     helper_path = (
         Path(__file__).resolve().parents[1] / "tools/ha_playwright_auth.py"
     )
     if not helper_path.is_file():
-        return args.token_file.read_text(encoding="utf-8").strip()
+        raise RuntimeError("set --token-file / HA_TOKEN_FILE or configure browser authentication")
     spec = importlib.util.spec_from_file_location(
         "_voip_live_ha_auth",
         helper_path,
     )
     if spec is None or spec.loader is None:
-        if args.auth_file.is_file():
-            return _refresh_ha_token(args.auth_file)
-        return args.token_file.read_text(encoding="utf-8").strip()
+        raise RuntimeError("cannot load browser authentication helper")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return str(module.ha_token()).strip()

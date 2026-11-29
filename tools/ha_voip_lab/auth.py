@@ -24,9 +24,11 @@ def _post(url: str, data: dict[str, object], *, form: bool = False) -> dict:
         return json.load(response)
 
 
-def lab_token(base_url: str, credentials_path: Path) -> str:
+def lab_token(base_url: str, credentials_path: Path | None) -> str:
     """Exchange the private lab username and password for a short-lived token."""
 
+    if credentials_path is None:
+        raise ValueError("set --credentials, HA_LAB_CREDENTIALS or HA_LAB_ROOT")
     credentials = dict(
         line.split("=", 1)
         for raw in credentials_path.read_text(encoding="utf-8").splitlines()

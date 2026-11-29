@@ -27,6 +27,12 @@ TEST_CAPTURE_DIR = ROOT / "test_captures"
 sys.path.insert(0, str(ROOT / "tools"))
 
 
+try:
+    from tools.qualification_paths import configured_path, lab_path
+except ModuleNotFoundError:
+    from qualification_paths import configured_path, lab_path
+
+
 HA_BASE = os.environ.get("HA_BASE", "http://127.0.0.1:18123").rstrip("/")
 HA_URL = f"{HA_BASE}/lovelace/default_view"
 # The stored frontend token is origin-scoped. Keep it on the same local origin
@@ -35,18 +41,11 @@ HA_URL = f"{HA_BASE}/lovelace/default_view"
 os.environ["HA_URL"] = HA_BASE
 AUTOMATION = "automation.voip_ha_non_risponde_inoltra_ad_assist"
 INBOUND_AUTOMATION = "automation.voip_inbound_trunk_to_rg_casa"
-WILDIX_CONFIG = Path(
-    os.environ.get(
-        "INBOUND_CALLER_CONFIG",
-        os.environ.get("WILDIX_CONFIG", "/home/codex/.baresip-wildix-426"),
-    )
-)
+WILDIX_CONFIG = configured_path("INBOUND_CALLER_CONFIG", "WILDIX_CONFIG")
 INBOUND_TARGET = os.environ.get("INBOUND_TARGET", "427")
 INBOUND_DTMF_TARGET = os.environ.get("INBOUND_DTMF_TARGET", "")
 BROWSER_INBOUND_MODE = os.environ.get("BROWSER_INBOUND_MODE", "trunk")
-LOCAL_CONFIG = Path(
-    os.environ.get("LOCAL_BARESIP_CONFIG", "/home/codex/ha-voip-lab/baresip-source")
-)
+LOCAL_CONFIG = lab_path("LOCAL_BARESIP_CONFIG", "baresip-source")
 LOCAL_SIP_TARGET = os.environ.get(
     "LOCAL_SIP_TARGET",
     "sip:Casa@127.0.0.1:15060;transport=tcp",
@@ -226,13 +225,15 @@ async (enabled) => {
 class BareSip:
     def __init__(
         self,
-        config: Path,
+        config: Path | None,
         *,
         headless_audio: bool = False,
         dtmf_mode: str = "",
         video_codec: str = "",
         wait_for_registration: bool = True,
     ) -> None:
+        if config is None:
+            raise ValueError("set an explicit bareSIP profile, WILDIX_CONFIG or LOCAL_BARESIP_CONFIG")
         TEST_CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
         if dtmf_mode and dtmf_mode not in {"auto", "info", "rtpevent"}:
             raise ValueError(f"unsupported bareSIP DTMF mode: {dtmf_mode}")

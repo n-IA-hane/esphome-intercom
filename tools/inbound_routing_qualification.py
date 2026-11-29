@@ -31,8 +31,14 @@ sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 
+try:
+    from tools.qualification_paths import configured_path
+except ModuleNotFoundError:
+    from qualification_paths import configured_path
+
+
 HA_BASE = os.environ.get("HA_BASE", "http://127.0.0.1:18123").rstrip("/")
-WILDIX_CONFIG = Path(os.environ.get("WILDIX_CONFIG", "/home/codex/.baresip-wildix-426"))
+WILDIX_CONFIG = configured_path("WILDIX_CONFIG")
 OLD_AUTOMATION = "automation.voip_ha_non_risponde_inoltra_ad_assist"
 INBOUND_AUTOMATION = "automation.voip_inbound_trunk_to_rg_casa"
 ROUTE_AUTOMATION_ID = "codex_voip_route_override_matrix"
@@ -141,11 +147,13 @@ class BareSip:
 
     def __init__(
         self,
-        config: Path = WILDIX_CONFIG,
+        config: Path | None = WILDIX_CONFIG,
         *,
         wait_registered: bool = True,
         working_dir: Path | None = None,
     ) -> None:
+        if config is None:
+            raise ValueError("set an explicit bareSIP profile or WILDIX_CONFIG")
         capture_dir = working_dir if working_dir is not None else TEST_CAPTURE_DIR
         capture_dir.mkdir(parents=True, exist_ok=True)
         self.master, slave = pty.openpty()

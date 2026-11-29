@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from ha_softphone_matrix import BareSip  # noqa: E402
 from ha_voip_lab.auth import lab_token  # noqa: E402
+from qualification_paths import lab_path  # noqa: E402
 from live_voip_qualification import HaWs, candidate_revision  # noqa: E402
 
 
@@ -161,12 +162,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--credentials",
         type=Path,
-        default=Path("/home/codex/ha-voip-lab/.credentials"),
+        default=lab_path("HA_LAB_CREDENTIALS", ".credentials"),
+        help="private credentials path, or HA_LAB_CREDENTIALS / HA_LAB_ROOT",
     )
     parser.add_argument(
         "--callee-config",
         type=Path,
-        default=Path("/home/codex/ha-voip-lab/baresip-sink"),
+        default=lab_path("HA_LAB_CALLEE_CONFIG", "baresip-sink"),
+        help="bareSIP sink profile, or HA_LAB_CALLEE_CONFIG / HA_LAB_ROOT",
     )
     parser.add_argument(
         "--out-dir",

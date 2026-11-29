@@ -2,7 +2,8 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-lab_root=${HA_LAB_ROOT:-/home/codex/ha-voip-lab}
+lab_root=${HA_LAB_ROOT:?HA_LAB_ROOT must select the existing isolated lab}
+export HA_LAB_ROOT="$lab_root"
 config_dir="$lab_root/config"
 component_link="$config_dir/custom_components/voip_stack"
 package_file="$config_dir/packages/voip_qualification.yaml"

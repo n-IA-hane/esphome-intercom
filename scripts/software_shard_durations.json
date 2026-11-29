@@ -231,7 +231,6 @@
     "tests/test_qualification_matrix.py": 0.0,
     "tests/test_qualification_pipeline.py": 2.4,
     "tests/test_queue_operations_storage.py": 0.0,
-    "tests/test_recovery_inventory.py": 0.1,
     "tests/test_refer_correlation.py": 3.8,
     "tests/test_release_candidate.py": 0.0,
     "tests/test_ring_group.py": 0.0,

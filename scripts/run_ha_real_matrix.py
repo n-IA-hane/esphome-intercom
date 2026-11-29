@@ -35,6 +35,7 @@ from inbound_routing_qualification import (  # noqa: E402
     HomeAssistantApi,
     wait_for,
 )
+from qualification_paths import lab_path  # noqa: E402
 from live_voip_qualification import candidate_revision  # noqa: E402
 from run_answered_sipp_lab import (  # noqa: E402
     lab_token,
@@ -749,12 +750,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--credentials",
         type=Path,
-        default=Path("/home/codex/ha-voip-lab/.credentials"),
+        default=lab_path("HA_LAB_CREDENTIALS", ".credentials"),
+        help="private credentials path, or HA_LAB_CREDENTIALS / HA_LAB_ROOT",
     )
     parser.add_argument(
         "--callee-config",
         type=Path,
-        default=Path("/home/codex/ha-voip-lab/baresip-sink"),
+        default=lab_path("HA_LAB_CALLEE_CONFIG", "baresip-sink"),
+        help="bareSIP sink profile, or HA_LAB_CALLEE_CONFIG / HA_LAB_ROOT",
     )
     parser.add_argument(
         "--out-dir",
@@ -764,9 +767,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--installed-package",
         type=Path,
-        default=Path(
-            "/home/codex/ha-voip-lab/config/packages/voip_qualification.yaml"
+        default=lab_path(
+            "HA_LAB_INSTALLED_PACKAGE", "config/packages/voip_qualification.yaml"
         ),
+        help="installed package path, or HA_LAB_INSTALLED_PACKAGE / HA_LAB_ROOT",
     )
     parser.add_argument("--only", action="append", default=[])
     parser.add_argument(
@@ -782,6 +786,8 @@ def main() -> int:
     endpoint_cases = set(POLICY_CASES) | {"ringing_forward_to_available_phone", "ringing_forward_failure_resumes_source"}
     if not args.policy_endpoint_id and (not args.only or set(args.only).intersection(endpoint_cases)):
         raise RuntimeError("phone-policy cases require --policy-endpoint-id before running the matrix")
+    if args.installed_package is None:
+        raise RuntimeError("set --installed-package or HA_LAB_ROOT / HA_LAB_INSTALLED_PACKAGE")
     if not args.installed_package.is_file():
         raise RuntimeError(
             f"Home Assistant qualification package is missing: {args.installed_package}"
