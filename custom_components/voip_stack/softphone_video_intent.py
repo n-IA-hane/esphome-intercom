@@ -168,7 +168,7 @@ async def _async_apply_send_video_intent(
         return False
     generation = session.generation
 
-    from .local_softphone_runtime import local_softphone_bridge
+    from .local_softphone_runtime import PendingLocalSource, local_softphone_bridge
 
     bridge = local_softphone_bridge(hass)
     if bridge is not None and bridge.get_call(call_id) is not None:
@@ -182,6 +182,15 @@ async def _async_apply_send_video_intent(
             direction=direction,
         )
         return True
+
+    local_source = registry.resource_for(call_id, "browser_source")
+    if isinstance(local_source, PendingLocalSource) and local_source.call.caller_endpoint_id == endpoint_id:
+        from .local_video_source import apply_local_video_intent
+        accepted = await apply_local_video_intent(local_source, enabled)
+        _publish_intent_result(hass, endpoint_id, enabled=enabled, accepted=accepted,
+            direction=str(local_source.media.get("video_direction") or "inactive"),
+            negotiated=local_source.media.get("invite"))
+        return accepted
 
     client = registry.sip_client_for(call_id)
     if client is not None and client.dialog is not None:

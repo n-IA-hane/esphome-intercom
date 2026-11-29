@@ -35,8 +35,10 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-async def prepare_source_video_update(hass, call_id, *, source_client=None, **kwargs):
+async def prepare_source_video_update(hass, call_id, *, source_client=None, local_source=None, **kwargs):
     """Use the retained dialog's existing offer/commit/compensation owner."""
+    if local_source is not None:
+        return await local_source.prepare_video_update(**kwargs)
     if source_client is None:
         endpoint = sip_endpoint_manager(hass)
         return (
@@ -129,7 +131,7 @@ async def prepare_owned_video_generation(registry, session, video, *, left, righ
     return commit_owned, rollback_owned
 
 
-async def prepare_retained_video_handoff(hass, session, video, source, destination, *, source_client=None, wire_id=None,
+async def prepare_retained_video_handoff(hass, session, video, source, destination, *, source_client=None, local_source=None, wire_id=None,
                                  source_side="left", error_type=RuntimeError):
     """Stage a retained peer change with the existing dialog and relay generations."""
 
@@ -171,7 +173,7 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
             if owns_source():
                 try:
                     restoring = await prepare_retained_video_handoff(hass, session, video, previous_source, previous_destination,
-                        source_client=source_client, wire_id=wire_id, source_side=source_side, error_type=error_type)
+                        source_client=source_client, local_source=local_source, wire_id=wire_id, source_side=source_side, error_type=error_type)
                     await restoring.commit()
                 except BaseException:
                     terminate_failed_restore()
@@ -197,7 +199,7 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
             if not transport_config(hass).get(CONF_VIDEO_TRANSCODING, False):
                 raise error_type("The retained video formats require unavailable conversion")
             video.configure_transcoding(hass, session.call_id)
-        prepared = await prepare_source_video_update(hass, wire_id or session.call_id, source_client=source_client,
+        prepared = await prepare_source_video_update(hass, wire_id or session.call_id, source_client=source_client, local_source=local_source,
             local_video_rtp_port=source_port,
             video_formats=tuple(dict.fromkeys((source.recv_format, source.send_format))),
             video_direction=sdp.local_direction_for_remote(source.video_format.direction))

@@ -675,7 +675,7 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_local_browser_video_snapshot_does_not_claim_sip_video_parking(trunks):
+async def test_local_browser_video_snapshot_supports_shared_video_parking(trunks):
     from custom_components.voip_stack.local_softphone_runtime import (
         async_setup_local_softphone_bridge, async_shutdown_local_softphone_bridge, start_local_softphone_call,
     )
@@ -693,7 +693,7 @@ async def test_local_browser_video_snapshot_does_not_claim_sip_video_parking(tru
         bridge.answer(call.call_id, "video-local-b", "owner-b", enable_video_send=True)
         snapshot = _ha_softphone_state(runtime.hass, "video-local-a")
         assert snapshot["video_active"] is True
-        assert snapshot["parking"]["video_supported"] is False
+        assert snapshot["parking"]["video_supported"] is True
         assert runtime.calls.get_session(call.call_id).owner == "local_bridge"
     finally:
         await runtime.calls.terminate_call_wait(call.call_id, reason="fixture_cleanup")

@@ -105,9 +105,10 @@ These slots belong to VoIP Stack in Home Assistant. A telephone registered to
 another PBX, such as FusionPBX, needs a dial-plan route from that PBX to HA's
 parking slots. Its own PBX's extension 701 is not automatically HA's slot 701.
 
-Browser-to-browser calls return to the existing local audio bridge after
-pickup. SIP participants retain their established SIP dialog and negotiated
-media. The phone leaving the call becomes available for another conversation.
+Browser-to-browser calls return to the existing local media bridge after
+pickup, including video when accepted by the receiving browser. SIP participants
+retain their established SIP dialog and negotiated media. The phone leaving the
+call becomes available for another conversation.
 
 ## From a Home Assistant action
 
@@ -178,9 +179,9 @@ final HA diagnostics reported no remaining call resources.
 
 These tests do not qualify every physical handset's transfer button or BLF
 configuration. The browser card offers Park during an active video call only
-when the backend reports support for that call. Browser-local video calls remain
-unsupported. The SIP backend retains a video contract through parking and
-adapts retrieval to an audio-only phone or a compatible videophone. Peers must
+when the backend reports support for that call. Browser-to-browser video calls
+use the same parking and pickup flow. The PBX retains the video contract through
+parking and adapts retrieval to an audio-only phone or a compatible videophone. Peers must
 accept the corresponding hold and media-update negotiation; a different video
 codec may require enabled transcoding. This is
 not a general video-handoff guarantee for ESP firmware or every SIP handset.

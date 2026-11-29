@@ -66,7 +66,7 @@ def _video_peer_direction(peer, direction):
 
 @dataclass(slots=True)
 class _ParkingVideoOffer:
-    """The live dialog's video intent before this owner's temporary hold."""
+    """The live source's video admission before this owner's temporary hold."""
 
     wire_id: str
     dialog_owner: object
@@ -105,7 +105,7 @@ class ParkingCall(LocalCallApplication):
             update = await prepare_retained_video_handoff(self.hass, self.session, video,
                 _video_peer_direction(source, "inactive"),
                 replace(_video_peer_direction(video.right, "inactive"), port=0, rtcp_port=0),
-                source_client=self.source_client, error_type=ParkingError)
+                source_client=self.source_client, local_source=self.local_source, error_type=ParkingError)
             async def settle(callback):
                 try:
                     await callback()
@@ -126,7 +126,7 @@ class ParkingCall(LocalCallApplication):
         return await prepare_retained_video_handoff(self.hass, self.session, self.media.video_relay,
             _video_peer_direction(source, sdp.local_direction_for_remote(source_direction)),
             _video_peer_direction(destination, sdp.local_direction_for_remote(destination_direction)),
-            source_client=self.source_client, error_type=ParkingError)
+            source_client=self.source_client, local_source=self.local_source, error_type=ParkingError)
 
     def cancel_deadline(self):
         if self.parked is not None:
@@ -264,7 +264,7 @@ async def start_parking_application(hass, session, invite, local_ip, *, slot="",
         if video_source is not None and media.video_relay is not None:
             from .call_transfer import _inbound_server
             wire_id = source_client.dialog_ids.call_id if source_client is not None else invite.call_id
-            dialog_owner = source_client or _inbound_server(require_runtime_data(hass), wire_id)[0]
+            dialog_owner = local_source or source_client or _inbound_server(require_runtime_data(hass), wire_id)[0]
             name = f"parking_video_offer:{session.call_id}"
             # This offer belongs to this live dialog within the call. It
             # survives audio-only pickup, without changing peer preferences.
@@ -304,6 +304,7 @@ async def park_local_browser_call(hass, session, endpoint_id, *, slot=""):
     reservation = None
     browser_reservation = None
     media = None
+    video_source = None
     try:
         reservation = RtpPortReservation.allocate(hass)
         browser_reservation = RtpPortReservation.allocate(hass)
@@ -313,6 +314,7 @@ async def park_local_browser_call(hass, session, endpoint_id, *, slot=""):
             registry.request_termination(session.call_id, TerminationIntent(reason), generation=session.generation)
         media = LocalCallMedia(hass, invite=source.invite, local_rtp_port=reservation.ports[0],
             reservation=reservation, on_complete=complete)
+        video_source = await source.prepare_application_video(media)
         await media.start()
         current = bridge.get_call(session.call_id)
         # Audio may keep arriving while the application socket is prepared.
@@ -326,6 +328,8 @@ async def park_local_browser_call(hass, session, endpoint_id, *, slot=""):
         if get_parking_lot(hass) is not lot:
             raise ParkingError("The parking owner changed before parking")
     except BaseException:
+        from .media_reservation import release_video_media_reservation
+        release_video_media_reservation(source.media)
         source.media.clear()
         source.media.update(source.original_media)
         lot.release(parked)
@@ -345,7 +349,7 @@ async def park_local_browser_call(hass, session, endpoint_id, *, slot=""):
     registry.set_pending_invite(session.call_id, source.invite)
     session.caller = source.invite.caller
     application = await start_parking_application(hass, session, source.invite, "127.0.0.1",
-        slot=parked.slot, parker=endpoint_id, media=media, local_source=source)
+        slot=parked.slot, parker=endpoint_id, media=media, local_source=source, video_source=video_source)
     source.connected(application.contact.display_name, "parking")
     return application
 
@@ -447,15 +451,17 @@ async def park_established_sip_call(hass, call_id, parker, *, slot="", referrer=
     wire_id = source_client.dialog_ids.call_id if source_client is not None else original.call_id if from_callee else destination_id
     server, _uri = _inbound_server(runtime, wire_id)
     native_invite = server.invite_for_call(wire_id) if server is not None else None
-    if source_client is None and native_invite is None:
+    local_source = registry.resource_for(original.call_id, "browser_source") if from_callee else None
+    if source_client is None and native_invite is None and local_source is None:
         raise ParkingError("The retained caller dialog is no longer available")
-    local_ip = str(source_client.local_ip if source_client is not None else server.local_ip)
+    local_ip = str(local_source.invite.source_host if local_source is not None
+                   else source_client.local_ip if source_client is not None else server.local_ip)
     goal_id = original.call_id if from_callee else f"ha-park-{secrets.token_hex(12)}" if source_client is not None else wire_id
     caller = original.caller if from_callee else original.callee
     source = (ApplicationCallSource.from_client(source_client, call_id=goal_id, caller=caller,
                                                trunk_id=retained_leg.trunk_id if retained_leg is not None else "",
                                                allow_video=relay.video_relay is not None)
-              if source_client is not None else native_invite)
+              if source_client is not None else local_source.invite if local_source is not None else native_invite)
     lot = get_parking_lot(hass)
     settings = parking_settings(hass)
     goal = original if from_callee else registry.upsert(goal_id, state="connecting", owner="router", caller=caller,
@@ -466,10 +472,12 @@ async def park_established_sip_call(hass, call_id, parker, *, slot="", referrer=
     video_source = replace(getattr(relay.video_relay, side)) if relay.video_relay is not None else None
     previous_offer = registry.resource_for(original.call_id, "parking_video_offer")
     if (video_source is not None and previous_offer is not None and previous_offer.wire_id == wire_id
-            and previous_offer.dialog_owner is (source_client or server)
+            and previous_offer.dialog_owner is (local_source or source_client or server)
             and previous_offer.held_peer is getattr(relay.video_relay, side)
             and video_source.video_format.direction == "inactive"):
         video_source = replace(previous_offer.source)
+    if video_source is not None and local_source is not None:
+        video_source = local_source.video_offer_peer()
     try:
         parked = lot.reserve(goal, slot=slot, parker=parker,
                              return_destination=str(settings.get("return_destination") or parker))
@@ -484,7 +492,7 @@ async def park_established_sip_call(hass, call_id, parker, *, slot="", referrer=
             video_update = await goal.create_task(prepare_retained_video_handoff(hass, original, video,
                 _video_peer_direction(getattr(video, side), "inactive"),
                 _video_peer_direction(getattr(video, "right" if side == "left" else "left"), "inactive"),
-                source_client=source_client, wire_id=wire_id, source_side=side, error_type=ParkingError), name="parking-video-hold")
+                source_client=source_client, local_source=local_source, wire_id=wire_id, source_side=side, error_type=ParkingError), name="parking-video-hold")
             await video_update.commit()
             if not goal.live or registry.resource_for(original.call_id, "relay") is not relay:
                 raise ParkingError("The call changed while video was held")
@@ -532,7 +540,7 @@ async def park_established_sip_call(hass, call_id, parker, *, slot="", referrer=
     if from_callee:
         goal.add_resource(retiring_name, destination_leg, destination_leg.close, stage=CleanupStage.LEG)
     application = await start_parking_application(hass, goal, source, local_ip,
-        slot=parked.slot, parker=parker, media=media, source_client=source_client, video_source=video_source)
+        slot=parked.slot, parker=parker, media=media, source_client=source_client, local_source=local_source, video_source=video_source)
     async def finish():
         if from_callee:
             await destination_leg.close("parked")
@@ -561,6 +569,29 @@ async def park_established_sip_call(hass, call_id, parker, *, slot="", referrer=
 async def route_parking_call(runtime, invite, decision, registry, source_endpoint):
     from .inbound_routing.local import _claim_source
 
+    if decision.entry.metadata["parking_mode"] in {"directed_pickup", "pickup"}:
+        preliminary = registry.get_session(invite.call_id)
+        if preliminary is not None:
+            from .endpoint_session import SessionPhase, SipTerminationDisposition, TerminationInitiator
+
+            # A completed initial route window owns no dialog or media yet.
+            # Retire only that exact generation before joining the retained call.
+            if (preliminary.phase is not SessionPhase.CONNECTING
+                    or preliminary.owner not in {"", "router"}
+                    or preliminary.answer_committed or preliminary.endpoint_claims
+                    or preliminary.legs or preliminary.resources
+                    or any(not task.done() for task in preliminary.tasks)
+                    or preliminary.artifacts.pending_route is not None
+                    or preliminary.artifacts.pending_invite is not None
+                    or ("initial", invite.call_id) not in preliminary.metadata.get("routing_decisions", {})):
+                return SipInviteResult(486, "Busy Here")
+            barrier = registry.request_termination(invite.call_id,
+                TerminationIntent("forwarded", initiator=TerminationInitiator.ROUTING,
+                    sip_disposition=SipTerminationDisposition.NONE), generation=preliminary.generation)
+            if barrier is not None:
+                await async_wait_for_cleanup(barrier)
+            if registry.get_session(invite.call_id) is not None:
+                return SipInviteResult(486, "Busy Here")
     if decision.entry.metadata["parking_mode"] == "directed_pickup":
         from .call_pickup import prepare_sip_pickup
         return await prepare_sip_pickup(runtime.hass, invite, decision.entry.metadata["parking_slot"], runtime.local_ip)

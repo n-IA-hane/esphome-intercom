@@ -69,6 +69,11 @@ def _snapshot(runtime, selected_endpoint_id=None):
         "transferring": "confirmed",
     }
     for session in tuple(calls.sessions.values()):
+        pending_source = calls.resource_for(session.call_id, "owned_sip_source")
+        if pending_source is not None and (pending_source.adopted
+                or pending_source.session is not session
+                or pending_source.generation != session.generation):
+            pending_source = None
         legs = {}
         for leg in session.legs.values():
             if leg.endpoint_id and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}:
@@ -98,6 +103,13 @@ def _snapshot(runtime, selected_endpoint_id=None):
                  else session.metadata.get("source_endpoint_id"))
                 or ""
             )
+            if pending_source is not None:
+                # Destination preparation keeps the original card/SIP pair
+                # alive until adoption. Read that existing owner, rather than
+                # mistaking the requested target for the connected party.
+                peer_id = (pending_source.endpoint_id
+                           if endpoint_id == pending_source.peer_endpoint_id
+                           else pending_source.peer_endpoint_id)
             peer = runtime.endpoints.get(peer_id) if peer_id else None
             peer_name = counterpart_display(
                 session.metadata.get("connected_party") if source else session.caller,
@@ -107,6 +119,20 @@ def _snapshot(runtime, selected_endpoint_id=None):
                 updated=bool(source and session.metadata.get("connected_uri")),
                 display_name=session.metadata.get("connected_display_name" if source else "caller_name", ""),
             )
+            if pending_source is not None and peer is not None:
+                peer_name = peer.name
+            if (source and peer is not None and calls.resource_for(
+                    session.call_id, f"browser_transfer_owner:{peer_id}") is not None):
+                # The adopted browser is the opposite owner. The retained UAC
+                # still carries the earlier connected-party display from its
+                # unchanged SIP dialog, which described this source itself.
+                peer_name = peer.name
+            if source and session.owner == "parking":
+                application = calls.resource_for(session.call_id, "parking")
+                if application is not None and application.session is session:
+                    # The SIP URI still describes the original dialog; the
+                    # current opposite party is its owned parking application.
+                    peer_id, peer, peer_name = "", None, application.contact.display_name
             for leg in matching or (None,):
                 wire_id = (
                     leg.sip_call_id
@@ -116,6 +142,12 @@ def _snapshot(runtime, selected_endpoint_id=None):
                     else str(session.metadata.get("bridge_dest_call_id") or "")
                 )
                 client = calls.sip_client_for(wire_id)
+                retained = (pending_source is not None
+                            and endpoint_id == pending_source.peer_endpoint_id)
+                if retained:
+                    wire_id = (pending_source.client.dialog_ids.call_id
+                               if pending_source.client is not None else session.call_id)
+                    client = pending_source.client
                 if (client is None and not source and session.owner == "ha_softphone"
                         and session.route_kind == "direct"
                         and not session.metadata.get("bridge_dest_call_id")
@@ -169,6 +201,8 @@ def _snapshot(runtime, selected_endpoint_id=None):
                     local_uri, remote_uri = remote_uri, local_uri
                     local_target, remote_target = remote_target, local_target
                 state = leg.state if leg is not None else session.state
+                if retained and leg is None and contract is not None:
+                    state = "in_call"
                 has_dialog_key = bool(key is not None and getattr(key, "call_id", "")
                                       and local_tag and remote_tag)
                 if leg is None and not source and contract is None and not has_dialog_key:

@@ -134,7 +134,7 @@ async def verify_video_exchange(lab, video, left_socket, right_socket):
 
 
 @pytest.mark.parametrize(("pickup_method", "pickup_failure"), [
-    ("sip", None), ("sip", "reject"), ("sip", "commit"), ("service", None),
+    ("sip", None), ("sip_route", None), ("sip", "reject"), ("sip", "commit"), ("service", None),
     ("browser", None), ("browser_no_video", None), ("sip_video", None), ("repark_video", None),
     ("repark_reject", None), ("repark_other_wire", None),
 ])
@@ -216,7 +216,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         username=source_account.username, password=source_account.password,
         local_rtp_port=source_audio.getsockname()[1], local_video_rtp_port=source_video.getsockname()[1],
         video_formats=(sdp.RtpVideoFormat(payload_type=26, encoding="JPEG"),), **common)
-    native_pickup = pickup_method in {"sip", "sip_video"} or pickup_method.startswith("repark_")
+    native_pickup = pickup_method in {"sip", "sip_route", "sip_video"} or pickup_method.startswith("repark_")
     picker = SipCallClient(local_ip="127.0.0.1", local_name="Pickup phone",
         username=picker_account.username, password=picker_account.password,
         local_rtp_port=picker_audio.getsockname()[1], **common,
@@ -235,6 +235,11 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
     source.on_media_update = accept_source_update
     watchers = []
     evidence = {"wire": wire}
+    from custom_components.voip_stack.runtime_data import registration_data
+    route_filters = registration_data(lab.hass).route_trigger_filters
+    route_key = object()
+    if pickup_method == "sip_route":
+        route_filters[route_key] = {"destination": "701"}
     try:
         assert await invite(source, lab, "bedroom0") == "in_call"
         watchers.append(asyncio.create_task(source.wait_for_dialog_termination()))
@@ -477,6 +482,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         assert not lab.calls.endpoint_claims_snapshot() and not lab.calls.relays_snapshot()
         evidence["cleanup"] = True
     finally:
+        route_filters.pop(route_key, None)
         (tmp_path / "video-park-audio-pickup.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for call in tuple(lab.calls.sessions.values()):
             await lab.calls.request_termination(call.call_id, TerminationIntent("test_cleanup"))

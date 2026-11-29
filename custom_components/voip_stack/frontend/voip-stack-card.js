@@ -1878,7 +1878,17 @@ class VoipStackCard extends HTMLElement {
     }
 
     const espState = this._getEspState();
-    if (this._transferDraft && (this._transferDraft.callId !== this._sessionCallId() || espState !== "in_call")) {
+    // A pending response cannot retain controls after its call scope retires.
+    const transfer = this._transferBusy;
+    if (transfer && (transfer.draft !== this._transferDraft || transfer.callId !== this._sessionCallId() ||
+        transfer.deviceId !== this._getConfigDeviceId() ||
+        transfer.generation !== Number(this._softphoneSnapshot?.generation || 0) || espState !== "in_call")) {
+      this._transferBusy = null;
+      if (this._transferDraft === transfer.draft) this._transferDraft = null;
+    }
+    if (this._transferDraft && (this._transferDraft.callId !== this._sessionCallId() || espState !== "in_call" ||
+        (this._transferDraft.generation != null && this._transferDraft.generation !== Number(this._softphoneSnapshot?.generation || 0)) ||
+        (this._transferDraft.deviceId != null && this._transferDraft.deviceId !== this._getConfigDeviceId()))) {
       this._transferDraft = null;
     }
     const transferring = !!this._transferDraft;
@@ -3481,7 +3491,8 @@ class VoipStackCard extends HTMLElement {
     if (this._transferBusy) return;
     if (this._transferDraft) this._transferDraft = null;
     else if (this._getEspState() === "in_call" && this._sessionCallId()) {
-      this._transferDraft = {callId: this._sessionCallId(), destination: "", manual: "", keypad: false};
+      this._transferDraft = {callId: this._sessionCallId(), deviceId: this._getConfigDeviceId(),
+        generation: Number(this._softphoneSnapshot?.generation || 0), destination: "", manual: "", keypad: false};
       this._settingsOpen = false;
     }
     this._render();
@@ -3490,9 +3501,13 @@ class VoipStackCard extends HTMLElement {
   async _submitTransfer() {
     const draft = this._transferDraft;
     if (!draft || this._transferBusy || draft.callId !== this._sessionCallId() || this._getEspState() !== "in_call") return;
+    if ((draft.deviceId != null && draft.deviceId !== this._getConfigDeviceId()) ||
+        (draft.generation != null && draft.generation !== Number(this._softphoneSnapshot?.generation || 0))) return;
     const destination = draft.keypad ? draft.manual.trim() : publicDialTarget(this._getSoftphoneTargetDevice());
     if (!destination) { this._showError("No destination entered"); return; }
-    this._transferBusy = true;
+    const operation = {draft, callId: draft.callId, deviceId: this._getConfigDeviceId(),
+      generation: Number(this._softphoneSnapshot?.generation || 0)};
+    this._transferBusy = operation;
     this._errorMsg = "";
     this._render();
     try {
@@ -3500,14 +3515,16 @@ class VoipStackCard extends HTMLElement {
         type: "call_service", domain: "voip_stack", service: "transfer", return_response: true,
         service_data: {device_id: this._getConfigDeviceId(), call_id: draft.callId, destination},
       });
-      if (this._transferDraft !== draft || this._sessionCallId() !== draft.callId) return;
+      if (this._transferBusy !== operation || this._transferDraft !== draft || this._sessionCallId() !== draft.callId) return;
       if (!result?.response?.success) throw new Error(this._t("Transfer failed") + (result?.response?.status ? ` (${result.response.status})` : ""));
       this._transferDraft = null;
     } catch (err) {
-      if (this._transferDraft === draft && this._sessionCallId() === draft.callId) this._showError(err.message || String(err));
+      if (this._transferBusy === operation && this._transferDraft === draft && this._sessionCallId() === draft.callId) this._showError(err.message || String(err));
     } finally {
-      this._transferBusy = false;
-      this._render();
+      if (this._transferBusy === operation) {
+        this._transferBusy = null;
+        this._render();
+      }
     }
   }
 

@@ -491,6 +491,9 @@ class PendingLocalSource:
             else "recvonly" if snapshot.caller_video_receive else "inactive")
         self.caller_video_send = self.video_requested and local_video_direction in {"sendonly", "sendrecv"}
         self.caller_video_receive = self.video_requested and local_video_direction in {"recvonly", "sendrecv"}
+        if not self.outgoing and self.established:
+            self.caller_video_receive = bool(snapshot.caller_video_receive
+                if self.call.caller_endpoint_id == snapshot.caller_endpoint_id else snapshot.video_enabled)
         self.token = session.token
         self.media = self.registry.resource_for(session.call_id, "softphone_media")
         if self.outgoing and self.media is None:
@@ -506,6 +509,7 @@ class PendingLocalSource:
         self.original_parties = (session.caller, session.callee) if self.established else ("", "")
         self.paused = False
         self.committed = False
+        self.video_media_owner = None
         caller = _endpoint(hass, self.call.caller_endpoint_id)
         callee = _endpoint(hass, self.call.callee_endpoint_id)
         if caller is None or (callee is None and not self.outgoing):
@@ -549,6 +553,71 @@ class PendingLocalSource:
         return replace(invite_video_rtp_peer(self.invite), host=LOCAL_RTP_HOST,
                        advertised_host=LOCAL_RTP_HOST, signaling_host=LOCAL_RTP_HOST,
                        rtcp_host=LOCAL_RTP_HOST)
+
+    async def prepare_application_video(self, media):
+        """Prepare the existing browser RTP adapter before retiring local media."""
+        if self.invite.video_format is None:
+            return None
+        from types import SimpleNamespace
+        from .media_ports import reserve_sip_video_relay_media
+        from .sip_bridge import VideoBridgeAnswer
+        from .sip_video_relay import SipVideoRtpRelay
+
+        source = self.video_offer_peer()
+        held = replace(source, video_format=replace(source.video_format, direction="inactive"),
+                       local_video_format=replace(source.recv_format, direction="inactive"))
+        reservation, sockets = reserve_sip_video_relay_media(self.hass)
+        video = SipVideoRtpRelay(left=held, right=replace(held, port=0, rtcp_port=0),
+            left_port=reservation.ports[0], right_port=reservation.ports[1],
+            left_socket=sockets[0], left_rtcp_socket=sockets[1],
+            right_socket=sockets[2], right_rtcp_socket=sockets[3], on_release=lambda _ports: reservation.release())
+        media.video_relay = video
+        self.video_media_owner = video
+        from .config import transport_config
+        from .const import CONF_VIDEO_TRANSCODING
+        if transport_config(self.hass).get(CONF_VIDEO_TRANSCODING, False):
+            video.configure_transcoding(self.hass, self.token.call_id)
+        descriptor = self.prepare_bridge_media(
+            SimpleNamespace(left_port=media.local_rtp_port, video_relay=video),
+            VideoBridgeAnswer(self.invite.video_format, "inactive"))
+        self.media.update((key, value) for key, value in descriptor.items()
+            if key.startswith("video_") or key in {"invite", "local_video_rtp_port", "camera_send_authorized"})
+        self.invite = replace(self.invite, remote_video_rtp_host=LOCAL_RTP_HOST,
+            remote_video_rtp_port=video.left.port, remote_video_rtcp_host=LOCAL_RTP_HOST,
+            remote_video_rtcp_port=video.left.rtcp_port,
+            video_format=replace(self.invite.video_format, direction="inactive"))
+        media.invite = self.invite
+        self.media["invite"] = replace(self.invite, remote_rtp_port=media.local_rtp_port,
+            remote_video_rtp_port=video.left_port, remote_video_rtcp_port=video.left_port + 1)
+        await video.start()
+        return replace(source, port=video.left.port, rtcp_port=video.left.rtcp_port)
+
+    def video_offer_peer(self):
+        """Keep receive admission independent of the browser's camera switch."""
+        source = self.video_rtp_peer()
+        direction = "sendrecv" if self.caller_video_receive else "sendonly"
+        return replace(source, video_format=replace(source.video_format, direction=direction),
+                       local_video_format=replace(source.recv_format, direction=direction))
+
+    async def prepare_video_update(self, *, local_video_rtp_port, video_formats, video_direction, **_kwargs):
+        """Stage a descriptor update under this exact browser source capability."""
+        from .local_video_source import PreparedLocalVideoUpdate
+        from .core import sdp
+
+        previous = self.invite
+        direction = sdp.local_direction_for_remote(video_direction)
+        if direction in {"sendonly", "sendrecv"} and not self.caller_video_send:
+            direction = "recvonly" if direction == "sendrecv" else "inactive"
+        if direction in {"recvonly", "sendrecv"} and not self.caller_video_receive:
+            direction = "sendonly" if direction == "sendrecv" else "inactive"
+        offered = tuple(fmt for fmt in video_formats if fmt is not None)
+        if (not offered or previous.video_format is None
+                or not all(sdp.video_formats_passthrough_compatible(previous.video_format, fmt) for fmt in offered)):
+            return None
+        candidate = replace(previous, video_format=replace(previous.video_format, direction=direction),
+            local_video_format=replace(previous.recv_video_format, direction=direction))
+        return PreparedLocalVideoUpdate(self, previous, candidate, self.media.get("invite"),
+            local_video_rtp_port, direction, self.registry.resource_for(self.token.call_id, "relay"))
 
     def prepare_bridge_media(self, relay, video_answer=None) -> dict:
         """Reserve the existing browser RTP adapter for the negotiated handoff."""
@@ -739,7 +808,12 @@ class PendingLocalSource:
         self.registry.claim_endpoint(self.token.call_id, self.call.caller_endpoint_id, role="source")
         if not self.outgoing:
             if self.established:
-                self.bridge.detach_established(self.token.call_id, self.call.caller_endpoint_id)
+                prepared_video = (self.video_media_owner is not None and self.video_media_owner.started
+                    and not self.video_media_owner.stopping
+                    and getattr(self.registry.resource_for(self.token.call_id, "relay"), "video_relay", None) is self.video_media_owner
+                    and bool(self.media.get("local_video_rtp_port")))
+                self.bridge.detach_established(self.token.call_id, self.call.caller_endpoint_id,
+                                               video_prepared=prepared_video)
             else:
                 self.bridge.detach_ringing(self.token.call_id)
         self.registry.release_endpoint_claim(self.token.call_id, self.call.callee_endpoint_id)

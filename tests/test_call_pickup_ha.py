@@ -138,7 +138,7 @@ async def test_jpeg_sip_caller_to_ha_account_can_be_picked_up_by_audio_only_phon
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
-@pytest.mark.parametrize("target", ["pickup.transfer_b", "*8101", "service"])
+@pytest.mark.parametrize("target", ["pickup.transfer_b", "*8101", "service", "native_route"])
 @pytest.mark.parametrize("hangup_side", [0, 2])
 async def test_directed_sip_pickup_has_duplex_audio_and_one_caller(
     trunks, registered_phones, tmp_path, target, hangup_side
@@ -163,6 +163,12 @@ async def test_directed_sip_pickup_has_duplex_audio_and_one_caller(
         )
     )
     original = next(iter(runtime.calls.sessions.values()))
+    from custom_components.voip_stack.runtime_data import registration_data
+    route_filters = registration_data(runtime.hass).route_trigger_filters
+    route_key = object()
+    if target == "native_route":
+        target = "pickup.transfer_b"
+        route_filters[route_key] = {"destination": target}
     if target == "service":
         runtime.runtime.endpoints.update("transfer_c", device_id="pickup-device", name="Reception@Hotel")
         result = await runtime.hass.services.async_call("voip_stack", "pickup", {
@@ -174,6 +180,7 @@ async def test_directed_sip_pickup_has_duplex_audio_and_one_caller(
     await wait_for(
         lambda: original.state == "in_call" and "Call established" in caller.read()
     )
+    route_filters.pop(route_key, None)
     assert len(runtime.calls.sessions) == 1
     assert caller.read().count("Call established") == 1
     assert "Call established" not in old_phone.read()

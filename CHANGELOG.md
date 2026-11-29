@@ -2,6 +2,14 @@
 
 ## 2026.12.0-dev
 
+- Start another call after cancelling a pending transfer. The original
+  transfer action completes with its cancellation result and cannot leave
+  the card's Call button disabled or interfere with a later transfer.
+- Keep the caller's name and extension together during a transfer, and show
+  the retained phone as busy while the new destination rings. Parked callers
+  show their parking destination instead of the phone that has left the call.
+- Retrieve parked calls and pick up ringing extensions after a routing
+  automation has finished, without an incorrect busy response.
 - Refresh the dashboard after navigating back to an active call, and show
   remote hold changes without reloading the page. Answer with video uses the
   camera choice for that call while preserving your saved Send video preference.
@@ -11,6 +19,8 @@
 - Enable the card's Park action for video calls supported by the PBX. Retrieve
   the call on an audio-only SIP phone, or keep video with a compatible phone.
   Parking it again preserves the source's video offer for a later video pickup.
+  This also supports video calls between two HA phones, keeping the retained
+  browser's camera control independent of the other phone's video.
 - Keep audio connected when a hostname or outbound proxy sends symmetric RTP
   from the selected SIP peer. Media source filtering uses that peer's numeric
   address while retaining the logical SIP destination and rejecting strangers.

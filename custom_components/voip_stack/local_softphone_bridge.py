@@ -548,11 +548,12 @@ class LocalSoftphoneBridge:
             raise LocalCallStateError("only an unanswered call can change media owners")
         return self._detach_media_owner(call, call.caller_endpoint_id)
 
-    def detach_established(self, call_id: str, retained_endpoint_id: str) -> LocalCallSnapshot:
+    def detach_established(self, call_id: str, retained_endpoint_id: str, *, video_prepared=False) -> LocalCallSnapshot:
         """Retain either participant while an application takes its media."""
         call = self._require_internal(call_id)
         if (call.caller_state is not LocalCallState.IN_CALL
-                or call.callee_state is not LocalCallState.IN_CALL or call.snapshot().video_active):
+                or call.callee_state is not LocalCallState.IN_CALL
+                or (call.snapshot().video_active and not video_prepared)):
             raise LocalCallStateError("handoff requires an established audio call")
         if retained_endpoint_id not in {call.caller_endpoint_id, call.callee_endpoint_id}:
             raise LocalCallStateError("the retained phone does not belong to this call")

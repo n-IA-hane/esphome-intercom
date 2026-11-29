@@ -5,6 +5,7 @@ control is expressed in SIP/SDP/RTP terms only; logical targets are resolved by
 the central phonebook and routed through HA as SIP dialogs when needed.
 """
 
+import asyncio
 import logging
 from builtins import ExceptionGroup
 
@@ -593,6 +594,14 @@ async def _handle_sip_transfer_service(call: ServiceCall) -> dict[str, object]:
                "consultation" if request.replaces_call_id else "blind", destination)
     try:
         result = await async_transfer_call(runtime, request, hass=call.hass)
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise
+        # The call owner cancelled a shielded route, not this HA command.
+        # Complete the public request instead of cancelling its WS responder.
+        from .core.sip_transfer import SipTransferResult
+
+        result = SipTransferResult(False, 487, "cancelled")
     except (ValueError, RuntimeError) as err:
         trace_call(_LOGGER, request.call_id, "Transfer to %s rejected: invalid target", destination)
         raise ServiceValidationError(
