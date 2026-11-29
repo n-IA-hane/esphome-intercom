@@ -1929,6 +1929,14 @@
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
         },
+        "inbound_trunk_id": {
+          "name": "Trunk receptor",
+          "description": "Trunk que recebeu a chamada. Deixe vazio para todas."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk de origem",
+          "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
+        },
         "called_number": {
           "name": "Called number",
           "description": "The called number extracted and normalized at ingress."
@@ -1994,6 +2002,14 @@
         "trunk": {
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk receptor",
+          "description": "Trunk que recebeu a chamada. Deixe vazio para todas."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk de origem",
+          "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
           "name": "Called number",
@@ -2069,6 +2085,14 @@
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
         },
+        "inbound_trunk_id": {
+          "name": "Trunk receptor",
+          "description": "Trunk que recebeu a chamada. Deixe vazio para todas."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk de origem",
+          "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
+        },
         "called_number": {
           "name": "Called number",
           "description": "The called number extracted and normalized at ingress."
@@ -2134,6 +2158,14 @@
         "trunk": {
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk receptor",
+          "description": "Trunk que recebeu a chamada. Deixe vazio para todas."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk de origem",
+          "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
           "name": "Called number",
@@ -2209,6 +2241,14 @@
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
         },
+        "inbound_trunk_id": {
+          "name": "Trunk receptor",
+          "description": "Trunk que recebeu a chamada. Deixe vazio para todas."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk de origem",
+          "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
+        },
         "called_number": {
           "name": "Called number",
           "description": "The called number extracted and normalized at ingress."
@@ -2283,6 +2323,14 @@
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
         },
+        "inbound_trunk_id": {
+          "name": "Trunk receptor",
+          "description": "Trunk que recebeu a chamada. Deixe vazio para todas."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk de origem",
+          "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
+        },
         "called_number": {
           "name": "Called number",
           "description": "The called number extracted and normalized at ingress."
@@ -2352,6 +2400,14 @@
         "trunk": {
           "name": "SIP trunk",
           "description": "Match this stable line even after it is renamed."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk receptor",
+          "description": "Trunk que recebeu a chamada. Deixe vazio para todas."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk de origem",
+          "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         },
         "called_number": {
           "name": "Called number",
@@ -2481,6 +2537,14 @@
         "caller": {
           "name": "Caller name or alias",
           "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk receptor",
+          "description": "Trunk que recebeu a chamada. Deixe vazio para todas."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk de origem",
+          "description": "Trunk usado para originar a chamada. Deixe vazio para todas."
         }
       },
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically."
