@@ -215,8 +215,6 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
         "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}}
     subentry = ConfigSubentry(subentry_type="contact", title="Welcome", unique_id="contact:welcome-id", data=raw)
     lab.hass.config_entries.async_add_subentry(entry, subentry)
-    contact = RosterEntry("welcome-id", name="Welcome", extension="665", ha_bridge=True,
-        metadata=raw["metadata"])
     if forward_input in {"extension", "collected"}:
         from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint_id, sync_registry_from_entry
 
@@ -227,9 +225,16 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
         sync_registry_from_entry(lab.hass, entry)
         lab.roster[:] = [replace(row, extension=digits) if row.id == "bedroom0" else row
             for row in lab.roster]
-    lab.roster.append(contact)
+    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+
+    # The shared outgoing-call fixture has an unconfigured Wakeup-Caller row.
+    # Compare the configured directory, not that temporary outgoing-only actor.
+    registrar = lab.runtime.sip.component("registrar")
+    lab.roster[:] = compose_directory_entries(lab.hass, [], registrar.registered_roster_entries())
     lab.runtime.directory.replace(lab.roster)
-    directory_targets = [(row.id, row.extension, row.sip_uri) for row in lab.runtime.directory.snapshot()]
+    await lab.hass.async_block_till_done()
+    directory_targets = {row.id: (row.extension, row.sip_uri) for row in lab.runtime.directory.snapshot()}
+    assert {"bedroom0", "bedroom1", "welcome-id"} <= directory_targets.keys()
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
     selected = contact_selection(lab.hass, entry, subentry, field)
     validated = await trigger.VoipCallTrigger.async_validate_config(lab.hass, {"options": {field: selected}})
@@ -359,7 +364,7 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
         await client.terminate()
         await asyncio.wait_for(session.terminated.wait(), 3)
         assert_call_resources_released(lab)
-        assert [(row.id, row.extension, row.sip_uri) for row in lab.runtime.directory.snapshot()] == directory_targets
+        assert {row.id: (row.extension, row.sip_uri) for row in lab.runtime.directory.snapshot()} == directory_targets
     finally:
         remove()
         remove_digits()
