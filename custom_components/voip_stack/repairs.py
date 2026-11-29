@@ -42,6 +42,11 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
         self.subentry_id = ""
         self._legacy = {}
 
+    def _conflict_details(self):
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, "phone_identity_conflict_" + self.entry_id)
+        values = issue.translation_placeholders if issue is not None else {}
+        return {key: str((values or {}).get(key, "")) for key in ("phone", "canonical", "legacy")}
+
     async def async_step_init(self, user_input=None):
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
         if entry is None:
@@ -63,7 +68,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
         if user_input is not None and "account" in user_input:
             self.subentry_id = user_input["account"]
             return await self.async_step_edit_account()
-        return self.async_show_form(step_id="init", data_schema=vol.Schema({
+        return self.async_show_form(step_id="init", description_placeholders=self._conflict_details(), data_schema=vol.Schema({
             vol.Required("account", default=self.subentry_id if self.subentry_id in {row['value'] for row in choices} else choices[0]['value']): SelectSelector(
                 SelectSelectorConfig(options=choices, mode="dropdown")),
         }))
@@ -98,12 +103,18 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
                     # logins and references before changing account keys.
                     if row.unique_id:
                         data.pop('endpoint_id', None)
+                    from .sip_account_identity import MIGRATION_PREVIOUS_USERNAME
+                    if row.data.get('username') and row.data['username'] != values['username']:
+                        data.setdefault(MIGRATION_PREVIOUS_USERNAME, row.data['username'])
                     self.hass.config_entries.async_update_subentry(entry, row, data=data, title=values['name'])
                 else:
                     await async_migrate_account_identities(self.hass, entry, account_updates={row.subentry_id: data})
                 if retrying_migration:
                     await self.hass.config_entries.async_retry_migration(self.entry_id)
-            except (HomeAssistantError, ValueError, TypeError):
+            except (HomeAssistantError, ValueError, TypeError) as error:
+                from .phone_config import PhoneIdentityConflict, PhoneRouteConflict
+                if isinstance(error, (PhoneIdentityConflict, PhoneRouteConflict)):
+                    async_report_account_migration_failure(self.hass, entry, error)
                 errors["base"] = "migration_retry_failed"
             else:
                 if entry.state is not ConfigEntryState.MIGRATION_ERROR:
@@ -113,7 +124,8 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
                         self.hass.config_entries.async_schedule_reload(entry.entry_id)
                     return self.async_create_entry(data={})
                 errors["base"] = "migration_retry_failed"
-        return self.async_show_form(step_id="edit_account", errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id="edit_account", errors=errors,
+            description_placeholders=self._conflict_details(), data_schema=vol.Schema({
             vol.Required("name", default=values["name"]): TextSelector(),
             vol.Required("username", default=values["username"]): TextSelector(),
             vol.Optional("extension", default=values["extension"]): TextSelector(),
@@ -169,7 +181,8 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
                     async_sync_account_route_issue(self.hass, entry)
                     return self.async_create_entry(data={})
                 errors['base'] = 'migration_retry_failed'
-        return self.async_show_form(step_id='edit_account', errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id='edit_account', errors=errors,
+            description_placeholders=self._conflict_details(), data_schema=vol.Schema({
             vol.Required('name', default=values['name']): TextSelector(),
             vol.Required('username', default=values['username']): TextSelector(),
             vol.Optional('extension', default=values['extension']): TextSelector(),

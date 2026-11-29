@@ -14,6 +14,8 @@ from .const import DOMAIN
 from .phone_config import PhoneIdentityConflict, phone_endpoint_id
 from .sip_registrar import normalize_username
 
+MIGRATION_PREVIOUS_USERNAME = "_migration_previous_username"
+
 
 def _ha_reference_origins(data):
     return tuple(binding['reference'].removeprefix('legacy_ha_phone:')
@@ -646,6 +648,8 @@ def account_identity_migration_plan(hass, entry, *, account_updates=None, stored
         original = entry.subentries.get(row.subentry_id)
         original_username = str(original.data.get('username') or '') if original is not None else ''
         references = (old, *_ha_reference_origins(row.data),
+                      *((row.data[MIGRATION_PREVIOUS_USERNAME],)
+                        if row.data.get(MIGRATION_PREVIOUS_USERNAME) else ()),
                       *((previous_username,) if previous_username != username else ()),
                       *((original_username,) if original_username and original_username != username else ()))
         for legacy in references:
@@ -786,6 +790,7 @@ def account_identity_migration_plan(hass, entry, *, account_updates=None, stored
         unique_id = row.unique_id
         if row.subentry_id in by_subentry:
             old, username = by_subentry[row.subentry_id]
+            future.pop(MIGRATION_PREVIOUS_USERNAME, None)
             future.pop('endpoint_id', None)
             future['username'] = username
             future['username_source'] = account_sources[row.subentry_id]

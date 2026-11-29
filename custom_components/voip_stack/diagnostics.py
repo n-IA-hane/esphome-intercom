@@ -26,6 +26,9 @@ from .runtime_data import (
 # they are not authentication secrets. Keep public diagnostics useful through
 # allowlisted runtime summaries and redact all configured identity fields.
 TO_REDACT = {
+    "_migration_previous_username",
+    "legacy_phone_references",
+    "ha_bindings",
     "admin_username",
     "admin_password",
     "address",

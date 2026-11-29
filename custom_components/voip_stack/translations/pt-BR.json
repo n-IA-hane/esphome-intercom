@@ -1364,14 +1364,14 @@
         "step": {
           "init": {
             "title": "Choose the SIP account to repair",
-            "description": "Select a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.",
+            "description": "Conflito registrado: {phone}\nIdentidade nativa: {canonical}\nReferência anterior: {legacy}\n\nSelect a conflicting account. Its existing Home Assistant device, entities and configuration identity are retained.\n\nSe essas referências identificarem dois dispositivos ou entidades do Home Assistant para a mesma conta, mudar apenas o usuário pode não resolver o conflito. Preserve os registros até que sua associação seja verificada.",
             "data": {
               "account": "SIP account"
             }
           },
           "edit_account": {
             "title": "Correct the account settings",
-            "description": "Choose a distinct SIP username and optional extension, then submit to retry the complete migration.",
+            "description": "Conflito registrado: {phone}\nIdentidade nativa: {canonical}\nReferência anterior: {legacy}\n\nChoose a distinct SIP username and optional extension, then submit to retry the complete migration.\n\nSe essas referências identificarem dois dispositivos ou entidades do Home Assistant para a mesma conta, mudar apenas o usuário pode não resolver o conflito. Preserve os registros até que sua associação seja verificada.",
             "data": {
               "name": "Name",
               "username": "SIP username",

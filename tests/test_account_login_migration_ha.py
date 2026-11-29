@@ -278,6 +278,78 @@ async def test_collision_repair_uses_native_retry_and_stays_open_until_upgrade_s
     schedule_reload.assert_not_called()
 
 
+@pytest.mark.parametrize("minor", [1, 3])
+async def test_pre74_native_repair_preserves_previous_login_references(hass, monkeypatch, minor):
+    """A repair must rename the old login's destinations in the same batch."""
+    from unittest.mock import AsyncMock
+    from homeassistant.components.repairs import repairs_flow_manager
+    from homeassistant.components.repairs.issue_handler import async_setup
+    from homeassistant.config_entries import ConfigEntryState
+    from homeassistant.helpers import issue_registry as ir
+    from custom_components import voip_stack
+
+    old, login = "browser:legacy", "ha_browser_legacy"
+    entry = MockConfigEntry(domain="voip_stack", version=7, minor_version=minor,
+        data={"initial_phone_created": True, "parking": {"return_destination": login},
+              "external_call_blocked_endpoints": [old, login]})
+    entry.add_to_hass(hass)
+    account = add_account(hass, entry, old, name="Home", username=login)
+    hass.config_entries.async_update_subentry(entry, account, data={
+        **account.data, "extension": "",
+        "call_policy": {"ringing_timeout": 25,
+                        "no_answer": {"kind": "voicemail", "target": login}}})
+    devices, entities = dr.async_get(hass), er.async_get(hass)
+    device = devices.async_get_or_create(config_entry_id=entry.entry_id,
+        config_subentry_id=account.subentry_id,
+        identifiers={("voip_stack", "phone_endpoint:" + old)}, name="Home")
+    entity = entities.async_get_or_create("sensor", "voip_stack",
+        "phone_endpoint_" + old + "_call_state", config_entry=entry,
+        config_subentry_id=account.subentry_id, device_id=device.id)
+    # A stale registry identity blocks the automatic name, but a distinct
+    # explicit username can retain the original native account ownership.
+    stale = devices.async_get_or_create(config_entry_id=entry.entry_id,
+        identifiers={("voip_stack", "phone_endpoint:Home")}, name="Old Home identity")
+    password = account.data["password"]
+    native_ids = account.subentry_id, device.id, entity.id
+    setup = AsyncMock(return_value=True)
+    monkeypatch.setattr(voip_stack, "async_setup_entry", setup)
+    monkeypatch.setattr(voip_stack, "async_unload_entry", AsyncMock(return_value=True))
+    hass.config.components.add("voip_stack")
+    assert await hass.config_entries.async_setup(entry.entry_id) is False
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    issue_id = "phone_identity_conflict_" + entry.entry_id
+    assert ir.async_get(hass).async_get_issue("voip_stack", issue_id) is not None
+
+    hass.data.setdefault("repairs", {})
+    async_setup(hass)
+    manager = repairs_flow_manager(hass)
+    result = await manager.async_init("voip_stack", context={"issue_id": issue_id})
+    result = await manager.async_configure(result["flow_id"], {"account": account.subentry_id})
+    details = result.get("description_placeholders") or {}
+    assert details.get("canonical") == "phone_endpoint:Home"
+    assert details.get("legacy")
+    assert password not in str(details)
+    result = await manager.async_configure(result["flow_id"], {
+        "name": "Home", "username": "ha-softphone", "extension": ""})
+    assert result["type"] == "create_entry", result
+    assert entry.state is ConfigEntryState.LOADED and entry.minor_version == 7
+    assert account.data["username"] == "ha-softphone"
+    assert account.data["password"] == password
+    assert (account.subentry_id, devices.async_get(device.id).id,
+            entities.async_get(entity.entity_id).id) == native_ids
+    assert devices.async_get(stale.id).identifiers == {("voip_stack", "phone_endpoint:Home")}
+    assert account.data["ha_bindings"] == [
+        {"source": "migration", "reference": "legacy_ha_phone:" + old},
+        {"source": "popup", "reference": "kept-popup"}]
+    assert entry.data["parking"]["return_destination"] == "ha-softphone"
+    assert "_migration_previous_username" not in account.data
+    assert login not in entry.data.get("legacy_phone_references", {})
+    assert entry.data["external_call_blocked_endpoints"] == ["ha-softphone", "ha-softphone"]
+    assert account.data["call_policy"]["no_answer"]["target"] == "ha-softphone"
+    assert ir.async_get(hass).async_get_issue("voip_stack", issue_id) is None
+    setup.assert_awaited_once_with(hass, entry)
+
+
 async def test_absent_login_reaches_existing_provisioning_line_without_rebinding(phone_lab):
     from custom_components.voip_stack import async_migrate_entry
     from custom_components.voip_stack.phone_config import async_setup_endpoint_registry, sync_registry_from_entry
