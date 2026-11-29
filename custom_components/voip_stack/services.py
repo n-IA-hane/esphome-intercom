@@ -59,6 +59,16 @@ def _duration(key):
     return validate
 
 
+def _forward_destination_selection(data):
+    """Choose an explicit destination or this execution's collected input."""
+    if data.get("use_collected_digits"):
+        if data.get("destination"):
+            raise vol.Invalid("Choose a destination or collected keypad input, not both")
+    elif "destination" not in data:
+        raise vol.Invalid("Choose a destination or enable collected keypad input")
+    return data
+
+
 def _finite_duration(value):
     """Keep booleans and nonfinite values out of per-object duration updates."""
     try:
@@ -289,11 +299,12 @@ async def async_register_services(hass: HomeAssistant, handlers: dict[str, objec
         vol.Optional("duration_ms", default=160): vol.All(vol.Coerce(int), vol.Range(min=40, max=5000)),
         vol.Optional("gap_ms", default=100): vol.All(vol.Coerce(int), vol.Range(min=50, max=2000)),
     }, extra=vol.PREVENT_EXTRA)
-    sip_forward_schema = vol.Schema(
+    sip_forward_schema = vol.All(vol.Schema(
         {
             **phone_selector_fields,
             vol.Optional("call_id", default=""): SHORT_TEXT,
-            vol.Required("destination"): URI_TEXT,
+            vol.Optional("destination"): URI_TEXT,
+            vol.Optional("use_collected_digits"): cv.boolean,
             vol.Optional("trunk_id"): IDENTIFIER_TEXT,
             vol.Optional("ringing_timeout"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3600)),
             vol.Optional("ha_bridge", default=False): cv.boolean,
@@ -305,7 +316,7 @@ async def async_register_services(hass: HomeAssistant, handlers: dict[str, objec
             vol.Optional("expected_generation"): SEQUENCE,
         },
         extra=vol.PREVENT_EXTRA,
-    )
+    ), _forward_destination_selection)
     sip_transfer_schema = vol.Schema(
         {
             **phone_selector_fields,

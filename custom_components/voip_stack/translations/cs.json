@@ -1772,6 +1772,15 @@
     },
     "outgoing_trunk_unavailable": {
       "message": "Vybraný SIP trunk není dostupný. Zkontrolujte jeho senzor Připraveno."
+    },
+    "collected_input_requires_call": {
+      "message": "Použijte zadané číslice po akci čekání na vstup v automatizaci s aktivním hovorem."
+    },
+    "forward_destination_conflict": {
+      "message": "Vyberte Cíl nebo Použít zadané číslice, ne obojí."
+    },
+    "collected_input_unavailable": {
+      "message": "Pro tento hovor nejsou k dispozici žádné číslice. Nejprve přidejte akci čekání na vstup a prázdný vstup zpracujte v samostatné větvi."
     }
   },
   "entity": {
@@ -2884,7 +2893,7 @@
         },
         "destination": {
           "name": "Cíl",
-          "description": "Název v seznamu, klapka, skupina, číslo nebo adresa SIP."
+          "description": "Název v seznamu, klapka, skupina, číslo nebo adresa SIP. Při použití zadaných číslic ponechte prázdné."
         },
         "on_failure": {
           "name": "Při selhání",
@@ -2910,6 +2919,10 @@
         "ringing_timeout": {
           "name": "Výchozí doba vyzvánění",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "use_collected_digits": {
+          "name": "Použít zadané číslice",
+          "description": "Přesměruje na úplný vstup z poslední akce čekání na číslice v tomto hovoru. Cíl ponechte prázdný. Sběr může ukončit pauza nebo potvrzovací klávesa, bez šablony nebo proměnné odpovědi."
         }
       },
       "sections": {

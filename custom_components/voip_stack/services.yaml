@@ -553,7 +553,7 @@ call:
             boolean: null
 forward:
   name: Forward call
-  description: Forward the current ringing or active call to another destination.
+  description: Forward the current ringing or active call to a selected destination or the extension collected by Wait for keypad input in this automation.
   fields:
     device_id:
       name: Phone
@@ -566,13 +566,18 @@ forward:
             model: SIP account
     destination:
       name: Destination
-      description: Phonebook name, extension, group, number or SIP address.
-      required: true
+      description: Phonebook name, extension, group, number or SIP address. Leave empty when using collected keypad input.
+      required: false
       selector:
         select:
           options: []
           custom_value: true
           mode: dropdown
+    use_collected_digits:
+      name: Use collected keypad input
+      description: Forward to the complete input from the last Wait for keypad input action on this call. Leave Destination empty. A pause or end key can finish collection; no template or response variable is needed.
+      selector:
+        boolean: {}
     on_failure:
       name: On failure
       description: Resume the original HA ringing call, terminate it, or return busy if the new destination fails.

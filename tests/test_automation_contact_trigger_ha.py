@@ -1,12 +1,14 @@
 """Native contact selection keeps the real IVR Script bound to its CallToken."""
 
 import asyncio
+from dataclasses import replace
 import socket
 
 import pytest
 import voluptuous as vol
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers import config_validation as cv
@@ -201,7 +203,13 @@ async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypa
 
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])
 @pytest.mark.parametrize("digits", ["1", "111"])
-async def test_native_selected_contact_script_speaks_collects_and_forwards_same_call(lab, monkeypatch, field, digits):
+@pytest.mark.parametrize(("forward_input", "collection_status"), [
+    ("templated", "timeout"), ("extension", "timeout"),
+    ("collected", "timeout"), ("collected", "received"),
+])
+async def test_native_selected_contact_script_speaks_collects_and_forwards_same_call(
+    lab, monkeypatch, field, digits, forward_input, collection_status,
+):
     entry = lab.hass.config_entries.async_entries(DOMAIN)[0]
     raw = {"id": "welcome-id", "name": "Welcome", "extension": "665",
         "metadata": {"virtual_endpoint": "automation", "automation_timeout": 30}}
@@ -209,8 +217,19 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
     lab.hass.config_entries.async_add_subentry(entry, subentry)
     contact = RosterEntry("welcome-id", name="Welcome", extension="665", ha_bridge=True,
         metadata=raw["metadata"])
+    if forward_input in {"extension", "collected"}:
+        from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint_id, sync_registry_from_entry
+
+        bedroom = phone_subentry_by_endpoint_id(entry, "bedroom0")
+        assert bedroom is not None
+        lab.hass.config_entries.async_update_subentry(entry, bedroom,
+            data={**bedroom.data, "extension": digits})
+        sync_registry_from_entry(lab.hass, entry)
+        lab.roster[:] = [replace(row, extension=digits) if row.id == "bedroom0" else row
+            for row in lab.roster]
     lab.roster.append(contact)
     lab.runtime.directory.replace(lab.roster)
+    directory_targets = [(row.id, row.extension, row.sip_uri) for row in lab.runtime.directory.snapshot()]
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
     selected = contact_selection(lab.hass, entry, subentry, field)
     validated = await trigger.VoipCallTrigger.async_validate_config(lab.hass, {"options": {field: selected}})
@@ -245,13 +264,26 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
     monkeypatch.setattr(automation_call.AutomationCall, "wait_for_dtmf", observe_wait)
     from custom_components.voip_stack.const import SIP_DTMF_EVENT
     remove_digits = lab.hass.bus.async_listen(SIP_DTMF_EVENT, lambda event: dtmf_events.append(dict(event.data)))
+    wait_action = {"action": "voip_stack.wait_for_dtmf", "data": {"timeout": 2, "max_digits": 32,
+        "inter_digit_timeout": .1}}
+    if collection_status == "received":
+        wait_action["data"]["max_digits"] = len(digits)
+    if forward_input == "collected":
+        forward_data = {"use_collected_digits": True, "on_failure": "terminate"}
+        if collection_status == "received":
+            # The native action editor may retain an empty destination selector.
+            forward_data["destination"] = ""
+    elif forward_input == "extension":
+        forward_data = {"destination": digits, "on_failure": "terminate"}
+    else:
+        wait_action["response_variable"] = "selection"
+        forward_data = {
+            "destination": "{{ 'bedroom0' if selection.digits in ['1', '111'] else 'invalid-selection' }}",
+            "on_failure": "terminate"}
     actions = [
         {"action": "voip_stack.tts_say", "data": {"tts_entity_id": "tts.test", "message": "Wake up"}},
-        {"action": "voip_stack.wait_for_dtmf", "data": {"timeout": 2, "max_digits": 32,
-            "inter_digit_timeout": .1}, "response_variable": "selection"},
-        {"action": "voip_stack.forward", "data": {
-            "destination": "{{ 'bedroom0' if selection.digits in ['1', '111'] else 'invalid-selection' }}",
-            "on_failure": "terminate"}},
+        wait_action,
+        {"action": "voip_stack.forward", "data": forward_data},
     ]
     actions = await async_validate_actions_config(lab.hass, cv.SCRIPT_SCHEMA(actions))
     script = Script(lab.hass, actions, "Native Welcome IVR", DOMAIN)
@@ -303,21 +335,31 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
         async with asyncio.timeout(3):
             while not dtmf_results:
                 await asyncio.sleep(0)
-        assert dtmf_results == [(token, {"status": "timeout", "digits": digits})], dtmf_events
+        assert dtmf_results == [(token, {"status": collection_status, "digits": digits})], dtmf_events
         async with asyncio.timeout(3):
             while not forward_targets:
                 await asyncio.sleep(0)
-        assert forward_targets == [(token, "bedroom0")], forward_targets
+        expected_target = "bedroom0" if forward_input == "templated" else digits
+        assert forward_targets == [(token, expected_target)], forward_targets
         await asyncio.wait_for(lab.phones[0].answered.wait(), 3)
         await asyncio.gather(*runs)
+        # The public action starts the session-owned forward task. The phone's
+        # answer is sent before its native bridge commit updates the projection.
+        forwarding = lab.calls.task_for(call_id, "forward")
+        if forwarding is not None:
+            await asyncio.wait_for(asyncio.shield(forwarding), 3)
         assert len(runs) == 1 and len(stream.calls) == 1
         assert context_tokens == [(phase, token, token) for phase in ("tts", "wait", "forward")]
         assert len(lab.phones[0].invites) == 1
+        phone_address = lab.phones[0].transport.get_extra_info("sockname")
+        assert lab.phones[0].invites[0].uri == f"sip:bedroom0@{phone_address[0]}:{phone_address[1]}"
+        assert not lab.phones[1].invites
         assert lab.calls.get_session(call_id) is session and session.token == token and session.live
         assert session.callee == "bedroom0"
         await client.terminate()
         await asyncio.wait_for(session.terminated.wait(), 3)
         assert_call_resources_released(lab)
+        assert [(row.id, row.extension, row.sip_uri) for row in lab.runtime.directory.snapshot()] == directory_targets
     finally:
         remove()
         remove_digits()
@@ -331,6 +373,70 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
                 await barrier
         await client.close()
         audio.close()
+
+
+@pytest.mark.parametrize("case", [
+    "outside", "missing", "empty", "wrong_status", "invalid_digits", "too_long",
+    "inactive", "stale_generation", "different_call", "different_generation",
+])
+async def test_collected_forward_rejects_missing_or_foreign_execution_without_dispatch(lab, monkeypatch, case):
+    """The native service must never borrow another execution's keypad result."""
+    from custom_components.voip_stack.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.endpoint_session import CallToken
+
+    session = lab.calls.upsert("collected-forward-current", state="ringing", owner="automation",
+        caller="Caller", callee="Welcome", route_kind="automation")
+    contact = RosterEntry("welcome-id", metadata={"virtual_endpoint": "automation", "automation_timeout": 30})
+    application = automation_call.attach_automation_application(lab.hass, session, None, contact, "127.0.0.1")
+    execution = CallExecution(session.token, {}, dtmf_result={"status": "received", "digits": "111"})
+    data = {"use_collected_digits": True, "on_failure": "terminate"}
+    if case == "outside":
+        execution = None
+        data.update(call_id=session.call_id, expected_generation=session.generation)
+    elif case == "missing":
+        execution.dtmf_result = None
+    elif case == "empty":
+        execution.dtmf_result = {"status": "timeout", "digits": ""}
+    elif case == "wrong_status":
+        execution.dtmf_result = {"status": "cancelled", "digits": "111"}
+    elif case == "invalid_digits":
+        execution.dtmf_result = {"status": "received", "digits": "sip:111@example.invalid"}
+    elif case == "too_long":
+        execution.dtmf_result = {"status": "received", "digits": "1" * 33}
+    elif case == "inactive":
+        execution.active = False
+    elif case == "stale_generation":
+        execution.token = CallToken(session.call_id, session.generation + 1)
+    elif case == "different_call":
+        other = lab.calls.upsert("collected-forward-other", state="ringing", owner="automation",
+            caller="Other", callee="Welcome", route_kind="automation")
+        data.update(call_id=other.call_id, expected_generation=other.generation)
+    elif case == "different_generation":
+        data["expected_generation"] = session.generation + 1
+
+    async def reject_dispatch(*args, **kwargs):
+        pytest.fail("Invalid collected input reached the existing forward dispatch")
+
+    monkeypatch.setattr(automation_call.AutomationCall, "forward", reject_dispatch)
+    context = current_execution.set(execution)
+    try:
+        with pytest.raises(ServiceValidationError):
+            await lab.hass.services.async_call(DOMAIN, "forward", data, blocking=True)
+        assert session.live and session.owner == "automation"
+        assert application.controller == ""
+        assert not any(phone.invites for phone in lab.phones)
+    finally:
+        current_execution.reset(context)
+
+
+@pytest.mark.parametrize("data", [
+    {"use_collected_digits": True, "destination": "111"},
+    {"use_collected_digits": False},
+    {},
+])
+async def test_collected_forward_schema_rejects_conflicting_or_missing_destination(lab, data):
+    with pytest.raises(vol.Invalid):
+        await lab.hass.services.async_call(DOMAIN, "forward", data, blocking=True)
 
 
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])

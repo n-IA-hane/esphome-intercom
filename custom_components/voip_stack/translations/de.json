@@ -1772,6 +1772,15 @@
     },
     "outgoing_trunk_unavailable": {
       "message": "Der ausgewählte SIP-Trunk ist nicht verfügbar. Prüfe seinen Bereitschaftssensor."
+    },
+    "collected_input_requires_call": {
+      "message": "Verwende gesammelte Ziffern nach der Warteaktion in einer Automatisierung mit aktivem Anruf."
+    },
+    "forward_destination_conflict": {
+      "message": "Wähle entweder Ziel oder Gesammelte Ziffern verwenden, nicht beides."
+    },
+    "collected_input_unavailable": {
+      "message": "Für diesen Anruf sind keine Ziffern verfügbar. Füge zuerst die Warteaktion hinzu und behandle leere Eingaben in einem eigenen Zweig."
     }
   },
   "entity": {
@@ -2884,7 +2893,7 @@
         },
         "destination": {
           "name": "Ziel",
-          "description": "Telefonbuchname, Nebenstelle, Gruppe, Rufnummer oder SIP-Adresse."
+          "description": "Telefonbuchname, Nebenstelle, Gruppe, Rufnummer oder SIP-Adresse. Bei Verwendung gesammelter Ziffern leer lassen."
         },
         "on_failure": {
           "name": "Bei Fehlschlag",
@@ -2910,6 +2919,10 @@
         "ringing_timeout": {
           "name": "Standard-Klingeldauer",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "use_collected_digits": {
+          "name": "Gesammelte Ziffern verwenden",
+          "description": "Leitet an die vollständige Eingabe der letzten Aktion zum Warten auf Tastatureingaben dieses Anrufs weiter. Ziel leer lassen. Eine Pause oder Abschlusstaste beendet die Eingabe, ohne Template oder Antwortvariable."
         }
       },
       "sections": {

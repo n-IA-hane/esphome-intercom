@@ -1772,6 +1772,15 @@
     },
     "outgoing_trunk_unavailable": {
       "message": "Il trunk SIP selezionato non è disponibile. Controlla il suo sensore Pronto."
+    },
+    "collected_input_requires_call": {
+      "message": "Usa le cifre raccolte dopo Attendi input tastiera in un’automazione con una chiamata attiva."
+    },
+    "forward_destination_conflict": {
+      "message": "Scegli Destinazione oppure Usa le cifre raccolte, non entrambi."
+    },
+    "collected_input_unavailable": {
+      "message": "Nessuna cifra disponibile per questa chiamata. Aggiungi prima Attendi input tastiera e gestisci l’input vuoto in un ramo separato."
     }
   },
   "entity": {
@@ -2884,7 +2893,7 @@
         },
         "destination": {
           "name": "Destinazione",
-          "description": "Nome in rubrica, interno, gruppo, numero o indirizzo SIP."
+          "description": "Nome in rubrica, interno, gruppo, numero o indirizzo SIP. Lascia vuoto quando usi le cifre raccolte."
         },
         "on_failure": {
           "name": "In caso di errore",
@@ -2910,6 +2919,10 @@
         "ringing_timeout": {
           "name": "Durata squillo predefinita",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "use_collected_digits": {
+          "name": "Usa le cifre raccolte",
+          "description": "Inoltra alla sequenza completa raccolta dall’ultima azione Attendi input tastiera di questa chiamata. Lascia vuota Destinazione. La pausa o il tasto di conferma possono completare la raccolta, senza template o variabili di risposta."
         }
       },
       "sections": {

@@ -11,6 +11,7 @@ from uuid import uuid4
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
+from .const import DOMAIN
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CallToken
 from .pbx_trace import trace_call
@@ -125,6 +126,11 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
     if call.service not in CALL_ACTIONS:
         return call
     if execution is None:
+        if call.service == "forward" and call.data.get("use_collected_digits"):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="collected_input_requires_call",
+            )
         return _bind_outgoing_action(call)
     if execution.snapshot.get("automation_control") == "observed" and call.service in {
         "forward",
@@ -172,6 +178,22 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
             )
     data = dict(call.data)
     data["call_id"] = execution.token.call_id
+    if call.service == "forward" and data.pop("use_collected_digits", False):
+        if data.get("destination"):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="forward_destination_conflict",
+            )
+        result = execution.dtmf_result
+        digits = result.get("digits") if isinstance(result, dict) else None
+        if (not isinstance(digits, str) or not 1 <= len(digits) <= 32
+                or any(digit not in "0123456789*#ABCD" for digit in digits)
+                or result.get("status") not in {"received", "timeout"}):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="collected_input_unavailable",
+            )
+        data["destination"] = digits
     if call.service == "pickup":
         if not data.get("target_device_id") and not data.get("slot"):
             data["target_device_id"] = str(execution.snapshot.get("device_id") or execution.snapshot.get("endpoint_id") or "")

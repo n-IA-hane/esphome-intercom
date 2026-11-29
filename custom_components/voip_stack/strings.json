@@ -1772,6 +1772,15 @@
     },
     "outgoing_trunk_unavailable": {
       "message": "The selected SIP trunk is unavailable. Check its Ready sensor."
+    },
+    "collected_input_requires_call": {
+      "message": "Use collected keypad input after Wait for keypad input in an active call automation."
+    },
+    "forward_destination_conflict": {
+      "message": "Choose a Destination or Use collected keypad input, not both."
+    },
+    "collected_input_unavailable": {
+      "message": "No keypad digits are available on this call. Add Wait for keypad input first and handle empty input in a separate branch."
     }
   },
   "entity": {
@@ -2876,7 +2885,7 @@
     },
     "forward": {
       "name": "Forward call",
-      "description": "Forward the current ringing or active call to another destination.",
+      "description": "Forward the current ringing or active call to a selected destination or the extension collected by Wait for keypad input in this automation.",
       "fields": {
         "device_id": {
           "name": "Phone",
@@ -2884,7 +2893,7 @@
         },
         "destination": {
           "name": "Destination",
-          "description": "Phonebook name, extension, group, number or SIP address."
+          "description": "Phonebook name, extension, group, number or SIP address. Leave empty when using collected keypad input."
         },
         "on_failure": {
           "name": "On failure",
@@ -2910,6 +2919,10 @@
         "ringing_timeout": {
           "name": "Default ringing time",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "use_collected_digits": {
+          "name": "Use collected keypad input",
+          "description": "Forward to the complete input from the last Wait for keypad input action on this call. Leave Destination empty. A pause or end key can finish collection; no template or response variable is needed."
         }
       },
       "sections": {

@@ -1417,7 +1417,7 @@ actions:
 Replace the TTS provider and destinations with your own. This menu also works
 when callers dial Welcome directly. For a PIN, use the native conditions in the
 [Welcome and PIN walkthrough](#build-a-welcome-menu-with-a-pin). The next recipe
-adds variable-length extension dialing and uses the returned digits explicitly.
+adds variable-length extension dialing with **Use collected keypad input**.
 
 ## Build a small keypad menu
 
@@ -1468,41 +1468,71 @@ actions:
       inter_digit_timeout: 3
       max_digits: 32
       terminator: ""
-    response_variable: selection
   - choose:
-      - conditions: "{{ selection.digits == '1' }}"
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: voip_stack.is_dtmf_result
+                options:
+                  status: received
+                  digits: "1"
+              - condition: voip_stack.is_dtmf_result
+                options:
+                  status: timeout
+                  digits: "1"
         sequence:
           - action: voip_stack.forward
             data:
               destination: Reception
               on_failure: terminate
-      - conditions: "{{ selection.digits == '2' }}"
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: voip_stack.is_dtmf_result
+                options:
+                  status: received
+                  digits: "2"
+              - condition: voip_stack.is_dtmf_result
+                options:
+                  status: timeout
+                  digits: "2"
         sequence:
           - action: voip_stack.forward
             data:
               destination: Support
               on_failure: terminate
-      - conditions: "{{ selection.digits | length > 0 }}"
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: voip_stack.is_dtmf_result
+                options:
+                  status: received
+                  digits: ""
+              - condition: voip_stack.is_dtmf_result
+                options:
+                  status: timeout
+                  digits: ""
         sequence:
-          - action: voip_stack.forward
+          - action: voip_stack.tts_say
             data:
-              destination: "{{ selection.digits }}"
-              on_failure: terminate
+              tts_entity_id: tts.piper
+              message: "No selection was entered. Please call again."
     default:
-      - action: voip_stack.tts_say
+      - action: voip_stack.forward
         data:
-          tts_entity_id: tts.piper
-          message: "No selection was entered. Please call again."
+          use_collected_digits: true
+          on_failure: terminate
 ```
 
 The greeting answers the menu call and completes before input collection.
 A three-second gap after the latest digit ends the wait. No end key is
 required: `1` followed by a pause selects Reception, `2` followed by a pause
 selects Support, and `111` followed by a pause forwards to extension `111`.
-The 30-second total limit still applies. The action returns both the collected
-digits and a status; the example checks the complete digits even when the
-status is `timeout`. Entering no digits takes the explicit no-input branch
-and ends after its message.
+The 30-second total limit still applies. Native **Caller keypad input matches**
+conditions accept either confirmation or a completed pause. Entering no digits
+takes the explicit no-input branch and ends after its message. All other input
+uses **Forward call > Use collected keypad input**, with Destination left empty.
+No response variable or template is required.
 
 The menu waits for completion before comparing choices. It does not route on
 the first digit: `111` remains an extension even though it starts with menu
@@ -1519,6 +1549,15 @@ The native call-received trigger binds each execution to its own call, so the
 recipe needs no manually entered Call-ID. Caller hangup cancels the pending
 menu work. After forwarding, the established conversation uses the same
 negotiated DTMF path for ordinary in-call keys.
+
+In **Forward call**, **Use collected keypad input** reads the complete result
+of the last **Wait for keypad input** in this same native call execution.
+Leave **Destination** empty when selecting it. Existing explicit destinations
+continue to work. Input is not read from a phone sensor or a different call.
+A new input wait replaces the previous result. Empty or unavailable input is
+rejected before routing, and the original call's generation and permissions
+remain in force. The normal destination, outgoing-trunk policy and failure
+handling still apply.
 
 ## Build a welcome menu with a PIN
 

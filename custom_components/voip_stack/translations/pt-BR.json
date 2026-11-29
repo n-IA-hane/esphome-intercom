@@ -1772,6 +1772,15 @@
     },
     "outgoing_trunk_unavailable": {
       "message": "O tronco SIP selecionado está indisponível. Verifique o sensor de prontidão."
+    },
+    "collected_input_requires_call": {
+      "message": "Use os dígitos coletados após a ação de espera por dígitos em uma automação com chamada ativa."
+    },
+    "forward_destination_conflict": {
+      "message": "Escolha Destino ou Usar os dígitos coletados, não ambos."
+    },
+    "collected_input_unavailable": {
+      "message": "Não há dígitos disponíveis nesta chamada. Adicione primeiro a ação de espera por dígitos e trate a entrada vazia em um ramo separado."
     }
   },
   "entity": {
@@ -2884,7 +2893,7 @@
         },
         "destination": {
           "name": "Destino",
-          "description": "Nome na agenda, ramal, grupo, número ou endereço SIP."
+          "description": "Nome na agenda, ramal, grupo, número ou endereço SIP. Deixe vazio ao usar os dígitos coletados."
         },
         "on_failure": {
           "name": "Em caso de falha",
@@ -2910,6 +2919,10 @@
         "ringing_timeout": {
           "name": "Tempo padrão de toque",
           "description": "Optional ringing limit for this destination attempt. Omit to inherit the account or group and PBX policy; 0 is unlimited. Existing queue wait limits still apply."
+        },
+        "use_collected_digits": {
+          "name": "Usar os dígitos coletados",
+          "description": "Encaminha para a entrada completa da última ação de espera por dígitos nesta chamada. Deixe Destino vazio. Uma pausa ou tecla de confirmação pode concluir a coleta, sem template ou variável de resposta."
         }
       },
       "sections": {
