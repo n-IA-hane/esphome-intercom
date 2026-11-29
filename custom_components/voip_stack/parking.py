@@ -166,8 +166,17 @@ class ParkingCall(LocalCallApplication):
             _LOGGER.warning("Parking hold audio is unavailable; retaining the call in silence", exc_info=True)
 
     async def run(self):
+        registry, token = call_registry(self.hass), self.session.token
+        def current():
+            return (self.session.owns(token) and self.session.owner == self.owner
+                and registry.get_session(token.call_id, generation=token.generation) is self.session
+                and registry.resource_for(token.call_id, "parking") is self)
         try:
+            if not current():
+                return
             await self.answer()
+            if not current():
+                return
             if self.settings.get("hold_media"):
                 self.music_task = self.session.create_task(self._music(), name="parking-hold-audio")
             self.lot.arm_return(self.parked, float(self.settings["timeout"]), self._return)
@@ -176,9 +185,11 @@ class ParkingCall(LocalCallApplication):
         except asyncio.CancelledError:
             raise
         except Exception:
+            if not current():
+                return
             _LOGGER.exception("Parking setup failed call_id=%s", self.session.call_id)
-            call_registry(self.hass).request_termination(self.session.call_id,
-                TerminationIntent("parking_failed", response_status=503), generation=self.session.generation)
+            registry.request_termination(token.call_id,
+                TerminationIntent("parking_failed", response_status=503), generation=token.generation)
 
     async def resume(self):
         self.require_current()
@@ -589,6 +600,15 @@ async def prepare_parking_pickup(hass, invite, slot, local_ip):
     application = registry.resource_for(session.call_id, "parking")
     if (application is None or application.media is None or not application.answered
             or caller in session.endpoint_claims or registry.get_session(invite.call_id) is not None):
+        reason = ("app_missing" if application is None else
+                  "media_missing" if application.media is None else
+                  "not_answered" if not application.answered else
+                  "source_already_participant" if caller in session.endpoint_claims else
+                  "incoming_session_exists")
+        _LOGGER.debug(
+            "Parking pickup rejected reason=%s caller=%s incoming_call_id=%s parked_call_id=%s slot=%s",
+            reason, caller, invite.call_id, session.call_id, slot,
+        )
         claim.rollback()
         return SipInviteResult(486, "Busy Here")
     prepared = None

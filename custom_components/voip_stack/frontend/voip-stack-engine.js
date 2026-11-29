@@ -1018,6 +1018,13 @@ class VoipStackEngine extends EventTarget {
     return Boolean(this._video?.canSend);
   }
 
+  videoCameraEnabledFor(endpointId, callId) {
+    const video = this._video;
+    if (!callId || !endpointId || this._callId !== callId || this._endpointId !== endpointId ||
+        !video?.active || video.callId !== callId || video.endpointId !== endpointId) return null;
+    return video.cameraEnabled;
+  }
+
   get mediaDeviceState() {
     return {
       ...this._mediaDevices.state,
@@ -2383,10 +2390,8 @@ class VoipStackEngine extends EventTarget {
     ) return;
 
     if (video.active && video.callId === wantedCallId) {
-      await video.setCameraEnabled(
-        Boolean(statePayload?.send_video),
-        wantedEndpoint,
-      );
+      // The existing media socket publishes committed camera choices. A phone
+      // preference snapshot cannot override this call's authenticated contract.
       return;
     }
     if (this._videoAttachPromise && this._videoAttachCallId === wantedCallId) {

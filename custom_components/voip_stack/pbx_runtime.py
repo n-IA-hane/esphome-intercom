@@ -219,7 +219,7 @@ class SipEndpointRuntime(CallRuntimeApi):
     def _state_snapshot(self, session: EndpointCallSession) -> CallStateSnapshot:
         """Read media attributes from their SIP owners, without a BLF state copy."""
         manager = self.component("udp_listener")
-        media = []
+        contracts = []
         for leg in session.legs.values():
             contract = getattr(leg.dialog, "dialog", None)
             if contract is None and manager is not None:
@@ -227,16 +227,28 @@ class SipEndpointRuntime(CallRuntimeApi):
                 if reader is not None:
                     contract = reader(leg.sip_call_id)
             if contract is not None:
-                video = getattr(contract, "video_format", None)
-                media.append((leg.leg_id, tuple(str(value) for value in (
-                    getattr(contract, "local_audio_direction", "sendrecv"),
-                    getattr(contract, "remote_audio_direction", "sendrecv"),
-                    getattr(contract, "remote_audio_connection_held", False),
-                    getattr(contract, "local_video_direction", ""),
-                    getattr(video, "direction", ""),
-                    video is not None,
-                    getattr(contract, "remote_video_connection_held", False),
-                ))))
+                contracts.append((leg.leg_id, contract))
+        # Inbound browser calls claim their SIP source without a separate leg.
+        # Its accepted UAS contract still participates in commit deduplication.
+        if manager is not None and not any(
+            leg.sip_call_id == session.call_id for leg in session.legs.values()
+        ):
+            reader = getattr(manager, "invite_for_call", None)
+            contract = reader(session.call_id) if reader is not None else None
+            if contract is not None:
+                contracts.append((session.call_id, contract))
+        media = []
+        for identity, contract in contracts:
+            video = getattr(contract, "video_format", None)
+            media.append((identity, tuple(str(value) for value in (
+                getattr(contract, "local_audio_direction", "sendrecv"),
+                getattr(contract, "remote_audio_direction", "sendrecv"),
+                getattr(contract, "remote_audio_connection_held", False),
+                getattr(contract, "local_video_direction", ""),
+                getattr(video, "direction", ""),
+                video is not None,
+                getattr(contract, "remote_video_connection_held", False),
+            ))))
         return CallStateSnapshot.capture(session, media)
 
     def _commit_state(self, session: EndpointCallSession, *, notify: bool = True) -> CallStateSnapshot | None:

@@ -2,6 +2,12 @@
 
 ## 2026.12.0-dev
 
+- Refresh the dashboard after navigating back to an active call, and show
+  remote hold changes without reloading the page. Answer with video uses the
+  camera choice for that call while preserving your saved Send video preference.
+- Hold an established video stream before moving its media endpoint when
+  parking. A failed move restores the original call; an immediate pickup cannot
+  be ended by the previous parking task finishing late.
 - Enable the card's Park action for video calls supported by the PBX. Retrieve
   the call on an audio-only SIP phone, or keep video with a compatible phone.
   Parking it again preserves the source's video offer for a later video pickup.

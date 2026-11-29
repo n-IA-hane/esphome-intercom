@@ -557,9 +557,9 @@ assert.equal(activityEngine.softphoneCallIdFor("test"), "active-call");
 stopActivity();
 activityEngine.releaseSoftphoneSession("active-call", "test");
 
-// The backend phone snapshot remains authoritative while a video call is
-// already attached: changing Send Video must reconcile the live camera
-// sender, not merely affect the next call.
+// The authenticated media socket owns the active call's camera authorization.
+// Repeated phone preference snapshots cannot override a per-call answer choice;
+// accepted camera changes arrive on that media socket as committed updates.
 const liveVideoPreference = new Engine();
 liveVideoPreference._callId = "live-video-call";
 liveVideoPreference._endpointId = "kitchen";
@@ -567,6 +567,8 @@ const cameraSelections = [];
 liveVideoPreference._video = {{
   active: true,
   callId: "live-video-call",
+  endpointId: "kitchen",
+  cameraEnabled: true,
   setCameraEnabled: async (enabled, endpointId) => {{
     cameraSelections.push([enabled, endpointId]);
   }},
@@ -583,7 +585,10 @@ await liveVideoPreference._ensureVideo({{
   endpoint_id: "kitchen",
   send_video: false,
 }});
-assert.deepEqual(cameraSelections, [[true, "kitchen"], [false, "kitchen"]]);
+assert.deepEqual(cameraSelections, []);
+assert.equal(liveVideoPreference.videoCameraEnabledFor("kitchen", "live-video-call"), true);
+assert.equal(liveVideoPreference.videoCameraEnabledFor("other", "live-video-call"), null);
+assert.equal(liveVideoPreference.videoCameraEnabledFor("kitchen", "other-call"), null);
 
 // Media ownership identity survives a reload of the originating browsing
 // context and is part of the Home Assistant signed path. The backend rejects

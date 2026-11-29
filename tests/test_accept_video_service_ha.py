@@ -53,7 +53,8 @@ async def test_public_browser_answer_commits_receive_video_independently_of_came
 
 
 @pytest.mark.parametrize("accept,send", [(False, True), (True, False), (True, True)])
-async def test_public_sip_browser_answer_declares_atomic_video_choice_on_udp(lab, monkeypatch, accept, send):
+@pytest.mark.parametrize("camera_allowed", [True, False])
+async def test_public_sip_browser_answer_declares_atomic_video_choice_on_udp(lab, monkeypatch, accept, send, camera_allowed):
     import asyncio
     import socket
     import re
@@ -73,7 +74,7 @@ async def test_public_sip_browser_answer_declares_atomic_video_choice_on_udp(lab
     with udp, tcp:
         listener_port = udp.getsockname()[1]
     lab.runtime.transport_config.update(sip_port=listener_port,
-        **{CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
+        **{CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: camera_allowed})
     monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
     monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: lab.roster)
@@ -111,6 +112,7 @@ async def test_public_sip_browser_answer_declares_atomic_video_choice_on_udp(lab
             remote_sip_port=listener_port, timeout=3)
         assert result == "ringing"
         call_id = caller.dialog_ids.call_id
+        assert not _ha_softphone_store(lab.hass, browser.endpoint_id).get("send_video", False)
         await lab.hass.services.async_call("voip_stack", "answer", {
             "device_id": browser.device_id, "call_id": call_id,
             "media_client_id": "udp-answer-owner", "accept_video": accept, "send_video": send,
@@ -120,12 +122,24 @@ async def test_public_sip_browser_answer_declares_atomic_video_choice_on_udp(lab
         assert answer.count(b"m=") == 2
         assert caller.dialog.send_format.sample_rate == caller.dialog.recv_format.sample_rate == 16000
         media = lab.calls.resource_for(call_id, "softphone_media")
-        assert media["camera_send_authorized"] is (accept and send)
+        from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
+        from custom_components.voip_stack.video_ws_view import _active_video_session
+        snapshot = _ha_softphone_state(lab.hass, browser.endpoint_id)
+        assert snapshot["send_video"] is False, "A per-call answer never persists the camera preference"
+        camera_sends = bool(accept and send and camera_allowed)
+        assert media["camera_send_authorized"] is camera_sends
+        video_session = _active_video_session(lab.hass, browser.endpoint_id)
+        if accept:
+            assert video_session is not None
+            assert video_session.camera_send_enabled is camera_sends
+            assert video_session.can_send is camera_sends
+        else:
+            assert video_session is None
         video_port = int(re.search(rb"m=video (\d+) ", answer)[1])
         assert video_port > 0 if accept else video_port == 0
         if accept:
-            assert sdp.parse_video_sdp(answer)["direction"] == ("sendrecv" if send else "recvonly")
-        assert media["video_direction"] == ("inactive" if not accept else "sendrecv" if send else "recvonly")
+            assert sdp.parse_video_sdp(answer)["direction"] == ("sendrecv" if camera_sends else "recvonly")
+        assert media["video_direction"] == ("inactive" if not accept else "sendrecv" if camera_sends else "recvonly")
         assert media["media_client_id"] == "udp-answer-owner"
         if accept:
             # The first media packet reaches the socket reserved by the answer

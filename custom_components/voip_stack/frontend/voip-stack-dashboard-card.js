@@ -128,7 +128,12 @@ class VoipStackDashboardCard extends HTMLElement {
     if (!this._unsubPhones) {
       this._unsubPhones = voipStackEngine.subscribePhoneStates((event) => {
         if (!this.isConnected) return;
-        if (this._store.apply(event)) { this._bindOwner(); this._render(); }
+        if (this._store.apply(event)) {
+          // A fresh subscription can replace phones while reusing a revision.
+          // Invalidate before owner binding, which can replay state and render.
+          if (event.kind === "snapshot") this._renderKey = "";
+          this._bindOwner(); this._render();
+        }
       });
     }
     this._entityIds.update(this._hass, () => this._catalogChanged());

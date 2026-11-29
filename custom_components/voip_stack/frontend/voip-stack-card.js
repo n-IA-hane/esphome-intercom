@@ -2236,7 +2236,9 @@ class VoipStackCard extends HTMLElement {
         : !!this._videoSendSwitchEntityId;
       els.videoCameraRow.hidden = !(showSettingsPanel && cameraAvailable);
       els.videoCameraCheckbox.checked = softphoneMode
-        ? !!this._softphoneSnapshot?.send_video
+        ? voipStackEngine.videoCameraEnabledFor?.(
+          this._getSoftphoneEndpointId(), this._sessionCallId(),
+        ) ?? !!this._softphoneSnapshot?.send_video
         : this._entityState(this._videoSendSwitchEntityId).toLowerCase() === "on";
     }
     if (els.dndRow) {

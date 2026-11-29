@@ -3,13 +3,91 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from .core import rtp
 from .endpoint_session import CleanupStage, TerminationIntent
 from .local_call_media import ApplicationCallSource, LocalCallMedia
 from .media_ports import RtpPortReservation
 from .runtime_data import require_runtime_data
+from .session_cleanup import async_wait_for_cleanup
+
+
+@dataclass(slots=True)
+class _VideoHoldUpdate:
+    """Two committed SIP offers, compensated through their existing owner."""
+
+    source: OwnedSipSource
+    original_port: int
+    formats: tuple
+    steps: list = field(default_factory=list)
+    restored: bool = False
+    identity: tuple = field(init=False)
+
+    def __post_init__(self):
+        self.identity = (self.source.client or self.source.server, self.source.dialog.call_id, self.source.generation)
+
+    def validate(self, *, media_idle=True):
+        source = self.source
+        source.validate(media_idle=media_idle)
+        wire_id = source.client.dialog_ids.call_id if source.client is not None else source.dialog.call_id
+        if ((source.client or source.server) is not self.identity[0]
+                or wire_id != self.identity[1] or source.generation != self.identity[2]):
+            raise RuntimeError("The retained SIP video hold owner changed")
+
+    @property
+    def candidate(self):
+        return self.steps[-1].candidate
+
+    def commit(self):
+        self.validate()
+        return bool(not self.restored and self.steps and self.source.dialog is self.candidate)
+
+    async def restore(self, **_kwargs):
+        if self.restored:
+            return True
+        from .core import sdp
+
+        source = self.source
+        for index in range(len(self.steps) - 1, -1, -1):
+            self.validate(media_idle=False)
+            step = self.steps[index]
+            if index < len(self.steps) - 1:
+                held = self.steps[index + 1]
+                current = source.dialog
+                fields = ("call_id", "remote_video_rtp_host",
+                    "remote_video_rtp_port", "remote_video_rtcp_host", "remote_video_rtcp_port",
+                    "remote_video_connection_held", "remote_video_rtcp_mux")
+                def video_contract(value):
+                    # Non-H264 formats do not carry these H264 defaults on
+                    # the wire. All negotiated codec and media fields remain.
+                    return value if value is None or value.encoding == "H264" else replace(value,
+                        profile_level_id="", packetization_mode=0, level_asymmetry_allowed=False, sprop_parameter_sets="")
+                if (step.endpoint is not held.endpoint or step.call_id != held.call_id
+                        or any(getattr(current, name, None) != getattr(held.previous, name, None) for name in fields)
+                        or any(video_contract(getattr(current, name)) != video_contract(getattr(held.previous, name))
+                            for name in ("video_format", "local_video_format"))):
+                    return False
+                if step.call_id is None:
+                    local = (current.local_video_rtp_port, current.local_video_direction)
+                    expected = (held.previous.local_video_rtp_port, held.previous.local_video_direction)
+                else:
+                    dialog = step.endpoint.active_dialogs.get(step.call_id)
+                    description = sdp.parse_video_sdp(dialog.local_sdp_body) if dialog is not None else None
+                    local = (int(description["media_port"]), description["direction"]) if description else (0, "inactive")
+                    expected = (self.original_port if held.previous.video_format is not None else 0,
+                        held.previous_video_direction or "inactive")
+                if local != expected:
+                    return False
+                # The next compensation produced this exact, validated held
+                # dialog. Restore the original offer from that new generation.
+                step = replace(step, candidate=current, committed=True)
+            if not await step.restore(local_video_rtp_port=self.original_port, video_formats=self.formats):
+                return False
+            source._refresh_dialog()
+            self.validate(media_idle=False)
+        self.restored = True
+        return True
 
 
 @dataclass(slots=True)
@@ -116,7 +194,7 @@ class OwnedSipSource:
             result.close, stage=CleanupStage.MEDIA, generation=session.generation)
         return result
 
-    def validate(self):
+    def validate(self, *, media_idle=True):
         runtime = require_runtime_data(self.hass)
         registry = runtime.sip
         if (self.adopted or not registry.is_generation_current(self.session.call_id, self.generation)
@@ -127,11 +205,52 @@ class OwnedSipSource:
                 or (self.client is None and self.server.invite_for_call(self.session.call_id) is not self.dialog)):
             raise RuntimeError("The retained SIP source changed during destination preparation")
         if self.active is not None:
-            self.active.validate_handoff()
+            if media_idle:
+                self.active.validate_handoff()
+            elif (self.active.handoff_transport is None or self.active.audio_state is None
+                    or self.active.audio_state.transferred):
+                raise RuntimeError("The browser media lease ended during source compensation")
         else:
             owner = runtime.media.owners_for("audio").get(f"{self.endpoint_id}|{self.session.call_id}")
             if owner is not None and not owner.released.is_set():
                 raise RuntimeError("A card media connection started while preparing the transfer")
+
+    def _refresh_dialog(self):
+        self.dialog = self.client.dialog if self.client is not None else self.server.invite_for_call(self.session.call_id)
+        self.invite = (ApplicationCallSource.from_client(self.client, call_id=self.session.call_id,
+            caller=self.invite.caller, trunk_id=str(self.session.metadata.get("inbound_trunk_id") or ""),
+            allow_video=True) if self.client is not None else self.dialog)
+
+    async def _prepare_video_hold_update(self, original_port, relay_port, formats):
+        from .bridge_media_updates import prepare_source_video_update
+
+        update = _VideoHoldUpdate(self, original_port, formats)
+        async def step(port):
+            prepared = await prepare_source_video_update(self.hass, self.session.call_id,
+                source_client=self.client, local_video_rtp_port=port,
+                video_formats=formats, video_direction="inactive")
+            if prepared is not None:
+                update.steps.append(prepared)
+            update.validate()
+            if prepared is None:
+                raise RuntimeError("The retained SIP source rejected video hold")
+            if not prepared.commit():
+                raise RuntimeError("The retained SIP source rejected video hold")
+            self._refresh_dialog()
+            update.validate()
+        try:
+            # Finish each owned offer before propagating cancellation, so an
+            # accepted SDP always has its compensation handle and snapshot.
+            for port in (original_port, relay_port):
+                await async_wait_for_cleanup(self.session.create_task(step(port), name="source-video-hold"))
+            return update
+        except BaseException:
+            async def restore():
+                if not await update.restore():
+                    require_runtime_data(self.hass).sip.request_termination(self.session.call_id,
+                        TerminationIntent("source_video_restore_failed"), generation=self.generation)
+            await async_wait_for_cleanup(asyncio.create_task(restore(), name="source-video-hold-restore"))
+            raise
 
     def _commit_resources(self, staged, destination_port, *, preserve_staged=False, connected_party=None):
         registry = require_runtime_data(self.hass).sip
@@ -174,7 +293,6 @@ class OwnedSipSource:
         """Reuse parking's held video child without creating a parking operation."""
         if self.held_video is not None or self.invite.video_format is None:
             return self.held_video
-        from .bridge_media_updates import prepare_source_video_update
         from .config import transport_config
         from .const import CONF_VIDEO_TRANSCODING
         from .core.sdp import local_direction_for_remote
@@ -206,20 +324,16 @@ class OwnedSipSource:
         update = None
         try:
             await relay.start()
-            update = await prepare_source_video_update(self.hass, self.session.call_id,
-                source_client=self.client, local_video_rtp_port=relay.left_port,
-                video_formats=tuple(dict.fromkeys((source.recv_format, source.send_format))), video_direction="inactive")
+            update = await self._prepare_video_hold_update(original_port, relay.left_port,
+                tuple(dict.fromkeys((source.recv_format, source.send_format))))
             self.validate()
             if update is None or not update.commit():
                 raise RuntimeError("The retained SIP source rejected video hold")
             self.held_video = _HeldVideo(relay, source, update, original_port)
-            self.dialog = self.client.dialog if self.client is not None else self.server.invite_for_call(self.session.call_id)
-            self.invite = (ApplicationCallSource.from_client(self.client, call_id=self.session.call_id,
-                caller=self.invite.caller, trunk_id=str(self.session.metadata.get("inbound_trunk_id") or ""),
-                allow_video=True) if self.client is not None else self.dialog)
             relay.left = dialog_video_rtp_peer(update.candidate) if self.client is not None else invite_video_rtp_peer(update.candidate)
             return self.held_video
         except BaseException:
+            self.held_video = None
             try:
                 if update is not None:
                     restored = await update.restore(local_video_rtp_port=original_port,

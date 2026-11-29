@@ -305,7 +305,7 @@ assert.deepEqual(fallbackProbes, [
 assert.equal(softwareConfig.hardwareAcceleration, "prefer-software");
 assert.equal(softwareConfig.latencyMode, "quality");
 
-// Camera intent comes from the logical-phone snapshot, not localStorage.
+// Camera intent comes from the authenticated call media contract, not localStorage.
 const preferences = new Video();
 assert.equal(preferences.cameraEnabled, false);
 assert.equal(cameraStorage.size, 0);
@@ -318,7 +318,7 @@ await preferences.setCameraEnabled(false);
 assert.equal(receiveOnlyEvents, 0);
 preferences.close = async () => {{}};
 preferences._wsUrl = async () => "/signed";
-// start() projects send_video before any camera sender can be prepared.
+// A saved preference cannot enable the camera before authenticated negotiation.
 const originalWebSocket = context.WebSocket;
 context.window = {{
   isSecureContext: true,
@@ -337,7 +337,7 @@ await assert.rejects(
     send_video: true,
   }}),
 );
-assert.equal(preferences.cameraEnabled, true);
+assert.equal(preferences.cameraEnabled, false);
 context.WebSocket = originalWebSocket;
 
 // RFC 6184 Main/High streams can arrive in decode order with non-monotonic

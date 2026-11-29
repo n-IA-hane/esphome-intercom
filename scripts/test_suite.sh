@@ -257,6 +257,9 @@ ha_tests=(
   tests/test_source_video_updates_ha.py
   tests/test_media_signaling_contract_ha.py
   tests/test_parking_audio_pickup_ha.py
+  tests/test_parking_startup_owner_ha.py
+  tests/test_owned_video_hold_sequence_ha.py
+  tests/test_sip_hold_monitor_ha.py
   tests/test_atomic_bridge_media_ha.py
   tests/test_parking_video_lifecycle_ha.py
   tests/test_parking_video_transcode_ha.py
@@ -538,6 +541,7 @@ PY
       tests/test_browser_video_lifecycle.py
       tests/test_frontend_media_devices_runtime.py
       tests/test_dashboard_card_runtime.py
+      tests/test_camera_answer_intent_runtime.py
       tests/test_imageattr_browser.py
       -q --tb=short -m browser_real
     )

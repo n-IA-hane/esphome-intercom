@@ -75,6 +75,10 @@ export class VoipStackVideo extends EventTarget {
     return this._callId;
   }
 
+  get endpointId() {
+    return this._endpointId;
+  }
+
   get visible() {
     // SDP only tells us that the peer may send video. Some PBXs advertise a
     // recvonly/sendrecv video line even for an audio-first call and never send
@@ -218,7 +222,6 @@ export class VoipStackVideo extends EventTarget {
     const generation = ++this._generation;
     this._callId = callId;
     this._endpointId = endpointId;
-    this._cameraEnabled = Boolean(statePayload?.send_video);
     this._stats = this._emptyStats();
     const url = await this._wsUrl(callId, endpointId);
     if (
@@ -326,6 +329,10 @@ export class VoipStackVideo extends EventTarget {
   }
 
   _updateMediaSummary(negotiated) {
+    // The authenticated media contract owns this call's camera intent. The
+    // phone's saved Send Camera preference only selects defaults for new calls.
+    this._cameraEnabled = Boolean(negotiated?.can_send) &&
+      Boolean(negotiated?.camera_send_enabled ?? negotiated?.can_send);
     const primaryDirection = negotiated?.can_receive === false && negotiated?.can_send
       ? "send"
       : "receive";
@@ -552,6 +559,7 @@ export class VoipStackVideo extends EventTarget {
       this._sender._resetMediaState();
       this._negotiated = null;
       this._cameraAllowed = false;
+      this._cameraEnabled = false;
       this._emit();
     }
     await senderCleanup;

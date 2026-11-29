@@ -262,6 +262,77 @@ def test_dashboard_real_dom_header_details_and_shared_command_routing(dashboard_
 
 
 @pytest.mark.browser_real
+@pytest.mark.parametrize("replacement", ["terminal", "incoming"])
+def test_dashboard_reconnect_renders_replaced_snapshot_with_same_revision(dashboard_page, tmp_path, replacement):
+    page = dashboard_page
+    page.evaluate("""replacement=>{
+      // The shared engine replays both subscriptions synchronously in production.
+      window.ownerState={endpoint_id:'studio',device_id:'studio-device',state:'idle',
+        call_id:'mario-call',sequence:20,revision:20};
+      engine.pushOwner(ownerState);
+      window.sameConnection=hass.connection;
+      window.sameCard=card;
+      card.remove();
+      window.fixture={...fixture,phones:fixture.phones.map(phone=>({...phone,state:'idle',calls:[]}))};
+      if(replacement==='incoming'){
+        const caller=fixture.phones.find(phone=>phone.endpoint_id==='reception');
+        Object.assign(caller,{state:'in_call',calls:[{id:'replacement-call',generation:8,
+          state:'confirmed',direction:'outgoing',peer_name:'Studio',peer_endpoint_id:'studio'}]});
+        const owner=fixture.phones.find(phone=>phone.endpoint_id==='studio');
+        Object.assign(owner,{state:'ringing',calls:[{id:'replacement-call',generation:8,
+          state:'early',direction:'incoming',peer_name:'Reception',peer_endpoint_id:'reception'}]});
+      }
+      engine.subscribePhoneStates=function(cb){
+        this.phoneSubscribers.add(cb);cb(fixture);
+        return()=>this.phoneSubscribers.delete(cb);
+      };
+      engine.subscribeSoftphoneState=function(cb,selector){
+        this.ownerSubscribers.add(cb);cb(ownerState);
+        return()=>this.ownerSubscribers.delete(cb);
+      };
+      document.body.append(card);
+    }""", replacement)
+    page.wait_for_function("card._ownerSnapshot?.sequence===20")
+    evidence = page.evaluate("""()=>({
+      sameCard:card===sameCard,sameConnection:hass.connection===sameConnection,
+      revision:card._store.revision,ready:card._store.ready,
+      ownerSnapshot:card._ownerSnapshot,
+      phones:[...card._store.phones.values()].map(({endpoint_id,state,calls})=>({endpoint_id,state,calls})),
+      ownerCallVisible:!card.shadowRoot.querySelector('.owner-call').hidden,
+      header:card.shadowRoot.querySelector('.owner-call').innerText,
+      tiles:[...card.shadowRoot.querySelectorAll('.tile')].map(tile=>({key:tile.dataset.key,text:tile.innerText})),
+    })""")
+    (tmp_path / f"same-revision-{replacement}.json").write_text(json.dumps(evidence, indent=2))
+    page.screenshot(path=str(tmp_path / f"same-revision-{replacement}.png"))
+    assert evidence["sameCard"] and evidence["sameConnection"]
+    assert evidence["revision"] == FIXTURE["revision"]
+    assert evidence["ready"]
+    if replacement == "terminal":
+        assert all(not phone["calls"] and phone["state"] == "idle" for phone in evidence["phones"])
+        assert page.locator(".owner-call").is_hidden()
+        assert page.locator(".tile.busy, .tile.ringing, .tile.calling").count() == 0
+        assert page.locator(".tile[data-key='endpoint:office'] .tile-status-copy").inner_text() == "Available"
+    else:
+        assert page.evaluate("card._store.phones.get('studio').calls[0].id") == "replacement-call"
+        assert page.locator(".owner-call").is_visible()
+        assert page.locator(".call-peer").inner_text() == "Reception"
+        assert page.locator(".call-number").inner_text() == "100"
+        assert page.locator(".tile[data-key='endpoint:reception']").get_by_text("In call with Studio", exact=True).is_visible()
+        page.get_by_role("button", name="Answer", exact=True).click()
+        assert page.evaluate("engine.actions.at(-1)") == ["answer", "studio-device", "replacement-call"]
+    assert page.evaluate("[engine.phoneSubscribers.size,engine.ownerSubscribers.size,engine.closed]") == [1, 1, 0]
+    # Repeated HA assignments and duplicate deltas must retain the existing DOM.
+    page.evaluate("""()=>{
+      window.headerRenders=0;
+      const renderHeader=card._renderHeader.bind(card);
+      card._renderHeader=(...args)=>{headerRenders++;return renderHeader(...args)};
+      engine.push({kind:'delta',revision:fixture.revision,phones:[]});
+      card.hass=hass;card._render();
+    }""")
+    assert page.evaluate("headerRenders") == 0
+
+
+@pytest.mark.browser_real
 def test_dashboard_optional_title_uses_owner_and_omits_missing_extension(dashboard_page):
     page = dashboard_page
     for title in (None, "", "   "):
