@@ -160,14 +160,15 @@ async def test_partial_account_admission_releases_locally_prepared_attempts(acco
 
     lab = account_lab.lab
     stream = tts_fixture(monkeypatch, lab)
-    # REGISTER discovery is a service task, not call-owned state. Complete the
-    # actual known probes before taking an independent resource baseline.
-    probes = tuple(lab.runtime.capability_probes.values())
-    if probes:
-        await asyncio.wait_for(asyncio.gather(*probes), 3)
+    # REGISTER schedules directory refreshes as well as capability probes.
+    # Complete those existing service tasks before measuring call admission.
+    startup_tasks = tuple(lab.runtime.tasks)
+    if startup_tasks:
+        await asyncio.wait_for(asyncio.gather(*startup_tasks), 3)
     baseline_fds = _socket_fds()
     baseline = runtime_resource_snapshot(lab.calls, rtp_port_pool=lab.runtime.rtp_port_pool,
         call_artifacts=lab.calls, browser_media=lab.runtime.media, runtime_tasks=lab.runtime.tasks)
+    assert baseline["resource_counts"]["runtime_tasks"] == 0, baseline
     prepared, bound_sockets, injected = [], [], []
     original_prepare = EndpointDialer.prepare_outbound_leg
 
