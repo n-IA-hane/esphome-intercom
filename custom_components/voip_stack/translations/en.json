@@ -122,7 +122,7 @@
           "trunk_password": "Password",
           "trunk_register_expires": "REGISTER expires",
           "trunk_outbound_proxy": "Outbound proxy",
-          "trunk_inbound_default_target": "Fallback destination",
+          "trunk_inbound_default_target": "Incoming destination",
           "automation_routing_enabled": "Allow automations to select the inbound destination",
           "trunk_allowed_ips": "Allowed incoming IP addresses",
           "trunk_audio_codecs": "Audio codec preference",
@@ -690,7 +690,7 @@
             "trunk_password": "Password",
             "trunk_register_expires": "REGISTER expires",
             "trunk_outbound_proxy": "Outbound proxy",
-            "trunk_inbound_default_target": "Fallback destination",
+            "trunk_inbound_default_target": "Incoming destination",
             "automation_routing_enabled": "Allow automations to select the inbound destination",
             "trunk_allowed_ips": "Allowed incoming IP addresses",
             "trunk_audio_codecs": "Audio codec preference",
@@ -1081,7 +1081,8 @@
     "dtmf_result": {
       "options": {
         "received": "Digits received",
-        "timeout": "Input wait expired"
+        "timeout": "Input wait expired",
+        "completed": "Input collection completed"
       }
     },
     "call_outcome": {

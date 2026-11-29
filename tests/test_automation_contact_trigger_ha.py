@@ -202,7 +202,7 @@ async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypa
 
 
 @pytest.mark.parametrize("field", ["destination_device", "destination_entity"])
-@pytest.mark.parametrize("digits", ["1", "111"])
+@pytest.mark.parametrize("digits", ["1", "111", "0042"])
 @pytest.mark.parametrize(("forward_input", "collection_status"), [
     ("templated", "timeout"), ("extension", "timeout"),
     ("collected", "timeout"), ("collected", "received"),
@@ -278,7 +278,7 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
     else:
         wait_action["response_variable"] = "selection"
         forward_data = {
-            "destination": "{{ 'bedroom0' if selection.digits in ['1', '111'] else 'invalid-selection' }}",
+            "destination": "{{ 'bedroom0' if selection.digits in ['1', '111', '0042'] else 'invalid-selection' }}",
             "on_failure": "terminate"}
     actions = [
         {"action": "voip_stack.tts_say", "data": {"tts_entity_id": "tts.test", "message": "Wake up"}},

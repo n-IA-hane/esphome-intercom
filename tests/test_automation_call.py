@@ -959,3 +959,37 @@ async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(a
     finally:
         detach()
         await terminate(app.session.call_id, TerminationIntent('test_done'))
+
+
+async def test_new_input_wait_clears_previous_digits_even_when_cancelled(application):
+    from custom_components.voip_stack.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.const import SIP_DTMF_EVENT
+
+    app, registry, _peer, _released = application
+    execution = CallExecution(app.session.token, {})
+    binding = current_execution.set(execution)
+    first = second = None
+    try:
+        first = asyncio.create_task(app.wait_for_dtmf(service(app, max_digits=2, timeout=1)))
+        async with asyncio.timeout(2):
+            while not app.answered:
+                await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        event = {'call_id': app.session.call_id, 'generation': app.session.generation, 'source_leg': 'caller'}
+        for digit in '42':
+            app.hass.bus.async_fire(SIP_DTMF_EVENT, {**event, 'digit': digit})
+        assert await first == {'status': 'received', 'digits': '42'}
+        assert execution.dtmf_result['digits'] == '42'
+        second = asyncio.create_task(app.wait_for_dtmf(service(app, timeout=1)))
+        async with asyncio.timeout(2):
+            while execution.dtmf_result is not None:
+                await asyncio.sleep(0)
+        await registry.request_termination(app.session.call_id, TerminationIntent('test_done'))
+        await asyncio.gather(second, return_exceptions=True)
+        assert execution.dtmf_result is None
+    finally:
+        current_execution.reset(binding)
+        for task in (first, second):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(*(task for task in (first, second) if task is not None), return_exceptions=True)

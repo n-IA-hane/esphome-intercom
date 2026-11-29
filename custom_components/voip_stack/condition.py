@@ -112,7 +112,7 @@ class DtmfResultCondition(Condition):
             {
                 vol.Required("options"): {
                     vol.Required("status", default="received"): vol.In(
-                        ["received", "timeout"]
+                        ["received", "timeout", "completed"]
                     ),
                     vol.Optional("digits"): cv.string,
                 }
@@ -128,7 +128,9 @@ class DtmfResultCondition(Condition):
         result = execution.dtmf_result if execution is not None else None
         return (
             result is not None
-            and result["status"] == self._options["status"]
+            and (result["status"] in {"received", "timeout"}
+                 if self._options["status"] == "completed"
+                 else result["status"] == self._options["status"])
             and (
                 "digits" not in self._options
                 or result["digits"] == self._options["digits"]

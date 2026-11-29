@@ -111,6 +111,9 @@ def load_service_schemas() -> dict[str, vol.Schema]:
 def schema_fields(schema: vol.Schema) -> set[str]:
     """Return the accepted top-level keys from a voluptuous service schema."""
 
+    if isinstance(schema, vol.All):
+        return set().union(*(schema_fields(validator) for validator in schema.validators
+                             if isinstance(validator, (vol.Schema, vol.All))))
     fields: set[str] = set()
     for key in schema.schema:
         value = key.schema if isinstance(key, vol.Marker) else key

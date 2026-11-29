@@ -418,6 +418,10 @@ A timeout can also contain partial digits. The complete mixed-menu recipe below
 checks the collected number independently of its completion status, so both
 `#` and an inter-digit timeout can select the same destination.
 
+**Input collection completed** matches either existing result, `received` or
+`timeout`, while checking the complete string. It does not add a response
+status. Existing conditions that omit Result still default to Digits received.
+
 Phone availability is different from browser media readiness and a no-answer
 timer. In the preview, an enabled browser phone remains logically available
 while its frontend is closed. The availability condition does not prove that
@@ -1470,48 +1474,30 @@ actions:
       terminator: ""
   - choose:
       - conditions:
-          - condition: or
-            conditions:
-              - condition: voip_stack.is_dtmf_result
-                options:
-                  status: received
-                  digits: "1"
-              - condition: voip_stack.is_dtmf_result
-                options:
-                  status: timeout
-                  digits: "1"
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: "1"
         sequence:
           - action: voip_stack.forward
             data:
               destination: Reception
               on_failure: terminate
       - conditions:
-          - condition: or
-            conditions:
-              - condition: voip_stack.is_dtmf_result
-                options:
-                  status: received
-                  digits: "2"
-              - condition: voip_stack.is_dtmf_result
-                options:
-                  status: timeout
-                  digits: "2"
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: "2"
         sequence:
           - action: voip_stack.forward
             data:
               destination: Support
               on_failure: terminate
       - conditions:
-          - condition: or
-            conditions:
-              - condition: voip_stack.is_dtmf_result
-                options:
-                  status: received
-                  digits: ""
-              - condition: voip_stack.is_dtmf_result
-                options:
-                  status: timeout
-                  digits: ""
+          - condition: voip_stack.is_dtmf_result
+            options:
+              status: completed
+              digits: ""
         sequence:
           - action: voip_stack.tts_say
             data:
@@ -1632,16 +1618,10 @@ actions:
               terminator: "#"
           - choose:
               - conditions:
-                  - condition: or
-                    conditions:
-                      - condition: voip_stack.is_dtmf_result
-                        options:
-                          status: received
-                          digits: !secret voip_gate_pin
-                      - condition: voip_stack.is_dtmf_result
-                        options:
-                          status: timeout
-                          digits: !secret voip_gate_pin
+                  - condition: voip_stack.is_dtmf_result
+                    options:
+                      status: completed
+                      digits: !secret voip_gate_pin
                   - condition: voip_stack.is_call_state
                     options:
                       state: in_call
@@ -1671,12 +1651,11 @@ matches**. Set **Result: Received** and **Expected digits: 1** for Home, or
 field empty. The triggering call and the latest collected input are already
 available to these native conditions.
 
-For the PIN, use an ordinary **Or** group with two **Caller keypad input
-matches** conditions. Both use the same expected PIN: one accepts **Received**
-for confirmation with `#`, the other **Timeout** for completion after the gap.
-Enter the expected PIN directly in these editor fields for an editor-managed
-automation. The file-managed example above instead resolves `!secret` in those
-same fields. Neither method needs a template or a helper entity.
+For the PIN, use **Caller keypad input matches**, choose **Input collection
+completed**, and enter the expected PIN. This accepts both confirmation with
+`#` and completion after the gap. Enter the expected PIN directly for an editor-managed
+automation. The file-managed example above instead resolves `!secret` in that
+same field. Neither method needs a template or a helper entity.
 
 The first wait collects one key, so `1` or `2` selects its branch immediately.
 The PIN wait collects the whole input for up to 15 seconds. `#` confirms early

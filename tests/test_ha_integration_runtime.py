@@ -1249,3 +1249,32 @@ async def test_identity_repair_uses_native_subentry_ownership_when_available(has
     else:
         assert key in issues.issues  # Stable11.1 keeps the existing entry owner.
     async_sync_phone_identity_issue(hass, entry)
+
+
+@pytest.mark.parametrize(('selection', 'result', 'expected'), [
+    ({'digits': '1'}, {'status': 'received', 'digits': '1'}, True),
+    ({'digits': '1'}, {'status': 'timeout', 'digits': '1'}, False),
+    ({'status': 'completed', 'digits': '1'}, {'status': 'received', 'digits': '1'}, True),
+    ({'status': 'completed', 'digits': '1'}, {'status': 'timeout', 'digits': '1'}, True),
+    ({'status': 'completed', 'digits': '1'}, {'status': 'timeout', 'digits': '111'}, False),
+    ({'status': 'completed', 'digits': '0042'}, {'status': 'timeout', 'digits': '0042'}, True),
+    ({'status': 'completed', 'digits': '0042'}, {'status': 'received', 'digits': '42'}, False),
+    ({'status': 'completed', 'digits': ''}, {'status': 'timeout', 'digits': ''}, True),
+    ({'status': 'completed'}, {'status': 'cancelled', 'digits': '1'}, False),
+    ({'status': 'completed'}, None, False),
+])
+async def test_keypad_completion_condition_keeps_existing_result_contract(hass, selection, result, expected):
+    from homeassistant.helpers.condition import ConditionConfig
+    from custom_components.voip_stack.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.condition import DtmfResultCondition
+    from custom_components.voip_stack.endpoint_session import CallToken
+
+    validated = await DtmfResultCondition.async_validate_config(hass, {'options': selection})
+    checker = DtmfResultCondition(hass, ConditionConfig(options=validated['options']))
+    execution = CallExecution(CallToken('condition-contract', 1), {}, dtmf_result=result)
+    binding = current_execution.set(execution)
+    try:
+        assert checker._async_check() is expected
+        assert execution.dtmf_result == result
+    finally:
+        current_execution.reset(binding)

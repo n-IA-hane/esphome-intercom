@@ -122,7 +122,7 @@
           "trunk_password": "Senha",
           "trunk_register_expires": "Expiração do REGISTER",
           "trunk_outbound_proxy": "Proxy de saída",
-          "trunk_inbound_default_target": "Destino alternativo",
+          "trunk_inbound_default_target": "Destino de entrada",
           "automation_routing_enabled": "Permitir que automações selecionem o destino de entrada",
           "trunk_allowed_ips": "Endereços IP de entrada permitidos",
           "trunk_audio_codecs": "Audio codec preference",
@@ -690,7 +690,7 @@
             "trunk_password": "Senha",
             "trunk_register_expires": "Expiração do REGISTER",
             "trunk_outbound_proxy": "Proxy de saída",
-            "trunk_inbound_default_target": "Destino alternativo",
+            "trunk_inbound_default_target": "Destino de entrada",
             "automation_routing_enabled": "Permitir que automações selecionem o destino de entrada",
             "trunk_allowed_ips": "Endereços IP de entrada permitidos",
             "trunk_audio_codecs": "Audio codec preference",
@@ -1081,7 +1081,8 @@
     "dtmf_result": {
       "options": {
         "received": "Dígitos recebidos",
-        "timeout": "Tempo de espera da entrada esgotado"
+        "timeout": "Tempo de espera da entrada esgotado",
+        "completed": "Coleta de dígitos concluída"
       }
     },
     "call_outcome": {

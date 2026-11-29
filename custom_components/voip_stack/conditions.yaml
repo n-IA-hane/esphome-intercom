@@ -39,6 +39,7 @@ is_dtmf_result:
           options:
           - received
           - timeout
+          - completed
           translation_key: dtmf_result
     digits:
       selector:

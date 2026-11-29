@@ -122,7 +122,7 @@
           "trunk_password": "Password",
           "trunk_register_expires": "Scadenza REGISTER",
           "trunk_outbound_proxy": "Proxy outbound",
-          "trunk_inbound_default_target": "Destinazione di fallback",
+          "trunk_inbound_default_target": "Destinazione in ingresso",
           "automation_routing_enabled": "Consenti alle automazioni di scegliere la destinazione in ingresso",
           "trunk_allowed_ips": "Indirizzi IP autorizzati in ingresso",
           "trunk_audio_codecs": "Preferenza codec audio",
@@ -690,7 +690,7 @@
             "trunk_password": "Password",
             "trunk_register_expires": "Scadenza REGISTER",
             "trunk_outbound_proxy": "Proxy outbound",
-            "trunk_inbound_default_target": "Destinazione di fallback",
+            "trunk_inbound_default_target": "Destinazione in ingresso",
             "automation_routing_enabled": "Consenti alle automazioni di scegliere la destinazione in ingresso",
             "trunk_allowed_ips": "Indirizzi IP autorizzati in ingresso",
             "trunk_audio_codecs": "Preferenza codec audio",
@@ -1081,7 +1081,8 @@
     "dtmf_result": {
       "options": {
         "received": "Cifre ricevute",
-        "timeout": "Nessuna risposta entro il tempo scelto"
+        "timeout": "Nessuna risposta entro il tempo scelto",
+        "completed": "Raccolta delle cifre completata"
       }
     },
     "call_outcome": {
@@ -1774,13 +1775,13 @@
       "message": "Il trunk SIP selezionato non è disponibile. Controlla il suo sensore Pronto."
     },
     "collected_input_requires_call": {
-      "message": "Usa le cifre raccolte dopo Attendi input tastiera in un’automazione con una chiamata attiva."
+      "message": "Usa le cifre raccolte dopo Attendi input tastiera in un'automazione con una chiamata attiva."
     },
     "forward_destination_conflict": {
       "message": "Scegli Destinazione oppure Usa le cifre raccolte, non entrambi."
     },
     "collected_input_unavailable": {
-      "message": "Nessuna cifra disponibile per questa chiamata. Aggiungi prima Attendi input tastiera e gestisci l’input vuoto in un ramo separato."
+      "message": "Nessuna cifra disponibile per questa chiamata. Aggiungi prima Attendi input tastiera e gestisci l'input vuoto in un ramo separato."
     }
   },
   "entity": {
@@ -2922,7 +2923,7 @@
         },
         "use_collected_digits": {
           "name": "Usa le cifre raccolte",
-          "description": "Inoltra alla sequenza completa raccolta dall’ultima azione Attendi input tastiera di questa chiamata. Lascia vuota Destinazione. La pausa o il tasto di conferma possono completare la raccolta, senza template o variabili di risposta."
+          "description": "Inoltra alla sequenza completa raccolta dall'ultima azione Attendi input tastiera di questa chiamata. Lascia vuota Destinazione. La pausa o il tasto di conferma possono completare la raccolta, senza template o variabili di risposta."
         }
       },
       "sections": {
