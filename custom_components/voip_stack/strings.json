@@ -1381,10 +1381,23 @@
           "confirm": {
             "title": "Retry account migration",
             "description": "Retry after resolving the reported configuration conflict."
+          },
+          "retire_legacy_sensor": {
+            "title": "Retire the duplicate legacy call-state sensor",
+            "description": "Old sensor to retire: {legacy_entity}\nCurrent sensor to keep: {current_entity}\n\nThese two sensors belong to the same phone. Before continuing, update any automations, scripts or dashboards that use the old sensor to use the current sensor instead.\n\nConfirm to remove only the old sensor and retry the upgrade. The current sensor, phone device, account and SIP credentials are retained. Cancel to leave both sensors unchanged.",
+            "data": {
+              "confirm_retirement": "I have updated the old sensor references and want to retire it"
+            }
           }
         },
         "error": {
-          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry."
+          "migration_retry_failed": "Migration remains blocked. Correct the account settings or resolve the reported conflict, then retry.",
+          "confirm_retirement_required": "Confirm that you have updated the old sensor references before retiring it.",
+          "retirement_selection_changed": "Nothing was removed. The displayed sensors or their account changed. Close and reopen this Repair to review the current selection.",
+          "sensor_retired_migration_failed": "The old sensor was retired, but the upgrade is still blocked. Review the remaining Repairs, correct the reported conflict and retry. The old sensor will not be recreated."
+        },
+        "abort": {
+          "retirement_selection_changed": "The sensor selection changed. Reopen this Repair to review it again."
         }
       }
     },

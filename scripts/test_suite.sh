@@ -290,6 +290,7 @@ ha_tests=(
   tests/test_account_settings_transactions_ha.py
   tests/test_account_identity_ha.py
   tests/test_account_migration_diagnostics_ha.py
+  tests/test_legacy_call_state_retirement_ha.py
   tests/test_account_login_migration_ha.py
   tests/test_account_client_snapshot_ha.py
   tests/test_authorization_registry_ha.py

@@ -34,6 +34,47 @@ _PHONE_ACTIONS = {
 }
 
 
+def _legacy_call_state_retirement_pair(hass, entry):
+    """Identify only the obsolete singleton and its proven native replacement."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+    from .phone_config import phone_endpoint_id
+
+    if entry.state is not ConfigEntryState.MIGRATION_ERROR or entry.disabled_by:
+        return None
+    entities = er.async_get(hass)
+    identity = entities.async_get_entity_id("sensor", DOMAIN, "voip_stack_ha_softphone_call_state")
+    legacy = entities.async_get(identity) if identity else None
+    if legacy is None or legacy.config_entry_id != entry.entry_id or not legacy.config_subentry_id:
+        return None
+    row = entry.subentries.get(legacy.config_subentry_id)
+    if (row is None or row.subentry_type != "phone"
+            or row.data.get("kind") not in ("browser", "sip_account")
+            or row.data.get("managed_esphome")):
+        return None
+    try:
+        references = {phone_endpoint_id(row), str(row.data.get("username") or "")}
+    except (HomeAssistantError, ValueError):
+        return None
+    references.discard("")
+    candidates = [record for record in er.async_entries_for_config_entry(entities, entry.entry_id)
+                  if record.domain == "sensor" and record.platform == DOMAIN
+                  and record.unique_id in {f"phone_endpoint_{key}_call_state" for key in references}]
+    if len(candidates) != 1:
+        return None
+    current = candidates[0]
+    device = dr.async_get(hass).async_get(legacy.device_id) if legacy.device_id else None
+    if (device is None or current.device_id != device.id
+            or current.config_subentry_id != row.subentry_id
+            or device.config_entry_id != entry.entry_id
+            or device.config_subentry_id != row.subentry_id):
+        return None
+    native_keys = {value.removeprefix("phone_endpoint:") for domain, value in device.identifiers
+                   if domain == DOMAIN and value.startswith("phone_endpoint:")}
+    if not native_keys or not native_keys <= references:
+        return None
+    return legacy, current, device, deepcopy(row.as_dict())
+
+
 class AccountMigrationRepairFlow(ConfirmRepairFlow):
     """Edit a conflicting native account even while its entry cannot load."""
 
@@ -41,6 +82,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
         self.entry_id = entry_id
         self.subentry_id = ""
         self._legacy = {}
+        self._legacy_retirement = None
 
     def _conflict_details(self):
         issue = ir.async_get(self.hass).async_get_issue(DOMAIN, "phone_identity_conflict_" + self.entry_id)
@@ -51,6 +93,14 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
         if entry is None:
             return self.async_create_entry(data={})
+        pair = _legacy_call_state_retirement_pair(self.hass, entry)
+        details = self._conflict_details()
+        if pair is not None:
+            legacy, current = pair[:2]
+            if ({details["phone"], details["legacy"]} == {legacy.entity_id, current.entity_id}
+                    or (details["phone"] == legacy.entity_id and details["legacy"] == legacy.unique_id)):
+                self._legacy_retirement = pair
+                return await self.async_step_retire_legacy_sensor()
         rows = [row for row in entry.subentries.values() if row.subentry_type == "phone"]
         choices = [{"value": row.subentry_id, "label": row.title} for row in rows]
         self._legacy = {}
@@ -72,6 +122,34 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
             vol.Required("account", default=self.subentry_id if self.subentry_id in {row['value'] for row in choices} else choices[0]['value']): SelectSelector(
                 SelectSelectorConfig(options=choices, mode="dropdown")),
         }))
+
+    async def async_step_retire_legacy_sensor(self, user_input=None):
+        """Retire the displayed legacy record only after explicit confirmation."""
+        from homeassistant.helpers import entity_registry as er
+
+        entry = self.hass.config_entries.async_get_entry(self.entry_id)
+        pair = self._legacy_retirement
+        if entry is None:
+            return self.async_create_entry(data={})
+        if pair is None:
+            return self.async_abort(reason="retirement_selection_changed")
+        errors = {}
+        if user_input is not None:
+            if user_input.get("confirm_retirement") is not True:
+                errors["base"] = "confirm_retirement_required"
+            elif _legacy_call_state_retirement_pair(self.hass, entry) != pair:
+                errors["base"] = "retirement_selection_changed"
+            else:
+                # Revalidation and removal do not yield: consent applies only
+                # to this exact native registry record and account owner.
+                er.async_get(self.hass).async_remove(pair[0].entity_id)
+                result = await self.async_step_confirm({})
+                if result["type"] == "form":
+                    result["errors"] = {"base": "sensor_retired_migration_failed"}
+                return result
+        return self.async_show_form(step_id="retire_legacy_sensor", errors=errors,
+            description_placeholders={"legacy_entity": pair[0].entity_id, "current_entity": pair[1].entity_id},
+            data_schema=vol.Schema({vol.Required("confirm_retirement", default=False): BooleanSelector()}))
 
     async def async_step_edit_account(self, user_input=None):
         entry = self.hass.config_entries.async_get_entry(self.entry_id)
@@ -202,7 +280,7 @@ class AccountMigrationRepairFlow(ConfirmRepairFlow):
             else:
                 from .sip_account_identity import async_migrate_account_identities
                 await async_migrate_account_identities(self.hass, entry)
-        except (HomeAssistantError, OSError, ValueError, TypeError):
+        except (HomeAssistantError, OSError, ValueError, TypeError, RuntimeError):
             pass
         else:
             if entry.state is not ConfigEntryState.MIGRATION_ERROR:

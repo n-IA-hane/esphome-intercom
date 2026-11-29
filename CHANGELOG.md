@@ -14,6 +14,10 @@
   existing account, subentry, device and entity
   identities, credentials, mailbox and card references. Clear completed retry
   Repairs and keep credential values and raw exceptions out of Repair guidance.
+- Recover an upgrade blocked by duplicate historical call-state sensors through
+  Home Assistant Repairs. Review the old and current sensor, update references
+  to the current one, then explicitly confirm retirement of the old sensor.
+  The account, current sensor, device and SIP credentials are retained.
 - Preserve each legacy provider's settings and enabled state when creating
   named trunk entries. Keep an explicit default or no-default choice, and do
   not merge a separate existing provider into the migrated line.

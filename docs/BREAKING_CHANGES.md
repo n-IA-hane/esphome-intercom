@@ -75,6 +75,15 @@ clears a stale retry notice. Repair descriptions omit credential values and
 raw exception text. Resolve a reported conflict and retry without recreating
 your phones.
 
+If a historical call-state sensor and its replacement both belong to the same
+phone, the Repair shows which old sensor to retire and which current sensor to
+keep. Update any automations, scripts or dashboards that use the old sensor,
+then confirm its retirement. Only that old sensor is removed; the current
+sensor keeps its entity ID, and the phone device, account and SIP credentials
+are retained. Closing the Repair without confirmation leaves both sensors
+unchanged. The Repair retries the upgrade after retirement; any other conflict
+still needs correction through its own Repair.
+
 ![Advanced duration fields in the native Home Assistant Repair](images/advanced-policy-repair.png)
 
 *An example from Home Assistant Repairs: expand the saved settings, correct the invalid audio duration and keep the other prefilled values.*
