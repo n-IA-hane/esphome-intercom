@@ -462,7 +462,7 @@ paths.
 This development tree requires **Home Assistant 2026.11.1 or newer**.
 Use **ESPHome Device Builder 2026.11.1** for the maintained preview firmware
 profiles. Each profile loads its required components, including the selected
-December backports. The [stabilization guide](docs/STABILIZATION.md) lists
+December backports. The [component compatibility reference](docs/STABILIZATION.md) lists
 their sources. The stable **VoIP Stack 2026.11.0** release retains its
 Home Assistant 2026.7 and ESPHome 2026.10 requirements.
 
@@ -511,9 +511,9 @@ copied configuration.
 Choose the exact profile, rather than a board with a similar chip name.
 Statuses below retain the existing profile evidence; they do not certify every
 silicon revision or workload. The [catalog](packages/DEVICE_CATALOG.md) also
-lists VoIP-only and experimental choices. Current development migration gates
-are tracked in [stabilization](docs/STABILIZATION.md); retained screenshots and
-older field tests do not qualify each new firmware build.
+lists VoIP-only and experimental choices. The [component compatibility
+reference](docs/STABILIZATION.md) describes the selected builder and sources.
+Retained screenshots and older field tests do not qualify each new firmware build.
 
 | Device/profile | Support |
 | --- | --- |

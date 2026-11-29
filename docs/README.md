@@ -148,7 +148,9 @@ For an offline or browsable copy, [build the documentation site](DOCUMENTATION_S
 
 - [Managed physical SIP phones and optional provisioning](PHONE_PROVISIONING.md)
 
-The active upstream migration and December Core checkpoint are tracked in
-[Stabilization](STABILIZATION.md).
+The [component compatibility reference](STABILIZATION.md) describes the preview
+builder, source selections and supported API behavior. Contributors can use the
+[session collector APIs](FINAL_SESSION_HARNESS.md) to integrate device, media and
+Dashboard observations into an existing test driver.
 
 - [Account media processing](MEDIA_PROCESSING.md), native per-account TX/RX diagnostics and optional ESP presentation.
