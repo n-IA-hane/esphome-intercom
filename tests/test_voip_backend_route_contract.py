@@ -561,7 +561,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         step = strings["config"]["step"]["trunk"]
         self.assertEqual(
             step["data"]["trunk_inbound_default_target"],
-            "Fallback destination",
+            "Incoming destination",
         )
         self.assertNotIn("trunk_inbound_mode", strings["selector"])
         self.assertNotIn("trunk_dtmf_timeout_ms", step["data"])

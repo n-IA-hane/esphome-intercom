@@ -726,24 +726,17 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
     def test_phone_services_accept_only_the_device_selector(self) -> None:
         services = SERVICES.read_text()
         self.assertIn('phone_selector_fields = {vol.Optional("device_id"):', services)
-        for schema_name in (
-            "sip_answer_schema",
-            "sip_decline_schema",
-            "sip_hangup_schema",
-            "sip_call_schema",
-            "sip_forward_schema",
-            "sip_transfer_schema",
-            "set_dnd_schema",
-            "set_auto_answer_schema",
-            "set_send_video_schema",
-            "set_ha_softphone_settings_schema",
+        from tests.support.service_schemas import load_service_schemas, schema_fields
+
+        schemas = load_service_schemas()
+        for service in (
+            "answer", "decline", "hangup", "call", "forward", "transfer",
+            "set_dnd", "set_auto_answer", "set_send_video", "set_ha_softphone_settings",
         ):
-            schema = services.split(f"{schema_name} = vol.Schema(", 1)[1].split(
-                "extra=vol.PREVENT_EXTRA", 1
-            )[0]
-            self.assertIn("**phone_selector_fields", schema)
-            self.assertNotIn('vol.Optional("endpoint_id")', schema)
-            self.assertNotIn('vol.Optional("entity_id")', schema)
+            fields = schema_fields(schemas[service])
+            self.assertIn("device_id", fields)
+            self.assertNotIn("endpoint_id", fields)
+            self.assertNotIn("entity_id", fields)
 
     def test_websocket_state_subscriptions_keep_internal_endpoint_scoping(self) -> None:
         websocket = (

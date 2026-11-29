@@ -255,7 +255,7 @@ def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> 
         "answer": {"device_id", "send_video"},
         "decline": {"device_id"},
         "hangup": {"device_id"},
-        "forward": {"device_id", "destination", "on_failure", "trunk_id"},
+        "forward": {"device_id", "destination", "use_collected_digits", "on_failure", "trunk_id"},
         "select_inbound_destination": {"destination"},
     }
     for service, primary in expected_primary.items():
