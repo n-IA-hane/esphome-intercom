@@ -2,6 +2,9 @@
 
 ## 2026.12.0-dev
 
+- Enable the card's Park action for video calls supported by the PBX. Retrieve
+  the call on an audio-only SIP phone, or keep video with a compatible phone.
+  Parking it again preserves the source's video offer for a later video pickup.
 - Keep audio connected when a hostname or outbound proxy sends symmetric RTP
   from the selected SIP peer. Media source filtering uses that peer's numeric
   address while retaining the logical SIP destination and rejecting strangers.

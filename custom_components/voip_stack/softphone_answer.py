@@ -286,8 +286,6 @@ async def async_answer_browser_call(
     prepared_video = None
     if parked_media is not None:
         from .bridge_media_updates import prepare_source_video_update
-        if not endpoint_video_enabled:
-            raise _service_error("The parked video call requires video pickup", "video_not_supported")
         video_media_reservation, video_rtp_socket, video_rtcp_socket = reserve_sip_video_media(hass)
         local_video_rtp_port = video_media_reservation.ports[1]
         try:

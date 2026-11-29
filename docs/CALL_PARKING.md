@@ -81,13 +81,25 @@ During an established audio call, **Park call** is available without a global
 enable switch. Resolve any parking-number conflict reported by HA Repairs
 before using it. Occupied slots appear in the list on the left of the card,
 including calls parked by another phone. The list updates when a call is
-retrieved, returned or ended. The browser card's Park control requires an
-audio-only call: it is disabled while video is active, even if the local webcam
-is switched off. It invokes the same action described below and displays the
-assigned slot. The card does not choose a slot or move media itself. Dial that
+retrieved, returned or ended. During an active video call, the browser card's
+Park control is available only when Home Assistant reports that the current
+call supports video parking. Otherwise it remains disabled, even if the local
+webcam is switched off. It invokes the same action described below and displays
+the assigned slot. The card does not choose a slot or move media itself. Dial that
 slot from the same card or another phone to retrieve its caller. For example,
 after **Park** reports **701**, open the keypad, enter **701** and press **Call**.
 Do not call 700 to retrieve it: 700 is the parking access number.
+
+An audio-only SIP phone can retrieve a parked video call. The conversation
+continues on the same call and video stays inactive. If the call is parked
+again and retrieved on a compatible videophone, normal SIP negotiation can
+restore video; the source phone's camera preferences still apply. A failed
+pickup leaves the caller in its parking slot for another attempt.
+
+For browser parking-slot retrieval through the **Pick up call** action,
+**Advanced options** includes **Accept video** and **Send video**. Turn off
+Accept video to retrieve with audio only. Leaving these optional fields unset
+keeps the existing pickup behavior.
 
 These slots belong to VoIP Stack in Home Assistant. A telephone registered to
 another PBX, such as FusionPBX, needs a dial-plan route from that PBX to HA's
@@ -165,10 +177,12 @@ contained the other phone's input signal after each completed sequence, and the
 final HA diagnostics reported no remaining call resources.
 
 These tests do not qualify every physical handset's transfer button or BLF
-configuration. The browser card does not offer Park during an active browser
-video call. The SIP backend can retain a video contract through parking and
-slot retrieval when the participating peers accept its hold and media-update
-negotiation; a different pickup codec may require enabled transcoding. This is
+configuration. The browser card offers Park during an active video call only
+when the backend reports support for that call. Browser-local video calls remain
+unsupported. The SIP backend retains a video contract through parking and
+adapts retrieval to an audio-only phone or a compatible videophone. Peers must
+accept the corresponding hold and media-update negotiation; a different video
+codec may require enabled transcoding. This is
 not a general video-handoff guarantee for ESP firmware or every SIP handset.
 Use the audio workflow above unless the specific video route has been verified.
 Calls made directly between devices, without passing through Home Assistant,

@@ -656,6 +656,8 @@ async def async_register_services(hass: HomeAssistant, handlers: dict[str, objec
             vol.Optional("expected_generation"): SEQUENCE,
             vol.Optional("leg_id", default=""): SHORT_TEXT,
             vol.Optional("media_client_id", default=""): IDENTIFIER_TEXT,
+            vol.Optional("send_video"): cv.boolean,
+            vol.Optional("accept_video"): cv.boolean,
             vol.Optional("answer_timeout"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3600)),
         }, extra=vol.PREVENT_EXTRA), supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "get_phone_state", handler_for("get_phone_state"),

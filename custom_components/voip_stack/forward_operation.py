@@ -773,16 +773,16 @@ class ForwardOperation:
             # unused reservation remains local until the answer is planned.
             client.local_video_rtp_port = self.retained_media.video_relay.right_port
         if self.parked_media is not None:
-            if video is None:
-                return False
-            # The held relay already owns its four video sockets. Retire
-            # only this unused dial candidate, then advertise the held
-            # destination port. Bind audio before the first INVITE too.
-            await video.stop()
-            candidate.video_relay = None
-            if self.video_relay is video:
-                self.video_relay = None
-            client.local_video_rtp_port = self.parked_media.video_relay.right_port
+            if video is not None:
+                # The held relay owns its video sockets. Retire only the
+                # unused candidate before advertising the retained port.
+                await video.stop()
+                candidate.video_relay = None
+                if self.video_relay is video:
+                    self.video_relay = None
+                client.local_video_rtp_port = self.parked_media.video_relay.right_port
+            # Audio-only pickup keeps the retained video held through the
+            # same application handoff. Bind audio before its first INVITE.
             client.local_rtp_port = self.reservation.ports[1]
             self._prepare_parked_audio_socket()
         return True

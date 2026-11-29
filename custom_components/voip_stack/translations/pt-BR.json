@@ -3830,12 +3830,20 @@
         },
         "leg_id": {
           "name": "Ramo da chamada"
+        },
+        "send_video": {
+          "name": "Enviar vídeo",
+          "description": "For a browser retrieving a parking slot, send its camera when video is accepted. Omit to keep the existing pickup behavior."
+        },
+        "accept_video": {
+          "name": "Aceitar vídeo",
+          "description": "For a browser retrieving a parking slot, turn off to continue with audio only. Omit to keep the existing pickup behavior."
         }
       },
       "sections": {
         "advanced": {
           "name": "Advanced call selection",
-          "description": "Native VoIP triggers supply call context. Use these fields for explicit concurrent-call selection."
+          "description": "Use explicit concurrent-call selection or optional video overrides for browser parking-slot retrieval."
         }
       }
     },

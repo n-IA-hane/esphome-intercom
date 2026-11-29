@@ -1027,17 +1027,17 @@ async def test_caller_bye_owns_resources_after_parking_close(
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"video": ("transfer_a", "transfer_b", "transfer_c")}], indirect=True)
 @pytest.mark.parametrize("unavailable", ["known_audio_only", "video_disabled"])
-async def test_service_video_pickup_rejects_unavailable_video_and_retries_same_owner(
-    registered_phones, trunks, unavailable,
+async def test_service_video_parking_adapts_to_audio_only_pickup(
+    registered_phones, trunks, unavailable, tmp_path,
 ):
     from custom_components.voip_stack.const import CONF_SIP_VIDEO
-    from custom_components.voip_stack.directory_runtime import compose_directory_entries
     from custom_components.voip_stack.endpoint_routing import peer_video_codec
     from .test_video_originate_unknown_ha import set_configured_video_policy
     from custom_components.voip_stack.parking import get_parking_lot
     from custom_components.voip_stack.store import config_entry
     runtime = trunks
-    caller, _operator, _picker = registered_phones
+    caller, _operator, picker = registered_phones
+    from .test_sip_phone_transfers_ha import assert_peer_audio_tones
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
 
@@ -1051,15 +1051,15 @@ async def test_service_video_pickup_rejects_unavailable_video_and_retries_same_o
     await asyncio.to_thread(caller.dial, "transfer_b")
     await wait_for(lambda: any(s.state == "in_call" for s in runtime.calls.sessions.values()))
     session = next(iter(runtime.calls.sessions.values()))
-    runtime.runtime.endpoints.update("transfer_b", device_id="negative-video-operator")
-    await runtime.hass.services.async_call("voip_stack", "park", {"device_id": "negative-video-operator"},
+    runtime.runtime.endpoints.update("transfer_b", device_id="audio-pickup-operator")
+    await runtime.hass.services.async_call("voip_stack", "park", {"device_id": "audio-pickup-operator"},
         blocking=True, return_response=True)
     lot = get_parking_lot(runtime.hass)
     media = runtime.calls.resource_for(session.call_id, "relay")
     video, audio = media.video_relay, media.transport
     ports = set(runtime.runtime.rtp_port_pool["used"])
     fds = {key: transport.get_extra_info("socket").fileno() for key, transport in video._transports.items()}
-    runtime.runtime.endpoints.update("transfer_c", device_id="negative-video-picker")
+    runtime.runtime.endpoints.update("transfer_c", device_id="audio-pickup-picker")
     if unavailable == "known_audio_only":
         set_configured_video_policy(runtime, "transfer_c", False)
         registrar = runtime.calls.component("registrar")
@@ -1068,28 +1068,30 @@ async def test_service_video_pickup_rejects_unavailable_video_and_retries_same_o
         assert peer_video_codec(None, picker_entry) == ""
     else:
         runtime.runtime.transport_config[CONF_SIP_VIDEO] = False
-    with pytest.raises(ParkingError, match="did not answer"):
-        await runtime.hass.services.async_call("voip_stack", "pickup", {
-            "device_id": "negative-video-picker", "slot": "701", "answer_timeout": 3,
-        }, blocking=True)
-    assert lot.calls["701"].claim is None
-    assert runtime.calls.resource_for(session.call_id, "relay") is media
-    assert media.video_relay is video and media.transport is audio
-    assert set(runtime.runtime.rtp_port_pool["used"]) == ports
-    assert {key: transport.get_extra_info("socket").fileno()
-        for key, transport in video._transports.items()} == fds
-    assert not runtime.runtime.endpoints.get("transfer_c").active_call_id
-    runtime.runtime.transport_config[CONF_SIP_VIDEO] = True
-    set_configured_video_policy(runtime, "transfer_c", True)
-    registrar = runtime.calls.component("registrar")
-    runtime.roster[:] = compose_directory_entries(runtime.hass, [], registrar.registered_roster_entries())
+    # A parked video call can continue on an audio-only phone. Retained-source
+    # and media-owner failures still roll back without losing the parked call.
+    held_counts = (video.left_tx_packets, video.right_tx_packets)
     await runtime.hass.services.async_call("voip_stack", "pickup", {
-        "device_id": "negative-video-picker", "slot": "701", "answer_timeout": 3,
+        "device_id": "audio-pickup-picker", "slot": "701", "answer_timeout": 3,
     }, blocking=True)
     await wait_for(lambda: not lot.calls)
     resumed = runtime.calls.resource_for(session.call_id, "relay")
-    assert resumed.video_relay is video
-    await wait_for(lambda: video.left_tx_packets > 3 and video.right_tx_packets > 3)
-    await asyncio.to_thread(caller.hangup)
+    assert runtime.calls.get_session(session.call_id) is session
+    assert resumed.video_relay is video and resumed.left_transport is audio
+    assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+    assert set(runtime.runtime.rtp_port_pool["used"]) == ports
+    assert {key: transport.get_extra_info("socket").fileno()
+        for key, transport in video._transports.items()} == fds
+    destination = runtime.calls.sip_client_for(runtime.calls.bridge_link_for(session.call_id))
+    assert destination.dialog is not None and destination.dialog.video_format is None
+    assert "m=video" not in destination.dialog.local_sdp_body
+    await wait_for(lambda: resumed.left_tx_packets > 60 and resumed.right_tx_packets > 60)
+    assert (video.left_tx_packets, video.right_tx_packets) == held_counts
+    assert caller.read().count("Call established") == 1
+    await asyncio.to_thread(picker.hangup)
     await wait_for(lambda: not runtime.calls.sessions)
-    assert not runtime.runtime.rtp_port_pool["used"]
+    assert not lot.calls and not runtime.runtime.rtp_port_pool["used"]
+    assert not runtime.calls.endpoint_claims_snapshot() and not runtime.calls.relays_snapshot()
+    for peer in registered_phones:
+        await asyncio.to_thread(peer.close)
+    assert_peer_audio_tones(tmp_path, (("transfer_a", 650), ("transfer_c", 450)))

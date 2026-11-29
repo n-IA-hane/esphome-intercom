@@ -2059,6 +2059,16 @@ pickup:
       name: Advanced options
       collapsed: true
       fields:
+        send_video:
+          name: Send video
+          description: For a browser retrieving a parking slot, send its camera when video is accepted. Omit to keep the existing pickup behavior.
+          selector:
+            boolean: {}
+        accept_video:
+          name: Accept video
+          description: For a browser retrieving a parking slot, turn off to continue with audio only. Omit to keep the existing pickup behavior.
+          selector:
+            boolean: {}
         call_id:
           name: Call ID
           selector:

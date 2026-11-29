@@ -65,6 +65,16 @@ def _video_peer_direction(peer, direction):
 
 
 @dataclass(slots=True)
+class _ParkingVideoOffer:
+    """The live dialog's video intent before this owner's temporary hold."""
+
+    wire_id: str
+    dialog_owner: object
+    source: object
+    held_peer: object
+
+
+@dataclass(slots=True)
 class ParkingCall(LocalCallApplication):
     owner: ClassVar[str] = "parking"
     lot: ParkingLot | None = None
@@ -72,6 +82,7 @@ class ParkingCall(LocalCallApplication):
     settings: dict | None = None
     music_task: asyncio.Task | None = None
     video_source: object | None = None
+    video_offer: _ParkingVideoOffer | None = None
 
     async def prepare_video_pickup(self, invite):
         from .core import sdp
@@ -84,9 +95,27 @@ class ParkingCall(LocalCallApplication):
                 or registry.resource_for(self.session.call_id, "parking") is not self
                 or registry.resource_for(self.session.call_id, "relay") is not self.media):
             raise ParkingError("The parked media owner changed before pickup")
-        if self.video_source is None or invite.video_format is None:
-            raise ParkingError("The parked video call requires a video pickup")
+        if self.video_source is None:
+            raise ParkingError("The parked video source is no longer available")
         source = self.video_source
+        if invite.video_format is None:
+            # An audio pickup keeps the retained video contract on hold. Its
+            # existing owner still stages and compensates the SIP/relay update.
+            video = self.media.video_relay
+            update = await prepare_retained_video_handoff(self.hass, self.session, video,
+                _video_peer_direction(source, "inactive"),
+                replace(_video_peer_direction(video.right, "inactive"), port=0, rtcp_port=0),
+                source_client=self.source_client, error_type=ParkingError)
+            async def settle(callback):
+                try:
+                    await callback()
+                finally:
+                    owner = registry.resource_for(self.session.call_id, "relay")
+                    if (self.video_offer is not None and self.session.live
+                            and getattr(owner, "video_relay", None) is video):
+                        self.video_offer.held_peer = video.left
+            return replace(update, commit=lambda: settle(update.commit),
+                rollback=(lambda: settle(update.rollback)) if update.rollback is not None else None)
         destination = invite_video_rtp_peer(invite)
         source_direction = sdp.constrained_video_direction(source.video_format.direction,
             allow_send=sdp.remote_can_send(destination.video_format) and not source.connection_held,
@@ -221,6 +250,16 @@ async def start_parking_application(hass, session, invite, local_ip, *, slot="",
     if media is not None:
         application.media, application.answered = media, True
         media.on_dtmf = application.handle_dtmf
+        if video_source is not None and media.video_relay is not None:
+            from .call_transfer import _inbound_server
+            wire_id = source_client.dialog_ids.call_id if source_client is not None else invite.call_id
+            dialog_owner = source_client or _inbound_server(require_runtime_data(hass), wire_id)[0]
+            name = f"parking_video_offer:{session.call_id}"
+            # This offer belongs to this live dialog within the call. It
+            # survives audio-only pickup, without changing peer preferences.
+            registry.release_resource(session.call_id, name)
+            application.video_offer = _ParkingVideoOffer(wire_id, dialog_owner, video_source, media.video_relay.left)
+            registry.own_resource(session.call_id, name, application.video_offer, lambda _reason: None)
         if application.source_client is not None:
             from .local_application import bind_application_source_dialog
             application.source_client.audio_rtp_source = media.rtp_source
@@ -414,6 +453,12 @@ async def park_established_sip_call(hass, call_id, parker, *, slot="", referrer=
     parked = None
     video_update = None
     video_source = replace(getattr(relay.video_relay, side)) if relay.video_relay is not None else None
+    previous_offer = registry.resource_for(original.call_id, "parking_video_offer")
+    if (video_source is not None and previous_offer is not None and previous_offer.wire_id == wire_id
+            and previous_offer.dialog_owner is (source_client or server)
+            and previous_offer.held_peer is getattr(relay.video_relay, side)
+            and video_source.video_format.direction == "inactive"):
+        video_source = replace(previous_offer.source)
     try:
         parked = lot.reserve(goal, slot=slot, parker=parker,
                              return_destination=str(settings.get("return_destination") or parker))
@@ -583,7 +628,7 @@ async def prepare_parking_pickup(hass, invite, slot, local_ip):
             **({"video_port": prepared.video_update.answer_video_rtp_port,
                 "video_format": prepared.video_update.answer_video_format,
                 "video_direction": local_direction_for_remote(prepared.video_update.answer_video_format.direction)}
-               if prepared.video_update is not None else {}))
+               if prepared.video_update is not None and invite.video_format is not None else {}))
     except (ParkingError, EndpointBusyError, ValueError, RuntimeError, OSError):
         await rollback()
         return SipInviteResult(480, "Temporarily Unavailable")

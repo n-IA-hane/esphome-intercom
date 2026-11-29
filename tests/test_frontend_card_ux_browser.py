@@ -438,3 +438,44 @@ def test_destination_picker_migrates_contacts_and_dials_only_public_addresses(ca
     assert page.evaluate(await_start + ".catch(error => error.message)") == "No destination entered"
     page.evaluate("card._setManualTarget('*42');" + await_start)
     assert page.evaluate("calls") == ["Desk @ West", "*42"]
+
+
+@pytest.mark.parametrize("video_supported", [None, False, True])
+def test_video_park_button_uses_backend_capability_and_public_action(card_page, video_supported):
+    from playwright.sync_api import expect
+
+    page = card_page
+    page.evaluate("""supported => {
+      card._softphoneStateLoaded=true;
+      card._softphoneSnapshot={...card._softphoneSnapshot,state:'in_call',
+        call_id:'video-park-current',video_active:true,send_video:true,
+        parking:{enabled:true}};
+      if(supported!==null)card._softphoneSnapshot.parking.video_supported=supported;
+      window.parkRequests=[];
+      card._hass.callWS=request=>{
+        parkRequests.push(request);
+        return new Promise((_resolve,reject)=>{window.rejectPark=reject;});
+      };
+      card._render();
+    }""", video_supported)
+    park = page.get_by_role("button", name="Parcheggia chiamata", exact=True)
+    expect(park).to_be_visible()
+    assert park.count() == 1
+    if video_supported is not True:
+        expect(park).to_be_disabled()
+        park.evaluate("button=>button.click()")
+        assert page.evaluate("parkRequests") == []
+        return
+
+    expect(park).to_be_enabled()
+    park.click()
+    expect(park).to_be_disabled()
+    assert page.evaluate("parkRequests") == [{
+        "type": "call_service", "domain": "voip_stack", "service": "park",
+        "service_data": {"device_id": "desk-device"}, "return_response": True,
+    }]
+    assert page.evaluate("card._softphoneSnapshot.call_id") == "video-park-current"
+    page.evaluate("rejectPark(new Error('Parking lot is full'))")
+    expect(park).to_be_enabled()
+    expect(page.locator(".error")).to_have_text("Parking lot is full")
+    expect(page.locator(".error")).to_be_visible()

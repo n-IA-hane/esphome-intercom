@@ -1453,14 +1453,51 @@ assert.equal(transfer._softphoneSnapshot.call_id,"next-call");
 assert.equal(transfer._transferDraft,null);
 
 
-// Video parking is unsupported and must not expose an actionable Park button.
+// The backend owns the negotiated video parking capability. Missing/false
+// capability still protects browser-local media that cannot be parked.
 const videoParking = makeCard();
+videoParking.config.device_id = "video-parking-device";
 videoParking._els.parkBtn = new FakeElement();
 videoParking._els.parkingNotice = new FakeElement();
-videoParking._softphoneSnapshot = {{...base,state:"in_call",parking:{{enabled:true}},video_active:true}};
+videoParking._softphoneSnapshot = {{...base,state:"in_call",call_id:"video-parking-call",
+  device_id:"stale-snapshot-device",parking:{{enabled:true}},video_active:true}};
+for (const parking of [{{enabled:true}}, {{enabled:true,video_supported:false}}]) {{
+  videoParking._softphoneSnapshot.parking = parking;
+  videoParking._render();
+  assert.equal(videoParking._els.parkBtn.hidden, false);
+  assert.equal(videoParking._els.parkBtn.disabled, true);
+  assert.equal(videoParking._els.parkBtn.title, "Parking requires an audio-only call");
+}}
+videoParking._softphoneSnapshot.parking.video_supported = true;
+videoParking._render();
+assert.equal(videoParking._els.parkBtn.hidden, false);
+assert.equal(videoParking._els.parkBtn.disabled, false,
+  "A backend-supported established video call must expose Park");
+assert.equal(videoParking._els.parkBtn.title, "Park call");
+let finishVideoParking;
+const videoParkRequests = [];
+videoParking._hass.callWS = request => {{
+  videoParkRequests.push(request);
+  return new Promise(resolve => {{ finishVideoParking = resolve; }});
+}};
+const pendingVideoParking = videoParking._parkCall();
+assert.equal(videoParking._els.parkBtn.disabled, true);
+await videoParking._parkCall();
+assert.equal(videoParkRequests.length, 1);
+assert.deepEqual(JSON.parse(JSON.stringify(videoParkRequests[0])), {{
+  type:"call_service",domain:"voip_stack",service:"park",
+  service_data:{{device_id:"video-parking-device"}},return_response:true,
+}});
+assert.equal(videoParking._softphoneSnapshot.call_id,"video-parking-call");
+finishVideoParking({{response:{{slot:"701",call_id:"retained-video-call",generation:1}}}});
+await pendingVideoParking;
+assert.equal(videoParking._parkingBusy, false);
+assert.equal(videoParking._els.parkBtn.disabled, false);
+videoParking._softphoneSnapshot.parking.unavailable_reason = "address_conflict";
 videoParking._render();
 assert.equal(videoParking._els.parkBtn.disabled, true);
-assert.equal(videoParking._els.parkBtn.title, "Parking requires an audio-only call");
+assert.equal(videoParking._els.parkBtn.title, "Configure parking in VoIP Stack settings");
+videoParking._softphoneSnapshot.parking = {{enabled:true}};
 videoParking._softphoneSnapshot.video_active = false;
 videoParking._render();
 assert.equal(videoParking._els.parkBtn.disabled, false);
