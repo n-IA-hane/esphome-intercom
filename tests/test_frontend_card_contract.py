@@ -510,6 +510,12 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("...(pagingAutoAnswer ? { sendVideo: false } : {})", auto_answer)
         self.assertNotRegex(auto_answer, r"this\._autoAnswer\s*=")
 
+    def _assert_outgoing_video_policy(self, start: str) -> None:
+        self.assertIn("let { sendVideo, receiveVideo } = softphoneOutgoingVideoIntent(", start)
+        self.assertIn("this._softphoneSnapshot || {}, target, options,", start)
+        self.assertIn("sendVideo,", start)
+        self.assertIn("receiveVideo,", start)
+
     def test_video_answer_preflights_camera_and_auto_answer_uses_page_check(self) -> None:
         answer = _method_body(self.source, "async _answer")
         start = _method_body(self.source, "async _startHaSoftphoneCall")
@@ -525,9 +531,7 @@ class FrontendCardContractTest(unittest.TestCase):
             ");", 1
         )[0]
         self.assertNotIn("video_offered", wants_video)
-        self.assertIn("this._softphoneSnapshot?.send_video", start)
-        self.assertIn("options.receiveVideo", start)
-        self.assertIn("receiveVideo,", start)
+        self._assert_outgoing_video_policy(start)
         self.assertIn("endpointId: this._getSoftphoneEndpointId()", answer)
         self.assertIn("endpointId: this._getSoftphoneEndpointId()", start)
         self.assertIn('voipStackEngine.checkAutoAnswerMedia("video")', auto_answer)
@@ -547,9 +551,7 @@ class FrontendCardContractTest(unittest.TestCase):
         start = _method_body(self.source, "async _startHaSoftphoneCall")
 
         self.assertIn("targetFromRosterEntry(entry)", target)
-        self.assertIn("this._softphoneSnapshot?.send_video", start)
-        self.assertIn("options.receiveVideo", start)
-        self.assertIn("receiveVideo,", start)
+        self._assert_outgoing_video_policy(start)
 
     def test_esp_video_send_control_is_discovered_from_its_switch(self) -> None:
         render = _method_body(self.source, "_render")

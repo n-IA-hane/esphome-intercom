@@ -201,12 +201,12 @@ async def lab(hass, monkeypatch, socket_enabled):
     from custom_components.voip_stack.roster import RosterEntry
     from custom_components.voip_stack.runtime_data import VoipStackRuntime
 
+    from .sip_peer_sockets import bind_media_pair
+
     sockets, transports, phones, collectors = [], [], [], []
     for _ in range(2):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.bind(("127.0.0.1", 0))
-        sock.setblocking(False)
-        sockets.append(sock)
+        sock, rtcp_socket = bind_media_pair()
+        sockets.extend((sock, rtcp_socket))
         transport, phone = await hass.loop.create_datagram_endpoint(lambda: Phone(sock), local_addr=("127.0.0.1", 0))
         transports.append(transport)
         phones.append(phone)
@@ -980,3 +980,9 @@ async def test_outgoing_rtp_bind_failure_releases_call_and_allows_retry(lab, mon
     assert not lab.runtime.rtp_port_pool["used"]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
         released.bind(("0.0.0.0", port))
+
+
+async def test_registered_phone_still_rejects_malformed_sip(lab):
+    malformed = b"INVITE sip:bedroom0@127.0.0.1 SIP/2.0\r\nContent-Length: 0\r\n"
+    with pytest.raises(sip.SipError, match="missing CRLF CRLF separator"):
+        lab.phones[0].datagram_received(malformed, ("127.0.0.1", 5060))

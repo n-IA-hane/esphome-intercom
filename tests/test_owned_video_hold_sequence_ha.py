@@ -46,9 +46,9 @@ class HeldEndpointPeer:
         self.block_retarget = False
         self.retarget_seen = asyncio.Event()
         self.pending = None
-        self.video_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.video_socket.bind(("127.0.0.1", 0))
-        self.video_socket.setblocking(False)
+        from .sip_peer_sockets import bind_media_pair
+
+        self.video_socket, self.video_rtcp_socket = bind_media_pair()
 
     def answer(self):
         request, remote = self.phone.last_request, self.phone.remote
@@ -254,6 +254,7 @@ async def source_call(lab, monkeypatch, tmp_path, request):
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         peer.video_socket.close()
+        peer.video_rtcp_socket.close()
 
 
 async def test_public_parking_holds_before_retargeting_the_retained_source(source_call):
@@ -412,3 +413,15 @@ async def test_failed_video_acquisition_restores_source_and_original_media(sourc
     assert set(state.lab.runtime.rtp_port_pool["used"]) == original_resources
     state.owned.validate()
     await verify_browser_media(state)
+
+
+async def test_fake_peer_reserves_advertised_rtcp_ports(source_call):
+    import errno
+
+    state = source_call
+    for media in (state.peer.video_socket, state.peer.phone.rtp_socket):
+        port = media.getsockname()[1]
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as competing_sip:
+            with pytest.raises(OSError) as error:
+                competing_sip.bind(("127.0.0.1", port + 1))
+            assert error.value.errno == errno.EADDRINUSE
