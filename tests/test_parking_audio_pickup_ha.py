@@ -5,6 +5,7 @@ import json
 import re
 import socket
 import struct
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -421,6 +422,10 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
                 # A retained offer from another wire identity must not supply
                 # video intent for this call, even on the same account.
                 offer.wire_id = "other-dialog"
+                offer.source = replace(offer.source, connection_held=True)
+                from custom_components.voip_stack.runtime_data import sip_endpoint_manager
+                owned_offer = sip_endpoint_manager(lab.hass).peer_offer_for_call(source_id)
+                assert sdp.parse_video_sdp(owned_offer)["direction"] == "sendrecv"
             await lab.hass.services.async_call("voip_stack", "park", {
                 "device_id": "device-bedroom0"}, blocking=True)
             await wait_for(lambda: "701" in lot.calls)
@@ -450,15 +455,12 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
             await wait_for(lambda: not lot.calls)
             resumed = lab.calls.resource_for(source_id, "relay")
             evidence["repark_source_video_direction"] = source.dialog.local_video_direction
-            expected = "inactive" if pickup_method == "repark_other_wire" else "sendrecv"
-            assert source.dialog.local_video_direction == expected
+            assert source.dialog.local_video_direction == "sendrecv"
             assert resumed.video_relay is video
+            await verify_video_exchange(lab, video, source_video, operator_video)
+            evidence["repark_video_bidirectional"] = True
             if pickup_method == "repark_other_wire":
-                await verify_video_held(lab, video, source_video, operator_video)
-                evidence["different_wire_offer_ignored"] = True
-            else:
-                await verify_video_exchange(lab, video, source_video, operator_video)
-                evidence["repark_video_bidirectional"] = True
+                evidence["different_wire_offer_ignored_current_peer_offer_used"] = True
             for sock in (source_audio, picker_audio):
                 while True:
                     try:

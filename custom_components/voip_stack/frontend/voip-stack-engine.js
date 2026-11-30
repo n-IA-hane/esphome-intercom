@@ -186,6 +186,7 @@ class VoipStackEngine extends EventTarget {
     this._controlWaiter = null;
     this._connectPromise = null;
     this._connectGeneration = 0;
+    this._callGeneration = 0;
     this._sessionAttachKey = "";
     this._sessionAttachPromise = null;
     this._mediaClientId = mediaClientInstanceId();
@@ -1738,7 +1739,8 @@ class VoipStackEngine extends EventTarget {
     return `${proto}//${window.location.host}${signed.path || path}`;
   }
 
-  async _connect(deviceId, callId = "", endpointId = "") {
+  async _connect(deviceId, callId = "", endpointId = "", callGeneration = 0) {
+    const wantedGeneration = Number.isSafeInteger(callGeneration) && callGeneration > 0 ? callGeneration : 0;
     const wantedCallId = String(callId || "");
     const wantedEndpointId = String(endpointId || "").trim();
     if (!wantedEndpointId || !deviceId) {
@@ -1748,14 +1750,14 @@ class VoipStackEngine extends EventTarget {
       this._ws &&
       this._deviceId === deviceId &&
       this._endpointId === wantedEndpointId &&
-      this._callId === wantedCallId &&
+      this._callId === wantedCallId && this._callGeneration === wantedGeneration &&
       this._ws.readyState === WebSocket.OPEN
     ) return this._lastSessionPayload;
     if (
       this._connectPromise &&
       this._deviceId === deviceId &&
       this._endpointId === wantedEndpointId &&
-      this._callId === wantedCallId &&
+      this._callId === wantedCallId && this._callGeneration === wantedGeneration &&
       this._ws &&
       this._ws.readyState === WebSocket.CONNECTING
     ) {
@@ -1764,13 +1766,17 @@ class VoipStackEngine extends EventTarget {
     const connectGeneration = ++this._connectGeneration;
     const sameOwnedCall = this.ownsSoftphoneSession(wantedCallId, wantedEndpointId) &&
       this._endpointId === wantedEndpointId && this._callId === wantedCallId;
-    await this.close("switch", true, true);
+    const preserveVideo = sameOwnedCall && wantedGeneration > 0 &&
+      this._callGeneration === wantedGeneration &&
+      this._video?.callId === wantedCallId && this._video?.endpointId === wantedEndpointId;
+    await this.close("switch", true, true, preserveVideo);
     if (connectGeneration !== this._connectGeneration) {
       throw new Error("Audio WebSocket superseded before connect");
     }
     this._deviceId = deviceId;
     this._endpointId = wantedEndpointId;
     this._callId = wantedCallId;
+    this._callGeneration = wantedGeneration;
     if (!sameOwnedCall) {
       try {
         const saved = JSON.parse(sessionStorage.getItem(SOFTPHONE_MEDIA_SESSIONS_KEY) || "{}")[wantedEndpointId];
@@ -2073,7 +2079,7 @@ class VoipStackEngine extends EventTarget {
       for (let attempt = 0; attempt < MEDIA_RECONNECT_ATTEMPTS; attempt++) {
         try {
           assertCurrent();
-          negotiated = await this._connect(deviceId, callId, endpointId);
+          negotiated = await this._connect(deviceId, callId, endpointId, Number(beforeAttach?.generation || reply?.generation || 0));
           assertCurrent();
           break;
         } catch (err) {
@@ -2265,7 +2271,7 @@ class VoipStackEngine extends EventTarget {
     // HA device after answer; treating that metadata update as a new attach
     // tears down a healthy RTP/WebSocket pipeline and loses the first video
     // keyframe.
-    const callKey = `${endpointId}|${statePayload?.call_id || ""}`;
+    const callKey = `${endpointId}|${statePayload?.call_id || ""}|${Number(statePayload?.generation || 0)}`;
     if (this._sessionAttachPromise && this._sessionAttachKey?.callKey === callKey) {
       return this._sessionAttachPromise;
     }
@@ -2317,7 +2323,7 @@ class VoipStackEngine extends EventTarget {
     if (
       this._ws &&
       this._endpointId === endpointId &&
-      this._callId === callId &&
+      this._callId === callId && this._callGeneration === Number(statePayload?.generation || 0) &&
       this._ws.readyState === WebSocket.OPEN &&
       this._audioSession.ready
     ) {
@@ -2440,7 +2446,7 @@ class VoipStackEngine extends EventTarget {
     this._stats = { sent: 0, received: 0, tx_dropped: 0, buffered_frames: 0, frames_drop: 0, underruns: 0 };
   }
 
-  async close(_reason = "", preserveAttach = false, preserveConnect = false) {
+  async close(_reason = "", preserveAttach = false, preserveConnect = false, preserveVideo = false) {
     const previousCleanup = this._mediaCleanupPromise;
     let finishCleanup;
     const currentCleanup = new Promise((resolve) => { finishCleanup = resolve; });
@@ -2453,22 +2459,27 @@ class VoipStackEngine extends EventTarget {
           this._persistOwnedSoftphoneCalls();
         }
       }
-      this._videoAttachGeneration++;
-      this._videoAttachPromise = null;
-      this._videoAttachCallId = "";
-      this._videoHangupSuspendedKey = "";
+      if (!preserveVideo) {
+        this._videoAttachGeneration++;
+        this._videoAttachPromise = null;
+        this._videoAttachCallId = "";
+        this._videoHangupSuspendedKey = "";
+      }
       if (!preserveAttach) this._sessionAttachKey = "";
       const ws = this._ws;
       this._ws = null;
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         try { ws.close(); } catch (_) {}
       }
-      this._callId = "";
+      if (!preserveVideo) {
+        this._callId = "";
+        this._callGeneration = 0;
+      }
       // New sessions wait on the page-level cleanup gate and cannot overlap
       // camera/encoder/AudioContext destruction from the previous call.
       const preparedCleanup = preserveConnect ? Promise.resolve() : this._discardPreparedAudio();
       const audioCleanup = this._cleanupAudio("close");
-      const videoCleanup = this._video ? this._video.close() : Promise.resolve();
+      const videoCleanup = !preserveVideo && this._video ? this._video.close() : Promise.resolve();
       await settleWithin(Promise.allSettled([
         previousCleanup || Promise.resolve(),
         audioCleanup,

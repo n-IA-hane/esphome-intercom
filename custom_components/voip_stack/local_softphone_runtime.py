@@ -29,7 +29,7 @@ from .local_softphone_bridge import (
     LocalCallState,
     LocalSoftphoneBridge,
 )
-from .runtime_data import endpoint_directory, runtime_data
+from .runtime_data import endpoint_directory, require_runtime_data, runtime_data
 
 if TYPE_CHECKING:
     from .phone_endpoint import PhoneEndpoint
@@ -774,6 +774,11 @@ class PendingLocalSource:
         if not self.committed and (not self.outgoing or not self.retired):
             raise RuntimeError("previous destination has not been released")
         from .media_reservation import release_media_reservation
+        media = require_runtime_data(self.hass).media
+        audio_key = (self.token.call_id, self.call.caller_endpoint_id)
+        owner_key = f"{self.call.caller_endpoint_id}|{self.token.call_id}"
+        previous_audio = media.sessions_for("audio").get(audio_key)
+        previous_owner = media.owners_for("audio").get(owner_key)
         self.registry.take_pending_invite(self.token.call_id)
         release_media_reservation(self.registry.take_media(self.token.call_id))
         release_media_reservation(self.registry.take_media(self.token.call_id, provisional=True))
@@ -787,6 +792,14 @@ class PendingLocalSource:
             request_video=self.caller_video_receive if request_video is None else request_video,
             enable_caller_video_send=self.caller_video_send,
         )
+        # The retained socket still belongs to its RTP worker. Reopen only
+        # that audio lease against the now-installed local backend/HELLO.
+        if (previous_audio is not None and previous_audio.call_token == self.token
+                and media.sessions_for("audio").get(audio_key) is previous_audio
+                and previous_owner is not None
+                and media.owners_for("audio").get(owner_key) is previous_owner
+                and previous_owner.client_id == self.call.caller_media_owner_id):
+            previous_owner.revoke()
         self.committed = True
         self.registry.release_resource(self.token.call_id, f"browser_source:{self.token.call_id}", value=self)
 

@@ -253,6 +253,7 @@ class SipInviteResult:
     connected_identity_user: str = ""
     on_committed: Callable[[SipInvite], None] | None = None
     media_contract: SipInvite | None = None
+    _is_obsolete: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if self.media_contract is not None and self.answer_sdp:

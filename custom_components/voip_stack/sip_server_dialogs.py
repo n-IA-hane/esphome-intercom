@@ -8,6 +8,7 @@ import asyncio
 from dataclasses import replace
 from typing import Callable
 from .sip_listener_request import SipRequestResult
+from .session_cleanup import async_wait_for_cleanup
 from .core import sdp, sip
 from .core.sip_auth import DigestChallengeTracker
 from .core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES, SipResponseMailbox, udp_fallback_allowed_before_send
@@ -1037,15 +1038,41 @@ class SipServerDialogs:
                     reason,
                     answer_sdp,
                 )
-                if not await apply_remote_offer_media(
-                    result.commit, result.rollback, result.finalize
-                ):
+                obsolete = getattr(result, "_is_obsolete", None)
+                failure_obsolete = False
+
+                async def observe_failure(operation):
+                    nonlocal failure_obsolete
+                    try:
+                        await operation()
+                    except BaseException:
+                        # Rollback may close a failed leg itself. Freeze this
+                        # classification before cleanup can change ownership.
+                        failure_obsolete = bool(obsolete is not None and obsolete())
+                        raise
+
+                applied = await apply_remote_offer_media(
+                    (lambda: observe_failure(result.commit)) if result.commit is not None else None,
+                    result.rollback,
+                    (lambda: observe_failure(result.finalize)) if result.finalize is not None else None,
+                )
+                current = self.active_dialogs.get(call_id) is dialog and dialog.termination_task is None
+                superseded = ((obsolete is not None and obsolete()) or not current) if applied else failure_obsolete
+                if superseded:
+                    if applied and result.rollback is not None:
+                        await async_wait_for_cleanup(asyncio.create_task(result.rollback(),
+                            name="voip-obsolete-media-rollback"))
+                    _LOGGER.debug("Discarding obsolete SIP media settlement call_id=%s method=%s",
+                                  call_id, request.method)
+                    return
+                if not applied:
                     _LOGGER.error(
                         "SIP in-dialog media commit failed call_id=%s method=%s",
                         call_id,
                         request.method,
                     )
-                    await self._terminate_dialog(call_id, "media_update_failed")
+                    if current:
+                        await self._terminate_dialog(call_id, "media_update_failed")
                     return
                 dialog.addr = addr
                 if refreshed_remote_target:

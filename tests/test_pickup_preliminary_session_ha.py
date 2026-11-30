@@ -24,6 +24,7 @@ pytestmark = pytest.mark.ha
     ("directed", False, "canonical_stale_claim"),
 ])
 async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_call(lab, monkeypatch, mode, fail, fault):
+    from custom_components.voip_stack.const import CALL_EVENT
     from custom_components.voip_stack import softphone_originate
     from custom_components.voip_stack.endpoint_session import TerminationIntent
     from custom_components.voip_stack.local_softphone_runtime import (
@@ -35,6 +36,9 @@ async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_
     from custom_components.voip_stack.roster import RosterEntry
     from custom_components.voip_stack.runtime_data import registration_data
     from custom_components.voip_stack.directory_runtime import _endpoint_entry
+
+    occurrences = []
+    unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, lambda event: occurrences.append(dict(event.data)))
 
     for name in ("route-a", "route-b", "route-c", "parallel-a", "parallel-b"):
         canonical = name == "route-c" and str(fault).startswith("canonical_")
@@ -129,6 +133,11 @@ async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_
         # The LAB witness retained an otherwise empty router session here.
         assert set(lab.calls.sessions) == {original.call_id, parallel.call_id, *(s.call_id for s in successors)}
         assert all(successor.live for successor in successors)
+        if not (rejected or fault):
+            forwarded = [event for event in occurrences if event.get("reason") == "forwarded"
+                and event.get("call_id") not in {original.call_id, parallel.call_id}]
+            assert forwarded
+            assert all(event["state"] == "idle" and event["type"] == "ended" for event in forwarded)
         if rejected or fault == "cancel":
             if mode == "parking":
                 assert get_parking_lot(lab.hass).calls["701"].session is session
@@ -147,6 +156,7 @@ async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_
             bridge.send_audio(token.call_id, picker, target.token, pcm)
             assert bridge.receive_audio_nowait(token.call_id, "route-a", source.token) == pcm
     finally:
+        unsubscribe()
         filters.pop(key)
         for current in tuple(lab.calls.sessions.values()):
             await lab.calls.request_termination(current.call_id, TerminationIntent("test_done"), generation=current.generation)

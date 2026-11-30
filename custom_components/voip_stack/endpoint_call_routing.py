@@ -19,7 +19,7 @@ from .core.audio_format import HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
 from .endpoint_group_calls import EndpointGroupCalls
 from .endpoint_lifecycle import call_registry
 from .endpoint_routing import EndpointRouteResolver
-from .endpoint_session import TerminationInitiator
+from .endpoint_session import LegPhase, TerminationInitiator
 from .endpoint_termination import EndpointTerminationHandler
 from .fsm import CallState, TerminalReason
 from .inbound_routing.softphone import defer_invite, publish_pending_ringing
@@ -180,12 +180,34 @@ class EndpointCallRouting:
         hass = self.invite_runtime.hass
         registry = self.calls
         session = registry.get_session(registry.resolve_session_id(updated.call_id))
+        token = session.token if session is not None else None
+        wire_id = updated.call_id
+        leg = session.legs.get(wire_id) if session is not None else None
+        manager = sip_endpoint_manager(hass)
+        key = manager.dialog_key(wire_id) if manager is not None else None
         result = await async_prepare_media_update(
             hass, self.invite_runtime.local_ip, previous, updated, method
         )
         if session is None or not 200 <= result.status < 300:
             return result
         prior_notification = result.on_committed
+
+        def obsolete():
+            if (manager is None or key is None or not session.live
+                    or registry.get_session(token.call_id, generation=token.generation) is not session):
+                return False
+            if sip_endpoint_manager(hass) is not manager or manager.dialog_key(wire_id) != key:
+                return True
+            if leg is None:
+                return False
+            owner = registry.get_session(registry.resolve_session_id(wire_id))
+            current = owner.legs.get(wire_id) if owner is not None and owner.live else None
+            closing = {LegPhase.CLOSING, LegPhase.CLOSED}
+            # A retained wire leg still owes the SDP it accepted, even after
+            # a relay replacement or transfer to another logical owner.
+            if current is not None and current is not leg and current.phase not in closing:
+                return False
+            return leg.phase in closing or (session.legs.get(wire_id) is not leg and current is None)
 
         def published(actual):
             from .core.sip_dialog import notify_media_commit
@@ -203,7 +225,7 @@ class EndpointCallRouting:
                 session.state_changed()
                 publish_bridge_projection(hass, session, event_type="state_changed")
 
-        return replace(result, on_committed=published)
+        return replace(result, on_committed=published, _is_obsolete=obsolete)
 
     async def on_refer(self, call_id, target, *, source_client=None) -> int:
         from .call_transfer import async_transfer_target

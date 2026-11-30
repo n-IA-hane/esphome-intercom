@@ -260,6 +260,8 @@ ha_tests=(
   tests/test_parking_startup_owner_ha.py
   tests/test_parking_ready_projection_ha.py
   tests/test_parking_card_video_pickup_ha.py
+  tests/test_local_audio_backend_return_ha.py
+  tests/test_obsolete_hold_settlement_ha.py
   tests/test_parking_video_recovery_ha.py
   tests/test_parking_audio_rtcp_adoption_ha.py
   tests/test_sip_video_pickup_intent_ha.py

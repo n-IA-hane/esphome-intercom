@@ -28,6 +28,9 @@
   phone, reusing the parked call's existing audio and RTCP connections.
 - Restore the card's video when retrieving a parking slot through an automation
   route, keeping late notifications from an earlier call away from its media.
+- Reconnect the retained browser's audio when pickup returns to a local call,
+  preserving its running video. Migrated account identities keep their media
+  lifetime checks, and browser pickup drains the previous audio receiver first.
 - Request a fresh picture from compatible video sources after pickup, so the
   new receiver can decode promptly. Failed recovery feedback does not stop RTP.
 - Keep audio connected when a hostname or outbound proxy sends symmetric RTP

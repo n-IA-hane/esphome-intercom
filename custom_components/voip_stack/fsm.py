@@ -105,6 +105,7 @@ def sip_public_state(state: str) -> str:
         "sip_407": CallState.AUTH_REQUIRED_UNSUPPORTED.value,
         "local_hangup": CallState.IDLE.value,
         "remote_hangup": CallState.IDLE.value,
+        "forwarded": CallState.IDLE.value,
         "not_in_call": CallState.IDLE.value,
         "timeout": CallState.TRANSPORT_UNREACHABLE.value,
         "no_answer": CallState.IDLE.value,
@@ -124,6 +125,7 @@ def sip_terminal_reason(result: str, public_state: str | None = None) -> str:
     reason_mapping = {
         "local_hangup": TerminalReason.LOCAL_HANGUP.value,
         "remote_hangup": TerminalReason.REMOTE_HANGUP.value,
+        "forwarded": TerminalReason.FORWARDED.value,
         "not_in_call": TerminalReason.LOCAL_HANGUP.value,
         "sip_486": TerminalReason.BUSY.value,
         "sip_603": TerminalReason.DECLINED.value,

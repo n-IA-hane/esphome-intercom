@@ -328,7 +328,11 @@ class ForwardOperation:
                     )
                     or old_was_claimed
                 )
-            if application is not None and self.parked_media is None:
+            # Browser video answer adopts the retained relay; audio answer
+            # creates its receiver after the previous RTP/RTCP owner drains.
+            if application is not None and (
+                self.parked_media is None or self.parked_media.video_relay is None
+            ):
                 await application.release_media_for_forward()
             self.runtime.defer_invite_to_softphone(
                 self.invite,

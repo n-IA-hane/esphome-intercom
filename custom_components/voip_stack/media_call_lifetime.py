@@ -78,7 +78,7 @@ def listen_for_media_call_end(
         payload = event.data
         if str(payload.get("call_id") or "") != call_id:
             return
-        event_endpoint = str(payload.get("endpoint_id") or "").strip()
+        event_endpoint = str(payload.get("account_username") or payload.get("endpoint_id") or "").strip()
         if event_endpoint and event_endpoint != endpoint_id:
             return
         if not event_endpoint and str(payload.get("state") or "").lower() in {
