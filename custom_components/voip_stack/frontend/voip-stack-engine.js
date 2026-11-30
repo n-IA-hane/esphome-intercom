@@ -19,7 +19,7 @@ const [
   },
   { normaliseSoftphoneSelector, softphoneScopeKey, softphoneStateMatches },
   { BrowserMediaDevices, exactDeviceConstraint },
-  { phoneCallPresentation, publicDialTarget, isEstablishedCallState, hasAttachableCallMedia },
+  { phoneCallPresentation, publicDialTarget, isEstablishedCallState, hasAttachableCallMedia, softphoneOutgoingVideoIntent },
   { BrowserAudioSession, AudioSetupSupersededError, settleWithin },
 ] = await Promise.all([
   import(`./ringtone.js?v=${encodeURIComponent(MODULE_VERSION)}`),
@@ -1597,8 +1597,18 @@ class VoipStackEngine extends EventTarget {
       await this.prepareAudioCall({ needsMicrophone: true });
       current = await this._dashboardSnapshot(owner);
       if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
+      let videoIntent = softphoneOutgoingVideoIntent(current, target);
+      if (videoIntent.sendVideo) {
+        const permitted = await this.prepareVideoCameraPermission({ endpointId: owner.endpoint_id });
+        // A permission prompt may outlive a preference change or another call.
+        current = await this._dashboardSnapshot(owner);
+        if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
+        videoIntent = softphoneOutgoingVideoIntent(current, target);
+        videoIntent.sendVideo = videoIntent.sendVideo && permitted;
+      }
       return this.startHaSoftphone(target, this._browserPhoneInfo(owner), {
         device_id: owner.device_id, endpoint_id: owner.endpoint_id, callee: destination,
+        ...videoIntent,
       });
     });
   }

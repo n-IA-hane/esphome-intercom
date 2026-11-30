@@ -35,6 +35,7 @@ const [
     isEstablishedCallState,
     hasAttachableCallMedia,
     phoneCallPresentation,
+    softphoneOutgoingVideoIntent,
     formatListFromMetadata,
     formatCallDuration,
     formatDurationSeconds,
@@ -450,17 +451,6 @@ class VoipStackCard extends HTMLElement {
   _softphoneSupportsVideo(snapshot = this._softphoneSnapshot || {}) {
     return Array.isArray(snapshot?.capabilities) &&
       snapshot.capabilities.some((item) => String(item).toLowerCase() === "video");
-  }
-
-  _targetSupportsVideo(target = {}) {
-    if (target?.manual || target?.sip_video_codec === null) return true;
-    if (typeof target?.sip_video_codec === "string") {
-      return target.sip_video_codec.trim().length > 0;
-    }
-    if (!Array.isArray(target?.capabilities) || target.capabilities.length === 0) return true;
-    return target.capabilities.some(
-      (item) => String(item).toLowerCase() === "video",
-    );
   }
 
   _otherPhoneOwnsBrowserMedia() {
@@ -2785,12 +2775,8 @@ class VoipStackCard extends HTMLElement {
     this._activeDeviceInfo = sessionInfo;
     await voipStackEngine.prepareAudioCall({ needsMicrophone: true });
     if (operationId !== this._callOperationId) return;
-    const videoCapable = this._softphoneSupportsVideo() && this._targetSupportsVideo(target);
-    const receiveVideo = videoCapable && options.receiveVideo !== false;
-    let sendVideo = Boolean(
-      videoCapable &&
-      this._softphoneSnapshot?.video_camera_send_enabled &&
-      (typeof options.sendVideo === "boolean" ? options.sendVideo : this._softphoneSnapshot?.send_video)
+    let { sendVideo, receiveVideo } = softphoneOutgoingVideoIntent(
+      this._softphoneSnapshot || {}, target, options,
     );
     if (sendVideo) {
       sendVideo = await voipStackEngine.prepareVideoCameraPermission({

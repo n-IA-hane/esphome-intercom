@@ -1975,6 +1975,72 @@ for (const destination of ["Kitchen", "alice", "sip:MiXeD%20User@pbx.example;tra
 }}
 session.clear();for(const [key,value] of namedSessionBackup)session.set(key,value);
 
+const fullVideoSnapshot={{capabilities:["audio","video"],video_camera_send_enabled:true,send_video:false}};
+assert.deepEqual(cardModel.softphoneOutgoingVideoIntent(fullVideoSnapshot,{{manual:true}},{{sendVideo:true,receiveVideo:false}}),
+  {{sendVideo:true,receiveVideo:false}},"Explicit card overrides retain their meaning");
+assert.deepEqual(cardModel.softphoneOutgoingVideoIntent({{...fullVideoSnapshot,send_video:true}},null,{{sendVideo:false}}),
+  {{sendVideo:false,receiveVideo:true}},"Unknown targets preserve the normal card's receive capability");
+const outboundSessionBackup=new Map(session);session.clear();
+// Dashboard outbound video uses the same account and target policy as a phone card.
+for (const [patch,target,wantSend,wantReceive] of [
+  [{{}},{{kind:"esphome",extension:"104",capabilities:["audio","video"]}},true,true],
+  [{{send_video:false}},{{extension:"104"}},false,true],
+  [{{video_camera_send_enabled:false}},{{extension:"104"}},false,true],
+  [{{capabilities:["audio"]}},{{extension:"104"}},false,false],
+  [{{}},{{extension:"104",capabilities:["audio"]}},false,false],
+  [{{}},{{extension:"104",sip_video_codec:""}},false,false],
+  [{{}},{{extension:"104",sip_video_codec:null,capabilities:["audio"]}},true,true],
+  [{{}},{{extension:"104",sip_video_codec:"jpeg"}},true,true],
+  [{{}},{{name:"104",manual:true,capabilities:["audio"]}},true,true],
+]) {{
+  const outgoing=new Engine();const sent=[];let permissions=0;
+  const owner={{device_id:"outgoing-device",endpoint_id:"outgoing",softphone:true}};
+  let snapshot={{...owner,state:"idle",send_video:true,video_camera_send_enabled:true,capabilities:["audio","video"],...patch}};
+  outgoing.prepareAudioCall=async()=>{{}};
+  outgoing.prepareVideoCameraPermission=async()=>{{permissions++;return true;}};
+  outgoing._hass={{callWS:async request=>{{
+    if(request.type==="call_service"){{sent.push(request.service_data);return {{...snapshot,state:"idle"}};}}
+    return snapshot;
+  }}}};
+  await outgoing.dashboardStartCall(owner,target);
+  assert.equal(sent[0].send_video,wantSend);
+  assert.equal(sent[0].receive_video,wantReceive);
+  assert.equal(permissions,Number(wantSend));
+}}
+// Decisions use the newest selected-account snapshot, including changes while
+// permission is pending. They never infer camera state from owner metadata.
+for (const changed of ["before-audio","camera-revoked","preference-off","permission-denied","busy"]) {{
+  const outgoing=new Engine();const sent=[];let permissions=0;
+  const owner={{device_id:"fresh-device",endpoint_id:"fresh",softphone:true,send_video:true}};
+  let snapshot={{...owner,state:"idle",send_video:changed==="before-audio"?false:true,
+    video_camera_send_enabled:true,capabilities:["audio","video"]}};
+  outgoing.prepareAudioCall=async()=>{{if(changed==="before-audio")snapshot={{...snapshot,send_video:true}};}};
+  outgoing.prepareVideoCameraPermission=async()=>{{
+    permissions++;
+    if(changed==="camera-revoked")snapshot={{...snapshot,video_camera_send_enabled:false}};
+    if(changed==="preference-off")snapshot={{...snapshot,send_video:false}};
+    if(changed==="busy")snapshot={{...snapshot,state:"in_call",call_id:"newer-call"}};
+    return changed!=="permission-denied";
+  }};
+  outgoing._hass={{callWS:async request=>{{
+    if(request.type==="call_service"){{sent.push(request.service_data);return {{...snapshot,state:"idle"}};}}
+    return snapshot;
+  }}}};
+  if(changed==="busy"){{
+    await assert.rejects(outgoing.dashboardStartCall(owner,{{extension:"104"}}),/already busy/);
+    assert.equal(sent.length,0);
+  }}else{{
+    await outgoing.dashboardStartCall(owner,{{extension:"104"}});
+    assert.equal(sent[0].send_video,changed==="before-audio");
+    assert.equal(sent[0].receive_video,true);
+  }}
+  assert.equal(permissions,1);
+  assert.equal(outgoing._dashboardOperations.size,0);
+  assert.equal(outgoing._mediaIntent,null);
+}}
+
+session.clear();for(const [key,value] of outboundSessionBackup)session.set(key,value);
+
 // A retained backend scope must also consume an answer after the last view
 // unmounts. Keeping browser presence alone does not attach the call's audio.
 const unmounted = new Engine();

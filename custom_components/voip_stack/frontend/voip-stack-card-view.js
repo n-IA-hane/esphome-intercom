@@ -25,6 +25,18 @@ function installWheelScrollHandoff(scroller) {
     const requested = Math.abs(delta);
     if (requested <= available + 0.5) return;
 
+    // The Dashboard can own the scroll surface outside this embedded card.
+    // Let the browser chain to a scrollable composed ancestor before falling
+    // back to the document for a standalone card at its boundary.
+    const path = event.composedPath();
+    for (let index = path.indexOf(scroller) + 1; index < path.length; index++) {
+      const node = path[index];
+      if (!(node instanceof HTMLElement) ||
+          !["auto", "scroll"].includes(getComputedStyle(node).overflowY)) continue;
+      const extent = Math.max(0, node.scrollHeight - node.clientHeight);
+      if (delta > 0 ? node.scrollTop < extent : node.scrollTop > 0) return;
+    }
+
     const consumed = Math.max(0, available);
     scroller.scrollTop = delta > 0 ? maxScroll : 0;
     const remainder = Math.max(0, requested - consumed) * Math.sign(delta);
@@ -119,6 +131,9 @@ export function buildMainCardSkeleton(cardVersion) {
         padding: var(--voip-fluid-space, 16px);
         position: relative;
         isolation: isolate;
+        /* Native ha-card transitions include padding. Keep responsive geometry
+         * immediate so the first gesture sees the final scroll surface. */
+        transition-property: background-color, border-color, box-shadow, color;
       }
       .card:not(.video-active) { scrollbar-gutter: stable; }
       /* :where() keeps this generic stacking rule below state-specific

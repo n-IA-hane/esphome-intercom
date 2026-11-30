@@ -310,3 +310,24 @@ export function hasAttachableCallMedia(snapshot = {}) {
     ["calling", "connecting", "remote_ringing"].includes(String(snapshot.state || "").toLowerCase())
   );
 }
+
+function targetSupportsVideo(target = {}) {
+  if (target?.manual || target?.sip_video_codec === null) return true;
+  if (typeof target?.sip_video_codec === "string") {
+    return target.sip_video_codec.trim().length > 0;
+  }
+  if (!Array.isArray(target?.capabilities) || target.capabilities.length === 0) return true;
+  return target.capabilities.some((item) => String(item).toLowerCase() === "video");
+}
+
+/** Local outgoing camera intent; remote reception remains independent. */
+export function softphoneOutgoingVideoIntent(snapshot = {}, target = {}, options = {}) {
+  const accountVideo = Array.isArray(snapshot?.capabilities) &&
+    snapshot.capabilities.some((item) => String(item).toLowerCase() === "video");
+  const videoCapable = accountVideo && targetSupportsVideo(target);
+  return {
+    receiveVideo: videoCapable && options.receiveVideo !== false,
+    sendVideo: Boolean(videoCapable && snapshot?.video_camera_send_enabled &&
+      (typeof options.sendVideo === "boolean" ? options.sendVideo : snapshot?.send_video)),
+  };
+}

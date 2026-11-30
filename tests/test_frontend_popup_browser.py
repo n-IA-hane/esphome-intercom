@@ -1319,7 +1319,7 @@ def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_se
       card._getSoftphoneTargetDevice=()=>({name:'Peer with video',capabilities:['audio','video']});
       card._softphoneRequestScope=()=>({endpoint_id:'Desk',device_id:'desk-device'});
       card._getSoftphoneEndpointId=()=>'Desk';card._getHaName=()=>'Desk';
-      card._microphoneAntiAliasEnabled=()=>true;card._softphoneSupportsVideo=()=>true;
+      card._microphoneAntiAliasEnabled=()=>true;
       const requests=[],scopes=[];let cameraRequests=0;
       const engine=__voipStackEngine;
       const original={prepareAudioCall:engine.prepareAudioCall,
@@ -1346,7 +1346,7 @@ def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_se
           [{},true,false],
           [{},false,true],
         ]){
-          card._softphoneSnapshot={send_video:preference,video_camera_send_enabled:cameraEnabled};
+          card._softphoneSnapshot={capabilities:["audio","video"],send_video:preference,video_camera_send_enabled:cameraEnabled};
           await card._startHaSoftphoneCall({},0,'Peer with video',options);
         }
         result={controls,requests,scopes,cameraRequests,

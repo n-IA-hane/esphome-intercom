@@ -261,3 +261,180 @@ def test_video_region_follows_measured_toolbar_and_slot_resize(video_page, tmp_p
         assert geometry["hangup"]["width"] == 48
         assert geometry["card"]["height"] <= geometry["slot"]["height"] + 1
         assert geometry["mics"] == 0
+
+
+@pytest.fixture
+def native_options_page():
+    """Use native HA card geometry and classic scrollbars around production UI."""
+    import shutil
+    from playwright.sync_api import sync_playwright
+    from .test_frontend_popup_browser import FRONT
+
+    with sync_playwright() as runner:
+        browser = runner.chromium.launch(
+            executable_path=shutil.which("chromium"), headless=True,
+            ignore_default_args=["--hide-scrollbars"],
+        )
+        context = browser.new_context(
+            viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+        )
+        page = context.new_page()
+        page.set_default_timeout(2000)
+
+        def serve(route):
+            name = route.request.url.split("/")[-1].split("?")[0]
+            source = FRONT / name
+            route.fulfill(
+                content_type="text/javascript" if source.is_file() else "text/html",
+                body=source.read_text() if source.is_file() else
+                '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body></body>',
+            )
+
+        page.route("http://phone.test/**", serve)
+        page.goto("http://phone.test/")
+        page.evaluate(BOOTSTRAP)
+        # HA's adopted host styles animate all properties by default. A plain
+        # undefined ha-card hides the responsive-padding/scroll-owner race.
+        page.evaluate("""() => {
+          const sheet=new CSSStyleSheet();
+          sheet.replaceSync(`:host {
+            background:var(--ha-card-background,var(--card-background-color,white));
+            box-sizing:border-box;border-width:var(--ha-card-border-width,1px);
+            border-style:solid;border-color:var(--divider-color,#e0e0e0);
+            border-radius:var(--ha-card-border-radius,12px);color:var(--primary-text-color);
+            transition:0.3s ease-out;display:block;position:relative;
+          }`);
+          customElements.define('ha-card',class extends HTMLElement {
+            constructor(){super();const shadow=this.attachShadow({mode:'open'});
+              shadow.adoptedStyleSheets=[sheet];shadow.append(document.createElement('slot'));}
+          });
+        }""")
+        try:
+            yield page
+        finally:
+            browser.close()
+
+
+MOUNT_NATIVE_OPTIONS = r"""async height => {
+ document.body.style.cssText='margin:0;font:14px/20px Arial';
+ phone={...phone,kind:'sip_account',name:'Desk',available:true,availability:'available'};
+ current={...current,can_control:true,can_attach_media:false,ha_client_supported:true,
+   video_camera_send_enabled:true,send_video:true,paging_groups:[],queue_states:[]};
+ hass.services={voip_stack:{set_phone_settings:{},set_phone_memberships:{}}};
+ const subscribe=hass.connection.subscribeMessage;
+ hass.connection.subscribeMessage=async(callback,request)=>{
+   if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
+   const item={callback,request,active:true};streams.push(item);
+   queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[{...phone,state:'idle',calls:[]}]}));
+   return()=>{item.active=false;};
+ };
+ await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
+ const holder=window.optionsHolder=document.createElement('main');
+ holder.style.cssText=`margin:80px 8px 0;width:374px;height:${height}px`;
+ document.body.append(holder);
+ const tail=document.createElement('div');tail.style.height='24px';document.body.append(tail);
+ const dashboard=window.optionsDashboard=document.createElement('voip-stack-dashboard-card');
+ dashboard.setConfig({device_id:phone.device_id});holder.append(dashboard);root.provideHass(dashboard);
+ for(let i=0;i<40&&!dashboard._phoneView?._softphoneSnapshot;i++)await new Promise(resolve=>setTimeout(resolve,10));
+ if(!dashboard._phoneView?._softphoneSnapshot)throw Error('Production Dashboard did not bind its phone');
+ window.optionsPhone=dashboard._phoneView;
+ window.optionsScroll=()=>({inner:optionsPhone._els.card.scrollTop,outer:dashboard._els.card.scrollTop,
+   maximum:dashboard._els.card.scrollHeight-dashboard._els.card.clientHeight,windowY:scrollY,
+   cardY:dashboard._els.card.getBoundingClientRect().y});
+}"""
+
+
+def test_dashboard_first_touch_uses_the_final_options_scroll_surface(native_options_page, tmp_path):
+    """The first real swipe must use the same owner as a later identical swipe."""
+    page = native_options_page
+    page.evaluate(MOUNT_NATIVE_OPTIONS, 888)
+    options = page.locator("voip-stack-dashboard-card .dashboard-header .options")
+    options.click()
+    # Calibrate an ordinary external slot near its content's overflow threshold,
+    # then return to idle. No layout read occurs after the next gear tap.
+    page.wait_for_timeout(400)
+    page.evaluate("""() => {
+      const e=optionsDashboard._els;
+      optionsHolder.style.height=`${e.phoneHost.getBoundingClientRect().height+
+        e.card.querySelector('.dashboard-header').getBoundingClientRect().height-6}px`;
+    }""")
+    options.click()
+    page.wait_for_function("optionsPhone._els.card.clientHeight===0")
+    gesture = page.evaluate("""() => {
+      scrollTo(0,0);const button=optionsDashboard._els.options.getBoundingClientRect();
+      const outer=optionsDashboard._els.card.getBoundingClientRect();
+      return {button:{x:button.x+button.width/2,y:button.y+button.height/2},
+        x:outer.right-35,startY:Math.min(outer.bottom-75,innerHeight-100),endY:outer.top+160};
+    }""")
+    session = page.context.new_cdp_session(page)
+    result = {}
+    try:
+        session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [gesture["button"]]})
+        session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        for index in (1, 2):
+            session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [
+                {"x": gesture["x"], "y": gesture["startY"], "id": 1}]})
+            for step in range(1, 13):
+                page.wait_for_timeout(20)
+                y = gesture["startY"] + (gesture["endY"]-gesture["startY"])*step/12
+                session.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [
+                    {"x": gesture["x"], "y": y, "id": 1}]})
+            session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            page.wait_for_timeout(400)
+            result[str(index)] = page.evaluate("optionsScroll()")
+        assert result["1"]["maximum"] > 0
+        assert result["1"]["outer"] > 0, result
+        assert result["1"]["windowY"] == 0, result
+        assert result["1"]["inner"] == 0, result
+        assert page.evaluate("mics") == 0
+    finally:
+        (tmp_path / "first-options-touch.json").write_text(json.dumps(result, indent=2))
+        session.detach()
+
+
+def test_dashboard_wheel_uses_its_ancestor_and_standalone_keeps_document_handoff(native_options_page, tmp_path):
+    """Native wheel chaining serves the Dashboard; standalone boundary still exits."""
+    page = native_options_page
+    page.evaluate(MOUNT_NATIVE_OPTIONS, 400)
+    page.locator("voip-stack-dashboard-card .dashboard-header .options").click()
+    page.wait_for_timeout(400)
+    position = page.evaluate("""() => {
+      const r=optionsPhone._els.settingsPanel.getBoundingClientRect();
+      return {x:r.right-20,y:r.top+50};
+    }""")
+    page.mouse.move(position["x"], position["y"])
+    page.mouse.wheel(0, 180)
+    page.wait_for_timeout(300)
+    dashboard = page.evaluate("optionsScroll()")
+    try:
+        assert dashboard["outer"] > 100, dashboard
+        assert dashboard["inner"] == 0 and dashboard["windowY"] == 0, dashboard
+        # Exercise the same production card outside a Dashboard, at its bottom.
+        page.evaluate("""() => {
+          optionsHolder.remove();scrollTo(0,0);
+          const c=window.standaloneOptions=document.createElement('voip-stack-card');
+          c.style.cssText='display:block;width:374px;height:400px';
+          c.setConfig({mode:'ha_softphone',device_id:phone.device_id});document.body.append(c);root.provideHass(c);
+          const tail=document.createElement('div');tail.style.height='1600px';document.body.append(tail);
+        }""")
+        page.wait_for_function("standaloneOptions._softphoneSnapshot?.state==='idle'")
+        page.locator("voip-stack-card").get_by_role("button", name="Options", exact=True).click()
+        page.wait_for_timeout(400)
+        position = page.evaluate("""() => {
+          const c=standaloneOptions._els.card;c.scrollTop=c.scrollHeight-c.clientHeight;
+          scrollTo(0,0);const r=c.getBoundingClientRect();
+          window.standaloneWheelPrevented=null;
+          c.addEventListener('wheel',event=>setTimeout(()=>standaloneWheelPrevented=event.defaultPrevented,0),{once:true});
+          return{x:r.right-20,y:r.bottom-40,viewportWidth:innerWidth,viewportHeight:innerHeight};
+        }""")
+        assert 0 < position["x"] < position["viewportWidth"], position
+        assert 0 < position["y"] < position["viewportHeight"], position
+        page.mouse.move(position["x"], position["y"])
+        page.mouse.wheel(0, 180)
+        page.wait_for_function("scrollY>100 && standaloneWheelPrevented!==null")
+        assert page.evaluate("standaloneWheelPrevented") is True
+        assert page.evaluate("mics") == 0
+    finally:
+        (tmp_path / "options-wheel.json").write_text(json.dumps({"dashboard": dashboard,
+            "windowY": page.evaluate("scrollY"),
+            "standaloneWheelPrevented": page.evaluate("globalThis.standaloneWheelPrevented")}, indent=2))

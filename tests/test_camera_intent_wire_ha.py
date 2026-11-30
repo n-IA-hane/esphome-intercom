@@ -61,7 +61,8 @@ async def bootstrap_camera_phone_configuration(lab):
                                             endpoint_data=phone_subentry_data(subentry))
 
 
-async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_generation(lab, monkeypatch, tmp_path, hass_admin_user):
+@pytest.mark.parametrize("initial_send", [False, True])
+async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_generation(lab, monkeypatch, tmp_path, hass_admin_user, initial_send):
     """Wire and ownership proof; no browser or synthetic RTP counter is used."""
     lab.runtime.sip = lab.calls = SipEndpointRuntime(allow_dark_sessions=True)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
@@ -78,7 +79,7 @@ async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_gen
     monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: lab.roster)
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
 
-    source = PhoneEndpoint(endpoint_id="Camera caller", username='Camera caller', name="Camera caller",
+    source = PhoneEndpoint(endpoint_id="Camera caller", username='Camera caller', name="Camera caller", send_video=initial_send,
         kind=EndpointKind.SIP_ACCOUNT,
         capabilities=frozenset({"audio", "dtmf", "video"}))
     receiver = PhoneEndpoint(endpoint_id="camera-wire-receiver", name="Wire receiver",
@@ -195,12 +196,26 @@ async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_gen
         lab.roster[:] = lab.runtime.directory.snapshot()
         call_ids = []
         for cycle in range(2):
-            await action("call", destination=receiver.username, send_video=False)
+            await action("call", destination=receiver.username, send_video=initial_send)
             initial_ack = await asyncio.wait_for(acks.get(), 2)
             call_id = initial_ack.header("Call-ID")
             call_ids.append(call_id)
             client = lab.calls.sip_client_for(call_id)
-            assert client.dialog is not None and client.dialog.local_video_direction == "inactive"
+            assert client.dialog is not None and client.dialog.local_video_direction == ("sendonly" if initial_send else "inactive")
+            from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
+            from custom_components.voip_stack.video_ws_view import _active_video_session
+            effective = _active_video_session(lab.hass, source.endpoint_id)
+            if initial_send:
+                assert effective is not None
+                assert effective.can_send and effective.camera_send_enabled
+            else:
+                # This receive-only SIP peer has no video to send back, so two
+                # receive-only offers yield no active video media session.
+                assert effective is None
+            # A per-call outgoing intent is consumed by the Source, without
+            # silently rewriting the saved camera preference.
+            if cycle == 0:
+                assert _ha_softphone_state(lab.hass, source.endpoint_id)["send_video"] is initial_send
             assert client.dialog.send_format.sample_rate == 48000 and client.dialog.recv_format.sample_rate == 16000
             assert client.dialog.send_format.frame_ms == 10
             assert client.dialog.recv_format.frame_ms == 20
