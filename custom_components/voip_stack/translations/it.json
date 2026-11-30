@@ -1952,6 +1952,14 @@
           "name": "Linea SIP",
           "description": "Filtra questa linea, mantenuta anche dopo una rinomina."
         },
+        "inbound_trunk_id": {
+          "name": "Trunk ricevente",
+          "description": "Trunk che ha ricevuto la chiamata. Lascia vuoto per tutte."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk chiamante",
+          "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
+        },
         "called_number": {
           "name": "Numero chiamato",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
@@ -2017,6 +2025,14 @@
         "trunk": {
           "name": "Linea SIP",
           "description": "Filtra questa linea, mantenuta anche dopo una rinomina."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk ricevente",
+          "description": "Trunk che ha ricevuto la chiamata. Lascia vuoto per tutte."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk chiamante",
+          "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
           "name": "Numero chiamato",
@@ -2092,6 +2108,14 @@
           "name": "Linea SIP",
           "description": "Filtra questa linea, mantenuta anche dopo una rinomina."
         },
+        "inbound_trunk_id": {
+          "name": "Trunk ricevente",
+          "description": "Trunk che ha ricevuto la chiamata. Lascia vuoto per tutte."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk chiamante",
+          "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
+        },
         "called_number": {
           "name": "Numero chiamato",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
@@ -2157,6 +2181,14 @@
         "trunk": {
           "name": "Linea SIP",
           "description": "Filtra questa linea, mantenuta anche dopo una rinomina."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk ricevente",
+          "description": "Trunk che ha ricevuto la chiamata. Lascia vuoto per tutte."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk chiamante",
+          "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
           "name": "Numero chiamato",
@@ -2232,6 +2264,14 @@
           "name": "Linea SIP",
           "description": "Filtra questa linea, mantenuta anche dopo una rinomina."
         },
+        "inbound_trunk_id": {
+          "name": "Trunk ricevente",
+          "description": "Trunk che ha ricevuto la chiamata. Lascia vuoto per tutte."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk chiamante",
+          "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
+        },
         "called_number": {
           "name": "Numero chiamato",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
@@ -2306,6 +2346,14 @@
           "name": "Linea SIP",
           "description": "Filtra questa linea, mantenuta anche dopo una rinomina."
         },
+        "inbound_trunk_id": {
+          "name": "Trunk ricevente",
+          "description": "Trunk che ha ricevuto la chiamata. Lascia vuoto per tutte."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk chiamante",
+          "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
+        },
         "called_number": {
           "name": "Numero chiamato",
           "description": "Numero estratto e normalizzato dalla chiamata in ingresso."
@@ -2375,6 +2423,14 @@
         "trunk": {
           "name": "Linea SIP",
           "description": "Filtra questa linea, mantenuta anche dopo una rinomina."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk ricevente",
+          "description": "Trunk che ha ricevuto la chiamata. Lascia vuoto per tutte."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk chiamante",
+          "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         },
         "called_number": {
           "name": "Numero chiamato",
@@ -2504,6 +2560,14 @@
         "caller": {
           "name": "Caller name or alias",
           "description": "Match an existing caller name, number or extension filter. Exact matching is the default."
+        },
+        "inbound_trunk_id": {
+          "name": "Trunk ricevente",
+          "description": "Trunk che ha ricevuto la chiamata. Lascia vuoto per tutte."
+        },
+        "outbound_trunk_id": {
+          "name": "Trunk chiamante",
+          "description": "Trunk usato per effettuare la chiamata. Lascia vuoto per tutte."
         }
       },
       "description": "Leave filters empty for every call. Combine these filters with Home Assistant time or weekday conditions. Actions use the triggering call automatically."
