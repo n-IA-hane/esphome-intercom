@@ -66,6 +66,8 @@ def _publish_intent_result(
 
 
 async def _prepare_client_reinvite(client, *, port: int, formats: tuple, direction: str, media_sockets=None):
+    if not client.video_receive_allowed:
+        direction = "sendonly" if direction in {"sendonly", "sendrecv"} else "inactive"
     options = {"media_sockets": media_sockets} if media_sockets and getattr(client, "media_endpoints", None) else {}
     candidate = await client.async_prepare_video_reinvite(
         local_video_rtp_port=port,
@@ -282,9 +284,12 @@ async def _async_apply_send_video_intent(
     if not call_id or str(store.get("state") or "") not in _ACTIVE_STATES:
         return False
     cfg = transport_config(hass)
+    directory = require_runtime_data(hass).endpoints
+    endpoint = directory.get(endpoint_id)
     if enabled and not (
         bool(cfg.get(CONF_SIP_VIDEO, False))
         and bool(cfg.get(CONF_VIDEO_CAMERA_SEND, False))
+        and endpoint is not None and endpoint.supports("video")
     ):
         _publish_intent_result(
             hass,

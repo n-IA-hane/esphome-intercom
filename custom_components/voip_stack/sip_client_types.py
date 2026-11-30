@@ -174,6 +174,10 @@ class _DelayedRemoteOffer:
     local_sdp_session_version: int
 
 
+class SipMediaUpdatePending(Exception):
+    """The existing media owner is completing another SDP operation."""
+
+
 DialogMediaCommit = Callable[[], Awaitable[None]]
 
 

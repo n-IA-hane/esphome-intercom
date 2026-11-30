@@ -537,6 +537,9 @@ async def async_answer_browser_call(
     source_client = next((leg.dialog for leg in authoritative_session.legs.values()
                           if leg.role == "caller" and isinstance(leg.dialog, SipCallClient)), None)
     if source_client is not None:
+        # The new browser's explicit answer policy supersedes the prior card's
+        # receive intent, within this leg's already admitted codec policy.
+        source_client.video_receive_allowed = bool(endpoint_video_enabled and source_client.video_offer_formats)
         from .browser_dialog_updates import attach_browser_dialog_updates
         attach_browser_dialog_updates(hass, source_client, endpoint_id, endpoint_device_id,
                                       source_call_id=call_id)

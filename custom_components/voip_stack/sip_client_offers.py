@@ -360,6 +360,8 @@ class SipLocalOffers:
             return False
         self.dialog = candidate
         self.video_formats = prepared[2]
+        if candidate.video_format is not None:
+            self.video_offer_formats = tuple(dict.fromkeys((*self.video_offer_formats, *prepared[2])))
         self.video_format = candidate.video_format
         self.video_direction = prepared[3]
         self.local_video_rtp_port = candidate.local_video_rtp_port

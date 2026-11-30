@@ -34,6 +34,8 @@ class _Socket:
 class _Registry:
     def __init__(self, client) -> None:
         self.client = client
+        if isinstance(client, SimpleNamespace):
+            client.video_receive_allowed = True
         self.session = SimpleNamespace(generation=7, video_intent_lock=asyncio.Lock())
         if client is not None and (
             isinstance(client, SimpleNamespace)
@@ -81,8 +83,13 @@ def intent(monkeypatch):
     # real unpooled-source adoption and queued-packet preservation separately.
     monkeypatch.setattr(module.RtpPortReservation, "adopt_bound_source",
         lambda _hass, _port, *, reservation, retained_port: reservation)
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    endpoints = EndpointRegistry()
+    endpoints.register(PhoneEndpoint(endpoint_id="phone", name="phone", kind=EndpointKind.BROWSER,
+        capabilities=frozenset({"audio", "video", "dtmf"})))
     monkeypatch.setattr(module, "require_runtime_data", lambda _hass: SimpleNamespace(
-        media=SimpleNamespace(sessions_for=lambda _kind: {}),
+        media=SimpleNamespace(sessions_for=lambda _kind: {}), endpoints=endpoints,
     ))
     return module, store
 
@@ -237,8 +244,9 @@ async def test_camera_intent_wakes_existing_media_owner(intent, monkeypatch, ena
     )
     monkeypatch.setattr(module, "call_registry", lambda _hass: registry)
     monkeypatch.setattr(module, "sip_endpoint_manager", lambda _hass: manager)
+    endpoints = module.require_runtime_data(object()).endpoints
     monkeypatch.setattr(module, "require_runtime_data", lambda _hass: SimpleNamespace(
-        media=SimpleNamespace(sessions_for=lambda _kind: {
+        endpoints=endpoints, media=SimpleNamespace(sessions_for=lambda _kind: {
             ("call-1", "phone"): session, ("call-1", "other-phone"): other_phone,
         }),
     ))
@@ -561,6 +569,11 @@ async def test_local_and_remote_reoffers_publish_same_committed_formats(intent, 
     keys = ("video_format", "video_send_format", "video_receive_format", "video_direction")
     local = {key: store[key] for key in keys}
     registry = context.registry
+    from custom_components.voip_stack.endpoint_session import EndpointCallSession
+    # Compare independent offer paths from the same committed baseline and
+    # expose the real owner/generation contract required by media preparation.
+    registry.session = EndpointCallSession("call-1", 7)
+    context.client.dialog = previous
     registry.sessions = {"call-1": registry.session}
     registry.resolve_session_id = lambda call_id: call_id
     registry.resource_for = lambda *_args: None

@@ -6,6 +6,7 @@ from .sip_client_types import (
     DialogMediaCommit as DialogMediaCommit,
     DialogMediaUpdateHandler as DialogMediaUpdateHandler,
     PreparedDialogMediaUpdate as PreparedDialogMediaUpdate,
+    SipMediaUpdatePending as SipMediaUpdatePending,
     ReferHandler as ReferHandler,
     SipDialog as SipDialog,
     SipTransferResult as SipTransferResult,
@@ -201,6 +202,9 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         )
         self.local_video_rtp_port = int(local_video_rtp_port or 0)
         requested_video = self.codec_policy.video_formats(tuple(video_formats or (() if video_format is None else (video_format,))))
+        # Admission capabilities survive a negotiated port-zero rejection.
+        self.video_offer_formats = requested_video
+        self.video_receive_allowed = bool(requested_video and video_direction in {"recvonly", "sendrecv"})
         self.video_formats = requested_video if self.local_video_rtp_port > 0 else ()
         self.video_format = self.video_formats[0] if self.video_formats else None
         self.video_direction = str(video_direction or "sendrecv")
@@ -601,6 +605,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         if self._invite_transaction_active or self.dialog is not None:
             raise RuntimeError("Codec policy cannot change during a call")
         self.codec_policy = policy
+        self.video_offer_formats = policy.video_formats(self.video_offer_formats)
+        self.video_receive_allowed = self.video_receive_allowed and bool(self.video_offer_formats)
         self.video_formats = policy.video_formats(self.video_formats)
         self.video_format = self.video_formats[0] if self.video_formats else None
 
@@ -1384,13 +1390,15 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         local_offer_sdp: str = "",
         current: SipDialog | None = None,
         advertise_media: bool = True,
+        local_video_rtp_port: int | None = None,
     ) -> tuple[SipDialog, str] | None:
         """Build the media replacement for a remote offer or delayed answer."""
 
         current = current or self.dialog
         if current is None:
             return None
-        local_video_port = current.local_video_rtp_port if local_offer_sdp else self.local_video_rtp_port
+        local_video_port = (int(local_video_rtp_port) if local_video_rtp_port is not None else
+            current.local_video_rtp_port if local_offer_sdp else self.local_video_rtp_port)
         try:
             remote_document = sdp.SdpDocument.parse(request.body)
             offer_document = sdp.SdpDocument.parse(local_offer_sdp) if local_offer_sdp else None
@@ -1426,10 +1434,12 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 send=selected.send_formats or (selected.send,),
                 receive=receive_formats)
             parsed = sdp.parse_sdp(remote_document)
+            video_formats = self.video_formats or self.video_offer_formats
+            admit_video = bool(self.video_offer_formats and (self.video_receive_allowed or self.video_direction in {"sendonly", "sendrecv"}))
             accepted_video = tuple(
                 dict.fromkeys(
                     (
-                        *(fmt.encoding for fmt in self.video_formats),
+                        *(fmt.encoding for fmt in video_formats),
                         *(("H264", "VP8", "JPEG") if self.allow_video_transcoding else ()),
                     )
                 )
@@ -1446,14 +1456,14 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     if local_offer_sdp
                     else sdp.negotiate_video_offer_directional(
                         request.body,
-                        local_formats=self.video_formats,
+                        local_formats=video_formats,
                         accepted_encodings=accepted_video,
                         prefer_browser_send=self.video_direction
                         in {"sendonly", "sendrecv"},
                         allow_passthrough_fallback=self.allow_video_transcoding,
                     )
                 )
-                if accepted_video and local_video_port
+                if accepted_video and admit_video and (local_video_port or self.on_media_update is not None)
                 else None
             )
             if local_offer_sdp and video_directional is not None:
@@ -1489,7 +1499,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                             remote_video and remote_video["connection_held"]
                         )
                     ),
-                    allow_receive=self.video_direction in {"recvonly", "sendrecv"},
+                    allow_receive=self.video_receive_allowed,
                 )
                 if video is not None
                 else "inactive"
@@ -1685,6 +1695,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         return apply_media_endpoints(body, self.media_endpoints if endpoints is None else endpoints)
 
 
+    @property
+    def remote_offer_pending(self) -> bool:
+        """Expose the existing SIP offer owner to its media adapter."""
+        return self._remote_offer_request is not None
+
     async def _handle_dialog_media_request(self, request, host, port):
         if not self._request_matches_dialog(request, host, request.method):
             self._send_response_to_request(request, host, port, 481, "Call/Transaction Does Not Exist")
@@ -1855,13 +1870,25 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                             answer_video_format = (
                                 prepared_update.answer_video_format
                             )
+                            rebuilt_video_answer = False
                             if prepared_update.answer_video_rtp_port is not None:
-                                updated = replace(
-                                    updated,
-                                    local_video_rtp_port=int(
-                                        prepared_update.answer_video_rtp_port
-                                    ),
-                                )
+                                answer_port = int(prepared_update.answer_video_rtp_port)
+                                if answer_port and not updated.local_video_rtp_port and updated.video_format is not None:
+                                    # Reuse the negotiated directional answer, rather than
+                                    # serializing the local TX format as an RX capability.
+                                    rebuilt = self._answer_remote_offer(request, current=expected_dialog,
+                                        advertise_media=False, local_video_rtp_port=answer_port)
+                                    if rebuilt is None:
+                                        commit = None
+                                    else:
+                                        _, answer = rebuilt
+                                        # Keep the already normalized media and refreshed
+                                        # Contact captured by the prepared media owner.
+                                        updated = replace(updated, local_video_rtp_port=answer_port,
+                                            local_sdp_body=answer)
+                                        rebuilt_video_answer = True
+                                else:
+                                    updated = replace(updated, local_video_rtp_port=answer_port)
                             if answer_video_format is not None:
                                 video_pair = sdp.video_offer_answer_directional(
                                     updated.video_format,
@@ -1891,7 +1918,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                                         local_video_format=video_pair.recv,
                                         local_sdp_body=answer,
                                     )
-                            elif prepared_update.answer_video_rtp_port is not None:
+                            elif prepared_update.answer_video_rtp_port is not None and not rebuilt_video_answer:
                                 answer = sdp.build_answer_directional(
                                     self.local_ip,
                                     self.media_ip,
@@ -1910,6 +1937,12 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                                 updated = replace(updated, local_sdp_body=answer)
                         else:
                             commit = prepared_update
+                        # A new stream is only admitted once its media owner
+                        # supplies a real, already reserved answer endpoint.
+                        if updated.video_format is not None and not updated.local_video_rtp_port:
+                            commit = None
+                    except SipMediaUpdatePending:
+                        status, reason = 491, "Request Pending"
                     except asyncio.CancelledError:
                         await discard_prepared()
                         raise

@@ -29,7 +29,7 @@ class RtpPortReservation:
     """Owned RTP relay ports and optional pre-bound audio sockets."""
 
     hass: HomeAssistant
-    ports: tuple[int, int]
+    ports: tuple[int, ...]
     released: bool = False
     _audio_sockets: tuple[socket.socket, ...] | None = field(default=None, repr=False)
 
@@ -74,7 +74,7 @@ class RtpPortReservation:
         temporary.detach()
         return cls(hass, (source_port, keep), _audio_sockets=tuple(sock for sock in (retained_socket, retained_rtcp) if sock is not None) or None)
 
-    def detach(self) -> tuple[int, int]:
+    def detach(self) -> tuple[int, ...]:
         self._close_audio_sockets()
         self.released = True
         return self.ports
@@ -244,8 +244,11 @@ def reserve_sip_video_media(
     hass: HomeAssistant,
     *,
     attempts: int = 64,
+    video_only: bool = False,
 ) -> tuple[RtpPortReservation, socket.socket, socket.socket]:
-    """Allocate audio/video ports and pre-bind the video's RTP/RTCP pair.
+    """Allocate media ports and pre-bind the video's RTP/RTCP pair.
+
+    An established audio owner needs only one additional video reservation.
 
     A single occupied RTCP port must not silently downgrade an otherwise
     valid call to audio-only while the bounded media pool still has room.
@@ -253,9 +256,10 @@ def reserve_sip_video_media(
 
     last_error: OSError | None = None
     for _ in range(max(1, int(attempts))):
-        reservation = RtpPortReservation.allocate(hass)
+        reservation = (RtpPortReservation(hass, allocate_sip_rtp_port_pair(hass, count=1))
+                       if video_only else RtpPortReservation.allocate(hass))
         try:
-            rtp_socket, rtcp_socket = bind_sip_video_sockets(reservation.ports[1])
+            rtp_socket, rtcp_socket = bind_sip_video_sockets(reservation.ports[-1])
         except OSError as err:
             last_error = err
             reservation.release()
@@ -338,25 +342,25 @@ def _wrap_pool_port(port: int, base: int, end: int, step: int) -> int:
     return base + (offset % width)
 
 
-def allocate_sip_rtp_port_pair(hass: HomeAssistant, *, step: int = 2) -> tuple[int, int]:
-    """Allocate two RTP relay ports from the bounded HA SIP pool."""
+def allocate_sip_rtp_port_pair(hass: HomeAssistant, *, step: int = 2, count: int = 2) -> tuple[int, ...]:
+    """Allocate bounded RTP bases; existing relay callers retain two ports."""
+    if count not in {1, 2}:
+        raise ValueError("RTP reservation needs one or two media ports")
     pool, base, end, step = _relay_pool(hass, step)
     used: set[int] = pool["used"]
     candidate = _wrap_pool_port(int(pool.get("next", base)), base, end, step)
     attempts = max(1, (end - base) // step)
     for _ in range(attempts):
-        first = candidate
-        second = _wrap_pool_port(candidate + step, base, end, step)
-        if first not in used and second not in used and rtp_port_available(first) and rtp_port_available(second):
-            used.add(first)
-            used.add(second)
-            pool["next"] = _wrap_pool_port(second + step, base, end, step)
-            return first, second
+        ports = tuple(_wrap_pool_port(candidate + index * step, base, end, step) for index in range(count))
+        if all(port not in used and rtp_port_available(port) for port in ports):
+            used.update(ports)
+            pool["next"] = _wrap_pool_port(candidate + count * step, base, end, step)
+            return ports
         candidate = _wrap_pool_port(candidate + step, base, end, step)
     raise RuntimeError("SIP RTP relay port pool exhausted")
 
 
-def release_sip_rtp_port_pair(hass: HomeAssistant, ports: tuple[int, int] | list[int]) -> None:
+def release_sip_rtp_port_pair(hass: HomeAssistant, ports: tuple[int, ...] | list[int]) -> None:
     pool = require_runtime_data(hass).rtp_port_pool
     if not isinstance(pool, dict):
         return

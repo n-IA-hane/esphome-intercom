@@ -134,6 +134,8 @@ async def test_inbound_send_video_preserves_active_audio_owner(lab, monkeypatch,
         capabilities=frozenset({"audio", "video", "dtmf"}))
     lab.runtime.endpoints.register(phone)
     entry = config_entry(lab.hass)
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
+        CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type="phone",
         title=phone.name, unique_id="phone:" + phone.endpoint_id,
         data={"kind": "browser", "name": phone.name, "username": "inbound-browser", "video_enabled": True}))
