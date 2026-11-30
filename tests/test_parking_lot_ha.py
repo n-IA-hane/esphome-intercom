@@ -526,12 +526,10 @@ async def test_caller_can_park_answered_outgoing_peer_and_keep_its_dialog(regist
         await asyncio.to_thread(picker.dial,'701')
     await wait_for(lambda: not lot.calls)
     relay=runtime.calls.resource_for(current.call_id,'relay')
+    assert relay.left_transport is transport and not transport.is_closing()
     if via_service:
-        assert transport.is_closing()
         assert relay.left_transport.get_extra_info("sockname") == source_address
         assert runtime.calls.sip_client_for(client.dialog_ids.call_id) is client
-    else:
-        assert relay.left_transport is transport
     await wait_for(lambda: relay.left_tx_packets>30 and relay.right_tx_packets>30)
     await asyncio.to_thread(remaining.hangup)
     await wait_for(lambda: not runtime.calls.sessions)

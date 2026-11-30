@@ -1097,6 +1097,10 @@ class SipUdpEndpoint(SipIncomingInvites, SipServerDialogs, SipServerOffers, asyn
         dialog = self.active_dialogs.get(call_id)
         return dialog.invite if dialog is not None else None
 
+    def peer_offer_for_call(self, call_id: str) -> bytes | None:
+        dialog = self.active_dialogs.get(call_id)
+        return dialog.peer_offer_sdp if dialog is not None else None
+
     def dialog_key(self, call_id: str) -> DialogKey | None:
         dialog = self.active_dialogs.get(call_id)
         return DialogKey.for_uas_dialog(dialog.request, local_tag=dialog.to_tag) if dialog is not None else None

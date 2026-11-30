@@ -285,7 +285,9 @@ def publish_call_projection(
     )
     if not live_projection and not terminal_projection:
         return False
-    if live_projection and event.scope == "phone":
+    if event.scope == "phone":
+        # A completed source can outlive the phone's handoff to another call.
+        # Its terminal event must not clear that current owner's media view.
         endpoint = runtime_data.endpoints.get(event.endpoint_id)
         active_call_id = str(getattr(endpoint, "active_call_id", "") or "")
         if (

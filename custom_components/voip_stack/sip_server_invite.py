@@ -172,6 +172,7 @@ class SipIncomingInvites:
             reason=pending.reason,
             answer_sdp=pending.answer_sdp,
             invite=invite,
+            peer_offer_sdp=request.body or None,
             last_request=request,
             last_status=pending.status,
             last_reason=pending.reason,

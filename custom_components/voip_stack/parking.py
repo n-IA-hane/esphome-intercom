@@ -83,6 +83,7 @@ class ParkingCall(LocalCallApplication):
     music_task: asyncio.Task | None = None
     video_source: object | None = None
     video_offer: _ParkingVideoOffer | None = None
+    _pickup_recovery_requested: bool = False
 
     async def prepare_video_pickup(self, invite):
         from .core import sdp
@@ -117,6 +118,15 @@ class ParkingCall(LocalCallApplication):
             return replace(update, commit=lambda: settle(update.commit),
                 rollback=(lambda: settle(update.rollback)) if update.rollback is not None else None)
         destination = invite_video_rtp_peer(invite)
+        if self.local_source is None:
+            from .runtime_data import sip_endpoint_manager
+            peer_offer = (self.source_client.dialog.peer_offer_sdp if self.source_client is not None
+                else sip_endpoint_manager(self.hass).peer_offer_for_call(self.session.call_id))
+            offered_video = sdp.parse_video_sdp(peer_offer) if peer_offer else None
+            # A response to an old card's offer is not an independent peer
+            # preference. Ask for the new destination's intended directions.
+            source = _video_peer_direction(source, offered_video["direction"] if offered_video is not None
+                else sdp.local_direction_for_remote(destination.video_format.direction))
         source_direction = sdp.constrained_video_direction(source.video_format.direction,
             allow_send=sdp.remote_can_send(destination.video_format) and not source.connection_held,
             allow_receive=sdp.remote_can_receive(destination.video_format, connection_held=destination.connection_held))
@@ -132,9 +142,31 @@ class ParkingCall(LocalCallApplication):
         if self.parked is not None:
             self.lot.release(self.parked)
 
-    async def close(self, _reason):
+    async def close(self, reason):
         self.cancel_deadline()
         await self.stop_music()
+        if (reason not in {"picked_up", "forwarded"} or self._pickup_recovery_requested
+                or not self.session.live or self.session.state != "in_call" or self.session.owner == self.owner):
+            return
+        registry = call_registry(self.hass)
+        if registry.get_session(self.session.call_id, generation=self.session.generation) is not self.session:
+            return
+        relay = registry.resource_for(self.session.call_id, "relay")
+        video = getattr(relay, "video_relay", None)
+        if video is None or relay is self.media:
+            return
+        self._pickup_recovery_requested = True
+        from .core.sdp import remote_can_receive, remote_can_send
+
+        for side, source, destination in (("left", video.left, video.right), ("right", video.right, video.left)):
+            if (source.recv_format.encoding == "JPEG" or not remote_can_send(source.video_format)
+                    or not remote_can_receive(destination.video_format, connection_held=destination.connection_held)):
+                continue
+            try:
+                video.request_keyframe(side)
+            except Exception:
+                # Recovery is best effort after the new media owner committed.
+                _LOGGER.debug("Video pickup recovery failed call_id=%s side=%s", self.session.call_id, side, exc_info=True)
 
     async def stop_music(self):
         playing = self.music_task is not None and not self.music_task.done()
@@ -248,38 +280,40 @@ async def start_parking_application(hass, session, invite, local_ip, *, slot="",
     parked = lot.reserve(session, slot=slot, parker=parker,
                          return_destination=str(settings.get("return_destination") or parker))
     registry = call_registry(hass)
-    current = registry.transition(session.call_id, owner="parking", route_kind="parking",
-        state="in_call" if media is not None else session.state,
-        expected_generation=session.generation, expected_owner=session.owner, expected_revision=session.revision)
-    if current is None:
-        lot.release(parked)
-        raise ParkingError("The call changed before it could be parked")
-    application = attach_local_application(ParkingCall, hass, session, invite,
-        _parking_contact(parked.slot), local_ip,
-        previous=previous, local_source=local_source, lot=lot, parked=parked, settings=settings, video_source=video_source,
-        **({"source_client": source_client} if source_client is not None else {}))
-    if media is not None:
-        application.media, application.answered = media, True
-        media.on_dtmf = application.handle_dtmf
-        if video_source is not None and media.video_relay is not None:
-            from .call_transfer import _inbound_server
-            wire_id = source_client.dialog_ids.call_id if source_client is not None else invite.call_id
-            dialog_owner = local_source or source_client or _inbound_server(require_runtime_data(hass), wire_id)[0]
-            name = f"parking_video_offer:{session.call_id}"
-            # This offer belongs to this live dialog within the call. It
-            # survives audio-only pickup, without changing peer preferences.
-            registry.release_resource(session.call_id, name)
-            application.video_offer = _ParkingVideoOffer(wire_id, dialog_owner, video_source, media.video_relay.left)
-            registry.own_resource(session.call_id, name, application.video_offer, lambda _reason: None)
-        if application.source_client is not None:
-            from .local_application import bind_application_source_dialog
-            application.source_client.audio_rtp_source = media.rtp_source
-            bind_application_source_dialog(application)
-    if previous is not None:
-        previous.cancel_deadline()
-        registry.release_resource(session.call_id, f"{previous.owner}:{session.call_id}", value=previous)
-    session.create_task(application.run(), name="parking-start")
-    return application
+    # Publish the new owner after its contact and media bindings are installed.
+    with registry.state_operation():
+        current = registry.transition(session.call_id, owner="parking", route_kind="parking",
+            state="in_call" if media is not None else session.state,
+            expected_generation=session.generation, expected_owner=session.owner, expected_revision=session.revision)
+        if current is None:
+            lot.release(parked)
+            raise ParkingError("The call changed before it could be parked")
+        application = attach_local_application(ParkingCall, hass, session, invite,
+            _parking_contact(parked.slot), local_ip,
+            previous=previous, local_source=local_source, lot=lot, parked=parked, settings=settings, video_source=video_source,
+            **({"source_client": source_client} if source_client is not None else {}))
+        if media is not None:
+            application.media, application.answered = media, True
+            media.on_dtmf = application.handle_dtmf
+            if video_source is not None and media.video_relay is not None:
+                from .call_transfer import _inbound_server
+                wire_id = source_client.dialog_ids.call_id if source_client is not None else invite.call_id
+                dialog_owner = local_source or source_client or _inbound_server(require_runtime_data(hass), wire_id)[0]
+                name = f"parking_video_offer:{session.call_id}"
+                # This offer belongs to this live dialog within the call. It
+                # survives audio-only pickup, without changing peer preferences.
+                registry.release_resource(session.call_id, name)
+                application.video_offer = _ParkingVideoOffer(wire_id, dialog_owner, video_source, media.video_relay.left)
+                registry.own_resource(session.call_id, name, application.video_offer, lambda _reason: None)
+            if application.source_client is not None:
+                from .local_application import bind_application_source_dialog
+                application.source_client.audio_rtp_source = media.rtp_source
+                bind_application_source_dialog(application)
+        if previous is not None:
+            previous.cancel_deadline()
+            registry.release_resource(session.call_id, f"{previous.owner}:{session.call_id}", value=previous)
+        session.create_task(application.run(), name="parking-start")
+        return application
 
 
 async def park_local_browser_call(hass, session, endpoint_id, *, slot=""):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import logging
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -210,6 +210,16 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
         actual_source = (dialog_video_rtp_peer(prepared.candidate) if source_client is not None
                          else invite_video_rtp_peer(prepared.candidate))
         video.update_staged_peer(source_side, source, actual_source)
+        if local_source is None:
+            # A SIP answer limits this negotiation. The local adapter's camera
+            # switch only gates its sender and does not revoke peer reception.
+            direction = sdp.local_direction_for_remote(sdp.constrained_video_direction(destination.video_format.direction,
+                allow_send=sdp.remote_can_send(actual_source.video_format) and not destination.connection_held,
+                allow_receive=sdp.remote_can_receive(actual_source.video_format, connection_held=actual_source.connection_held)))
+            actual_destination = replace(destination, video_format=replace(destination.video_format, direction=direction),
+                local_video_format=replace(destination.recv_format, direction=direction))
+            video.update_staged_peer(destination_side, destination, actual_destination)
+            destination = actual_destination
         commit_video, rollback_video = await prepare_owned_video_generation(call_registry(hass), session, video,
             **{source_side: actual_source, destination_side: destination})
         if not session.live or video._stop_requested or not prepared.commit():

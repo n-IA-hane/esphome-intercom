@@ -258,6 +258,11 @@ ha_tests=(
   tests/test_media_signaling_contract_ha.py
   tests/test_parking_audio_pickup_ha.py
   tests/test_parking_startup_owner_ha.py
+  tests/test_parking_ready_projection_ha.py
+  tests/test_parking_card_video_pickup_ha.py
+  tests/test_parking_video_recovery_ha.py
+  tests/test_parking_audio_rtcp_adoption_ha.py
+  tests/test_sip_video_pickup_intent_ha.py
   tests/test_owned_video_hold_sequence_ha.py
   tests/test_sip_hold_monitor_ha.py
   tests/test_transfer_dialog_projection_ha.py

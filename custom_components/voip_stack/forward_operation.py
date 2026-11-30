@@ -1024,11 +1024,12 @@ class ForwardOperation:
         from .local_call_media import LocalCallMedia
         from .parking import ParkingCall
 
+        # Audio-only parking retains the same RTP/RTCP owners as video.
+        # The existing application handoff adopts both before retiring media.
         self.parked_media = (
             application.media
             if isinstance(application, ParkingCall)
             and isinstance(application.media, LocalCallMedia)
-            and application.media.video_relay is not None
             and registry.resource_for(self.source.call_id, "relay") is application.media
             else None
         )

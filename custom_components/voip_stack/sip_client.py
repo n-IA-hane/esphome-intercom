@@ -1562,6 +1562,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 local_sdp_session_id=session_id,
                 local_sdp_session_version=session_version,
                 local_sdp_body=answer,
+                peer_offer_sdp=current.peer_offer_sdp if local_offer_sdp else request.body,
                 **remote_video_target.as_remote_video_fields(),
             )
         except (TypeError, ValueError, sdp.SdpError, sip.SipError):

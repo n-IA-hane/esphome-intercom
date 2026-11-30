@@ -3516,7 +3516,8 @@ class VoipStackCard extends HTMLElement {
         service_data: {device_id: this._getConfigDeviceId(), call_id: draft.callId, destination},
       });
       if (this._transferBusy !== operation || this._transferDraft !== draft || this._sessionCallId() !== draft.callId) return;
-      if (!result?.response?.success) throw new Error(this._t("Transfer failed") + (result?.response?.status ? ` (${result.response.status})` : ""));
+      const cancelled = Number(result?.response?.status) === 487 && result?.response?.state === "cancelled";
+      if (!result?.response?.success && !cancelled) throw new Error(this._t("Transfer failed") + (result?.response?.status ? ` (${result.response.status})` : ""));
       this._transferDraft = null;
     } catch (err) {
       if (this._transferBusy === operation && this._transferDraft === draft && this._sessionCallId() === draft.callId) this._showError(err.message || String(err));

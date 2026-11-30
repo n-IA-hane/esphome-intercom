@@ -56,6 +56,8 @@ class DialogSignalingState:
     local_sdp_session_id: int = 0
     local_sdp_session_version: int = 0
     local_sdp_body: str = ""
+    # The last accepted peer offer survives answers to our own re-offers.
+    peer_offer_sdp: bytes | None = field(default=None, repr=False, compare=False)
     peer_supports_from_change: bool = False
     peer_supports_update: bool = False
     session_timer: sip.SipSessionTimer = field(default_factory=sip.SipSessionTimer)

@@ -21,6 +21,15 @@
   Parking it again preserves the source's video offer for a later video pickup.
   This also supports video calls between two HA phones, keeping the retained
   browser's camera control independent of the other phone's video.
+- Keep the resumed video's directions tied to the current phones. The previous
+  browser's camera choice no longer limits a new videophone after pickup;
+  the retained SIP phone's own video preferences are respected.
+- Keep audio calls connected when a Home Assistant pickup action rings a SIP
+  phone, reusing the parked call's existing audio and RTCP connections.
+- Restore the card's video when retrieving a parking slot through an automation
+  route, keeping late notifications from an earlier call away from its media.
+- Request a fresh picture from compatible video sources after pickup, so the
+  new receiver can decode promptly. Failed recovery feedback does not stop RTP.
 - Keep audio connected when a hostname or outbound proxy sends symmetric RTP
   from the selected SIP peer. Media source filtering uses that peer's numeric
   address while retaining the logical SIP destination and rejecting strangers.

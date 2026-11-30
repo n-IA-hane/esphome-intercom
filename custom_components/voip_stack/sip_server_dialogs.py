@@ -1056,6 +1056,7 @@ class SipServerDialogs:
                 )
                 dialog.answer_sdp = answer_sdp
                 dialog.install_invite(updated_invite)
+                dialog.peer_offer_sdp = request.body
                 dialog.local_sdp_session_version = next_sdp_version
                 dialog.renegotiations += 1
                 notify_media_commit(result.on_committed, updated_invite)

@@ -660,9 +660,7 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
         assert relay.video_relay is video_relay
         await wait_for(lambda: relay.left_tx_packets > 20 and relay.right_tx_packets > 20
                        and video_relay.right_tx_packets > 10
-                       and (not camera_enabled or video_relay.left_tx_packets > 10))
-        if not camera_enabled:
-            assert video_relay.left_tx_packets == 0
+                       and video_relay.left_tx_packets > 10)
         assert source_dialog().call_id == original_wire_id and registered_phones[0].read().count("Call established") == 1
         await asyncio.to_thread(registered_phones[1].hangup)
         await wait_for(lambda: not runtime.calls.sessions)

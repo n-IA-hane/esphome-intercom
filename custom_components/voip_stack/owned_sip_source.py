@@ -295,7 +295,7 @@ class OwnedSipSource:
             return self.held_video
         from .config import transport_config
         from .const import CONF_VIDEO_TRANSCODING
-        from .core.sdp import local_direction_for_remote
+        from .core import sdp
         from .media_ports import reserve_sip_video_relay_media
         from .parking import _video_peer_direction
         from .sip_bridge import invite_video_rtp_peer, dialog_video_rtp_peer
@@ -310,9 +310,11 @@ class OwnedSipSource:
         if not original_port:
             raise RuntimeError("The existing video contract has no owned RTP port")
         source = invite_video_rtp_peer(self.invite)
-        if self.client is None:
-            source = _video_peer_direction(source,
-                local_direction_for_remote(str((self.descriptor or {}).get("video_direction") or "inactive")))
+        peer_offer = (self.client.dialog.peer_offer_sdp if self.client is not None
+                      else self.server.peer_offer_for_call(self.session.call_id))
+        offered_video = sdp.parse_video_sdp(peer_offer) if peer_offer else None
+        if offered_video is not None:
+            source = _video_peer_direction(source, offered_video["direction"])
         ports, sockets = reserve_sip_video_relay_media(self.hass)
         inactive = _video_peer_direction(source, "inactive")
         relay = SipVideoRtpRelay(left=inactive, right=replace(inactive, port=0, rtcp_port=0),

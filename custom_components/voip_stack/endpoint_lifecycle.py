@@ -73,6 +73,7 @@ def project_session_termination(
             common[key] = value
     if intent.response_status:
         common["sip_status_code"] = intent.response_status
+    phone_projected = False
     for endpoint_id in phone_endpoint_ids:
         details = dict(staged_phone.get(endpoint_id) or {})
         peer_name = counterpart_display(
@@ -97,7 +98,7 @@ def project_session_termination(
         direction = str(
             details.pop("direction", "") or metadata.get("direction") or ""
         )
-        publish_phone_projection(
+        phone_projected = publish_phone_projection(
             hass,
             session,
             endpoint_id,
@@ -105,9 +106,11 @@ def project_session_termination(
             peer_name=peer_name,
             direction=direction or ("incoming" if remote else ""),
             **(common | details),
-        )
+        ) or phone_projected
+    # A phone already handed to another call cannot carry this old terminal.
+    # Keep that occurrence on the existing call event path without its cache.
     if metadata.get("bridge_dest_call_id") or (
-        not phone_endpoint_ids and session.route_kind
+        not phone_projected and session.route_kind
     ):
         publish_bridge_projection(
             hass,

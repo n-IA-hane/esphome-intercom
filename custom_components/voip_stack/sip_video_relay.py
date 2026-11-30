@@ -721,9 +721,14 @@ class SipVideoRtpRelay:
             source.rx_ssrc,
             feedback=packet,
         )
-        output.sendto(raw, (source.rtcp_host, int(source.rtcp_port)))
         self._keyframe_requests[side] = source.rx_ssrc
         self._keyframe_attempts[side] = (source.rx_ssrc, count + 1, now)
+        try:
+            output.sendto(raw, (source.rtcp_host, int(source.rtcp_port)))
+        except (OSError, RuntimeError):
+            # Feedback must not discard admitted RTP or bypass its retry budget.
+            _LOGGER.debug("SIP video recovery feedback failed side=%s", side, exc_info=True)
+            return
         self.rtcp_forwarded += 1
 
     @property
