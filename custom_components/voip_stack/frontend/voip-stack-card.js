@@ -2060,8 +2060,10 @@ class VoipStackCard extends HTMLElement {
     const videoVisible = !transferring && ownsVideoCanvas &&
       isEstablishedCallState(espState) &&
       voipStackEngine.videoVisible;
-    const nativeCameraVisible = !transferring && !videoVisible && this._syncNativeCameraCard(
-      this._activeNativeCameraEntityId(espState),
+    // Synchronize the retired view too: a hidden HA camera card still owns its
+    // live stream until it is removed, and an in-flight mount must be cancelled.
+    const nativeCameraVisible = this._syncNativeCameraCard(
+      !transferring && !videoVisible ? this._activeNativeCameraEntityId(espState) : "",
     );
     const visualMediaVisible = videoVisible || nativeCameraVisible;
     els.headerName.textContent = this._formatHeaderTitle(displayName);
@@ -2805,9 +2807,15 @@ class VoipStackCard extends HTMLElement {
       this._softphoneSnapshot || {}, target, options,
     );
     if (sendVideo) {
-      sendVideo = await voipStackEngine.prepareVideoCameraPermission({
+      const permitted = await voipStackEngine.prepareVideoCameraPermission({
         endpointId: this._getSoftphoneEndpointId(),
       });
+      // Settings can change while the browser permission prompt is open.
+      // Its result permits a camera; it cannot restore a revoked phone intent.
+      ({ sendVideo, receiveVideo } = softphoneOutgoingVideoIntent(
+        this._softphoneSnapshot || {}, target, options,
+      ));
+      sendVideo = sendVideo && permitted;
     }
     if (operationId !== this._callOperationId) return;
     const reply = await voipStackEngine.startHaSoftphone(callee, sessionInfo, {
@@ -3362,12 +3370,12 @@ class VoipStackCard extends HTMLElement {
   }
 
   _applyHangupAudioLevel(level) {
-    const card = this._els?.card;
-    if (!card) return;
+    const button = this._els?.hangupBtn;
+    if (!button) return;
     // Make quiet received speech visible without changing the media level.
     // The inner circle reserves room for the full 24 percent expansion.
     const scale = 1 + Math.sqrt(Math.max(0, Math.min(1, Number(level) || 0))) * 0.24;
-    card.style.setProperty("--voip-hangup-scale", scale.toFixed(4));
+    button.style.setProperty("--voip-hangup-scale", scale.toFixed(4));
   }
 
   _renderMediaDeviceViews() {

@@ -80,13 +80,14 @@ class LocalMediaBridge:
     preserve_destination_ports: bool = False
 
     @classmethod
-    async def prepare_owned_source(cls, source, remote_invite, reservation, *, preserve_destination_ports=False):
+    async def prepare_owned_source(cls, source, remote_invite, reservation, *, preserve_destination_ports=False,
+                                   video_update=None):
         """Bind the spare destination while the card still owns its SIP source."""
         source.validate()
         relay = SipRtpRelay(left=application_rtp_peer(source.invite), right=application_rtp_peer(remote_invite),
             left_port=source.local_port, right_port=reservation.ports[1])
         result = cls(None, source.invite, relay, None, owned_source=source, reservation=reservation,
-                     preserve_destination_ports=preserve_destination_ports)
+                     preserve_destination_ports=preserve_destination_ports, video_update=video_update)
         sock = reservation.take_audio_socket(relay.right_port)
         try:
             sock = sock if sock is not None else relay._rtp_socket(relay.right_port)
@@ -116,7 +117,8 @@ class LocalMediaBridge:
         self.transport = self.relay.left_transport
 
     @classmethod
-    async def prepare(cls, media, remote_invite, *, video_update=None, right_socket=None, right_port=None):
+    async def prepare(cls, media, remote_invite, *, video_update=None, right_socket=None, right_port=None,
+                      defer_held_video=False):
         """Bind only the spare reserved port, leaving live application media alone."""
         relay, sock = None, right_socket
         try:
@@ -124,8 +126,10 @@ class LocalMediaBridge:
                 raise RuntimeError("The local application has ended")
             invite, transport = media.invite, media.transport
             video = getattr(media, "video_relay", None)
+            held_video = bool(defer_held_video and video is not None and not video.transcoding
+                and all(peer.video_format.direction == "inactive" for peer in (video.left, video.right)))
             if (getattr(invite, "video_format", None) or getattr(remote_invite, "video_format", None)) and (
-                    video is None or video_update is None):
+                    video is None or (video_update is None and not held_video)):
                 raise ValueError("Local application handoff requires an owned video update")
             relay = SipRtpRelay(
                 left=application_rtp_peer(invite), right=application_rtp_peer(remote_invite),

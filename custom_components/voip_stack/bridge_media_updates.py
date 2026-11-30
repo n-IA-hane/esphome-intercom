@@ -251,7 +251,8 @@ async def prepare_source_video_update(hass, call_id, *, source_client=None, loca
         raise
 
 
-async def prepare_owned_video_generation(registry, session, video, *, left, right, compensate_committed=False):
+async def prepare_owned_video_generation(registry, session, video, *, left, right, compensate_committed=False,
+                                         source_capability=None, owner_guard=None):
     """A lost converter rollback is fatal only to its still-current SIP owner."""
     from .endpoint_session import TerminationIntent
     from .sip_video_relay import VideoTranscodeRestoreError
@@ -261,6 +262,10 @@ async def prepare_owned_video_generation(registry, session, video, *, left, righ
     previous_left, previous_right = (video.left, video.right) if compensate_committed else (None, None)
 
     def owns_video():
+        if owner_guard is not None and not owner_guard():
+            return False
+        if source_capability is not None:
+            return source_capability.owns_video_handoff(video)
         return (registry.is_generation_current(session.call_id, generation)
             and registry.resource_for(session.call_id, "relay") is owner
             and getattr(owner, "video_relay", None) is video)
@@ -327,7 +332,7 @@ async def prepare_owned_video_generation(registry, session, video, *, left, righ
 
 
 async def prepare_retained_video_handoff(hass, session, video, source, destination, *, source_client=None, local_source=None, wire_id=None,
-                                 source_side="left", error_type=RuntimeError):
+                                 source_side="left", error_type=RuntimeError, source_capability=None, owner_guard=None):
     """Stage a retained peer change with the existing dialog and relay generations."""
 
     registry = call_registry(hass)
@@ -335,6 +340,10 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
     source_generation = session.generation
 
     def owns_source():
+        if owner_guard is not None and not owner_guard():
+            return False
+        if source_capability is not None:
+            return source_capability.owns_video_handoff(video)
         return (session.live and registry.is_generation_current(session.call_id, source_generation)
             and registry.resource_for(session.call_id, "relay") is source_owner
             and getattr(source_owner, "video_relay", None) is video)
@@ -343,6 +352,9 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
         if owns_source():
             registry.request_termination(session.call_id,
                 TerminationIntent("video_handoff_restore_failed"), generation=source_generation)
+
+    if (source_capability is not None or owner_guard is not None) and not owns_source():
+        raise error_type("The retained video owner changed before preparation")
 
     previous_source, previous_destination = video._peers(source_side)
     source_port = getattr(video, f"{source_side}_port")
@@ -368,7 +380,8 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
             if owns_source():
                 try:
                     restoring = await prepare_retained_video_handoff(hass, session, video, previous_source, previous_destination,
-                        source_client=source_client, local_source=local_source, wire_id=wire_id, source_side=source_side, error_type=error_type)
+                        source_client=source_client, local_source=local_source, wire_id=wire_id, source_side=source_side,
+                        error_type=error_type, source_capability=source_capability, owner_guard=owner_guard)
                     await restoring.commit()
                 except BaseException:
                     terminate_failed_restore()
@@ -383,6 +396,8 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
             if not await prepared.restore(local_video_rtp_port=source_port, video_formats=previous_formats):
                 terminate_failed_restore()
                 raise error_type("The retained video dialog could not be restored")
+            if source_capability is not None:
+                source_capability.refresh_restored_video_hold(prepared.previous)
 
     try:
         # Validate conversion admission before changing the retained SIP leg.
@@ -394,10 +409,17 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
             if not transport_config(hass).get(CONF_VIDEO_TRANSCODING, False):
                 raise error_type("The retained video formats require unavailable conversion")
             video.configure_transcoding(hass, session.call_id)
-        prepared = await prepare_source_video_update(hass, wire_id or session.call_id, source_client=source_client, local_source=local_source,
-            local_video_rtp_port=source_port,
-            video_formats=tuple(dict.fromkeys((source.recv_format, source.send_format))),
-            video_direction=sdp.local_direction_for_remote(source.video_format.direction))
+        async def prepare_offer():
+            nonlocal prepared
+            prepared = await prepare_source_video_update(hass, wire_id or session.call_id,
+                source_client=source_client, local_source=local_source, local_video_rtp_port=source_port,
+                video_formats=tuple(dict.fromkeys((source.recv_format, source.send_format))),
+                video_direction=sdp.local_direction_for_remote(source.video_format.direction))
+
+        if source_capability is not None or owner_guard is not None:
+            await async_wait_for_cleanup(asyncio.create_task(prepare_offer(), name="voip-gateway-video-offer"))
+        else:
+            await prepare_offer()
         if prepared is None:
             raise error_type("The retained caller rejected the video update")
         if not owns_source():
@@ -416,9 +438,12 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
             video.update_staged_peer(destination_side, destination, actual_destination)
             destination = actual_destination
         commit_video, rollback_video = await prepare_owned_video_generation(call_registry(hass), session, video,
-            **{source_side: actual_source, destination_side: destination})
-        if not session.live or video._stop_requested or not prepared.commit():
+            **{source_side: actual_source, destination_side: destination}, source_capability=source_capability,
+            owner_guard=owner_guard)
+        if not owns_source() or video._stop_requested or not prepared.commit():
             raise error_type("The retained video call changed before commit")
+        if source_capability is not None:
+            source_capability._refresh_dialog()
     except BaseException:
         await async_wait_for_cleanup(asyncio.create_task(rollback(), name="voip-retained-video-rollback"))
         raise
@@ -426,7 +451,8 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
     async def commit():
         if settled:
             raise error_type("The video handoff has already settled")
-        if not session.live or video._stop_requested:
+        if (not session.live or video._stop_requested
+                or ((source_capability is not None or owner_guard is not None) and not owns_source())):
             raise error_type("The retained caller ended before video handoff")
         async def apply():
             nonlocal settled
@@ -449,11 +475,17 @@ class BridgeMediaUpdateBinder:
         if side not in {"left", "right"}:
             raise ValueError("invalid relay side")
 
-        async def prepare(previous, updated, _method):
+        async def prepare_media(previous, updated, _method):
             registry = call_registry(self.hass)
             session = registry.get_session(source_call_id)
             if session is None or not session.live or client.dialog is not previous:
                 return None
+            descriptor = registry.resource_for(source_call_id, "softphone_media")
+            gateway = descriptor.get("gateway_video") if isinstance(descriptor, dict) else None
+            if gateway is not None:
+                if side != "left" or gateway.relay is not relay or gateway.source_client is not client:
+                    return None
+                return await gateway.prepare_source_update(previous, updated)
             # This retained-leg adapter changes an existing video contract.
             # Addition/removal still belongs to the full bridge offer owner.
             if (previous.video_format is None) != (updated.video_format is None):
@@ -542,6 +574,13 @@ class BridgeMediaUpdateBinder:
                         if updated.video_format is not None else None
                     ),
                 )
+        async def prepare(previous, updated, method):
+            registry = call_registry(self.hass)
+            descriptor = registry.resource_for(source_call_id, "softphone_media")
+            gateway = descriptor.get("gateway_video") if isinstance(descriptor, dict) else None
+            if gateway is None or not getattr(client, "remote_offer_pending", False):
+                return await prepare_media(previous, updated, method)
+            return await gateway.prepare_remote_update(lambda: prepare_media(previous, updated, method))
         client.on_media_update = prepare
 
     def _attach_connected_identity(

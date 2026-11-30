@@ -144,6 +144,14 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertNotIn("style.width", pulse)
         self.assertNotIn("style.height", pulse)
 
+    def test_call_attention_animations_have_a_finite_five_second_budget(self) -> None:
+        """A presentation wait cannot leave an infinite compositor animation."""
+        declarations = re.findall(r"animation:\s*([^;]+);", self.view_source)
+        self.assertNotIn("infinite", " ".join(declarations))
+        self.assertEqual(declarations.count("ring-pulse 1s 5"), 2)
+        self.assertEqual(declarations.count("blink 0.5s 10"), 2)
+        self.assertIn(".voip-button[hidden] { display: none; }", self.view_source)
+
     def test_card_picker_device_models_match_backend_contract(self) -> None:
         backend = ENDPOINT_DEVICE.read_text()
         expected = {

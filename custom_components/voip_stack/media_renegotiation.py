@@ -450,6 +450,55 @@ async def async_prepare_media_update(
     """Validate and stage one in-dialog offer without mutating live media."""
 
     registry = _call_registry(hass)
+    descriptor = registry.resource_for(registry.resolve_session_id(updated.call_id), "softphone_media")
+    gateway = descriptor.get("gateway_video") if isinstance(descriptor, dict) else None
+    if gateway is None:
+        return await _async_prepare_media_update(hass, local_ip, previous, updated, method)
+    from .sip_client import SipMediaUpdatePending
+    async def prepare_gateway():
+        prepared = await gateway.prepare_source_update(previous, updated)
+        if prepared is None:
+            return SipInviteResult(488, "Not Acceptable Here")
+        peer = invite_rtp_peer(updated)
+        right = gateway.relay.right
+        audio_direction = constrained_media_direction(updated.remote_audio_direction,
+            allow_send=bool(right.can_send) and not updated.remote_audio_connection_held,
+            allow_receive=bool(right.can_receive))
+        video_direction = (constrained_video_direction(updated.video_format.direction,
+            allow_send=bool(descriptor["camera_send_authorized"]),
+            allow_receive=bool(descriptor["video_receive_allowed"]))
+            if updated.video_format is not None else "inactive")
+        try:
+            answer = build_answer_directional(local_ip, local_ip, gateway.relay.left_port,
+                peer.outbound_rtp_format, peer.inbound_rtp_format,
+                recv_formats=peer.inbound_rtp_formats, send_formats=peer.outbound_rtp_formats,
+                audio_rtcp=updated.audio_rtcp_min_interval > 0, remote_sdp=updated.remote_sdp,
+                dtmf_direction=updated.dtmf_direction, audio_direction=audio_direction,
+                video_port=prepared.answer_video_rtp_port or 0,
+                video_format=updated.answer_video_format if prepared.answer_video_rtp_port else None,
+                video_direction=video_direction)
+        except BaseException:
+            if prepared.rollback is not None:
+                await async_wait_for_cleanup(asyncio.create_task(prepared.rollback(), name="voip-gateway-answer-rollback"))
+            raise
+        return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=updated,
+            commit=prepared.commit, rollback=prepared.rollback, on_committed=prepared.on_committed)
+    try:
+        return (await gateway.prepare_remote_update(prepare_gateway)) or SipInviteResult(488, "Not Acceptable Here")
+    except SipMediaUpdatePending:
+        return SipInviteResult(491, "Request Pending")
+
+
+async def _async_prepare_media_update(
+    hass: HomeAssistant,
+    local_ip: str,
+    previous: SipInvite,
+    updated: SipInvite,
+    method: str,
+) -> SipInviteResult:
+    """Validate and stage one in-dialog offer without mutating live media."""
+
+    registry = _call_registry(hass)
     wire_call_id = updated.call_id
     if wire_call_id != previous.call_id:
         return SipInviteResult(481, "Call/Transaction Does Not Exist")

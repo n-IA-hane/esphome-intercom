@@ -218,7 +218,7 @@ async def async_answer_browser_call(
     from .local_call_media import LocalCallMedia, ApplicationCallSource
     parking = registry.resource_for(call_id, "parking")
     parked_media = (parking.media if isinstance(parking, ParkingCall)
-        and isinstance(parking.media, LocalCallMedia) and parking.media.video_relay is not None
+        and isinstance(parking.media, LocalCallMedia)
         and registry.resource_for(call_id, "relay") is parking.media else None)
     retained = (registry.resource_for(call_id, "preanswered") or {}).get("retained_source_media")
     if retained is not None:
@@ -286,7 +286,7 @@ async def async_answer_browser_call(
     prepared_video = None
     parked_answer_owner = authoritative_session.owner
     parked_answer_token = authoritative_session.token
-    if parked_media is not None:
+    if parked_media is not None and parked_media.video_relay is not None:
         from .bridge_media_updates import prepare_source_video_update
         video_media_reservation, video_rtp_socket, video_rtcp_socket = reserve_sip_video_media(hass)
         local_video_rtp_port = video_media_reservation.ports[1]
@@ -386,8 +386,32 @@ async def async_answer_browser_call(
         "video_failure_reason": video_failure_reason,
     }
 
-    def _release_answer_media(_reason: str) -> None:
-        release_media_reservation(softphone_media)
+    answer_media_committed = False
+
+    def owns_parked_answer():
+        return (registry.get_session(call_id, generation=parked_answer_token.generation) is authoritative_session
+            and authoritative_session.owns(parked_answer_token) and authoritative_session.live
+            and authoritative_session.owner == parked_answer_owner
+            and registry.resource_for(call_id, "parking") is parking
+            and registry.resource_for(call_id, "relay") is parked_media
+            and not getattr(prepared_video, "superseded", False))
+
+    async def _release_answer_media(_reason: str) -> None:
+        try:
+            if prepared_video is not None and not answer_media_committed and owns_parked_answer():
+                # Compensate accepted offers before releasing their new ports,
+                # including a later RTCP failure or cancellation before commit.
+                restored = False
+                try:
+                    restored = await prepared_video.restore(
+                        local_video_rtp_port=parked_media.video_relay.left_port,
+                        video_formats=tuple(dict.fromkeys((invite.recv_video_format, invite.send_video_format))))
+                finally:
+                    if not restored and owns_parked_answer():
+                        registry.request_termination(call_id, TerminationIntent.bye("parking_video_restore_failed"),
+                            generation=parked_answer_token.generation)
+        finally:
+            release_media_reservation(softphone_media)
 
     transaction = AnswerTransaction(
         authoritative_session,
@@ -440,8 +464,10 @@ async def async_answer_browser_call(
                 rtcp_socket = media_reservation.take_audio_socket(local_rtp_port + 1) if media_reservation else None
                 await rtcp_owner.start(sock=rtcp_socket, start_reports=False)
             except BaseException:
-                await rtcp_owner.close()
-                await transaction.rollback("audio_rtcp_start_failed")
+                try:
+                    await rtcp_owner.close()
+                finally:
+                    await transaction.rollback("audio_rtcp_start_failed")
                 raise
         if existing_rtcp is None and rtcp_owner is not None:
             async def release_rtcp(_reason):
@@ -479,23 +505,9 @@ async def async_answer_browser_call(
     )
     if not answer_result.committed:
         failure_reason = answer_result.reason or TerminalReason.PROTOCOL_ERROR.value
-        if prepared_video is not None:
-            from .session_cleanup import async_wait_for_cleanup
-            def owns_parked_answer():
-                return (registry.get_session(call_id, generation=parked_answer_token.generation) is authoritative_session
-                    and authoritative_session.owns(parked_answer_token) and authoritative_session.live and authoritative_session.owner == parked_answer_owner
-                    and registry.resource_for(call_id, "parking") is parking
-                    and registry.resource_for(call_id, "relay") is parked_media
-                    and not getattr(prepared_video, "superseded", False))
-            async def restore_parked_answer():
-                restored = await prepared_video.restore(local_video_rtp_port=parked_media.video_relay.left_port,
-                    video_formats=tuple(dict.fromkeys((invite.recv_video_format, invite.send_video_format))))
-                if not restored and owns_parked_answer():
-                    registry.request_termination(call_id, TerminationIntent.bye("parking_video_restore_failed"),
-                        generation=parked_answer_token.generation)
-            if owns_parked_answer():
-                await async_wait_for_cleanup(asyncio.create_task(restore_parked_answer(),
-                    name="voip-parking-answer-restore"))
+        if parked_media is not None:
+            # Before commit, the slot retains its audio receiver and lease.
+            # The pickup owner restores its route after this transaction rolls back.
             raise _service_error("The parked browser pickup changed before commit", "sip_answer_failed", call_id=call_id)
         await EndpointTerminationHandler(hass).terminate(
             call_id,
@@ -512,39 +524,56 @@ async def async_answer_browser_call(
             call_id=call_id,
         )
 
-    if rtcp_owner is not None:
-        if borrowed_rtcp:
-            parked_media.rtcp = None
-            rtcp_owned[0] = True
-        rtcp_owner.remote_host = invite.remote_audio_rtcp_host or invite.remote_rtp_host
-        rtcp_owner.remote_port = invite.remote_audio_rtcp_port or invite.remote_rtp_port + 1
-        rtcp_owner.minimum_interval = invite.audio_rtcp_min_interval
-        rtcp_owner.update_sender(softphone_media["audio_rtp_source"].ssrc, invite.send_format.rtp_clock_rate)
-        rtcp_owner.close_with_media = False
-        rtcp_owner.set_reporting_allowed(invite.audio_rtcp_allowed)
+    answer_media_committed = True
+    try:
+        if rtcp_owner is not None:
+            if borrowed_rtcp:
+                parked_media.rtcp = None
+                rtcp_owned[0] = True
+            rtcp_owner.remote_host = invite.remote_audio_rtcp_host or invite.remote_rtp_host
+            rtcp_owner.remote_port = invite.remote_audio_rtcp_port or invite.remote_rtp_port + 1
+            rtcp_owner.minimum_interval = invite.audio_rtcp_min_interval
+            rtcp_owner.update_sender(softphone_media["audio_rtp_source"].ssrc, invite.send_format.rtp_clock_rate)
+            rtcp_owner.close_with_media = False
+            rtcp_owner.set_reporting_allowed(invite.audio_rtcp_allowed)
 
-    if prepared_video is not None:
-        registry.take_media(call_id, provisional=True)
-        softphone_media["rtp_reservation"] = media_reservation
-        invite = (ApplicationCallSource.from_peer_dialog(prepared_video.candidate, call_id=call_id,
-            caller=invite.caller, target=invite.target, trunk_id=invite.trunk_id, allow_video=True,
-            max_forwards=invite.max_forwards, outbound_trunk_id=invite.outbound_trunk_id)
-            if parking.source_client is not None else prepared_video.candidate)
-        softphone_media["invite"] = invite
-        await parking.release_media_for_forward()
+        if parked_media is not None:
+            registry.take_media(call_id, provisional=True)
+            softphone_media["rtp_reservation"] = media_reservation
+            if prepared_video is not None:
+                invite = (ApplicationCallSource.from_peer_dialog(prepared_video.candidate, call_id=call_id,
+                    caller=invite.caller, target=invite.target, trunk_id=invite.trunk_id, allow_video=True,
+                    max_forwards=invite.max_forwards, outbound_trunk_id=invite.outbound_trunk_id)
+                    if parking.source_client is not None else prepared_video.candidate)
+                softphone_media["invite"] = invite
+            await parking.release_media_for_forward()
 
-    from .sip_client import SipCallClient
-    source_client = next((leg.dialog for leg in authoritative_session.legs.values()
-                          if leg.role == "caller" and isinstance(leg.dialog, SipCallClient)), None)
-    if source_client is not None:
-        # The new browser's explicit answer policy supersedes the prior card's
-        # receive intent, within this leg's already admitted codec policy.
-        source_client.video_receive_allowed = bool(endpoint_video_enabled and source_client.video_offer_formats)
-        from .browser_dialog_updates import attach_browser_dialog_updates
-        attach_browser_dialog_updates(hass, source_client, endpoint_id, endpoint_device_id,
-                                      source_call_id=call_id)
+        if parked_media is not None and (not authoritative_session.owns(parked_answer_token)
+                or registry.get_session(call_id, generation=parked_answer_token.generation) is not authoritative_session
+                or registry.resource_for(call_id, "softphone_media") is not softphone_media):
+            raise _service_error("The parked browser pickup changed during media handoff", "sip_answer_failed", call_id=call_id)
 
-    registry.attach_media(call_id, softphone_media)
+        from .sip_client import SipCallClient
+        source_client = next((leg.dialog for leg in authoritative_session.legs.values()
+                              if leg.role == "caller" and isinstance(leg.dialog, SipCallClient)), None)
+        if source_client is not None:
+            # The new browser's explicit answer policy supersedes the prior card's
+            # receive intent, within this leg's already admitted codec policy.
+            source_client.video_receive_allowed = bool(endpoint_video_enabled and source_client.video_offer_formats)
+            from .browser_dialog_updates import attach_browser_dialog_updates
+            attach_browser_dialog_updates(hass, source_client, endpoint_id, endpoint_device_id,
+                                          source_call_id=call_id)
+
+        registry.attach_media(call_id, softphone_media)
+    except BaseException:
+        # A committed owner must finish or terminate, never return a partially
+        # retired receiver to the slot or terminate a replacement media owner.
+        if (parked_media is not None and authoritative_session.owns(parked_answer_token)
+                and registry.get_session(call_id, generation=parked_answer_token.generation) is authoritative_session
+                and registry.resource_for(call_id, "softphone_media") is softphone_media):
+            registry.request_termination(call_id, TerminationIntent.bye("parking_answer_cutover_failed"),
+                generation=parked_answer_token.generation)
+        raise
     if (
         response_already_sent
         and prepared_video is None

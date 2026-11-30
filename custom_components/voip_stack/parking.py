@@ -785,6 +785,7 @@ async def pickup_phone_call(call, endpoint, slot):
     claim = lot.claim(slot, f"browser:{call.context.id}:{endpoint.endpoint_id}",
         browser_endpoint_id=endpoint.endpoint_id if endpoint.kind.is_softphone else "")
     session = claim.parked.session
+    pickup_token = session.token
     application = registry.resource_for(session.call_id, "parking")
     if application is None or endpoint.endpoint_id in session.endpoint_claims:
         claim.rollback()
@@ -841,17 +842,26 @@ async def pickup_phone_call(call, endpoint, slot):
         publish_bridge_projection(hass, session, event_type="picked_up", route_kind="parking_pickup")
         return session
     except BaseException:
-        claim.rollback()
-        retained_video = (application.media is not None and application.media.video_relay is not None
-            and registry.resource_for(session.call_id, "relay") is application.media)
-        if session.live and session.owner == "ha_softphone" and (session.state == "ringing" or retained_video):
-            _release_ha_softphone_claim(hass, session.call_id, destination=application.contact.display_name,
-                                       endpoint_id=endpoint.endpoint_id)
-            registry.transition(session.call_id, owner="parking", state="in_call", route_kind="parking",
-                                callee=application.contact.display_name)
-            session.update_metadata(endpoint_id=str(session.metadata.get("source_endpoint_id") or ""),
-                                    dest_endpoint_id="", target_endpoint_id="", ring_endpoint_ids=())
-            await application.resume()
+        try:
+            # A failed handoff can leave an answered session in any route
+            # state. The exact slot and retained media, not that transient
+            # state, establish whether this attempt may restore parking.
+            media = application.media
+            if (claim.current and session.owns(pickup_token)
+                    and registry.resource_for(session.call_id, "parking") is application
+                    and media is not None and not media.closed.is_set()
+                    and registry.resource_for(session.call_id, "relay") is media):
+                _release_ha_softphone_claim(hass, session.call_id, destination=application.contact.display_name,
+                                           endpoint_id=endpoint.endpoint_id)
+                registry.transition(session.call_id, owner="parking", state="in_call", route_kind="parking",
+                                    callee=application.contact.display_name, expected_generation=pickup_token.generation)
+                session.update_metadata(endpoint_id=str(session.metadata.get("source_endpoint_id") or ""),
+                                        dest_endpoint_id="", target_endpoint_id="", ring_endpoint_ids=())
+                await application.resume()
+        finally:
+            # Keep other pickers and the return deadline out until restore
+            # finishes; a caller that ended meanwhile is never resurrected.
+            claim.rollback()
         raise
 
 

@@ -270,6 +270,10 @@ ha_tests=(
   tests/test_parked_browser_video_retarget_ha.py
   tests/test_parked_camera_resume_ha.py
   tests/test_retained_remote_video_readmission_ha.py
+  tests/test_retained_browser_video_handoff_ha.py
+  tests/test_parking_prepare_rtcp_failure_ha.py
+  tests/test_parking_browser_rollback_ha.py
+  tests/test_parking_cutover_race_ha.py
   tests/test_sip_hold_monitor_ha.py
   tests/test_transfer_dialog_projection_ha.py
   tests/test_transfer_cancel_response_ha.py

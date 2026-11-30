@@ -375,6 +375,10 @@ def _active_video_session(
                     else None
                 ),
             )
+        if item.get("gateway_video") is not None:
+            # The canonical browser gateway owns its explicit video rejection.
+            # Its retained SIP source can still have an inactive video dialog.
+            return None
     client = registry.sip_client_for(call_id)
     dialog = client.dialog if client is not None else None
     if dialog is None or dialog.video_format is None or not dialog.local_video_rtp_port:

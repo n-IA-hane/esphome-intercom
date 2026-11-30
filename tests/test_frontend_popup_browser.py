@@ -967,13 +967,14 @@ def test_rx_animation_has_fixed_hitbox_and_rejects_stale_call(popup_page):
       const level=(call,value)=>__voipStackEngine.dispatchEvent(new CustomEvent('audio-level',
         {detail:{endpoint_id:phone.endpoint_id,call_id:call,level:value}}));window.level=level;
       level('old-call',1);
-      return {scale:card._els.card.style.getPropertyValue('--voip-hangup-scale'),rect:initialRect};
+      return {scale:button.style.getPropertyValue('--voip-hangup-scale'),rect:initialRect};
     }""")
     assert result["scale"] == "1.0000"
     assert min(result["rect"][2:]) >= 44
     page.evaluate("level('incoming-A',1)")
     page.wait_for_timeout(130)
-    assert page.evaluate("__voipStackPopup.dialog._phone._els.card.style.getPropertyValue('--voip-hangup-scale')") == "1.2400"
+    assert page.evaluate("__voipStackPopup.dialog._phone._els.hangupBtn.style.getPropertyValue('--voip-hangup-scale')") == "1.2400"
+    assert page.evaluate("__voipStackPopup.dialog._phone._els.card.style.getPropertyValue('--voip-hangup-scale')") == ""
     assert page.evaluate("__voipStackPopup.dialog._phone.shadowRoot.querySelector('.hangup-pulse').getBoundingClientRect().width > initialPulse*1.06")
     assert page.evaluate("""() => {
       const b=__voipStackPopup.dialog._phone._els.hangupBtn,r=b.getBoundingClientRect();
@@ -982,11 +983,40 @@ def test_rx_animation_has_fixed_hitbox_and_rejects_stale_call(popup_page):
     page.emulate_media(reduced_motion="reduce")
     assert page.evaluate("getComputedStyle(__voipStackPopup.dialog._phone.shadowRoot.querySelector('.hangup-pulse')).transform") == "none"
     page.evaluate("level('incoming-A',0)")
-    assert page.evaluate("__voipStackPopup.dialog._phone._els.card.style.getPropertyValue('--voip-hangup-scale')") == "1.0000"
+    assert page.evaluate("__voipStackPopup.dialog._phone._els.hangupBtn.style.getPropertyValue('--voip-hangup-scale')") == "1.0000"
     page.get_by_role("button", name="Minimize call").click()
     assert page.evaluate("__voipStackPopup._duration.textContent") in {"00:12", "00:13"}
     page.evaluate("push({state:'idle',call_id:'incoming-A'})")
     assert page.evaluate("__voipStackPopup._timer===null")
+
+
+def test_call_attention_has_finite_budget_and_same_state_render_does_not_restart_it(popup_page):
+    """Inspect actual CSS animations, with a deterministic finish instead of sleep."""
+    page = popup_page
+    enable(page)
+    incoming(page)
+    page.wait_for_function("__voipStackPopup.dialog?._phone?._els.answerBtn.hidden === false")
+    timing = page.evaluate("""() => {
+      const card=window.attentionCard=__voipStackPopup.dialog._phone;
+      const nodes=[card._els.answerBtn,card._els.declineBtn,card._els.statusIndicator];
+      window.attentionAnimations=nodes.flatMap(node=>node.getAnimations()).filter(
+        animation=>['ring-pulse','blink'].includes(animation.animationName));
+      return attentionAnimations.map(animation=>({name:animation.animationName,
+        iterations:animation.effect.getTiming().iterations,end:animation.effect.getComputedTiming().endTime}));
+    }""")
+    assert sorted(item["name"] for item in timing) == ["blink", "ring-pulse", "ring-pulse"]
+    assert all(item["end"] == 5000 for item in timing)
+    assert all(0 < item["iterations"] < float("inf") for item in timing)
+    page.evaluate("""async () => {
+      for(const animation of attentionAnimations)animation.finish();
+      await Promise.all(attentionAnimations.map(animation=>animation.finished));
+      for(let index=0;index<50;index++)attentionCard._render();
+    }""")
+    assert page.evaluate("attentionAnimations.every(animation=>animation.playState==='finished')")
+    page.evaluate("push({state:'idle',call_id:'incoming-A'})")
+    assert page.evaluate("""() => [attentionCard._els.answerBtn,attentionCard._els.declineBtn,
+      attentionCard._els.statusIndicator].flatMap(node=>node.getAnimations()).every(
+        animation=>animation.playState!=='running')""")
 
 
 @pytest.mark.parametrize("minimized", [False, True])

@@ -307,6 +307,11 @@ async def _async_apply_send_video_intent(
         return False
     generation = session.generation
 
+    media = registry.resource_for(call_id, "softphone_media")
+    gateway = media.get("gateway_video") if isinstance(media, dict) else None
+    if gateway is not None:
+        return await gateway.apply_camera(enabled)
+
     from .local_softphone_runtime import PendingLocalSource, local_softphone_bridge
 
     bridge = local_softphone_bridge(hass)

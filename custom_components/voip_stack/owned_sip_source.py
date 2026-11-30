@@ -115,6 +115,7 @@ class _HeldVideo:
     source: object
     update: object
     original_port: int
+    owner: str
 
 
 @dataclass(slots=True)
@@ -241,6 +242,38 @@ class OwnedSipSource:
             caller=self.invite.caller, trunk_id=str(self.session.metadata.get("inbound_trunk_id") or ""),
             allow_video=True) if self.client is not None else self.dialog)
 
+    def owns_video_handoff(self, video):
+        """Recognize this exact held child across its one admitted successor."""
+        registry = require_runtime_data(self.hass).sip
+        if (not self.session.live or not registry.is_generation_current(self.session.call_id, self.generation)
+                or registry.resource_for(self.session.call_id, "owned_sip_source") is not self
+                or self.held_video is None or self.held_video.relay is not video):
+            return False
+        if self.adopted:
+            return (self.successor is not None and registry.resource_for(self.session.call_id, "relay") is self.successor
+                and getattr(self.successor, "video_relay", None) is video)
+        if self.session.owner != self.held_video.owner:
+            return False
+        try:
+            self.validate(media_idle=False)
+        except RuntimeError:
+            return False
+        return True
+
+    def refresh_restored_video_hold(self, previous):
+        """Rebase only the exact held step restored by its admitted update."""
+        hold = self.held_video
+        registry = require_runtime_data(self.hass).sip
+        if (hold is None or hold.update.candidate is not previous or self.adopted
+                or self.session.owner != hold.owner
+                or registry.resource_for(self.session.call_id, "owned_sip_source") is not self
+                or not registry.is_generation_current(self.session.call_id, self.generation)):
+            raise RuntimeError("The restored video hold changed owner")
+        self._refresh_dialog()
+        # PreparedEndpointVideoReinvite.restore has just negotiated this
+        # previous topology. Its new dialog is the only valid next writer.
+        hold.update.steps[-1] = replace(hold.update.steps[-1], candidate=self.dialog, committed=True)
+
     async def _prepare_video_hold_update(self, original_port, relay_port, formats):
         from .bridge_media_updates import prepare_source_video_update
 
@@ -347,7 +380,7 @@ class OwnedSipSource:
                 self.validate()
                 if update is None or not update.commit():
                     raise RuntimeError("The retained SIP source rejected video hold")
-                self.held_video = _HeldVideo(relay, source, update, original_port)
+                self.held_video = _HeldVideo(relay, source, update, original_port, self.session.owner)
                 relay.left = dialog_video_rtp_peer(update.candidate) if self.client is not None else invite_video_rtp_peer(update.candidate)
                 return self.held_video
             except BaseException:
@@ -382,6 +415,8 @@ class OwnedSipSource:
             try:
                 if hold is None:
                     return
+                if not self.owns_video_handoff(hold.relay):
+                    return
                 restored = await hold.update.restore(local_video_rtp_port=hold.original_port,
                     video_formats=tuple(dict.fromkeys((hold.source.recv_format, hold.source.send_format))))
                 if not restored:
@@ -397,7 +432,8 @@ class OwnedSipSource:
                 if hold is not None:
                     if self.held_video is hold:
                         self.held_video = None
-                    await hold.relay.stop()
+                    if getattr(registry.resource_for(self.session.call_id, "relay"), "video_relay", None) is not hold.relay:
+                        await hold.relay.stop()
                 # Preserve a valid compensated plan; a stale snapshot needs a
                 # fresh public request, without closing the browser's audio.
                 if not self.adopted:

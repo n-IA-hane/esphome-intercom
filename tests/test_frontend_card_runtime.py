@@ -183,6 +183,7 @@ const engine = {{
 
 class FakeClassList {{
   constructor() {{ this.values = new Set(); }}
+  add(...names) {{ for (const name of names) this.values.add(name); }}
   toggle(name, wanted) {{
     if (wanted) this.values.add(name);
     else this.values.delete(name);
@@ -198,14 +199,27 @@ class FakeElement {{
     this.value = "";
     this.className = "";
     this.classList = new FakeClassList();
-    this.style = {{ display: "", setProperty() {{}} }};
+    const properties = new Map();
+    this.style = {{ display: "", setProperty(name, value) {{ properties.set(name, String(value)); }},
+      getPropertyValue(name) {{ return properties.get(name) || ""; }} }};
     this.attributes = new Map();
     this.dataset = {{}};
   }}
   setAttribute(name, value) {{ this.attributes.set(name, String(value)); }}
   replaceChildren(...children) {{
+    for (const child of this.children || []) {{
+      if (!children.includes(child)) {{
+        child.parentNode = null;
+        child.disconnectedCallback?.();
+      }}
+    }}
     this.children = children;
-    for (const child of children) child.parentNode = this;
+    for (const child of children) {{
+      if (child.parentNode !== this) {{
+        child.parentNode = this;
+        child.connectedCallback?.();
+      }}
+    }}
   }}
   appendChild(child) {{ (this.children ||= []).push(child); child.parentNode = this; return child; }}
   addEventListener() {{}}
@@ -451,6 +465,16 @@ function makeCard() {{
     softphone: true,
   }});
   return card;
+}}
+
+// Audio activity belongs only to the button subtree. A custom property on the
+// card root would invalidate style through unrelated tiles/options as well.
+const meterScope = makeCard();
+for (const [level, expected] of [[0, "1.0000"], [.25, "1.1200"], [1, "1.2400"], [0, "1.0000"]]) {{
+  meterScope._applyHangupAudioLevel(level);
+  assert.equal(meterScope._els.hangupBtn.style.getPropertyValue("--voip-hangup-scale"), expected);
+  assert.equal(meterScope._els.card.style.getPropertyValue("--voip-hangup-scale"), "",
+    "Audio level must not write an inherited property on the whole card");
 }}
 
 const activityIdentity = makeCard();
@@ -754,6 +778,129 @@ nativePreview._softphoneSnapshot = {{
 }};
 nativePreview._availableDevices[0].name = "Waveshare P4 Touch";
 assert.equal(nativePreview._activeNativeCameraEntityId("in_call"), "camera.p4");
+
+// A native HA live camera owns media until it leaves the DOM. Switching to
+// negotiated SIP video or the transfer form must retire that previous owner,
+// including a mount whose helper was still loading when the view changed.
+const savedPreviewEngine = {{
+  endpointId: engine.endpointId,
+  videoVisible: engine.videoVisible,
+  claimVideoCanvas: engine.claimVideoCanvas,
+}};
+const cameraOwners = new Set();
+let cameraCreations = 0;
+const cameraHelpers = {{ createCardElement(config) {{
+  assert.equal(config.camera_view, "live");
+  const camera = new FakeElement();
+  cameraCreations++;
+  camera.connectedCallback = () => cameraOwners.add(camera);
+  camera.disconnectedCallback = () => cameraOwners.delete(camera);
+  return camera;
+}} }};
+context.window.loadCardHelpers = async () => cameraHelpers;
+engine.endpointId = "camera-preview-owner";
+engine.claimVideoCanvas = () => true;
+const cameraView = makeCard();
+cameraView.config.device_id = "camera-preview-device";
+cameraView._getSoftphoneEndpointId = () => "camera-preview-owner";
+cameraView._isSoftphoneController = () => true;
+cameraView._hass.states["camera.entry"] = {{ state: "idle" }};
+cameraView._availableDevices = [{{ device_id: "entry-device", name: "Entry",
+  capabilities: ["audio", "camera_preview"], camera_entity_id: "camera.entry" }}];
+const cameraCall = {{ state: "in_call", call_id: "camera-call", generation: 1,
+  target_device_id: "entry-device", peer_name: "Entry" }};
+cameraView._softphoneSnapshot = {{...cameraCall}};
+for (const nextView of ["sip-video", "transfer", "idle", "disconnected"]) {{
+  cameraView.isConnected = true;
+  engine.videoVisible = false;
+  cameraView._transferDraft = null;
+  cameraView._softphoneSnapshot = {{...cameraCall}};
+  cameraView._render();
+  await cameraView._nativeCameraMountTask;
+  assert.equal(cameraOwners.size, 1, `Native camera must mount before ${{nextView}}`);
+  const retained = cameraView._nativeCameraCard;
+  const creations = cameraCreations;
+  for (let i = 0; i < 50; i++) cameraView._render();
+  assert.equal(cameraCreations, creations, "Unchanged renders reuse the native camera");
+  assert.equal(cameraView._nativeCameraCard, retained);
+  if (nextView === "sip-video") engine.videoVisible = true;
+  if (nextView === "transfer") cameraView._transferDraft = {{ callId: "camera-call", destination: "" }};
+  if (nextView === "idle") cameraView._softphoneSnapshot = {{ state: "idle" }};
+  if (nextView === "disconnected") {{
+    cameraView.isConnected = false;
+    cameraView.disconnectedCallback();
+  }} else cameraView._render();
+  assert.equal(cameraOwners.size, 0, `${{nextView}} must release the native camera media owner`);
+  assert.equal(cameraView._els.nativeCameraHost.hidden, true);
+  assert.equal(cameraView._els.nativeCameraHost.children.length, 0);
+  assert.equal(cameraView._nativeCameraCard, null);
+}}
+for (const nextView of ["sip-video", "transfer", "idle", "disconnected"]) {{
+  let finishHelpers;
+  context.window.loadCardHelpers = () => new Promise(resolve => {{ finishHelpers = resolve; }});
+  cameraView.isConnected = true;
+  engine.videoVisible = false;
+  cameraView._transferDraft = null;
+  cameraView._softphoneSnapshot = {{...cameraCall}};
+  cameraView._render();
+  const pendingMount = cameraView._nativeCameraMountTask;
+  assert.equal(typeof finishHelpers, "function");
+  if (nextView === "sip-video") engine.videoVisible = true;
+  if (nextView === "transfer") cameraView._transferDraft = {{ callId: "camera-call", destination: "" }};
+  if (nextView === "idle") cameraView._softphoneSnapshot = {{ state: "idle" }};
+  if (nextView === "disconnected") {{
+    cameraView.isConnected = false;
+    cameraView.disconnectedCallback();
+  }} else cameraView._render();
+  finishHelpers(cameraHelpers);
+  await pendingMount;
+  assert.equal(cameraOwners.size, 0, `Late helper cannot restore camera after ${{nextView}}`);
+  assert.equal(cameraView._els.nativeCameraHost.hidden, true);
+  assert.equal(cameraView._els.nativeCameraHost.children.length, 0);
+  assert.equal(cameraView._nativeCameraMountTask, null);
+}}
+delete context.window.loadCardHelpers;
+Object.assign(engine, savedPreviewEngine);
+
+// Dialling a parked slot follows the normal card originate contract. Preserve
+// canonical identity and receive-only video, and recheck camera intent if the
+// user or account settings changed while the permission prompt was open.
+const savedSlotOriginate = engine.startHaSoftphone;
+const savedSlotPermission = engine.prepareVideoCameraPermission;
+for (const scenario of ["camera-on", "camera-off", "permission-denied",
+  "preference-off", "camera-disabled", "audio-only", "video-revoked"]) {{
+  const slotCard = makeCard();
+  slotCard.config.device_id = "slot-canonical-device";
+  slotCard._softphoneSnapshot = {{ state: "idle", endpoint_id: "slot-account",
+    device_id: "legacy-device", send_video: scenario !== "camera-off",
+    video_camera_send_enabled: true,
+    capabilities: scenario === "audio-only" ? ["audio"] : ["audio", "video"] }};
+  const commands = [];
+  let permissions = 0;
+  engine.startHaSoftphone = async (callee, owner, intent) => {{
+    commands.push({{ callee, owner, intent }});
+    return null;
+  }};
+  engine.prepareVideoCameraPermission = async () => {{
+    permissions++;
+    if (scenario === "preference-off") slotCard._softphoneSnapshot.send_video = false;
+    if (scenario === "camera-disabled") slotCard._softphoneSnapshot.video_camera_send_enabled = false;
+    if (scenario === "video-revoked") slotCard._softphoneSnapshot.capabilities = ["audio"];
+    return scenario !== "permission-denied";
+  }};
+  await slotCard._startHaSoftphoneCall({{ device_id: "retired-device" }}, 0, "701");
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].callee, "701");
+  assert.equal(commands[0].owner.device_id, "slot-canonical-device");
+  assert.equal(commands[0].intent.device_id, "slot-canonical-device");
+  assert.equal(commands[0].intent.endpoint_id, "slot-account");
+  assert.equal(commands[0].intent.sendVideo, scenario === "camera-on", `Slot camera intent: ${{scenario}}`);
+  assert.equal(commands[0].intent.receiveVideo, !["audio-only", "video-revoked"].includes(scenario),
+    `Remote video is independent of local camera: ${{scenario}}`);
+  assert.equal(permissions, ["camera-off", "audio-only"].includes(scenario) ? 0 : 1);
+}}
+engine.startHaSoftphone = savedSlotOriginate;
+engine.prepareVideoCameraPermission = savedSlotPermission;
 
 // Engine cleanup emits before HA's terminal snapshot necessarily arrives.
 // A card already dispatching Hangup must not reconnect the same audio socket
@@ -1660,6 +1807,28 @@ resetView._starting=false;
 assert.equal(resetView._applySoftphoneSnapshot({{...base,state:"idle",call_id:""}},
   {{authoritative:true,previousCallId:base.call_id}}),true);
 assert.equal(resetView._softphoneSnapshot.state,"idle");
+
+// An ended call must retire every temporary presentation, including a service
+// reply still pending in this card. Stale idle from a different call remains
+// excluded by the identity/reconciliation witnesses directly above.
+for (const phase of ["calling", "connecting", "remote_ringing", "ringing", "answering", "terminating"]) {{
+  const endedView = makeCard();
+  endedView._isSoftphoneController = () => true;
+  endedView._softphoneSnapshot = {{...base, state: phase, call_id: "end-presentation", sequence: 10}};
+  endedView._starting = ["calling", "connecting", "answering"].includes(phase);
+  endedView._stopping = phase === "terminating";
+  endedView._render();
+  assert.match(endedView._els.statusIndicator.className, /ringing|transitioning/);
+  assert.equal(endedView._applySoftphoneSnapshot({{...base, state: "idle", call_id: "end-presentation", sequence: 11}}), true);
+  endedView._render();
+  assert.equal(endedView._starting, false);
+  assert.equal(endedView._stopping, false);
+  assert.equal(endedView._els.statusIndicator.className, "status-indicator idle");
+  assert.equal(endedView._els.answerBtn.hidden, true);
+  assert.equal(endedView._els.declineBtn.hidden, true);
+  assert.equal(endedView._els.hangupBtn.hidden, true);
+  assert.equal(endedView._els.callBtn.hidden, false);
+}}
 
 // Pressing Answer sends the exact call service but does not invent an
 // in-call state before the backend publishes a final 200/answer snapshot.

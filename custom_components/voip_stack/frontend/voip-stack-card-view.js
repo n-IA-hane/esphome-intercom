@@ -341,8 +341,8 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       .card:not(.video-active) .voip-button.small { min-width: var(--voip-small-button-size, 80px); }
       .voip-button.call { background: #4caf50; color: white; }
-      .voip-button.answer { background: #4caf50; color: white; animation: ring-pulse 1s infinite; }
-      .voip-button.decline { background: #f44336; color: white; animation: ring-pulse 1s infinite; }
+      .voip-button.answer { background: #4caf50; color: white; animation: ring-pulse 1s 5; }
+      .voip-button.decline { background: #f44336; color: white; animation: ring-pulse 1s 5; }
       .voip-button.hangup { background: transparent; color: white; }
       .voip-button.hangup {
         min-width: 44px;
@@ -452,8 +452,8 @@ export function buildMainCardSkeleton(cardVersion) {
       .status-indicator.in_call { background: #4caf50; }
       .status-indicator.idle { background: #9e9e9e; }
       .status-indicator.unavailable { background: #f44336; }
-      .status-indicator.transitioning { background: #ff9800; animation: blink 0.5s infinite; }
-      .status-indicator.ringing { background: #ff9800; animation: blink 0.5s infinite; }
+      .status-indicator.transitioning { background: #ff9800; animation: blink 0.5s 10; }
+      .status-indicator.ringing { background: #ff9800; animation: blink 0.5s 10; }
       @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
       .stats { font-size: 0.75em; color: #666; margin-top: 8px; text-align: center; }
