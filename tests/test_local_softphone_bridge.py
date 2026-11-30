@@ -87,6 +87,14 @@ def _load_runtime_module():
     runtime_data = types.ModuleType(f"{package_name}.runtime_data")
     runtime_data.endpoint_directory = lambda hass: hass.runtime.endpoints
     runtime_data.runtime_data = lambda hass: getattr(hass, "runtime", None)
+
+    def require_runtime_data(hass):
+        runtime = runtime_data.runtime_data(hass)
+        if runtime is None:
+            raise RuntimeError("VoIP Stack runtime is unavailable")
+        return runtime
+
+    runtime_data.require_runtime_data = require_runtime_data
     sys.modules[runtime_data.__name__] = runtime_data
 
     homeassistant = sys.modules.setdefault(

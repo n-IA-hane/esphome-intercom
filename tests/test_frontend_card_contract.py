@@ -720,7 +720,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._callId !== wantedCallId", engine)
         self.assertIn("Audio WebSocket superseded before connect", engine)
         self.assertIn("const callId = String(reply?.call_id || \"\")", engine)
-        self.assertIn("await this._connect(deviceId, callId, endpointId)", engine)
+        self.assertIn("await this._connect(deviceId, callId, endpointId,", engine)
         setup = _method_body(engine, "async _setupAudioOrAbort")
         self.assertIn("let connected = false", setup)
         self.assertIn("connected = true", setup)
@@ -759,7 +759,7 @@ class FrontendCardContractTest(unittest.TestCase):
         after_setup = setup.split("await this._setupAudio(", 1)[1]
         self.assertIn("this._sessionAttachKey !== attachKey", after_setup)
         self.assertNotIn('await this.close("superseded", true)', after_setup)
-        self.assertIn('await this.close("switch", true, true)', engine)
+        self.assertIn('await this.close("switch", true, true, preserveVideo)', engine)
         self.assertIn("const connectGeneration = ++this._connectGeneration", engine)
         self.assertIn("connectGeneration !== this._connectGeneration", engine)
         self.assertIn('if (!preserveAttach) this._sessionAttachKey = ""', engine)
