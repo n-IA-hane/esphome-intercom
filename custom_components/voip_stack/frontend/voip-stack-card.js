@@ -183,6 +183,7 @@ class VoipStackCard extends HTMLElement {
     this._ringtoneEnabled = false;
     this._micAntiAliasEnabled = true;
     this._settingsOpen = false;
+    this._videoCameraPending = null;
     this._mediaDeviceState = voipStackEngine.mediaDeviceState || {
       devices: { audioinput: [], audiooutput: [], videoinput: [] },
       selected: {},
@@ -282,6 +283,7 @@ class VoipStackCard extends HTMLElement {
 
   disconnectedCallback() {
     this._lifecycleGeneration++;
+    this._videoCameraPending = null;
     window.removeEventListener("location-changed", this._answerLinkListener);
     window.removeEventListener("pageshow", this._answerLinkListener);
     this._resizeObserver.disconnect();
@@ -900,6 +902,7 @@ class VoipStackCard extends HTMLElement {
   }
 
   _resetDeviceBindings() {
+    this._videoCameraPending = null;
     this._mirroredCallId = "";
     this._mirroredCallGeneration = 0;
     this._mirroredConnectedPeer = "";
@@ -2258,11 +2261,11 @@ class VoipStackCard extends HTMLElement {
           !!this._softphoneSnapshot?.video_camera_send_enabled
         : !!this._videoSendSwitchEntityId;
       els.videoCameraRow.hidden = !(showSettingsPanel && cameraAvailable);
-      els.videoCameraCheckbox.checked = softphoneMode
-        ? voipStackEngine.videoCameraEnabledFor?.(
-          this._getSoftphoneEndpointId(), this._sessionCallId(),
-        ) ?? !!this._softphoneSnapshot?.send_video
+      const camera = softphoneMode ? this._videoCameraControlState() : null;
+      els.videoCameraCheckbox.checked = softphoneMode ? camera.value
         : this._entityState(this._videoSendSwitchEntityId).toLowerCase() === "on";
+      els.videoCameraCheckbox.disabled = !!camera?.pending;
+      els.videoCameraCheckbox.setAttribute("aria-busy", String(!!camera?.pending));
     }
     if (els.dndRow) {
       const dndAvailable = softphoneMode || !!this._dndSwitchEntityId;
@@ -3634,6 +3637,43 @@ class VoipStackCard extends HTMLElement {
     this._render();
   }
 
+  _videoCameraPendingMatches(pending) {
+    const snapshot = this._softphoneSnapshot || {};
+    return this._isHaSoftphoneMode() && pending.lifecycle === this._lifecycleGeneration &&
+      pending.deviceId === this._softphoneServiceScope().device_id &&
+      pending.endpointId === this._getSoftphoneEndpointId() &&
+      pending.callId === this._sessionCallId() && pending.generation === Number(snapshot.generation || 0) &&
+      (!pending.established || isEstablishedCallState(snapshot.state));
+  }
+
+  _videoCameraControlState() {
+    const snapshot = this._softphoneSnapshot || {};
+    const established = isEstablishedCallState(snapshot.state);
+    const mediaEffective = ["idle", "unavailable"].includes(snapshot.state) ? null
+      : voipStackEngine.videoCameraEnabledFor?.(this._getSoftphoneEndpointId(), this._sessionCallId());
+    const effective = mediaEffective ?? (established
+      ? !!snapshot.video_active && ["sendonly", "sendrecv"].includes(snapshot.video_direction)
+      : !!snapshot.send_video);
+    const pending = this._videoCameraPending;
+    if (pending) {
+      if (!this._videoCameraPendingMatches(pending)) this._videoCameraPending = null;
+      else {
+        // A later controller can supersede this UI request. Same-state
+        // camera updates deliberately do not advance call sequence/revision.
+        if (pending.confirmed && this._softphoneStateEpoch > pending.confirmationEpoch &&
+            (snapshot.send_video !== pending.next || snapshot.video_requested !== pending.next)) {
+          pending.superseded = true;
+        }
+        const acknowledged = pending.appliesToCall
+          ? pending.rejected || pending.superseded || mediaEffective === pending.next ||
+            (pending.confirmed && !pending.next && !snapshot.video_active && mediaEffective == null)
+          : pending.superseded || !!snapshot.send_video === pending.next;
+        if (pending.settled && acknowledged) this._videoCameraPending = null;
+      }
+    }
+    return {pending: this._videoCameraPending, value: this._videoCameraPending?.next ?? effective};
+  }
+
   async _toggleVideoCamera(enabled) {
     this._settingsOpen = true;
     const next = Boolean(enabled);
@@ -3648,28 +3688,65 @@ class VoipStackCard extends HTMLElement {
       this._render();
       return;
     }
-    const previous = !!this._softphoneSnapshot?.send_video;
-    if (this._softphoneSnapshot) this._softphoneSnapshot.send_video = next;
+    if (this._videoCameraControlState().pending) return;
+    const scope = this._softphoneServiceScope();
+    if (!scope.device_id) return;
+    const snapshot = this._softphoneSnapshot || {};
+    const requestScope = this._softphoneRequestScope();
+    const pending = this._videoCameraPending = {
+      next, deviceId: scope.device_id, endpointId: this._getSoftphoneEndpointId(),
+      callId: this._sessionCallId(), generation: Number(snapshot.generation || 0),
+      lifecycle: this._lifecycleGeneration, established: isEstablishedCallState(snapshot.state), settled: false,
+    };
+    const current = () => this._videoCameraPending === pending && this._videoCameraPendingMatches(pending);
     this._render();
     try {
       if (next) {
-        const permitted = await voipStackEngine.prepareVideoCameraPermission({
-          endpointId: this._getSoftphoneEndpointId(),
-        });
+        const permitted = await voipStackEngine.prepareVideoCameraPermission({endpointId: pending.endpointId});
+        if (!current()) return;
         if (!permitted) throw new Error("Browser camera access was not granted.");
-        // Save the camera availability for auto-answer page-wide, so each card
-        // doesn't need to check the camera again.
+        // Save availability page-wide for the existing auto-answer preflight.
         voipStackEngine.recordAutoAnswerMedia("video", true);
       }
-      await this._hass.callService("voip_stack", "set_send_video", {
-        ...this._softphoneServiceScope(),
-        send_video: next,
-      });
+      if (!current()) return;
+      pending.appliesToCall = this._softphoneSnapshot?.state === "in_call";
+      await this._hass.callService("voip_stack", "set_send_video", {...scope, send_video: next});
+      if (!current()) return;
+      pending.settled = true;
+      const acknowledged = pending.appliesToCall
+        ? voipStackEngine.videoCameraEnabledFor?.(pending.endpointId, pending.callId) === next
+        : !!this._softphoneSnapshot?.send_video === next;
+      if (!acknowledged) {
+        // One read after our RPC correlates negative outcomes, including an
+        // identical retry rejection. Preference pushes and old rejections
+        // while the RPC is running cannot acknowledge this operation.
+        const epoch = this._softphoneStateEpoch;
+        const result = await this._hass.callWS({type: "voip_stack/ha_softphone_state", ...requestScope});
+        if (!current()) return;
+        pending.confirmed = true;
+        pending.confirmationEpoch = this._softphoneStateEpoch;
+        const sameCall = this._softphoneSnapshotMatches(result) && result.call_id === pending.callId &&
+          Number(result.generation || 0) === pending.generation;
+        pending.superseded = !sameCall || result.send_video !== next ||
+          (pending.appliesToCall && result.video_requested !== next);
+        if (sameCall) {
+          pending.rejected = !!result.video_failure_reason || ["rejected", "degraded"].includes(result.video_status) ||
+            (next && (!result.video_negotiated || !["sendonly", "sendrecv"].includes(result.video_direction)));
+          if (epoch === this._softphoneStateEpoch) {
+            this._applySoftphoneSnapshot(result);
+            voipStackEngine.rememberSoftphoneState(this._softphoneSnapshot);
+          }
+        }
+      }
     } catch (err) {
-      if (this._softphoneSnapshot) this._softphoneSnapshot.send_video = previous;
-      this._showError(err.message || String(err));
+      if (current()) {
+        this._videoCameraPending = null;
+        this._showError(err.message || String(err));
+      }
+    } finally {
+      if (this._videoCameraPending === pending && !current()) this._videoCameraPending = null;
+      this._render();
     }
-    this._render();
   }
 
   async _toggleDnd() {

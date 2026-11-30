@@ -1019,10 +1019,13 @@ engine.prepareVideoCameraPermission = async () => {{
 await sharedPreferenceA._toggleVideoCamera(false);
 assert.equal(serviceCalls.at(-1)[1], "set_send_video");
 assert.equal(serviceCalls.at(-1)[2].send_video, false);
+// Preference acknowledgement, rather than a local optimistic copy, completes idle controls.
+sharedPreferenceA._onSoftphoneState({{...sharedPreferenceA._softphoneSnapshot,send_video:false}});
 await sharedPreferenceA._toggleVideoCamera(true);
 assert.equal(serviceCalls.at(-1)[1], "set_send_video");
 assert.equal(serviceCalls.at(-1)[2].device_id, "device-shared");
 assert.equal(serviceCalls.at(-1)[2].send_video, true);
+sharedPreferenceA._onSoftphoneState({{...sharedPreferenceA._softphoneSnapshot,send_video:true}});
 assert.equal(cameraPermissionChecks, 1);
 assert.equal(
   [...storage.keys()].some((key) => key.includes("video_camera")),

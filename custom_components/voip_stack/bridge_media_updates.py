@@ -35,21 +35,46 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def _source_video_offer_kwargs(kwargs, local_sdp):
+    """Build JPEG offers from current local SDP, not directional stream contracts."""
+    if "video_formats" not in kwargs or not local_sdp:
+        return kwargs
+    offered = {(fmt.payload_type, fmt.encoding, fmt.clock_rate): fmt
+               for fmt in sdp.offered_video_formats(local_sdp)}
+    # A missing attribute in an accepted local format is authoritative after
+    # optional imageattr fallback, including when a stale snapshot has limits.
+    formats = tuple(replace(fmt, image_attributes=local.image_attributes)
+        if fmt.encoding == "JPEG" and (local := offered.get(
+            (fmt.payload_type, fmt.encoding, fmt.clock_rate))) is not None else fmt
+        for fmt in kwargs["video_formats"])
+    return {**kwargs, "video_formats": formats}
+
+
 async def _prepare_source_video_update(hass, call_id, *, source_client=None, **kwargs):
     """Prepare one offer through the retained SIP dialog's existing owner."""
     if source_client is None:
         endpoint = sip_endpoint_manager(hass)
-        return (await endpoint.async_prepare_video_reinvite(call_id, **kwargs)
-                if endpoint is not None else None)
+        if endpoint is None:
+            return None
+        prepared = await endpoint.async_prepare_video_reinvite(call_id,
+            **_source_video_offer_kwargs(kwargs, endpoint.local_sdp_for_call(call_id)))
+        if prepared is not None:
+            prepared.video_offer_formats_for_restore = lambda formats: _source_video_offer_kwargs(
+                {"video_formats": formats}, endpoint.local_sdp_for_call(call_id))["video_formats"]
+        return prepared
     from .sip_endpoint import PreparedEndpointVideoReinvite
 
     previous = source_client.dialog
     if previous is None or previous.call_id != source_client.dialog_ids.call_id:
         return None
-    candidate = await source_client.async_prepare_video_reinvite(expected_dialog=previous, **kwargs)
+    candidate = await source_client.async_prepare_video_reinvite(expected_dialog=previous,
+        **_source_video_offer_kwargs(kwargs, previous.local_sdp_body))
     if candidate is None:
         return None
-    return PreparedEndpointVideoReinvite(source_client, None, previous, candidate)
+    return PreparedEndpointVideoReinvite(source_client, None, previous, candidate,
+        video_offer_formats_for_restore=lambda formats: _source_video_offer_kwargs(
+            {"video_formats": formats}, source_client.dialog.local_sdp_body
+            if source_client.dialog is not None else "")["video_formats"])
 
 
 @dataclass(slots=True)
@@ -126,8 +151,26 @@ class _PreparedInactiveVideoRetarget:
                 return value if value is None or value.encoding == "H264" else replace(value,
                     profile_level_id="", packetization_mode=0, level_asymmetry_allowed=False,
                     sprop_parameter_sets="")
+            local_sdp = (current.local_sdp_body if self.source_client is not None and current is not None
+                else self.manager.local_sdp_for_call(self.call_id) if self.manager is not None else "")
+            accepted_offers = {(fmt.payload_type, fmt.encoding, fmt.clock_rate): fmt
+                for fmt in sdp.offered_video_formats(local_sdp)} if local_sdp else {}
+            def expected_video_contract(name):
+                expected = getattr(held.candidate, name)
+                accepted = getattr(final.candidate, name)
+                local = accepted_offers.get((expected.payload_type, expected.encoding, expected.clock_rate)) if expected is not None else None
+                # A negotiated legacy withdrawal changes this one expected
+                # field. It does not relax the codec, RTP or ownership guard.
+                if (getattr(final, "video_offer_formats_for_restore", None) is not None
+                        and expected is not None and expected.encoding == "JPEG" and accepted is not None
+                        and (accepted.payload_type, accepted.encoding, accepted.clock_rate)
+                            == (expected.payload_type, expected.encoding, expected.clock_rate)
+                        and accepted.image_attributes is None and local is not None
+                        and local.image_attributes is None):
+                    expected = replace(expected, image_attributes=accepted.image_attributes)
+                return video_contract(expected)
             if (current is None or any(getattr(current, name) != getattr(held.candidate, name) for name in fields)
-                    or any(video_contract(getattr(current, name)) != video_contract(getattr(held.candidate, name))
+                    or any(video_contract(getattr(current, name)) != expected_video_contract(name)
                         for name in ("video_format", "local_video_format"))):
                 return False
             if self.source_client is not None:

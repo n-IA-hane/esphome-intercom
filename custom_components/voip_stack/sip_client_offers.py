@@ -373,7 +373,8 @@ class SipLocalOffers:
         return True
 
 
-    async def restore_prepared_reinvite(self, previous: SipDialog, candidate: SipDialog) -> SipDialog | None:
+    async def restore_prepared_reinvite(self, previous: SipDialog, candidate: SipDialog,
+                                       *, video_offer_formats=None) -> SipDialog | None:
         """Compensate a remotely accepted offer while its dialog is still ours."""
         if self.dialog is previous:
             if not self.commit_prepared_reinvite(previous, candidate):
@@ -382,6 +383,8 @@ class SipLocalOffers:
             return None
         formats = sdp.offered_video_formats(previous.local_sdp_body) or tuple(
             item for item in (previous.video_format, candidate.video_format) if item is not None)
+        if video_offer_formats is not None:
+            formats = video_offer_formats(formats)
         restored = await self.async_prepare_video_reinvite(
             local_video_rtp_port=previous.local_video_rtp_port if previous.video_format else 0,
             video_formats=tuple(formats),

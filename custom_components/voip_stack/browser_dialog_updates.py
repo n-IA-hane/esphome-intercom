@@ -50,10 +50,11 @@ def attach_browser_dialog_updates(hass, client, endpoint_id, source_device_id, *
                 if isinstance(descriptor.get("invite"), ApplicationCallSource):
                     previous_source = descriptor["invite"]
                     descriptor["invite"] = ApplicationCallSource.from_peer_dialog(updated,
-                        call_id=call_id, caller=session.caller, target=session.callee,
+                        call_id=call_id, caller=session.caller, target=session.callee, allow_video=True,
                         trunk_id=str(session.metadata.get("inbound_trunk_id") or ""),
                         max_forwards=previous_source.max_forwards,
                         outbound_trunk_id=previous_source.outbound_trunk_id)
+                    descriptor["video_direction"] = updated.local_video_direction
             if audio_session is not None:
                 commit_audio_session_update(
                     audio_session,

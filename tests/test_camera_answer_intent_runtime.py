@@ -113,7 +113,9 @@ def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allo
               const service=hass.callService;
               hass.callService=async(domain,action,data)=>{
                 await service(domain,action,data);
-                if(action==='set_send_video'){savedPreference=data.send_video;push({send_video:savedPreference});}
+                if(action==='set_send_video'){savedPreference=data.send_video;push({send_video:savedPreference,
+                  video_requested:savedPreference,video_negotiated:true,video_status:'active',video_failure_reason:'',
+                  video_direction:savedPreference?'sendrecv':'recvonly'});}
               };
               const send=hass.connection.sendMessagePromise;
               hass.connection.sendMessagePromise=async request=>{
@@ -185,7 +187,7 @@ def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allo
             assert page.evaluate("savedPreference") is (not allow_camera)
             page.evaluate("""async()=>{
               await video.close();engine._callId='';engine._endpointId='';
-              push({state:'idle',call_id:'',video_active:false,send_video:savedPreference});
+              push({state:'idle',call_id:current.call_id,video_active:false,send_video:savedPreference});
               card._settingsOpen=true;card._render();clearInterval(paintTimer);
             }""")
             assert page.get_by_label("Send Camera", exact=True).is_checked() is (not allow_camera)
@@ -206,3 +208,293 @@ def test_chromium_answer_video_preserves_preference_and_follows_owned_media(allo
             assert not errors
         finally:
             browser.close()
+
+
+@pytest.fixture
+def camera_pending_page():
+    """Production dashboard/card/engine/video with separately deferred HA and media I/O."""
+    from playwright.sync_api import sync_playwright
+
+    hello = {"can_receive": True, "can_send": True, "camera_send_enabled": True,
+             "media_generation": 0, "direction": "sendrecv",
+             "send": {"encoding": "JPEG", "codec": "jpeg", "clock_rate": 90000, "max_framerate": 10},
+             "receive": {"encoding": "JPEG", "codec": "jpeg", "clock_rate": 90000}}
+    sockets = []
+    with sync_playwright() as runner:
+        browser = runner.chromium.launch(executable_path=shutil.which("chromium"), headless=True)
+        page = browser.new_page(viewport={"width": 760, "height": 900})
+        page.set_default_timeout(4000)
+
+        def assets(route):
+            path = FRONTEND / route.request.url.split("/")[-1].split("?")[0]
+            route.fulfill(content_type="text/javascript" if path.is_file() else "text/html",
+                          body=path.read_text() if path.is_file() else "<!doctype html><html><body></body></html>")
+
+        def media(socket):
+            sockets.append(socket)
+            socket.send(json.dumps(hello))
+
+        page.route("https://phone.test/**", assets)
+        page.route_web_socket("wss://phone.test/video*", media)
+        page.goto("https://phone.test/")
+        page.evaluate(BOOTSTRAP)
+        page.evaluate("""async()=>{
+          window.cameraStreams=[];window.cameraRpc=[];window.savedPreference=false;
+          window.push=patch=>{
+            const changed=patch.state!==undefined&&patch.state!==current.state;
+            current={...current,...patch,sequence:current.sequence+Number(changed)};
+            for(const item of streams)if(item.active&&item.request.type==='voip_stack/subscribe_ha_softphone_state')item.callback(current);
+          };
+          window.cameraSource=document.createElement('canvas');cameraSource.width=160;cameraSource.height=120;
+          cameraSource.getContext('2d').fillRect(0,0,160,120);
+          navigator.mediaDevices.getUserMedia=async()=>{const stream=cameraSource.captureStream(15);cameraStreams.push(stream);return stream};
+          phone={...phone,kind:'sip_account',state:'in_call',availability:'available',calls:[{
+            id:'camera-call',generation:7,state:'confirmed',direction:'incoming',peer_name:'Caller'}]};
+          current={...current,state:'in_call',call_id:'camera-call',generation:7,video_active:true,
+            video_direction:'sendrecv',video_requested:true,video_negotiated:true,video_status:'active',
+            send_video:false,video_camera_send_enabled:true,can_control:true,can_attach_media:false};
+          const send=hass.connection.sendMessagePromise;
+          hass.connection.sendMessagePromise=async request=>{
+            if(request.type==='voip_stack/resolve_device')return {device:phone};
+            if(request.type==='auth/sign_path')return {path:'/video'};
+            return send(request);
+          };
+          const subscribe=hass.connection.subscribeMessage;
+          hass.connection.subscribeMessage=async(callback,request)=>{
+            if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
+            const item={callback,request,active:true};streams.push(item);
+            queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[phone]}));return()=>{item.active=false};
+          };
+          const service=hass.callService;
+          hass.callService=async(domain,action,data)=>{
+            await service(domain,action,data);
+            if(action==='set_send_video')return new Promise((resolve,reject)=>cameraRpc.push({data,resolve,reject}));
+          };
+          window.ackRpc=(patch={})=>{const rpc=cameraRpc.at(-1);savedPreference=rpc.data.send_video;
+            // Preference persistence publishes without a new call occurrence.
+            current={...current,send_video:savedPreference,video_requested:savedPreference,
+              video_negotiated:true,video_status:'active',video_failure_reason:'',
+              video_direction:savedPreference?'sendrecv':'recvonly',...patch};
+            for(const item of streams)if(item.active&&item.request.type==='voip_stack/subscribe_ha_softphone_state')item.callback(current);
+            rpc.resolve();};
+          await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
+          window.dashboard=document.createElement('voip-stack-dashboard-card');dashboard.setConfig({device_id:phone.device_id});
+          document.body.append(dashboard);root.provideHass(dashboard);window.engine=__voipStackEngine;
+          engine.prepareAudioCall=async()=>{};
+        }""")
+        page.wait_for_function("dashboard._phoneView?._softphoneSnapshot?.call_id==='camera-call'")
+        page.evaluate("""async()=>{
+          window.card=dashboard._phoneView;card._ensureHaSoftphoneAudioPath=()=>{};
+          engine._callId=current.call_id;engine._endpointId=current.endpoint_id;
+          await engine._ensureVideo(current);window.video=engine._video;
+          const bitmap=await createImageBitmap(cameraSource);
+          video._receiver._queueDecodedFrame({bitmap,displayWidth:160,displayHeight:120,timestamp:1000,close:()=>bitmap.close()});
+          dashboard._els.options.click();window.commonPanel=card._els.settingsPanel;
+        }""")
+        page.wait_for_function("video.active && card._settingsOpen")
+        try:
+            yield page, sockets, hello
+        finally:
+            browser.close()
+
+
+def camera_control_state(page):
+    return page.evaluate("""()=>({checked:card._els.videoCameraCheckbox.checked,
+      disabled:card._els.videoCameraCheckbox.disabled,busy:card._els.videoCameraCheckbox.getAttribute('aria-busy'),
+      engine:engine.videoCameraEnabledFor(current.endpoint_id,current.call_id),rpc:cameraRpc.length,
+      hangupDisabled:card._els.hangupBtn.disabled})""")
+
+
+@pytest.mark.browser_real
+def test_camera_requested_value_stays_busy_until_media_commit_through_both_gears(camera_pending_page, tmp_path):
+    page, sockets, hello = camera_pending_page
+    checkbox = page.get_by_label("Send Camera", exact=True)
+    for index, requested in enumerate((False, True), 1):
+        checkbox.click()
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        before = camera_control_state(page)
+        (tmp_path / f"requested-{index}.json").write_text(json.dumps(before, indent=2))
+        assert before["checked"] is requested
+        assert before["disabled"] and before["busy"] == "true"
+        assert not before["hangupDisabled"]
+        page.wait_for_function("count=>cameraRpc.length===count", arg=index)
+        page.evaluate("ackRpc()")
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        after_rpc = camera_control_state(page)
+        assert after_rpc["checked"] is requested and after_rpc["disabled"]
+        assert after_rpc["engine"] is (not requested)
+        sockets[-1].send(json.dumps({**hello, "type": "media_update", "can_send": requested,
+            "camera_send_enabled": requested, "direction": "sendrecv" if requested else "recvonly",
+            "media_generation": index}))
+        page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
+        assert checkbox.is_checked() is requested
+        assert page.evaluate("card._els.videoCameraCheckbox.getAttribute('aria-busy')") == "false"
+        assert page.evaluate("cameraRpc.at(-1).data") == {"device_id": "desk-device", "send_video": requested}
+        page.evaluate("card._els.settingsBtn.click();card._els.settingsBtn.click()")
+        assert page.evaluate("card._els.settingsPanel===commonPanel")
+    assert page.evaluate("cameraRpc.length") == 2
+
+
+@pytest.mark.browser_real
+@pytest.mark.parametrize("outcome", ["rpc_error", "permission_denied", "peer_rejected", "audio_only"])
+def test_camera_pending_finishes_from_existing_failure_or_intent_result(camera_pending_page, outcome):
+    page, sockets, hello = camera_pending_page
+    sockets[-1].send(json.dumps({**hello, "type": "media_update", "can_send": False,
+        "camera_send_enabled": False, "media_generation": 1, "direction": "recvonly"}))
+    page.wait_for_function("!video.cameraEnabled")
+    page.evaluate("push({video_direction:'recvonly'})")
+    if outcome == "permission_denied":
+        page.evaluate("()=>{navigator.mediaDevices.getUserMedia=async()=>{throw Error('Permission denied')}}")
+    page.get_by_label("Send Camera", exact=True).click()
+    if outcome == "permission_denied":
+        page.wait_for_function("!card._els.videoCameraCheckbox.disabled && !!card._errorMsg")
+        assert page.evaluate("cameraRpc.length") == 0
+    else:
+        page.wait_for_function("cameraRpc.length===1")
+        if outcome == "rpc_error":
+            page.evaluate("cameraRpc[0].reject(Error('RPC rejected'))")
+        else:
+            page.evaluate("""outcome=>ackRpc({last_sip_event:'ACK',video_requested:true,
+              video_status:'rejected',video_failure_reason:outcome==='peer_rejected'?'sip_488':'video_rejected',
+              video_negotiated:outcome==='peer_rejected',video_active:outcome==='peer_rejected',
+              video_direction:'recvonly'})""", outcome)
+        page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
+    assert not page.get_by_label("Send Camera", exact=True).is_checked()
+    assert page.evaluate("card._els.videoCameraCheckbox.getAttribute('aria-busy')") == "false"
+
+
+@pytest.mark.browser_real
+@pytest.mark.parametrize("replacement", ["account", "call", "generation"])
+def test_camera_permission_continuation_cannot_send_or_mark_busy_on_a_replacement(camera_pending_page, replacement):
+    page, sockets, hello = camera_pending_page
+    sockets[-1].send(json.dumps({**hello, "type": "media_update", "can_send": False,
+        "camera_send_enabled": False, "media_generation": 1, "direction": "recvonly"}))
+    page.wait_for_function("!video.cameraEnabled")
+    page.evaluate("()=>{navigator.mediaDevices.getUserMedia=()=>new Promise(resolve=>window.allowCamera=resolve)}")
+    page.get_by_label("Send Camera", exact=True).click()
+    page.wait_for_function("!!window.allowCamera")
+    page.evaluate("""replacement=>{
+      if(replacement==='account')card.setConfig({mode:'ha_softphone',device_id:'another-device'});
+      else push(replacement==='call'?{call_id:'replacement',video_active:false}:{generation:8});
+      allowCamera(cameraSource.captureStream(15));
+    }""", replacement)
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    assert page.evaluate("cameraRpc.length") == 0
+    assert page.evaluate("card._els.videoCameraCheckbox.disabled") is False
+    assert page.evaluate("card._errorMsg") == ""
+
+
+@pytest.mark.browser_real
+@pytest.mark.parametrize("state", ["idle", "held"])
+def test_camera_default_only_ack_does_not_wait_for_an_inapplicable_media_update(camera_pending_page, state):
+    page, _sockets, _hello = camera_pending_page
+    page.evaluate("""async state=>{
+      if(state==='idle'){await video.close();engine._callId='';engine._endpointId=''}
+      push({state});
+    }""", state)
+    requested = state == "idle"
+    page.get_by_label("Send Camera", exact=True).click()
+    page.wait_for_function("cameraRpc.length===1")
+    assert page.evaluate("cameraRpc[0].data.send_video") is requested
+    page.evaluate("ackRpc()")
+    page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
+    assert page.evaluate("savedPreference") is requested
+    assert page.evaluate("card._els.videoCameraCheckbox.checked") is True
+    assert page.evaluate("card._els.videoCameraCheckbox.getAttribute('aria-busy')") == "false"
+
+
+@pytest.mark.browser_real
+def test_camera_rpc_failure_does_not_leak_feedback_into_the_next_call(camera_pending_page):
+    page, _sockets, _hello = camera_pending_page
+    page.get_by_label("Send Camera", exact=True).click()
+    page.wait_for_function("cameraRpc.length===1")
+    page.evaluate("""()=>{
+      push({call_id:'replacement',generation:8,video_active:false,video_direction:'inactive'});
+      cameraRpc[0].reject(Error('Old call failed'));
+    }""")
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    assert not page.get_by_label("Send Camera", exact=True).is_disabled()
+    assert not page.get_by_label("Send Camera", exact=True).is_checked()
+    assert page.evaluate("card._errorMsg") == ""
+    assert page.evaluate("cameraRpc[0].data") == {"device_id": "desk-device", "send_video": False}
+
+
+@pytest.mark.browser_real
+def test_negative_camera_retry_needs_own_rpc_and_fresh_read_with_unchanged_sequence(camera_pending_page):
+    page, sockets, hello = camera_pending_page
+    sockets[-1].send(json.dumps({**hello, "type": "media_update", "can_send": False,
+        "camera_send_enabled": False, "media_generation": 1, "direction": "recvonly"}))
+    page.wait_for_function("!video.cameraEnabled")
+    page.evaluate("""()=>{
+      window.oldRejection={last_sip_event:'rtp_media',video_requested:true,video_negotiated:true,
+        video_status:'degraded',video_failure_reason:'sip_488',video_direction:'recvonly'};
+      push(oldRejection);window.sameSequence=current.sequence;window.freshReads=[];
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=request=>request.type==='voip_stack/ha_softphone_state'
+        ?new Promise(resolve=>freshReads.push({request,resolve})):send(request);
+    }""")
+    checkbox = page.get_by_label("Send Camera", exact=True)
+    for retry in range(1, 3):
+        checkbox.click()
+        page.wait_for_function("count=>cameraRpc.length===count", arg=retry)
+        page.evaluate("push(oldRejection)")
+        page.evaluate("() => new Promise(requestAnimationFrame)")
+        assert checkbox.is_checked() and checkbox.is_disabled()
+        assert page.evaluate("freshReads.length") == retry - 1
+        page.evaluate("ackRpc(oldRejection)")
+        page.wait_for_function("count=>freshReads.length===count", arg=retry)
+        assert checkbox.is_checked() and checkbox.is_disabled()
+        page.evaluate("freshReads.at(-1).resolve({...current})")
+        page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
+        assert not checkbox.is_checked()
+        assert page.evaluate("current.sequence") == page.evaluate("sameSequence")
+    assert page.evaluate("freshReads.length") == 2
+
+
+@pytest.mark.browser_real
+@pytest.mark.parametrize("winner", ["default", "intent"])
+def test_camera_pending_yields_to_a_later_controller_result(camera_pending_page, winner):
+    page, sockets, hello = camera_pending_page
+    sockets[-1].send(json.dumps({**hello, "type": "media_update", "can_send": False,
+        "camera_send_enabled": False, "media_generation": 1, "direction": "recvonly"}))
+    page.wait_for_function("!video.cameraEnabled")
+    page.get_by_label("Send Camera", exact=True).click()
+    page.wait_for_function("cameraRpc.length===1")
+    page.evaluate("ackRpc()")
+    page.wait_for_function("card._videoCameraPending?.confirmed")
+    page.evaluate("""winner=>push({send_video:winner==='intent',video_requested:false,
+      video_direction:'recvonly',last_sip_event:'ACK'})""", winner)
+    assert not page.get_by_label("Send Camera", exact=True).is_disabled()
+    assert not page.get_by_label("Send Camera", exact=True).is_checked()
+
+
+@pytest.mark.browser_real
+@pytest.mark.parametrize("ending", ["idle", "detach"])
+def test_camera_pending_clears_on_idle_or_view_detach(camera_pending_page, ending):
+    page, _sockets, _hello = camera_pending_page
+    page.get_by_label("Send Camera", exact=True).click()
+    page.wait_for_function("cameraRpc.length===1")
+    if ending == "idle":
+        page.evaluate("push({state:'idle'})")
+    else:
+        page.evaluate("card.remove();dashboard._els.phoneHost.append(card)")
+    assert page.evaluate("card._videoCameraPending") is None
+    assert page.evaluate("card._els.videoCameraCheckbox.disabled") is False
+    assert page.evaluate("card._els.videoCameraCheckbox.getAttribute('aria-busy')") == "false"
+    page.evaluate("cameraRpc[0].reject(Error('Late old camera error'))")
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    assert page.evaluate("card._errorMsg") == ""
+
+
+@pytest.mark.browser_real
+def test_idle_camera_default_yields_to_a_later_saved_preference(camera_pending_page):
+    page, _sockets, _hello = camera_pending_page
+    page.evaluate("""async()=>{
+      await video.close();engine._callId='';engine._endpointId='';push({state:'idle'});
+    }""")
+    page.get_by_label("Send Camera", exact=True).click()
+    page.wait_for_function("cameraRpc.length===1")
+    page.evaluate("()=>{ackRpc({send_video:false});savedPreference=false}")
+    page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
+    assert not page.get_by_label("Send Camera", exact=True).is_checked()
+    assert page.evaluate("card._errorMsg") == ""

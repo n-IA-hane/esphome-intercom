@@ -283,6 +283,70 @@ async def test_public_parking_holds_before_retargeting_the_retained_source(sourc
     assert not state.lab.runtime.rtp_port_pool["used"]
 
 
+@pytest.mark.parametrize('source_call', [False, True], indirect=True)
+async def test_parking_publishes_idle_only_after_same_phone_can_retrieve_slot(source_call, monkeypatch):
+    from homeassistant.core import callback
+    from custom_components.voip_stack.const import HA_SOFTPHONE_STATE_EVENT
+    from custom_components.voip_stack.parking import get_parking_lot
+    from custom_components.voip_stack.websocket_api import _ha_softphone_state
+
+    state = source_call
+    registry = state.lab.calls
+    entered, release, idle = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    native_retire = OwnedSipSource._retire_card_video
+    pickups, observations = [], []
+
+    async def pause_retirement(source):
+        entered.set()
+        await release.wait()
+        await native_retire(source)
+
+    @callback
+    def on_idle(event):
+        if (event.data.get('endpoint_id') != state.endpoint.endpoint_id
+                or event.data.get('state') != 'idle' or idle.is_set()):
+            return
+        application = registry.resource_for(state.call_id, 'parking')
+        observations.append((application, registry.resource_for(state.call_id, 'relay'),
+            state.endpoint.endpoint_id in registry.get_session(state.call_id).endpoint_claims))
+        # Start from the native idle event without waiting for the park RPC.
+        pickups.append(asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'call', {
+            'device_id': state.endpoint.device_id, 'destination': '701',
+            'media_client_id': 'sequence-browser-owner', 'send_video': True,
+        }, blocking=True)))
+        idle.set()
+
+    monkeypatch.setattr(OwnedSipSource, '_retire_card_video', pause_retirement)
+    unsubscribe = state.lab.hass.bus.async_listen(HA_SOFTPHONE_STATE_EVENT, on_idle)
+    park = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'park',
+        {'device_id': state.endpoint.device_id}, blocking=True, return_response=True))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        assert not park.done()
+        assert _ha_softphone_state(state.lab.hass, state.endpoint.endpoint_id)['state'] == 'in_call'
+        assert state.endpoint.endpoint_id in registry.get_session(state.call_id).endpoint_claims
+        assert not idle.is_set()
+        assert registry.resource_for(state.call_id, 'parking') is None
+        release.set()
+        await asyncio.wait_for(idle.wait(), 2)
+        await asyncio.wait_for(pickups[0], 3)
+        assert (await park)['slot'] == '701'
+        application, media, old_claim = observations[0]
+        assert application is not None and media is not None
+        assert not old_claim
+        assert registry.get_session(state.call_id).owner == 'ha_softphone'
+        assert not get_parking_lot(state.lab.hass).calls
+        await state.lab.hass.services.async_call('voip_stack', 'hangup',
+            {'device_id': state.endpoint.device_id}, blocking=True)
+        await wait_until(lambda: not registry.sessions)
+        assert not state.lab.runtime.rtp_port_pool['used']
+    finally:
+        unsubscribe()
+        release.set()
+        await park
+        await asyncio.gather(*pickups, return_exceptions=True)
+
+
 @pytest.mark.parametrize("failure", ["reject", "cancel", "cancel_twice", "rollback", "cutover", "accepted_but_busy"])
 async def test_failed_video_acquisition_restores_source_and_original_media(source_call, failure, monkeypatch):
     state = source_call

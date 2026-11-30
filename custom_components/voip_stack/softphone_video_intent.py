@@ -133,7 +133,141 @@ async def async_apply_send_video_intent(
             or str(current.get("state") or "") not in _ACTIVE_STATES
         ):
             return False
+        owned_source = registry.resource_for(call_id, "owned_sip_source")
+        if (owned_source is not None and getattr(owned_source, "endpoint_id", None) == endpoint_id
+                and (owned_source.adopted or owned_source.successor is not None or owned_source.held_video is not None)):
+            return False
         return await _async_apply_send_video_intent(hass, endpoint_id, enabled)
+
+
+async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, session, client, media):
+    """Keep the browser descriptor as owner after its retained SIP pickup."""
+    from .local_call_media import ApplicationCallSource
+    from .session_cleanup import async_wait_for_cleanup
+    from .sip_endpoint import PreparedEndpointVideoReinvite
+
+    registry = call_registry(hass)
+    call_id, generation, token, owner = session.call_id, session.generation, session.token, session.owner
+    previous = client.dialog
+    formats = _video_formats(client)
+    reservation = rtp_socket = rtcp_socket = prepared = None
+    committed = False
+    audio_update = None
+    port = int(media.get("local_video_rtp_port") or 0)
+
+    def owns():
+        store = _ha_softphone_store(hass, endpoint_id)
+        return (registry.get_session(call_id) is session
+            and registry.is_generation_current(call_id, generation)
+            and session.token == token and session.owner == owner
+            and registry.resource_for(call_id, "softphone_media") is media
+            and media.get("endpoint_id") == endpoint_id
+            and registry.sip_client_for(call_id) is client
+            and str(store.get("call_id") or "") == call_id
+            and str(store.get("state") or "") in _ACTIVE_STATES)
+
+    async def prepare():
+        nonlocal prepared
+        candidate = await _prepare_client_reinvite(client, port=port, formats=formats,
+            direction="sendrecv" if enabled else "recvonly",
+            media_sockets={"video": rtp_socket, "video_rtcp": rtcp_socket} if rtp_socket else None)
+        if candidate is not None:
+            identity = client.prepared_reinvite_identity(candidate)
+            if identity is not None:
+                prepared = PreparedEndpointVideoReinvite(client, None, identity.previous, candidate)
+
+    async def restore():
+        try:
+            rollback = getattr(audio_update, "rollback", None)
+            if rollback is not None:
+                await rollback()
+        finally:
+            if owns() and (client.dialog is prepared.previous or client.dialog is prepared.candidate):
+                restored = await prepared.restore(local_video_rtp_port=int(media.get("local_video_rtp_port") or 0),
+                    video_formats=formats)
+                if not restored and owns() and (client.dialog is prepared.previous or client.dialog is prepared.candidate):
+                    from .endpoint_session import TerminationIntent
+                    registry.request_termination(call_id, TerminationIntent("video_intent_restore_failed"), generation=generation)
+
+    try:
+        if not enabled and previous.video_format is None:
+            media["camera_send_authorized"] = False
+            _publish_intent_result(hass, endpoint_id, enabled=False, accepted=False,
+                direction="inactive", negotiated=previous)
+            return True
+        if enabled and previous.video_format is None:
+            reservation, rtp_socket, rtcp_socket = reserve_sip_video_media(hass)
+            port = int(reservation.ports[1])
+        await async_wait_for_cleanup(asyncio.create_task(prepare(), name="voip-browser-video-intent"))
+        if not owns():
+            return False
+        if prepared is None:
+            _publish_intent_result(hass, endpoint_id, enabled=enabled,
+                accepted=previous.video_format is not None,
+                direction=previous.local_video_direction,
+                reason=f"sip_{int(getattr(client, 'last_sip_status_code', 0)) or 488}")
+            return False
+        candidate = prepared.candidate
+        source = media["invite"]
+        updated_source = ApplicationCallSource.from_peer_dialog(candidate,
+            call_id=call_id, caller=source.caller, target=source.target,
+            trunk_id=source.trunk_id, allow_video=True,
+            max_forwards=source.max_forwards, outbound_trunk_id=source.outbound_trunk_id)
+        # Peer audio changes still pass through the existing browser owner.
+        if client.on_media_update is not None and any(
+            getattr(candidate, name, None) != getattr(prepared.previous, name, None)
+            for name in ("send_format", "recv_format", "recv_formats", "send_formats",
+                         "dtmf_direction", "audio_payloads", "remote_rtp_host", "remote_rtp_port",
+                         "remote_audio_rtcp_host", "remote_audio_rtcp_port", "audio_rtcp_allowed",
+                         "local_audio_direction", "remote_audio_connection_held")
+        ):
+            audio_update = await client.on_media_update(prepared.previous, candidate, "LOCAL_VIDEO_INTENT")
+            if audio_update is None:
+                return False
+        if not owns() or not prepared.commit():
+            return False
+        if audio_update is not None:
+            await audio_update.commit()
+        accepted_video = candidate.video_format is not None
+        media["invite"] = updated_source
+        media["video_direction"] = candidate.local_video_direction
+        media["camera_send_authorized"] = bool(enabled)
+        if not accepted_video or reservation is not None:
+            from .media_reservation import release_video_media_reservation
+            release_video_media_reservation(media)
+            media["local_video_rtp_port"] = 0
+        if reservation is not None and accepted_video:
+            media["local_video_rtp_port"] = port
+            media["video_rtp_reservation"] = reservation
+            media["video_rtp_socket"] = rtp_socket
+            media["video_rtcp_socket"] = rtcp_socket
+            reservation = rtp_socket = rtcp_socket = None
+        video_session = require_runtime_data(hass).media.sessions_for("video").get((call_id, endpoint_id))
+        if video_session is not None and not video_session.removed:
+            if accepted_video:
+                video_session.camera_send_enabled = bool(enabled)
+                commit_video_session_update(video_session, candidate, local_direction=candidate.local_video_direction)
+            else:
+                video_session.removed = True
+                video_session.media_generation += 1
+                video_session.update_event.set()
+        committed = True
+        if bool(_ha_softphone_store(hass, endpoint_id).get("send_video", False)) == bool(enabled):
+            _publish_intent_result(hass, endpoint_id, enabled=enabled, accepted=accepted_video,
+                direction=candidate.local_video_direction,
+                reason="" if accepted_video or not enabled else "video_rejected", negotiated=candidate)
+        return accepted_video or not enabled
+    finally:
+        try:
+            if prepared is not None and not committed:
+                await async_wait_for_cleanup(asyncio.create_task(restore(), name="voip-browser-video-intent-restore"))
+        finally:
+            if rtp_socket is not None:
+                rtp_socket.close()
+            if rtcp_socket is not None:
+                rtcp_socket.close()
+            if reservation is not None:
+                reservation.release()
 
 
 async def _async_apply_send_video_intent(
@@ -194,6 +328,11 @@ async def _async_apply_send_video_intent(
 
     client = registry.sip_client_for(call_id)
     if client is not None and client.dialog is not None:
+        from .local_call_media import ApplicationCallSource
+        media = registry.resource_for(call_id, "softphone_media")
+        if (isinstance(media, dict) and isinstance(media.get("invite"), ApplicationCallSource)
+                and media.get("endpoint_id") == endpoint_id):
+            return await _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, session, client, media)
         previous = client.dialog
         formats = _video_formats(client)
         reservation = None

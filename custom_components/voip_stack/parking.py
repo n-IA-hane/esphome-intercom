@@ -417,13 +417,15 @@ async def park_browser_sip_call(hass, call_id, endpoint_id, *, slot=""):
         async def complete(reason):
             registry.request_termination(session.call_id, TerminationIntent(reason), generation=session.generation)
         media = await source.adopt_application(complete,
-            connected_party=_parking_contact(parked.slot).display_name)
+            connected_party=_parking_contact(parked.slot).display_name, defer_release=True)
         session.update_metadata(source_endpoint_id=source.peer_endpoint_id, endpoint_id=source.peer_endpoint_id,
             dest_endpoint_id="", target_endpoint_id="", ring_endpoint_ids=(), media_client_id="")
         session.caller = caller
-        return await start_parking_application(hass, session, source.invite, local_ip,
+        application = await start_parking_application(hass, session, source.invite, local_ip,
             slot=parked.slot, parker=endpoint_id, media=media, source_client=source.client,
             video_source=source.held_video.source if source.held_video is not None else None)
+        source.release_to_session(media, connected_party=application.contact.display_name)
+        return application
     except BaseException:
         lot.release(parked)
         if not source.adopted:

@@ -62,6 +62,9 @@ class PreparedEndpointVideoReinvite:
     candidate: SipInvite | SipDialog
     committed: bool = False
     previous_video_direction: str | None = None
+    video_offer_formats_for_restore: (
+        Callable[[tuple[sdp.RtpVideoFormat, ...]], tuple[sdp.RtpVideoFormat, ...]] | None
+    ) = None
 
     def commit(self) -> bool:
         if self.committed:
@@ -83,8 +86,10 @@ class PreparedEndpointVideoReinvite:
         """Compensate an accepted offer with the previous video topology."""
 
         if self.call_id is None:
+            kwargs = ({"video_offer_formats": self.video_offer_formats_for_restore}
+                if self.video_offer_formats_for_restore is not None else {})
             restored = await self.endpoint.restore_prepared_reinvite(
-                self.previous, self.candidate,
+                self.previous, self.candidate, **kwargs,
             )
             return restored is not None
         if not self.commit():
@@ -93,6 +98,8 @@ class PreparedEndpointVideoReinvite:
         if active is None or active.invite is not self.candidate:
             return False
         restoring_video = self.previous.video_format is not None
+        if self.video_offer_formats_for_restore is not None:
+            video_formats = self.video_offer_formats_for_restore(video_formats)
         restored = await self.endpoint.async_prepare_video_reinvite(
             self.call_id,
             local_video_rtp_port=(

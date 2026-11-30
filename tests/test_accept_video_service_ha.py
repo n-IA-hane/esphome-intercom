@@ -294,3 +294,41 @@ async def test_stale_card_park_identity_cannot_select_the_phones_replacement_cal
         for session in tuple(lab.calls.sessions.values()):
             await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
     assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
+
+
+async def test_camera_intent_native_dto_keeps_in_call_sequence_on_rejection(lab):
+    """Call occurrence sequence does not acknowledge same-state camera transactions."""
+    from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
+    from custom_components.voip_stack.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.local_softphone_runtime import async_setup_local_softphone_bridge
+    from custom_components.voip_stack.softphone_video_intent import _publish_intent_result
+
+    phones = [PhoneEndpoint(endpoint_id=f"browser:camera-seq-{side}", device_id=f"camera-seq-{side}",
+        name=f"Camera sequence {side}", kind=EndpointKind.BROWSER,
+        capabilities=frozenset({"audio", "dtmf"})) for side in ("a", "b")]
+    for phone in phones:
+        lab.runtime.endpoints.register(phone)
+    directory = await async_refresh_directory(lab.hass)
+    lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(directory)})
+    async_setup_local_softphone_bridge(lab.hass)
+    call_id = ""
+    try:
+        await lab.hass.services.async_call("voip_stack", "call", {
+            "device_id": phones[0].device_id, "destination": phones[1].name}, blocking=True)
+        call_id = _ha_softphone_store(lab.hass, phones[0].endpoint_id)["call_id"]
+        await lab.hass.services.async_call("voip_stack", "answer", {
+            "device_id": phones[1].device_id, "call_id": call_id}, blocking=True)
+        before = _ha_softphone_state(lab.hass, phones[0].endpoint_id)
+        assert before["state"] == "in_call" and before["sequence"] > 0
+        for accepted, reason in ((True, "sip_488"), (False, "video_rejected")):
+            _publish_intent_result(lab.hass, phones[0].endpoint_id, enabled=True,
+                accepted=accepted, direction="recvonly" if accepted else "inactive", reason=reason)
+            after = _ha_softphone_state(lab.hass, phones[0].endpoint_id)
+            assert after["state"] == before["state"]
+            assert after["sequence"] == before["sequence"]
+            assert after["revision"] == before["revision"]
+            assert after["video_requested"] and after["video_failure_reason"] == reason
+    finally:
+        if call_id:
+            await lab.calls.request_termination(call_id, TerminationIntent("test_done"))

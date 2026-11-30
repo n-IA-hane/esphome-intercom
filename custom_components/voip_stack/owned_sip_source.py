@@ -63,9 +63,28 @@ class _VideoHoldUpdate:
                     # the wire. All negotiated codec and media fields remain.
                     return value if value is None or value.encoding == "H264" else replace(value,
                         profile_level_id="", packetization_mode=0, level_asymmetry_allowed=False, sprop_parameter_sets="")
+                def expected_video_contract(name):
+                    expected = getattr(held.previous, name)
+                    accepted = getattr(held.candidate, name)
+                    actual = getattr(current, name)
+                    attributes = accepted.image_attributes if accepted is not None else None
+                    # A held negotiation can accept an empty directional
+                    # projection while its raw local offer still has caps.
+                    if (getattr(held, "video_offer_formats_for_restore", None) is not None
+                            and expected is not None and expected.encoding == "JPEG"
+                            and accepted is not None and actual is not None
+                            and expected.direction == accepted.direction == actual.direction == "inactive"
+                            and (accepted.payload_type, accepted.encoding, accepted.clock_rate)
+                                == (expected.payload_type, expected.encoding, expected.clock_rate)
+                            and isinstance(attributes, sdp.ImageAttributes)
+                            and attributes.send is None and attributes.recv is None
+                            and isinstance(actual.image_attributes, sdp.ImageAttributes)
+                            and actual.image_attributes == attributes):
+                        expected = replace(expected, image_attributes=attributes)
+                    return video_contract(expected)
                 if (step.endpoint is not held.endpoint or step.call_id != held.call_id
                         or any(getattr(current, name, None) != getattr(held.previous, name, None) for name in fields)
-                        or any(video_contract(getattr(current, name)) != video_contract(getattr(held.previous, name))
+                        or any(video_contract(getattr(current, name)) != expected_video_contract(name)
                             for name in ("video_format", "local_video_format"))):
                     return False
                 if step.call_id is None:
@@ -198,6 +217,7 @@ class OwnedSipSource:
         runtime = require_runtime_data(self.hass)
         registry = runtime.sip
         if (self.adopted or not registry.is_generation_current(self.session.call_id, self.generation)
+                or registry.resource_for(self.session.call_id, "owned_sip_source") is not self
                 or self.endpoint_id not in self.session.endpoint_claims
                 or registry.resource_for(self.session.call_id, "softphone_media") is not self.descriptor
                 or runtime.media.sessions_for("audio").get((self.session.call_id, self.endpoint_id)) is not self.active
@@ -271,11 +291,6 @@ class OwnedSipSource:
         registry.attach_media(self.session.call_id, {"rtp_reservation": self.reservation,
             "local_rtp_port": self.local_port, "final_response_sent": True,
             "audio_rtp_source": self.sender}, provisional=True)
-        from .browser_phone_runtime import _release_ha_softphone_claim
-
-        _release_ha_softphone_claim(self.hass, self.session.call_id,
-            endpoint_id=self.endpoint_id, destination=connected_party or self.session.callee)
-        registry.release_endpoint_claim(self.session.call_id, self.endpoint_id)
         self.session.update_metadata(source_endpoint_id=self.peer_endpoint_id,
             endpoint_id=self.peer_endpoint_id, media_client_id="", source_media_client_id="")
         self.session.caller = self.invite.caller
@@ -291,82 +306,106 @@ class OwnedSipSource:
 
     async def prepare_video_hold(self):
         """Reuse parking's held video child without creating a parking operation."""
-        if self.held_video is not None or self.invite.video_format is None:
-            return self.held_video
-        from .config import transport_config
-        from .const import CONF_VIDEO_TRANSCODING
-        from .core import sdp
-        from .media_ports import reserve_sip_video_relay_media
-        from .parking import _video_peer_direction
-        from .sip_bridge import invite_video_rtp_peer, dialog_video_rtp_peer
-        from .sip_video_relay import SipVideoRtpRelay
+        async with self.session.video_intent_lock:
+            if self.held_video is not None or self.invite.video_format is None:
+                return self.held_video
+            from .config import transport_config
+            from .const import CONF_VIDEO_TRANSCODING
+            from .core import sdp
+            from .media_ports import reserve_sip_video_relay_media
+            from .parking import _video_peer_direction
+            from .sip_bridge import invite_video_rtp_peer, dialog_video_rtp_peer
+            from .sip_video_relay import SipVideoRtpRelay
 
-        self.validate()
-        runtime = require_runtime_data(self.hass)
-        video = runtime.media.sessions_for("video").get((self.session.call_id, self.endpoint_id))
-        original_port = int(video.local_rtp_port if video is not None else
-            self.client.dialog.local_video_rtp_port if self.client is not None else
-            (self.descriptor or {}).get("local_video_rtp_port") or 0)
-        if not original_port:
-            raise RuntimeError("The existing video contract has no owned RTP port")
-        source = invite_video_rtp_peer(self.invite)
-        peer_offer = (self.client.dialog.peer_offer_sdp if self.client is not None
-                      else self.server.peer_offer_for_call(self.session.call_id))
-        offered_video = sdp.parse_video_sdp(peer_offer) if peer_offer else None
-        if offered_video is not None:
-            source = _video_peer_direction(source, offered_video["direction"])
-        ports, sockets = reserve_sip_video_relay_media(self.hass)
-        inactive = _video_peer_direction(source, "inactive")
-        relay = SipVideoRtpRelay(left=inactive, right=replace(inactive, port=0, rtcp_port=0),
-            left_port=ports.ports[0], right_port=ports.ports[1], left_socket=sockets[0],
-            left_rtcp_socket=sockets[1], right_socket=sockets[2], right_rtcp_socket=sockets[3],
-            on_release=lambda _ports: ports.release())
-        if transport_config(self.hass).get(CONF_VIDEO_TRANSCODING, False):
-            relay.configure_transcoding(self.hass, self.session.call_id)
-        update = None
-        try:
-            await relay.start()
-            update = await self._prepare_video_hold_update(original_port, relay.left_port,
-                tuple(dict.fromkeys((source.recv_format, source.send_format))))
             self.validate()
-            if update is None or not update.commit():
-                raise RuntimeError("The retained SIP source rejected video hold")
-            self.held_video = _HeldVideo(relay, source, update, original_port)
-            relay.left = dialog_video_rtp_peer(update.candidate) if self.client is not None else invite_video_rtp_peer(update.candidate)
-            return self.held_video
-        except BaseException:
-            self.held_video = None
+            runtime = require_runtime_data(self.hass)
+            video = runtime.media.sessions_for("video").get((self.session.call_id, self.endpoint_id))
+            original_port = int(video.local_rtp_port if video is not None else
+                self.client.dialog.local_video_rtp_port if self.client is not None else
+                (self.descriptor or {}).get("local_video_rtp_port") or 0)
+            if not original_port:
+                raise RuntimeError("The existing video contract has no owned RTP port")
+            source = invite_video_rtp_peer(self.invite)
+            peer_offer = (self.client.dialog.peer_offer_sdp if self.client is not None
+                          else self.server.peer_offer_for_call(self.session.call_id))
+            offered_video = sdp.parse_video_sdp(peer_offer) if peer_offer else None
+            if offered_video is not None:
+                source = _video_peer_direction(source, offered_video["direction"])
+            ports, sockets = reserve_sip_video_relay_media(self.hass)
+            inactive = _video_peer_direction(source, "inactive")
+            relay = SipVideoRtpRelay(left=inactive, right=replace(inactive, port=0, rtcp_port=0),
+                left_port=ports.ports[0], right_port=ports.ports[1], left_socket=sockets[0],
+                left_rtcp_socket=sockets[1], right_socket=sockets[2], right_rtcp_socket=sockets[3],
+                on_release=lambda _ports: ports.release())
+            if transport_config(self.hass).get(CONF_VIDEO_TRANSCODING, False):
+                relay.configure_transcoding(self.hass, self.session.call_id)
+            update = None
             try:
-                if update is not None:
-                    restored = await update.restore(local_video_rtp_port=original_port,
-                        video_formats=tuple(dict.fromkeys((source.recv_format, source.send_format))))
-                    if not restored:
-                        runtime.sip.request_termination(self.session.call_id,
-                            TerminationIntent("source_video_restore_failed"), generation=self.generation)
-            finally:
-                await relay.stop()
-            raise
+                await relay.start()
+                update = await self._prepare_video_hold_update(original_port, relay.left_port,
+                    tuple(dict.fromkeys((source.recv_format, source.send_format))))
+                self.validate()
+                if update is None or not update.commit():
+                    raise RuntimeError("The retained SIP source rejected video hold")
+                self.held_video = _HeldVideo(relay, source, update, original_port)
+                relay.left = dialog_video_rtp_peer(update.candidate) if self.client is not None else invite_video_rtp_peer(update.candidate)
+                return self.held_video
+            except BaseException:
+                self.held_video = None
+                try:
+                    if update is not None:
+                        restored = await update.restore(local_video_rtp_port=original_port,
+                            video_formats=tuple(dict.fromkeys((source.recv_format, source.send_format))))
+                        if not restored:
+                            runtime.sip.request_termination(self.session.call_id,
+                                TerminationIntent("source_video_restore_failed"), generation=self.generation)
+                finally:
+                    await relay.stop()
+                raise
 
     async def rollback_video(self):
         if self.adopted:
             return
-        hold, self.held_video = self.held_video, None
-        if hold is None:
+        registry = require_runtime_data(self.hass).sip
+        if not self.session.live or not registry.is_generation_current(self.session.call_id, self.generation):
+            hold, self.held_video = self.held_video, None
+            if hold is not None:
+                await hold.relay.stop()
             return
-        try:
-            restored = await hold.update.restore(local_video_rtp_port=hold.original_port,
-                video_formats=tuple(dict.fromkeys((hold.source.recv_format, hold.source.send_format))))
-            if not restored:
-                require_runtime_data(self.hass).sip.request_termination(self.session.call_id,
-                    TerminationIntent("source_video_restore_failed"), generation=self.generation)
-            else:
-                self.dialog = (self.client.dialog if self.client is not None
-                    else self.server.invite_for_call(self.session.call_id))
-                self.invite = (ApplicationCallSource.from_client(self.client, call_id=self.session.call_id,
-                    caller=self.invite.caller, trunk_id=str(self.session.metadata.get("inbound_trunk_id") or ""),
-                    allow_video=True) if self.client is not None else self.dialog)
-        finally:
-            await hold.relay.stop()
+        async with self.session.video_intent_lock:
+            if not self.session.live or not registry.is_generation_current(self.session.call_id, self.generation):
+                hold, self.held_video = self.held_video, None
+                if hold is not None:
+                    await hold.relay.stop()
+                return
+            hold = self.held_video
+            try:
+                if hold is None:
+                    return
+                restored = await hold.update.restore(local_video_rtp_port=hold.original_port,
+                    video_formats=tuple(dict.fromkeys((hold.source.recv_format, hold.source.send_format))))
+                if not restored:
+                    registry.request_termination(self.session.call_id,
+                        TerminationIntent("source_video_restore_failed"), generation=self.generation)
+                else:
+                    self.dialog = (self.client.dialog if self.client is not None
+                        else self.server.invite_for_call(self.session.call_id))
+                    self.invite = (ApplicationCallSource.from_client(self.client, call_id=self.session.call_id,
+                        caller=self.invite.caller, trunk_id=str(self.session.metadata.get("inbound_trunk_id") or ""),
+                        allow_video=True) if self.client is not None else self.dialog)
+            finally:
+                if hold is not None:
+                    if self.held_video is hold:
+                        self.held_video = None
+                    await hold.relay.stop()
+                # Preserve a valid compensated plan; a stale snapshot needs a
+                # fresh public request, without closing the browser's audio.
+                if not self.adopted:
+                    try:
+                        self.validate(media_idle=False)
+                    except RuntimeError:
+                        registry.release_resource(self.session.call_id,
+                            f"owned_sip_source:{self.session.call_id}", value=self, generation=self.generation)
 
     async def _retire_card_video(self):
         from .media_reservation import release_video_media_reservation
@@ -396,7 +435,11 @@ class OwnedSipSource:
         sock = None
         state = self.active.audio_state if self.active is not None else None
         try:
-            async with _media_identity_guard(runtime.media, f"{self.endpoint_id}|{self.session.call_id}"):
+            # The camera offer settles before source ownership can move. Acquire
+            # this before the WS identity guard; camera intent never takes that
+            # identity lock, and remote ringing remains outside both guards.
+            async with self.session.video_intent_lock, _media_identity_guard(
+                    runtime.media, f"{self.endpoint_id}|{self.session.call_id}"):
                 self.validate()
                 self.successor = successor
                 original = original_rtcp = None
@@ -456,9 +499,12 @@ class OwnedSipSource:
             if self.adopted:
                 runtime.sip.request_termination(self.session.call_id,
                     TerminationIntent("source_handoff_failed"), generation=self.generation)
+            else:
+                self.successor = None
             raise
 
-    async def adopt_application(self, on_complete, *, video_relay=None, staged=None, connected_party=None):
+    async def adopt_application(self, on_complete, *, video_relay=None, staged=None, connected_party=None,
+                                defer_release=False):
         """Acquire only after the real application has accepted the destination."""
         hold = await self.prepare_video_hold() if video_relay is None else None
         allocated_here = staged is None and self.reservation is None
@@ -490,7 +536,8 @@ class OwnedSipSource:
         media.reservation = self.reservation
         media.release_reservation_on_stop = False
         require_runtime_data(self.hass).sip.attach_relay(self.session.call_id, media)
-        self.release_to_session(media)
+        if not defer_release:
+            self.release_to_session(media, connected_party=connected_party)
         return media
 
     async def adopt_relay(self, relay, staged, *, preserve_staged=False):
@@ -528,7 +575,7 @@ class OwnedSipSource:
         await relay.async_start_audio_rtcp("left", sock=rtcp_socket)
         return relay
 
-    def release_to_session(self, successor):
+    def release_to_session(self, successor, *, connected_party=None):
         """Retire this closer only after the session owns the exact successor."""
         registry = require_runtime_data(self.hass).sip
         if (not self.adopted or self.successor is not successor
@@ -539,6 +586,13 @@ class OwnedSipSource:
         self.successor = None
         if not released:
             raise RuntimeError("The SIP source capability changed before ownership release")
+        from .browser_phone_runtime import _release_ha_softphone_claim
+
+        # A reusable browser is published only after its exact media successor
+        # and destination owner have been adopted by the session.
+        _release_ha_softphone_claim(self.hass, self.session.call_id,
+            endpoint_id=self.endpoint_id, destination=connected_party or self.session.callee)
+        registry.release_endpoint_claim(self.session.call_id, self.endpoint_id)
 
     async def close(self, _reason):
         if self.adopted:
@@ -549,4 +603,5 @@ class OwnedSipSource:
             if self.session.live:
                 await self.rollback_video()
             else:
-                await self.held_video.relay.stop()
+                hold, self.held_video = self.held_video, None
+                await hold.relay.stop()

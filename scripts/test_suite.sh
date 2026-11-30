@@ -266,7 +266,9 @@ ha_tests=(
   tests/test_parking_audio_rtcp_adoption_ha.py
   tests/test_sip_video_pickup_intent_ha.py
   tests/test_owned_video_hold_sequence_ha.py
+  tests/test_retained_jpeg_offer_contract_ha.py
   tests/test_parked_browser_video_retarget_ha.py
+  tests/test_parked_camera_resume_ha.py
   tests/test_sip_hold_monitor_ha.py
   tests/test_transfer_dialog_projection_ha.py
   tests/test_transfer_cancel_response_ha.py
