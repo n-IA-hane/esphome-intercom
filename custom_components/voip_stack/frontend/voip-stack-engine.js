@@ -1552,7 +1552,7 @@ class VoipStackEngine extends EventTarget {
       throw new Error("This browser is already handling another phone call.");
     }
     this._dashboardOperations.set(endpointId, token);
-    try { return await operation(browser); }
+    try { return await operation(browser, token); }
     finally {
       // Releasing intent can synchronize an unmounted card. Keep this command
       // as the owner until that release has finished, then sync once below.
@@ -1585,9 +1585,12 @@ class VoipStackEngine extends EventTarget {
     }
   }
 
-  async dashboardStartCall(owner, target) {
-    return this._dashboardOperation(owner, async (browser) => {
+  async dashboardStartCall(owner, target, context = {}) {
+    return this._dashboardOperation(owner, async (browser, operation) => {
+      operation.kind = "call";
+      operation.shouldAbort = () => operation.cancelled || context.shouldAbort?.() === true;
       let current = await this._dashboardSnapshot(owner);
+      if (operation.shouldAbort()) return {superseded: true};
       if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
       const destination = publicDialTarget(target);
       if (!destination) throw new Error("This contact has no destination.");
@@ -1596,19 +1599,21 @@ class VoipStackEngine extends EventTarget {
       }
       await this.prepareAudioCall({ needsMicrophone: true });
       current = await this._dashboardSnapshot(owner);
+      if (operation.shouldAbort()) return {superseded: true};
       if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
       let videoIntent = softphoneOutgoingVideoIntent(current, target);
       if (videoIntent.sendVideo) {
         const permitted = await this.prepareVideoCameraPermission({ endpointId: owner.endpoint_id });
         // A permission prompt may outlive a preference change or another call.
         current = await this._dashboardSnapshot(owner);
+        if (operation.shouldAbort()) return {superseded: true};
         if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
         videoIntent = softphoneOutgoingVideoIntent(current, target);
         videoIntent.sendVideo = videoIntent.sendVideo && permitted;
       }
       return this.startHaSoftphone(target, this._browserPhoneInfo(owner), {
         device_id: owner.device_id, endpoint_id: owner.endpoint_id, callee: destination,
-        ...videoIntent,
+        ...videoIntent, shouldAbort: operation.shouldAbort,
       });
     });
   }
@@ -1654,6 +1659,18 @@ class VoipStackEngine extends EventTarget {
       const current = await this._dashboardSnapshot(owner);
       if (String(current.call_id || "") !== callId || !phoneCallPresentation(current).incoming) {
         throw new Error("This incoming call is no longer ringing.");
+      }
+    }
+    const pending = this._dashboardOperations.get(String(owner.endpoint_id || ""));
+    const current = this._lastSoftphoneStates.get(`endpoint:${owner.endpoint_id}`);
+    if (action === "hangup" && pending?.kind === "call" &&
+        (pending.shouldAbort() || String(current?.call_id || "") === callId)) {
+      // Terminal control supersedes this originate, whose service response may
+      // still be pending. Retire only its existing command/media intent token.
+      pending.cancelled = true;
+      this.releaseMediaIntent(pending);
+      if (this._dashboardOperations.get(owner.endpoint_id) === pending) {
+        this._dashboardOperations.delete(owner.endpoint_id);
       }
     }
     const generation = action === "hangup" && Number.isSafeInteger(snapshot.generation) && snapshot.generation > 0
@@ -2230,6 +2247,8 @@ class VoipStackEngine extends EventTarget {
           call_id: callId,
           device_id: deviceId,
           reason: "superseded",
+          ...(Number.isSafeInteger(reply.generation) && reply.generation > 0
+            ? {expected_generation: reply.generation} : {}),
         }).catch(() => {});
       }
       return { ...(reply || {}), superseded: true };

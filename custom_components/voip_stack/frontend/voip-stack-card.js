@@ -411,6 +411,8 @@ class VoipStackCard extends HTMLElement {
     if (!this._eventConcernsThisCard(data)) return;
     const state = String(data.state || data.sip_state || "").toLowerCase();
     this._mirroredCallId = isEstablishedCallState(state) ? String(data.call_id || "") : "";
+    this._mirroredCallGeneration = this._mirroredCallId && Number.isSafeInteger(data.generation)
+      ? data.generation : 0;
     if (isEstablishedCallState(state) || state === "answering") {
       this._mirroredConnectedPeer = mirroredEndpointPeerLabel(
         data,
@@ -898,6 +900,9 @@ class VoipStackCard extends HTMLElement {
   }
 
   _resetDeviceBindings() {
+    this._mirroredCallId = "";
+    this._mirroredCallGeneration = 0;
+    this._mirroredConnectedPeer = "";
     this._activeDeviceInfo = null;
     this._resolvedDeviceId = null;
     if (this._deviceBindingsRetryTimer) {
@@ -1284,8 +1289,23 @@ class VoipStackCard extends HTMLElement {
     return this._activeSessionDeviceId || this._activeDeviceInfo?.device_id || this._getConfigDeviceId();
   }
 
+  _syncMirroredCallIdentity() {
+    if (this._isHaSoftphoneMode()) return;
+    const deviceId = this._getConfigDeviceId();
+    const phone = voipStackEngine.phoneStateFor?.("", deviceId);
+    if (!deviceId || !phone || phone.device_id !== deviceId) return;
+    // A card can mount after the bridge event. Reuse the selected phone's
+    // authoritative monitor snapshot; never choose among ambiguous live calls.
+    const calls = (phone.calls || []).filter(call => call.state === "confirmed");
+    const call = calls.length === 1 ? calls[0] : null;
+    this._mirroredCallId = String(call?.id || "");
+    this._mirroredCallGeneration = Number.isSafeInteger(call?.generation) ? call.generation : 0;
+    this._mirroredConnectedPeer = String(call?.peer_name || "");
+  }
+
   _sessionCallId() {
     if (this._isHaSoftphoneMode()) return this._softphoneSnapshot?.call_id || "";
+    this._syncMirroredCallIdentity();
     return this._mirroredCallId || "";
   }
 
@@ -1868,6 +1888,7 @@ class VoipStackCard extends HTMLElement {
     }
 
     const espState = this._getEspState();
+    this._syncMirroredCallIdentity();
     // A pending response cannot retain controls after its call scope retires.
     const transfer = this._transferBusy;
     if (transfer && (transfer.draft !== this._transferDraft || transfer.callId !== this._sessionCallId() ||
@@ -2199,7 +2220,9 @@ class VoipStackCard extends HTMLElement {
       const parkingNeedsConfiguration = !!parking?.unavailable_reason;
       els.parkBtn.hidden = transferring || (!parking?.enabled && !parkingNeedsConfiguration) || !established;
       const parkingVideoUnsupported = softphoneMode && !!this._softphoneSnapshot?.video_active && !parking?.video_supported;
-      els.parkBtn.disabled = !!this._parkingBusy || parkingVideoUnsupported || parkingNeedsConfiguration;
+      els.parkBtn.disabled = !!this._parkingBusy || !this._sessionCallId() ||
+        (softphoneMode && this._softphoneSnapshot?.can_control === false) ||
+        parkingVideoUnsupported || parkingNeedsConfiguration;
       els.parkBtn.title = this._t(parkingNeedsConfiguration ? "Configure parking in VoIP Stack settings" :
         parkingVideoUnsupported ? "Parking requires an audio-only call" : "Park call");
     }
@@ -3516,18 +3539,28 @@ class VoipStackCard extends HTMLElement {
   }
 
   async _parkCall() {
-    if (this._parkingBusy) return;
+    if (this._parkingBusy || this._getEspState() !== "in_call") return;
+    const softphone = this._isHaSoftphoneMode();
+    if (softphone && this._softphoneSnapshot?.can_control === false) return;
     const deviceId = this._getConfigDeviceId() || this._softphoneSnapshot?.device_id;
-    if (!deviceId) return;
+    const callId = this._sessionCallId();
+    if (!deviceId || !callId) return;
+    const callGeneration = () => Number(softphone
+      ? this._softphoneSnapshot?.generation : this._mirroredCallGeneration) || 0;
+    const generation = callGeneration();
+    const current = () => (this._getConfigDeviceId() || this._softphoneSnapshot?.device_id) === deviceId &&
+      this._sessionCallId() === callId && callGeneration() === generation && this._getEspState() === "in_call";
     this._parkingBusy = true;
     this._render();
     try {
       await this._hass.callWS({
         type: "call_service", domain: "voip_stack", service: "park",
-        service_data: {device_id: deviceId}, return_response: true,
+        service_data: {device_id: deviceId, call_id: callId,
+          ...(Number.isSafeInteger(generation) && generation > 0 ? {expected_generation: generation} : {})},
+        return_response: true,
       });
     } catch (err) {
-      this._showError(err.message || String(err));
+      if (current()) this._showError(err.message || String(err));
     } finally {
       this._parkingBusy = false;
       this._render();

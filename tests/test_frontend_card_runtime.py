@@ -677,10 +677,11 @@ routingCard._hass.callWS = async (request) => {{
   parkRequests.push(request);
   return {{response: {{slot: "705", call_id: "retained-call", generation: 3}}}};
 }};
+routingCard._softphoneSnapshot = {{state:"in_call",call_id:"routing-park-call",generation:3}};
 await routingCard._parkCall();
 assert.deepEqual(JSON.parse(JSON.stringify(parkRequests[0])), {{
   type: "call_service", domain: "voip_stack", service: "park",
-  service_data: {{device_id: "device-kitchen"}}, return_response: true,
+  service_data: {{device_id: "device-kitchen",call_id:"routing-park-call",expected_generation:3}}, return_response: true,
 }});
 routingCard._onCallEvent({{event_type: "voip_stack.activity", data: {{parked: ["705"], phones: []}}}});
 assert.deepEqual(routingCard._phoneActivity.parked, ["705"]);
@@ -1486,7 +1487,7 @@ await videoParking._parkCall();
 assert.equal(videoParkRequests.length, 1);
 assert.deepEqual(JSON.parse(JSON.stringify(videoParkRequests[0])), {{
   type:"call_service",domain:"voip_stack",service:"park",
-  service_data:{{device_id:"video-parking-device"}},return_response:true,
+  service_data:{{device_id:"video-parking-device",call_id:"video-parking-call"}},return_response:true,
 }});
 assert.equal(videoParking._softphoneSnapshot.call_id,"video-parking-call");
 finishVideoParking({{response:{{slot:"701",call_id:"retained-video-call",generation:1}}}});

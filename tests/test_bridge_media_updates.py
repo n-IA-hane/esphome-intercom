@@ -155,6 +155,10 @@ class _SourceEndpoint:
         self.calls.append((call_id, kwargs))
         return self.prepared
 
+    def local_sdp_for_call(self, _call_id):
+        # This boundary tests converter settlement, without a held SIP offer.
+        return ""
+
     def dialog_key(self, _call_id):
         return None
 

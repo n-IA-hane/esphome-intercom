@@ -472,7 +472,7 @@ def test_video_park_button_uses_backend_capability_and_public_action(card_page, 
     expect(park).to_be_disabled()
     assert page.evaluate("parkRequests") == [{
         "type": "call_service", "domain": "voip_stack", "service": "park",
-        "service_data": {"device_id": "desk-device"}, "return_response": True,
+        "service_data": {"device_id": "desk-device", "call_id": "video-park-current"}, "return_response": True,
     }]
     assert page.evaluate("card._softphoneSnapshot.call_id") == "video-park-current"
     page.evaluate("rejectPark(new Error('Parking lot is full'))")

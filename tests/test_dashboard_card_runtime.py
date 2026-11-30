@@ -938,7 +938,7 @@ def test_dashboard_old_command_completion_keeps_the_new_owner_pending(dashboard_
     contact.click()
     page.evaluate("finishCommands[0]()")
     assert contact.is_disabled()
-    assert page.evaluate("card._pending") == "call"
+    assert page.evaluate("card._pending.action") == "call"
     assert page.evaluate("engine.actions.length") == 2
     page.evaluate("finishCommands[1]()")
     page.wait_for_function("!card._pending")

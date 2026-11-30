@@ -56,7 +56,7 @@ class HeldEndpointPeer:
         port = int(videos["media_port"]) if videos else 0
         direction = str(videos["direction"]) if videos else "inactive"
         moved = bool(self.video_port and port != self.video_port)
-        status = 488 if moved and ((self.require_inactive_for_retarget and self.direction != "inactive") or self.fail_retarget) else 200
+        status = 488 if moved and ((self.require_inactive_for_retarget and (self.direction != "inactive" or direction != "inactive")) or self.fail_retarget) else 200
         event = {"call_id": request.header("Call-ID"), "cseq": request.header("CSeq"),
             "video_port": port, "direction": direction, "status": status,
             "audio": request.body.split(b"m=video", 1)[0].decode(errors="replace")}
@@ -171,7 +171,7 @@ async def verify_picked_up_pcm(state):
 
 
 @pytest.fixture
-async def source_call(lab, monkeypatch, tmp_path):
+async def source_call(lab, monkeypatch, tmp_path, request):
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
         "parking": {**entry.data["parking"], "enabled": True}})
@@ -189,12 +189,12 @@ async def source_call(lab, monkeypatch, tmp_path):
     try:
         await lab.hass.services.async_call("voip_stack", "call", {"device_id": endpoint.device_id,
             "destination": "bedroom0", "media_client_id": "sequence-browser-owner",
-            "send_video": True, "receive_video": False}, blocking=True)
+            "send_video": True, "receive_video": getattr(request, "param", False)}, blocking=True)
         await wait_until(lambda: (endpoint := lab.runtime.endpoints.get("sequence-browser"))
             and endpoint.active_call_id and lab.calls.sip_client_for(endpoint.active_call_id).dialog is not None)
         call_id = lab.runtime.endpoints.get(endpoint.endpoint_id).active_call_id
         client = lab.calls.sip_client_for(call_id)
-        assert client.dialog.video_format is not None and peer.direction == "sendonly"
+        assert client.dialog.video_format is not None and peer.direction == ("sendrecv" if getattr(request, "param", False) else "sendonly")
         boundary = BrowserBoundary()
         await wait_until(lambda: audio_ws_view._active_softphone_media_session(lab.hass, endpoint.endpoint_id) is not None)
         audio = audio_ws_view._active_softphone_media_session(lab.hass, endpoint.endpoint_id)

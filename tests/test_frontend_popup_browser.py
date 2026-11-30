@@ -1378,3 +1378,237 @@ def test_audio_and_video_call_controls_keep_receive_intent_and_camera_privacy_se
     assert observed["cleanup"] == {"methods_restored": True, "audio_context": False,
         "ws": False, "pending": False, "view_connected": False, "card_connected": False}
     assert page.evaluate("mics===0 && contexts===0")
+
+
+@pytest.mark.parametrize("late_result", ["accepted", "failure", "reused-generation", "legacy-generation"])
+def test_dashboard_hangup_interrupts_deferred_originate_without_reclaiming_next_call(popup_page, tmp_path, late_result):
+    """Real dashboard/card/engine; only the HA transport and audio boundary are controlled."""
+    import json
+
+    page = popup_page
+    page.evaluate("""async()=>{
+      phone={...phone,kind:'sip_account',state:'idle',available:true,availability:'available',calls:[]};
+      window.peer={endpoint_id:'peer',device_id:'peer-device',name:'Peer',extension:'104',kind:'esphome',
+        state:'idle',availability:'available',calls:[],capabilities:['audio']};
+      current={...current,can_control:true,can_attach_media:false};
+      window.pendingStarts=[];window.hangups=[];window.audioAttaches=[];window.replacementTerminated=false;
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='voip_stack/resolve_device')return phone;
+        if(request.type==='call_service'&&request.service==='call')return new Promise((resolve,reject)=>pendingStarts.push({request,resolve,reject}));
+        return send(request);
+      };
+      const service=hass.callService;
+      hass.callService=async(domain,action,data)=>{
+        await service(domain,action,data);
+        if(action==='hangup'){
+          hangups.push(data);
+          if(hangups.length===1)return new Promise(resolve=>window.finishHangup=resolve);
+          if(data.expected_generation && data.expected_generation!==current.generation)throw Error('Stale generation');
+          if(current.call_id===data.call_id)replacementTerminated=true;
+        }
+      };
+      const subscribe=hass.connection.subscribeMessage;
+      hass.connection.subscribeMessage=async(callback,request)=>{
+        if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
+        const item={callback,request,active:true};streams.push(item);
+        queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[phone,peer]}));return()=>{item.active=false};
+      };
+      window.publish=(callId,state='calling',generation=7)=>{
+        const calls=callId?[{id:callId,generation,state:state==='in_call'?'confirmed':'early',direction:'outgoing',peer_name:'Peer'}]:[];
+        phone={...phone,state:callId?state:'idle',calls};
+        push({call_id:callId,state:callId?state:'idle',generation,direction:'outgoing',can_attach_media:false});
+        for(const item of streams)if(item.active&&item.request.type==='voip_stack/subscribe_phone_states')
+          item.callback({kind:'snapshot',revision:current.revision,phones:[phone,peer]});
+      };
+      await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
+      window.dashboard=document.createElement('voip-stack-dashboard-card');dashboard.setConfig({device_id:phone.device_id});
+      document.body.append(dashboard);root.provideHass(dashboard);window.engine=__voipStackEngine;
+      engine.prepareAudioCall=async()=>{};
+      engine._setupAudio=async()=>{audioAttaches.push(engine.callId)};
+    }""")
+    page.wait_for_function("dashboard._phoneView?._softphoneSnapshot?.endpoint_id===phone.endpoint_id")
+    tile = page.locator(".tile[data-key='endpoint:peer'] .tile-main")
+    tile.click()
+    page.wait_for_function("pendingStarts.length===1")
+    page.evaluate("publish('call-A')")
+    # Preserve the original disabled terminal control before the assertion.
+    (tmp_path / "pending-originate.json").write_text(json.dumps(page.evaluate("({pending:dashboard._pending,disabled:dashboard._els.hangup.disabled,starts:pendingStarts.length,call:current.call_id})"), indent=2))
+    assert page.evaluate("dashboard._els.hangup.disabled") is False
+    page.evaluate("dashboard._ownerCommand('hangup',{id:'another-call',generation:7})")
+    assert page.evaluate("hangups.length") == 0
+    page.evaluate("dashboard._els.hangup.click();dashboard._els.hangup.click()")
+    page.wait_for_function("hangups.length===1")
+    assert page.evaluate("hangups[0].call_id") == "call-A"
+    page.evaluate("publish('');finishHangup()")
+    page.wait_for_function("!dashboard._pending")
+    tile.click()
+    page.wait_for_function("pendingStarts.length===2")
+    replacement_id = "call-A" if late_result == "reused-generation" else "call-B"
+    page.evaluate("""identity=>{
+      publish(identity,'calling',8);pendingStarts[1].resolve({response:{...current,state:'calling',can_attach_media:false}});
+    }""", replacement_id)
+    page.wait_for_function("identity=>engine.softphoneCallIdFor(phone.endpoint_id)===identity", arg=replacement_id)
+    page.evaluate("""lateResult=>{
+      if(lateResult==='failure')pendingStarts[0].reject(Error('Old originate failed'));
+      else {
+        const old={...current,call_id:'call-A',generation:7,state:'in_call',can_attach_media:true};
+        if(lateResult==='legacy-generation')delete old.generation;
+        pendingStarts[0].resolve({response:old});
+      }
+      // A cleanup request for old A may complete after B owns the phone.
+      if(window.finishHangup)finishHangup();
+    }""", late_result)
+    page.wait_for_function("engine._dashboardOperations.size===0")
+    assert page.evaluate("engine.softphoneCallIdFor(phone.endpoint_id)") == replacement_id
+    assert page.evaluate("current.generation") == 8
+    assert page.evaluate("replacementTerminated") is False
+    if late_result != "failure":
+        assert page.evaluate("hangups.at(-1).expected_generation ?? null") == (None if late_result == "legacy-generation" else 7)
+    assert page.evaluate("hangups.every(data=>data.call_id==='call-A')")
+    assert page.evaluate("audioAttaches.length") == 0
+    assert page.evaluate("dashboard._error") == ""
+    # A detached/reconnected view does not abort an otherwise valid call.
+    page.evaluate("dashboard.remove();document.body.append(dashboard)")
+    assert page.evaluate("engine.softphoneCallIdFor(phone.endpoint_id)") == replacement_id
+
+
+@pytest.mark.parametrize("replacement", ["call", "account", "generation", "idle"])
+def test_card_park_binds_visible_call_and_ignores_a_late_failure_on_replacement(popup_page, tmp_path, replacement):
+    import json
+
+    page = popup_page
+    page.evaluate("""async()=>{
+      current={...current,state:'in_call',call_id:'park-A',generation:7,can_control:true,
+        can_attach_media:false,parking:{enabled:true}};
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='voip_stack/resolve_device')return phone;
+        if(request.type==='call_service'&&request.service==='park'){
+          window.parkRequest=request;return new Promise((resolve,reject)=>{window.finishPark=resolve;window.rejectPark=reject});
+        }
+        return send(request);
+      };
+      await import('/voip-stack-card.js');window.card=document.createElement('voip-stack-card');
+      card.setConfig({mode:'ha_softphone',device_id:phone.device_id});document.body.append(card);root.provideHass(card);
+    }""")
+    page.wait_for_function("card._softphoneSnapshot?.call_id==='park-A'")
+    page.get_by_role("button", name="Park call", exact=True).click()
+    page.wait_for_function("!!window.parkRequest")
+    payload = page.evaluate("parkRequest.service_data")
+    (tmp_path / "park-payload.json").write_text(json.dumps(payload, indent=2))
+    assert payload == {"device_id": "desk-device", "call_id": "park-A", "expected_generation": 7}
+    page.evaluate("""replacement=>{
+      if(replacement==='account')card.setConfig({mode:'ha_softphone',device_id:'another-device'});
+      else push(replacement==='idle'?{state:'idle'}:replacement==='generation'?{generation:8}:{call_id:'park-B',generation:8});
+      rejectPark(Error('The old park failed'));
+    }""", replacement)
+    page.wait_for_function("!card._parkingBusy")
+    assert page.evaluate("card._errorMsg") == ""
+    if replacement not in ("account", "idle"):
+        page.evaluate("push({can_control:false})")
+        assert page.get_by_role("button", name="Park call", exact=True).is_disabled()
+        page.evaluate("window.parkRequest=null;card._parkCall()")
+        assert page.evaluate("window.parkRequest") is None
+
+
+@pytest.mark.parametrize("generation", [None, 9])
+def test_mirror_park_uses_known_wire_identity_and_only_supplied_generation(popup_page, generation):
+    page = popup_page
+    page.evaluate("""async()=>{
+      await import('/voip-stack-card.js');window.card=document.createElement('voip-stack-card');
+      card.setConfig({mode:'esp_mirror',device_id:phone.device_id});document.body.append(card);root.provideHass(card);
+    }""")
+    page.wait_for_function("!!card._els")
+    page.evaluate("""()=>{
+      card._voipStateEntityId='sensor.mirror';hass.states['sensor.mirror']={state:'in_call'};
+      card._availableDevices=[{device_id:phone.device_id,parking:{enabled:true}},
+        {device_id:'another-device',parking:{enabled:true}}];
+      window.mirrorPark=[];hass.callWS=async request=>{mirrorPark.push(request);return {response:{slot:'701'}}};
+    }""")
+    page.evaluate("card._parkCall()")
+    assert page.evaluate("mirrorPark") == []
+    page.evaluate("""generation=>card._onMirroredBridgeStateEvent({data:{device_id:phone.device_id,
+      state:'in_call',call_id:'known-wire-call',...(generation===null?{}:{generation})}})""", generation)
+    page.evaluate("card._parkCall()")
+    expected = {"device_id": "desk-device", "call_id": "known-wire-call"}
+    if generation is not None:
+        expected["expected_generation"] = generation
+    assert page.evaluate("mirrorPark.at(-1).service_data") == expected
+
+    page.evaluate("""()=>{
+      card.setConfig({mode:'esp_mirror',device_id:'another-device'});
+      card._voipStateEntityId='sensor.mirror';card._render();
+    }""")
+    assert page.evaluate("card._mirroredCallId") == ""
+    assert page.evaluate("card._mirroredCallGeneration") == 0
+    assert page.evaluate("card._mirroredConnectedPeer") == ""
+    assert page.evaluate("card._els.parkBtn.disabled") is True
+    before = page.evaluate("mirrorPark.length")
+    page.evaluate("card._parkCall()")
+    assert page.evaluate("mirrorPark.length") == before
+    page.evaluate("""()=>{
+      card._onMirroredBridgeStateEvent({data:{device_id:'another-device',state:'in_call',
+        call_id:'new-device-wire-call',generation:10}});card._render();
+    }""")
+    assert page.evaluate("card._els.parkBtn.disabled") is False
+    page.evaluate("card._parkCall()")
+    assert page.evaluate("mirrorPark.at(-1).service_data") == {
+        "device_id": "another-device", "call_id": "new-device-wire-call", "expected_generation": 10}
+
+
+@pytest.mark.parametrize("calls", [
+    [{"id": "established-before-mount", "generation": 12, "state": "confirmed", "held": False}],
+    [{"id": "held-before-mount", "generation": 14, "state": "confirmed", "held": True}],
+    [{"id": "one", "generation": 12, "state": "confirmed", "held": False},
+     {"id": "two", "generation": 13, "state": "confirmed", "held": False}],
+])
+def test_midcall_mirror_mount_uses_the_existing_native_phone_snapshot(popup_page, calls):
+    page = popup_page
+    page.evaluate("""async calls=>{
+      const state=calls.every(call=>call.held)?'held':'in_call';
+      phone={...phone,softphone:false,ha_client_supported:false,kind:'esphome',state,
+        availability:'available',calls,parking:{enabled:true},entities:{voip_state:'sensor.mirror'}};
+      hass.states['sensor.mirror']={state};
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='voip_stack/resolve_device')return {device:phone};
+        return send(request);
+      };
+      const subscribe=hass.connection.subscribeMessage;
+      hass.connection.subscribeMessage=async(callback,request)=>{
+        if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
+        const item={callback,request,active:true};streams.push(item);
+        queueMicrotask(()=>callback({kind:'snapshot',revision:15,phones:[phone]}));return()=>{item.active=false};
+      };
+      await import('/voip-stack-card.js');window.engine=__voipStackEngine;engine.configure(hass);
+      window.releaseMonitor=engine.subscribePhoneStates(()=>{});
+      while(!engine.phoneStateFor('',phone.device_id))await new Promise(resolve=>setTimeout(resolve,1));
+      window.card=document.createElement('voip-stack-card');card.setConfig({mode:'esp_mirror',device_id:phone.device_id});
+      document.body.append(card);root.provideHass(card);
+      window.parkPayloads=[];const rpc=hass.callWS;
+      hass.callWS=async request=>{
+        if(request.type==='call_service'&&request.service==='park'){parkPayloads.push(request.service_data);return {response:{slot:'701'}};}
+        return rpc(request);
+      };
+    }""", calls)
+    page.wait_for_function("card._voipStateEntityId==='sensor.mirror' && !!card._els")
+    page.wait_for_function("card._availableDevices.some(device=>device.parking?.enabled)")
+    assert page.evaluate("engine.phoneStateFor('',phone.device_id).calls") == calls
+    park = page.get_by_role("button", name="Park call", exact=True)
+    if len(calls) == 1 and calls[0]["held"]:
+        assert page.evaluate("card._sessionCallId()") == "held-before-mount"
+        assert page.evaluate("card._mirroredCallGeneration") == 14
+        assert park.is_hidden()
+        page.evaluate("card._parkCall()")
+        assert page.evaluate("parkPayloads") == []
+    elif len(calls) == 1:
+        assert park.is_enabled()
+        park.click()
+        assert page.evaluate("parkPayloads") == [{"device_id": "desk-device",
+            "call_id": "established-before-mount", "expected_generation": 12}]
+    else:
+        assert park.is_disabled()
+        page.evaluate("card._parkCall()")
+        assert page.evaluate("parkPayloads") == []
+    # No sip_bridge_state event is replayed or synthesized in this bootstrap.

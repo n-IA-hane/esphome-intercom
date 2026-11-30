@@ -136,7 +136,7 @@ async def verify_video_exchange(lab, video, left_socket, right_socket):
 
 @pytest.mark.parametrize(("pickup_method", "pickup_failure"), [
     ("sip", None), ("sip_route", None), ("sip", "reject"), ("sip", "commit"), ("service", None),
-    ("browser", None), ("browser_no_video", None), ("sip_video", None), ("repark_video", None),
+    ("browser", None), ("browser_no_video", None), ("browser_video", None), ("sip_video", None), ("repark_video", None),
     ("repark_reject", None), ("repark_other_wire", None),
 ])
 async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
@@ -229,6 +229,9 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
     async def accept_source_update(previous, updated, _method):
         # This peer keeps its actual audio/video UDP sockets across re-offers.
         assert updated.remote_rtp_port == previous.remote_rtp_port
+        if (updated.remote_video_rtp_port != previous.remote_video_rtp_port
+                and (previous.video_format.direction != "inactive" or updated.video_format.direction != "inactive")):
+            return None
         async def commit():
             return None
         return commit
@@ -296,29 +299,42 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
             picker = SipCallClient(local_ip="127.0.0.1", local_name="Audio pickup retry",
                 username=picker_account.username, password=picker_account.password,
                 local_rtp_port=picker_audio.getsockname()[1], **common)
-        if pickup_method in {"browser", "browser_no_video"}:
+        if pickup_method in {"browser", "browser_no_video", "browser_video"}:
             from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
             from custom_components.voip_stack.roster import RosterEntry
             browser_endpoint = PhoneEndpoint(endpoint_id="audio-browser", device_id="audio-browser-device",
                 name="Audio browser", username="audio_browser", kind=EndpointKind.BROWSER, availability="available",
-                capabilities=frozenset({"audio", "dtmf", "video"} if pickup_method == "browser" else {"audio", "dtmf"}))
+                capabilities=frozenset({"audio", "dtmf", "video"} if pickup_method != "browser_no_video" else {"audio", "dtmf"}))
             lab.runtime.endpoints.register(browser_endpoint)
             lab.roster.append(RosterEntry(browser_endpoint.name,
                 metadata={"local_ha": True, "endpoint_id": browser_endpoint.endpoint_id}))
+            if pickup_method == "browser_video":
+                from custom_components.voip_stack.const import CONF_VIDEO_CAMERA_SEND
+                lab.runtime.transport_config[CONF_VIDEO_CAMERA_SEND] = True
             try:
                 await lab.hass.services.async_call("voip_stack", "pickup", {
                     "device_id": browser_endpoint.device_id, "slot": "701",
                     "media_client_id": "audio-browser-owner",
                     "answer_timeout": 3,
-                    **({"accept_video": False, "send_video": False} if pickup_method == "browser" else {}),
+                    **({"accept_video": False, "send_video": False} if pickup_method == "browser" else
+                       {"send_video": True} if pickup_method == "browser_video" else {}),
                 }, blocking=True)
             except Exception as error:
                 evidence["pickup_error"] = str(error)
                 raise
             await wait_for(lambda: not lot.calls)
             descriptor = lab.calls.resource_for(source_id, "softphone_media")
-            assert descriptor["video_direction"] == "inactive"
-            assert source.dialog.local_video_direction == "inactive"
+            expected_video_direction = "sendrecv" if pickup_method == "browser_video" else "inactive"
+            assert descriptor["video_direction"] == expected_video_direction
+            assert source.dialog.local_video_direction == expected_video_direction
+            if pickup_method == "browser_video":
+                # This leg is UAS at the PBX. Independent wire observations
+                # require the same held-port transition as the outgoing case.
+                offers = [item for item in wire if item["method"] == "INVITE"
+                    and item["call_id"] == source_id and sdp.parse_video_sdp(item["body"])]
+                inactive, active = [sdp.parse_video_sdp(item["body"]) for item in offers[-2:]]
+                assert inactive["direction"] == "inactive" and active["direction"] == "sendrecv"
+                assert inactive["media_port"] == active["media_port"]
             assert lab.calls.get_session(source_id) is session
             await verify_browser_audio(lab, source, source_audio, browser_endpoint.endpoint_id)
             evidence["audio_bidirectional"] = True

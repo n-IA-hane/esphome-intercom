@@ -350,6 +350,7 @@ class VoipStackDashboardCard extends HTMLElement {
     const e = this._els; const value = owner ? phonePresentation(owner) : null; const call = value?.primary;
     e.ownerCall.hidden = !call;
     if (!call) return;
+    if (this._pending?.action === "call" && !this._pending.callId) this._pending.callId = call.id;
     const incoming = phoneCallPresentation(this._callSnapshot(owner, call)).incoming;
     e.ownerCall.className = `owner-call ${incoming ? "ringing" : "busy"}`;
     e.callIcon.setAttribute("icon", incoming ? "mdi:phone-incoming" : call.held ? "mdi:phone-paused" : "mdi:phone-in-talk");
@@ -364,7 +365,9 @@ class VoipStackDashboardCard extends HTMLElement {
     e.answer.querySelector("span").textContent = this._t(offeredVideo ? "Answer audio only" : "Answer");
     e.answer.hidden = !incoming; e.decline.hidden = !incoming; e.hangup.hidden = incoming;
     e.moreCalls.hidden = value.calls.length < 2;
-    for (const button of [e.answerVideo, e.answer, e.decline, e.hangup, e.moreCalls]) button.disabled = !!this._pending;
+    for (const button of [e.answerVideo, e.answer, e.decline, e.moreCalls]) button.disabled = !!this._pending;
+    e.hangup.disabled = !!this._pending &&
+      !(this._pending.action === "call" && this._pending.callId === call.id);
   }
 
   _renderTile(tile, phone, owner) {
@@ -438,16 +441,21 @@ class VoipStackDashboardCard extends HTMLElement {
   }
 
   async _runAction(action, target, call = null) {
-    if (this._pending) return;
+    const interrupted = this._pending;
+    if (interrupted && !(action === "hangup" && interrupted.action === "call" && interrupted.callId === call?.id)) return;
     const owner = this._owner();
     if (!owner) return;
     if (action === "call" && !dashboardCanCall(owner, target, this._store.ready)) return;
     if (action === "pickup" && (!this._store.ready || owner.state !== "idle" || !call?.pickup_available)) return;
     const epoch = this._epoch;
-    this._pending = action; this._error = ""; this._render();
+    const operation = {action};
+    if (interrupted) interrupted.cancelled = true;
+    this._pending = operation; this._error = ""; this._render();
     try {
       this._phoneView?.focusPhoneView?.();
-      if (action === "call") await voipStackEngine.dashboardStartCall(owner, target);
+      if (action === "call") await voipStackEngine.dashboardStartCall(owner, target, {
+        shouldAbort: () => operation.cancelled === true,
+      });
       else if (action === "pickup") await voipStackEngine.dashboardPickup(owner, target, call);
       else if (action === "answer" || action === "answer_video") {
         if (owner.softphone && this._phoneView?.answerPhoneCall) {
@@ -458,9 +466,9 @@ class VoipStackDashboardCard extends HTMLElement {
       }
       else await voipStackEngine.dashboardTerminate(action, owner, this._callSnapshot(owner, call));
     } catch (error) {
-      if (epoch === this._epoch) this._error = error?.message || String(error);
+      if (epoch === this._epoch && this._pending === operation) this._error = error?.message || String(error);
     } finally {
-      if (epoch === this._epoch) {
+      if (epoch === this._epoch && this._pending === operation) {
         this._pending = ""; this._syncKey = "";
         this._syncOwner(); this._render();
       }

@@ -583,6 +583,12 @@ class SipEndpointManager:
                   if endpoint.invite_for_call(call_id) is not None]
         return owners[0].peer_offer_for_call(call_id) if len(owners) == 1 else None
 
+    def local_sdp_for_call(self, call_id):
+        """Read the local description from the one existing dialog owner."""
+        dialogs = [dialog for endpoint in self._dialog_endpoints()
+                   if (dialog := endpoint.active_dialogs.get(call_id)) is not None]
+        return (dialogs[0].local_sdp_body or dialogs[0].answer_sdp) if len(dialogs) == 1 else ""
+
     def dialog_key(self, call_id):
         for endpoint in self._dialog_endpoints():
             if (key := endpoint.dialog_key(call_id)) is not None:

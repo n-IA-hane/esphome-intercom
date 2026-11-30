@@ -284,6 +284,8 @@ async def async_answer_browser_call(
         preanswered is not None and preanswered.get("final_response_sent", True)
     )
     prepared_video = None
+    parked_answer_owner = authoritative_session.owner
+    parked_answer_token = authoritative_session.token
     if parked_media is not None:
         from .bridge_media_updates import prepare_source_video_update
         video_media_reservation, video_rtp_socket, video_rtcp_socket = reserve_sip_video_media(hass)
@@ -479,12 +481,21 @@ async def async_answer_browser_call(
         failure_reason = answer_result.reason or TerminalReason.PROTOCOL_ERROR.value
         if prepared_video is not None:
             from .session_cleanup import async_wait_for_cleanup
-            if not await async_wait_for_cleanup(asyncio.create_task(prepared_video.restore(
-                    local_video_rtp_port=parked_media.video_relay.left_port,
-                    video_formats=tuple(dict.fromkeys((invite.recv_video_format, invite.send_video_format)))),
-                    name="voip-parking-answer-restore")):
-                await EndpointTerminationHandler(hass).terminate(call_id,
-                    TerminationIntent.bye("parking_video_restore_failed"))
+            def owns_parked_answer():
+                return (registry.get_session(call_id, generation=parked_answer_token.generation) is authoritative_session
+                    and authoritative_session.owns(parked_answer_token) and authoritative_session.live and authoritative_session.owner == parked_answer_owner
+                    and registry.resource_for(call_id, "parking") is parking
+                    and registry.resource_for(call_id, "relay") is parked_media
+                    and not getattr(prepared_video, "superseded", False))
+            async def restore_parked_answer():
+                restored = await prepared_video.restore(local_video_rtp_port=parked_media.video_relay.left_port,
+                    video_formats=tuple(dict.fromkeys((invite.recv_video_format, invite.send_video_format))))
+                if not restored and owns_parked_answer():
+                    registry.request_termination(call_id, TerminationIntent.bye("parking_video_restore_failed"),
+                        generation=parked_answer_token.generation)
+            if owns_parked_answer():
+                await async_wait_for_cleanup(asyncio.create_task(restore_parked_answer(),
+                    name="voip-parking-answer-restore"))
             raise _service_error("The parked browser pickup changed before commit", "sip_answer_failed", call_id=call_id)
         await EndpointTerminationHandler(hass).terminate(
             call_id,

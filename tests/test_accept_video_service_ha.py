@@ -232,3 +232,65 @@ async def test_dashboard_camera_off_receives_casa_camera_on_after_public_answer(
     finally:
         if call_id and lab.calls.get_session(call_id) is not None:
             await lab.calls.request_termination(call_id, TerminationIntent("test_done"))
+
+
+async def test_stale_card_park_identity_cannot_select_the_phones_replacement_call(lab):
+    """The actual HA service rejects an old card payload before parking current B."""
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.directory_runtime import async_refresh_directory
+    from custom_components.voip_stack.roster import dump_roster_json
+    from custom_components.voip_stack.local_softphone_runtime import async_setup_local_softphone_bridge
+    from custom_components.voip_stack.store import config_entry
+
+    entry = config_entry(lab.hass)
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
+        "parking": {**entry.data["parking"], "enabled": True}})
+    caller = PhoneEndpoint(endpoint_id="browser:park-owner", device_id="park-owner-device",
+        name="Park owner", kind=EndpointKind.BROWSER, capabilities=frozenset({"audio", "dtmf"}))
+    peer = PhoneEndpoint(endpoint_id="browser:park-peer", device_id="park-peer-device",
+        name="Park peer", kind=EndpointKind.BROWSER, capabilities=frozenset({"audio", "dtmf"}))
+    for phone in (caller, peer):
+        lab.runtime.endpoints.register(phone)
+    directory = await async_refresh_directory(lab.hass)
+    lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(directory)})
+    async_setup_local_softphone_bridge(lab.hass)
+
+    async def originate():
+        await lab.hass.services.async_call("voip_stack", "call", {
+            "device_id": caller.device_id, "destination": peer.name}, blocking=True)
+        identity = _ha_softphone_store(lab.hass, caller.endpoint_id)["call_id"]
+        await lab.hass.services.async_call("voip_stack", "answer", {
+            "device_id": peer.device_id, "call_id": identity}, blocking=True)
+        return lab.calls.get_session(identity)
+
+    try:
+        first = await originate()
+        old_payload = {"device_id": caller.device_id, "call_id": first.call_id,
+                       "expected_generation": first.generation}
+        await lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": caller.device_id, "call_id": first.call_id}, blocking=True)
+        import asyncio
+        async with asyncio.timeout(2):
+            while lab.calls.get_session(first.call_id) is not None or _ha_softphone_store(lab.hass, caller.endpoint_id)["state"] != "idle":
+                await asyncio.sleep(.01)
+        second = await originate()
+        bridge = local_softphone_bridge(lab.hass)
+        before = bridge.get_call(second.call_id)
+        with pytest.raises(ServiceValidationError, match="generation"):
+            await lab.hass.services.async_call("voip_stack", "hangup", {
+                "device_id": caller.device_id, "call_id": second.call_id,
+                "expected_generation": second.generation + 1}, blocking=True)
+        with pytest.raises(ServiceValidationError, match="does not own"):
+            await lab.hass.services.async_call("voip_stack", "park", old_payload, blocking=True)
+        with pytest.raises(ServiceValidationError, match="generation"):
+            await lab.hass.services.async_call("voip_stack", "park", {
+                "device_id": caller.device_id, "call_id": second.call_id,
+                "expected_generation": second.generation + 1}, blocking=True)
+        assert lab.calls.get_session(second.call_id) is second and second.live
+        assert bridge.get_call(second.call_id) == before
+        assert lab.runtime.endpoints.require(caller.endpoint_id).active_call_id == second.call_id
+        assert second.owner == "local_bridge" and not lab.runtime.rtp_port_pool.get("used")
+    finally:
+        for session in tuple(lab.calls.sessions.values()):
+            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+    assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")

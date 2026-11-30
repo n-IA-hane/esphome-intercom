@@ -35,16 +35,12 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-async def prepare_source_video_update(hass, call_id, *, source_client=None, local_source=None, **kwargs):
-    """Use the retained dialog's existing offer/commit/compensation owner."""
-    if local_source is not None:
-        return await local_source.prepare_video_update(**kwargs)
+async def _prepare_source_video_update(hass, call_id, *, source_client=None, **kwargs):
+    """Prepare one offer through the retained SIP dialog's existing owner."""
     if source_client is None:
         endpoint = sip_endpoint_manager(hass)
-        return (
-            await endpoint.async_prepare_video_reinvite(call_id, **kwargs)
-            if endpoint is not None else None
-        )
+        return (await endpoint.async_prepare_video_reinvite(call_id, **kwargs)
+                if endpoint is not None else None)
     from .sip_endpoint import PreparedEndpointVideoReinvite
 
     previous = source_client.dialog
@@ -54,6 +50,162 @@ async def prepare_source_video_update(hass, call_id, *, source_client=None, loca
     if candidate is None:
         return None
     return PreparedEndpointVideoReinvite(source_client, None, previous, candidate)
+
+
+@dataclass(slots=True)
+class _PreparedInactiveVideoRetarget:
+    """Compose two SIP offers while retaining their existing compensation owners."""
+
+    call_id: str
+    source_client: Any
+    manager: Any
+    registry: Any
+    session: Any
+    generation: int
+    media_owner: Any
+    session_owner: str
+    identity: Any
+    original_port: int
+    new_port: int
+    formats: tuple
+    steps: list
+    restored: bool = False
+    superseded: bool = False
+
+    @property
+    def candidate(self):
+        return self.steps[-1].candidate
+
+    def current(self):
+        return (self.source_client.dialog if self.source_client is not None
+                else self.manager.invite_for_call(self.call_id))
+
+    def owns(self):
+        identity = ((self.source_client.dialog_ids.call_id, self.source_client.dialog_ids.local_tag,
+                     self.source_client.dialog_ids.remote_tag) if self.source_client is not None
+                    else self.manager.dialog_key(self.call_id))
+        return (self.session.live and self.session.generation == self.generation
+            and self.registry.get_session(self.session.call_id, generation=self.generation) is self.session
+            and self.session.owner == self.session_owner
+            and self.registry.resource_for(self.session.call_id, "relay") is self.media_owner
+            and identity == self.identity)
+
+    def commit(self):
+        return bool(not self.restored and self.owns() and self.steps
+            and (self.current() is self.steps[-1].previous or self.current() is self.steps[-1].candidate)
+            and self.steps[-1].commit())
+
+    async def restore(self, **_kwargs):
+        if self.restored:
+            return True
+        if not self.owns() or not self.steps:
+            self.superseded = True
+            return False
+        # Compensate the active offer on the new port first. Its own existing
+        # owner restores the inactive candidate that preceded it.
+        if len(self.steps) > 1:
+            final = self.steps[-1]
+            if self.current() is not final.previous and self.current() is not final.candidate:
+                self.superseded = self.current() is not None
+                return False
+            if not await final.restore(local_video_rtp_port=self.new_port, video_formats=self.formats):
+                return False
+            if not self.owns():
+                return False
+        held = self.steps[0]
+        current = self.current()
+        if len(self.steps) > 1:
+            # A successful compensation has a fresh SDP origin. Rebase only
+            # its equivalent held media contract, never an unrelated offer.
+            fields = ("call_id", "remote_video_rtp_host", "remote_video_rtp_port",
+                "remote_video_rtcp_host", "remote_video_rtcp_port", "remote_video_connection_held",
+                "remote_video_rtcp_mux")
+            def video_contract(value):
+                # JPEG/VP8 have no H264 profile fields on the wire. Preserve
+                # every negotiated codec, address, payload and direction field.
+                return value if value is None or value.encoding == "H264" else replace(value,
+                    profile_level_id="", packetization_mode=0, level_asymmetry_allowed=False,
+                    sprop_parameter_sets="")
+            if (current is None or any(getattr(current, name) != getattr(held.candidate, name) for name in fields)
+                    or any(video_contract(getattr(current, name)) != video_contract(getattr(held.candidate, name))
+                        for name in ("video_format", "local_video_format"))):
+                return False
+            if self.source_client is not None:
+                local = (current.local_video_rtp_port, current.local_video_direction)
+                expected = (held.candidate.local_video_rtp_port, held.candidate.local_video_direction)
+            else:
+                local = sdp.parse_video_sdp(self.manager.local_sdp_for_call(self.call_id))
+                local = (local["media_port"], local["direction"]) if local else None
+                expected = (self.new_port, "inactive")
+            if local != expected:
+                return False
+            held = replace(held, candidate=current, committed=True)
+        elif current is not held.previous and current is not held.candidate:
+            self.superseded = current is not None
+            return False
+        restored = await held.restore(local_video_rtp_port=self.original_port, video_formats=self.formats)
+        self.restored = bool(restored and self.owns())
+        return self.restored
+
+
+async def prepare_source_video_update(hass, call_id, *, source_client=None, local_source=None, **kwargs):
+    """Retarget held SIP video before resuming it, through one offer owner."""
+    if local_source is not None:
+        return await local_source.prepare_video_update(**kwargs)
+    manager = sip_endpoint_manager(hass) if source_client is None else None
+    previous = source_client.dialog if source_client is not None else None
+    local_sdp = (previous.local_sdp_body if source_client is not None and previous is not None
+                 else manager.local_sdp_for_call(call_id) if manager else "")
+    video = sdp.parse_video_sdp(local_sdp) if local_sdp else None
+    target_port = int(kwargs.get("local_video_rtp_port") or 0)
+    if (video is None or video["direction"] != "inactive" or not target_port
+            or int(video["media_port"]) == target_port or kwargs.get("video_direction", "sendrecv") == "inactive"):
+        return await _prepare_source_video_update(hass, call_id, source_client=source_client, **kwargs)
+    registry = call_registry(hass)
+    session = registry.get_session(registry.resolve_session_id(call_id))
+    if session is None or not session.live:
+        return None
+    identity = ((source_client.dialog_ids.call_id, source_client.dialog_ids.local_tag,
+                 source_client.dialog_ids.remote_tag) if source_client is not None else manager.dialog_key(call_id))
+    update = _PreparedInactiveVideoRetarget(call_id, source_client, manager, registry,
+        session, session.generation, registry.resource_for(session.call_id, "relay"), session.owner,
+        identity, int(video["media_port"]), target_port, tuple(kwargs["video_formats"]), [])
+
+    async def step(direction):
+        prepared = await _prepare_source_video_update(hass, call_id, source_client=source_client,
+            **{**kwargs, "video_direction": direction})
+        if prepared is not None:
+            update.steps.append(prepared)
+        return prepared
+
+    async def compensate():
+        restored = await update.restore()
+        if not restored and update.owns() and not update.superseded:
+            registry.request_termination(session.call_id, TerminationIntent("video_retarget_restore_failed"),
+                generation=update.generation)
+        return restored
+
+    restoring = False
+    try:
+        held = await async_wait_for_cleanup(asyncio.create_task(step("inactive"), name="voip-video-retarget-held"))
+        if held is None:
+            return None
+        if not update.owns() or update.current() is not held.previous or not held.commit():
+            raise RuntimeError("The retained video owner changed during retargeting")
+        final = await async_wait_for_cleanup(asyncio.create_task(step(kwargs.get("video_direction", "sendrecv")),
+            name="voip-video-retarget-resume"))
+        if final is None:
+            restoring = True
+            if not await async_wait_for_cleanup(asyncio.create_task(compensate(), name="voip-video-retarget-restore")):
+                raise RuntimeError("The retained video port could not be restored")
+            return None
+        if not update.owns() or update.current() is not final.previous:
+            raise RuntimeError("The retained video owner changed before resuming")
+        return update
+    except BaseException:
+        if update.steps and update.owns() and not restoring:
+            await async_wait_for_cleanup(asyncio.create_task(compensate(), name="voip-video-retarget-restore"))
+        raise
 
 
 async def prepare_owned_video_generation(registry, session, video, *, left, right, compensate_committed=False):
