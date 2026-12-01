@@ -25,13 +25,22 @@ _LOGGER = logging.getLogger(__name__)
 _ACTIVE_STATES = frozenset({"in_call"})
 
 
-def _video_formats(current: object | None = None) -> tuple:
+def _video_formats(current: object | None = None, *, local_sdp: str = "") -> tuple:
+    negotiated = getattr(current, "dialog", None) or current
+    local_formats = tuple(sdp.offered_video_formats(
+        local_sdp or getattr(negotiated, "local_sdp_body", "")))
+    receive = getattr(negotiated, "recv_video_format", None)
+    # Retain our published receiver limits, never the peer's stream parameters.
+    retained = tuple(sorted(local_formats,
+        key=lambda item: item.payload_type != getattr(receive, "payload_type", None)))
     configured = tuple(getattr(current, "video_formats", ()) or ())
-    if configured:
-        return configured
-    return tuple(
+    available = configured or tuple(
         item for item in DEFAULT_VIDEO_FORMATS if browser_video_send_supported(item)
     )
+    formats = {}
+    for item in (*retained, *available):
+        formats.setdefault(item.payload_type, item)
+    return tuple(formats.values())
 
 
 def _publish_intent_result(
@@ -383,7 +392,7 @@ async def _async_apply_send_video_intent(
             and str(current.get("call_id") or "") == call_id
             and str(current.get("state") or "") in _ACTIVE_STATES)
 
-    formats = _video_formats()
+    formats = _video_formats(previous, local_sdp=manager.local_sdp_for_call(call_id))
     stream = None
     prepared = audio_update = video_update = None
     committed = False

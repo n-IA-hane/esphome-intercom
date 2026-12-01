@@ -77,6 +77,8 @@ class CameraPeer(asyncio.DatagramProtocol):
             if offered and offered["media_port"] and options.get("video", self.initial_video):
                 video = next(fmt for fmt in sdp.offered_video_formats(message.body)
                              if fmt.encoding == options.get("codec", self.codec))
+                if options.get("profile_level_id"):
+                    video = replace(video, profile_level_id=options["profile_level_id"])
             body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1",
                 self.audio.getsockname()[1], audio, audio, remote_sdp=message.body,
                 video_port=self.video.getsockname()[1] if video else 0,
@@ -240,7 +242,8 @@ class CameraContext(SimpleNamespace):
 
 
 @asynccontextmanager
-async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True, attach_video=True):
+async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True, attach_video=True,
+                         peer_video_formats=None):
     from custom_components.voip_stack import softphone_video_intent
     from custom_components.voip_stack.const import DOMAIN
     from custom_components.voip_stack.endpoint_registry import EndpointRegistry
@@ -272,6 +275,8 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
     registry._bind_endpoint_registry(runtime.endpoints)
     peer = CameraPeer()
     peer.initial_video = initial_video
+    if peer_video_formats:
+        peer.codec = peer_video_formats[0].encoding
     await hass.loop.create_datagram_endpoint(lambda: peer, local_addr=("127.0.0.1", 0))
     audio, audio_control = bind_media_pair()
     video, video_control = bind_media_pair()
@@ -323,7 +328,7 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
             body = sdp.build_offer_directional("127.0.0.1", "127.0.0.1", peer.audio.getsockname()[1],
                 [AudioFormat(16000, frame_ms=10)], [AudioFormat(16000, frame_ms=10)],
                 video_port=peer.video.getsockname()[1] if initial_video else 0,
-                video_formats=(sdp.DEFAULT_VIDEO_FORMATS[3],), video_direction="sendrecv")
+                video_formats=peer_video_formats or (sdp.DEFAULT_VIDEO_FORMATS[3],), video_direction="sendrecv")
             peer_port = peer.transport.get_extra_info("sockname")[1]
             headers = [("Via", f"SIP/2.0/UDP 127.0.0.1:{peer_port};branch=z9hG4bK-camera-initial;rport"),
                 ("From", "<sip:peer@127.0.0.1>;tag=camera-peer"), ("To", "<sip:phone@127.0.0.1>"),
