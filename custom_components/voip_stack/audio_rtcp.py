@@ -419,84 +419,11 @@ def audio_rtcp_target(remote_sdp) -> tuple[str, int]:
     return str(host), int(port)
 
 
-async def async_get_or_create(hass, owner_session, reservation, local_rtp_port: int, *,
-                              remote_host: str, remote_port: int, local_ssrc: int,
-                              clock_rate: int, minimum_interval: float,
-                              rtcp_socket: socket.socket | None = None,
-                              audio_rtcp_allowed: bool = True) -> AudioRtcpSession | None:
-    """Adopt one call resource before yielding, then await its single bind owner."""
-    from .endpoint_session import CleanupStage
-
-    name = f"audio_rtcp:{int(local_rtp_port)}"
-    resource = next((resource for resource in owner_session.resources if resource.name == name), None)
-    if not audio_rtcp_allowed:
-        if resource is None:
-            return None
-        resource.value.set_reporting_allowed(False)
-        return resource.value
-    if resource is None:
-        owner = AudioRtcpSession(local_port=int(local_rtp_port) + 1,
-            remote_host=remote_host, remote_port=remote_port, local_ssrc=local_ssrc,
-            clock_rate=clock_rate, minimum_interval=minimum_interval)
-        async def close(_reason):
-            await owner.close()
-        owner.close_with_media = False
-        owner_session.add_resource(name, owner, close, stage=CleanupStage.MEDIA)
-        sock = rtcp_socket
-        if sock is None and reservation is not None:
-            sock = reservation.take_audio_socket(int(local_rtp_port) + 1)
-    else:
-        owner, sock = resource.value, None
-        if rtcp_socket is not None and rtcp_socket is not owner.bound_socket:
-            rtcp_socket.close()
-    owner.set_reporting_allowed(True)
-    await owner.start(sock=sock)
-    return owner
-
-
 def remote_audio_rtcp_fields(remote_sdp) -> dict:
     host, port = audio_rtcp_target(remote_sdp)
     from .core.sdp_parser import audio_rtcp_allowed
     return {"remote_audio_rtcp_host": host, "remote_audio_rtcp_port": port,
             "audio_rtcp_allowed": audio_rtcp_allowed(remote_sdp)}
-
-
-async def async_prepare_browser_rtcp(hass, owner_session, contract, *, client=None, descriptor=None):
-    """Start accepted early/final media control even while the card is detached."""
-    if contract.audio_rtcp_min_interval <= 0:
-        return None
-    if client is not None:
-        source = client.audio_rtp_source
-        if source is None:
-            source = rtp.AudioRtpSenderState.create()
-            client.audio_rtp_source = source
-        reservation, local_port = client.media_reservation, client.local_rtp_port
-        sock = client.audio_rtcp_socket
-    else:
-        source = descriptor.get("audio_rtp_source")
-        if source is None:
-            source = rtp.AudioRtpSenderState.create()
-            descriptor["audio_rtp_source"] = source
-        reservation, local_port = descriptor.get("rtp_reservation"), descriptor["local_rtp_port"]
-        sock = descriptor.get("audio_rtcp_socket")
-    source.use_clock_rate(contract.send_format.rtp_clock_rate)
-    owner = await async_get_or_create(hass, owner_session, reservation, local_port,
-        remote_host=contract.remote_audio_rtcp_host or contract.remote_rtp_host,
-        remote_port=contract.remote_audio_rtcp_port or contract.remote_rtp_port + 1,
-        local_ssrc=source.ssrc, clock_rate=contract.send_format.rtp_clock_rate,
-        minimum_interval=contract.audio_rtcp_min_interval, rtcp_socket=sock,
-        audio_rtcp_allowed=contract.audio_rtcp_allowed)
-    if owner is None:
-        return None
-    if contract.audio_rtcp_allowed and client is not None and client.audio_rtcp_socket is sock:
-        client.audio_rtcp_socket = None
-    elif contract.audio_rtcp_allowed and descriptor is not None and descriptor.get("audio_rtcp_socket") is sock:
-        descriptor.pop("audio_rtcp_socket", None)
-    owner.remote_host = contract.remote_audio_rtcp_host or contract.remote_rtp_host
-    owner.remote_port = contract.remote_audio_rtcp_port or contract.remote_rtp_port + 1
-    owner.minimum_interval = contract.audio_rtcp_min_interval
-    owner.update_sender(source.ssrc, contract.send_format.rtp_clock_rate)
-    return owner
 
 
 def observe_validated_event(owner, decoder) -> None:

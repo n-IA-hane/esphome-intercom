@@ -14,7 +14,7 @@ from .core.codec_capabilities import supports_dahua_pcm
 from .core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from .core import sdp, sip, sip_transfer
 from .core.codec_policy import CodecPolicy
-from .core.sip_dialog import apply_remote_offer_media, notify_media_commit
+from .core.sip_dialog import apply_remote_offer_media, notify_media_commit, prepared_media_is_current
 from .core.sip_transaction import SIP_T1 as _SIP_T1, SIP_T2 as _SIP_T2, SIP_TIMER_B as _INVITE_2XX_TIMEOUT, SIP_TIMER_H as _INVITE_NON2XX_TIMEOUT, async_run_server_transaction
 from .inbound_identity import identity_fields
 import logging
@@ -660,6 +660,9 @@ class SipIncomingInvites:
     async def _finish_initial_invite(self, request, addr, call_id, pending, result) -> None:
         media_cleanup_owned = False
         try:
+            if 200 <= int(result.status) < 300 and not prepared_media_is_current(result.validate):
+                result = SipInviteResult(488, "Not Acceptable Here", to_tag=result.to_tag,
+                    rollback=result.rollback, decline_reason="media_owner_changed")
             if result.answer_sdp and not self._stage_answer_contract(pending, result.answer_sdp, result.media_contract):
                 result = SipInviteResult(488, "Not Acceptable Here", rollback=result.rollback,
                     decline_reason="media_contract_mismatch")

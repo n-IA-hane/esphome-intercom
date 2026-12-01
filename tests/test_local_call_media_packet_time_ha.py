@@ -12,7 +12,8 @@ import pytest
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_capabilities import AudioCapabilities
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia
+from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia, LOCAL_PCM_FORMAT
+from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
 from custom_components.voip_stack.media_ports import RtpPortReservation
 from tests.test_automation_originate_ha import lab as lab
 
@@ -42,10 +43,16 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
     contract = LocalAudioContract("variable-local-media", "127.0.0.1", peer.getsockname()[1],
         selected.send, selected.recv, recv_formats=selected.recv_formats,
         local_audio_direction="recvonly", remote_sdp=body)
+    lab.calls.upsert(contract.call_id, state="in_call", owner="media_test", caller="peer", callee="app")
     media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
         reservation=reservation, on_complete=AsyncMock())
-    convert = Mock(wraps=media.rx_converter.convert)
-    monkeypatch.setattr(media.rx_converter, "convert", convert)
+    converted_native = []
+    original_convert = PcmFrameConverter.convert
+    def convert(converter, pcm, **kwargs):
+        if converter.dst == LOCAL_PCM_FORMAT and converter.src == selected.recv.audio_format:
+            converted_native.append(pcm)
+        return original_convert(converter, pcm, **kwargs)
+    monkeypatch.setattr(PcmFrameConverter, "convert", convert)
     decoded, output = [], []
     unsubscribe = media.decoder.add_pcm_observer(lambda pcm, _fmt: decoded.append(pcm))
 
@@ -72,7 +79,7 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
         # Both malformed packets must remain rejected before touching the PCM stream.
         await send(bytes(3840), 0, 0)
         await send(b"\x00", 1, 0)
-        await wait_for(lambda: media.counters["drop_decode"] == 2)
+        await wait_for(lambda: media.audio_leg.counters["decode_error"] == 2)
         cursor = 0
         for index, milliseconds in enumerate(packet_times, 2):
             count = 48 * milliseconds
@@ -81,22 +88,23 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
             cursor += count
         await wait_for(lambda: len(decoded) == len(packet_times))
         assert b"".join(decoded) == expected
-        converter_frames = [call.args[0] for call in convert.call_args_list]
+        converter_frames = converted_native
         assert [len(frame) for frame in converter_frames] == [1920] * 4
         assert b"".join(converter_frames) == expected
         await wait_for(lambda: len(output) == 4)
         assert all(len(frame) == 640 for frame in output) and any(any(frame) for frame in output)
-        assert media.counters["drop_decode"] == 2
+        assert media.audio_leg.counters["decode_error"] == 2
         (tmp_path / "wire-evidence.json").write_text(json.dumps({
             "packet_times_ms": packet_times, "input_samples": cursor,
             "converter_frame_bytes": [len(frame) for frame in converter_frames],
             "expected_pcm_sha256": hashlib.sha256(expected).hexdigest(),
             "converter_pcm_sha256": hashlib.sha256(b"".join(converter_frames)).hexdigest(),
-            "output_frames": len(output), "rejected_packets": media.counters["drop_decode"],
+            "output_frames": len(output), "rejected_packets": media.audio_leg.counters["decode_error"],
         }, indent=2) + "\n")
     finally:
         unsubscribe()
         await media.stop()
+        await lab.calls.terminate_call_wait(contract.call_id, reason="test_finished")
         peer.close()
         assert reservation.released and not lab.runtime.rtp_port_pool.get("used")
 
@@ -110,8 +118,9 @@ async def test_local_media_reframes_pcma_once_without_stranding_pipeline_samples
     fmt = sdp.RtpPcmFormat(120, "PCMA", 16000, 1, 16, max_frame_ms=40)
     contract = LocalAudioContract("fritzbox-short-packets", "192.0.2.2", 40000, fmt, fmt,
                                   local_audio_direction="recvonly")
-    media = AssistMediaSession(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
-        reservation=reservation, on_complete=AsyncMock(), pipeline_id="preferred", call_connected_intent="")
+    lab.calls.upsert(contract.call_id, state="in_call", owner="media_test", caller="peer", callee="app")
+    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
+        reservation=reservation, on_complete=AsyncMock())
     # Independent G.711 A-law codewords: D5 is +8 and 55 is -8.
     total = sum(packet_samples)
     wire = (bytes((0xD5, 0x55)) * ((total + 1) // 2))[:total]
@@ -128,59 +137,64 @@ async def test_local_media_reframes_pcma_once_without_stranding_pipeline_samples
             received.set()
 
     try:
+        await media.start()
         media.start_consumer(consume)
         await ready.wait()
         cursor = 0
         for sequence, count in enumerate(packet_samples, 1):
             raw = struct.pack("!BBHII", 0x80, 120, sequence, cursor, 100) + wire[cursor:cursor + count]
-            media.handle_rtp(raw, ("192.0.2.2", 40000))
+            media.audio_leg.receive_rtp(raw, ("192.0.2.2", 40000))
             cursor += count
         assert cursor == total and b"".join(decoded) == expected
-        assert media.counters["drop_decode"] == 0
-        assert media.counters["rtp_rx"] == len(packet_samples)
+        assert media.audio_leg.counters["decode_error"] == 0
+        assert media.audio_leg.counters["rtp_rx"] == len(packet_samples)
         await asyncio.wait_for(received.wait(), 1)
         assert output == expected_frames
-        assert media.rx_converter.has_pending_pcm is bool(total % 320)
+        assert media.audio_leg.attachment.converter.has_pending_pcm is bool(total % 320)
         assert not media.decoder.has_pending_pcm
     finally:
         unsubscribe()
         await media.stop()
+        await lab.calls.terminate_call_wait(contract.call_id, reason="test_finished")
         assert reservation.released and media._consumer_task.done()
-    counters = dict(media.counters)
-    media.handle_rtp(struct.pack("!BBHII", 0x80, 120, 100, 0, 999) + wire[:160], ("192.0.2.2", 40001))
-    assert media.counters == counters and media.remote_ssrc == 100 and output == expected_frames
+    counters = dict(media.audio_leg.counters)
+    media.audio_leg.receive_rtp(struct.pack("!BBHII", 0x80, 120, 100, 0, 999) + wire[:160], ("192.0.2.2", 40001))
+    assert media.audio_leg.counters == counters and media.remote_ssrc == 100 and output == expected_frames
 
 
 @pytest.mark.parametrize("packet_samples", [(80, 80), (160,)])
-async def test_standard_8khz_pcma_keeps_fixed_resampling_quantum_and_assist_16khz_output(lab, packet_samples):
+async def test_standard_8khz_pcma_keeps_fixed_resampling_quantum_and_assist_16khz_output(lab, monkeypatch, packet_samples):
     from custom_components.voip_stack.assist_runtime import AssistMediaSession
 
     reservation = RtpPortReservation.allocate(lab.hass)
     fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20, max_frame_ms=20)
     contract = LocalAudioContract("standard-g711", "192.0.2.2", 40000, fmt, fmt,
                                   local_audio_direction="recvonly")
-    media = AssistMediaSession(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
-        reservation=reservation, on_complete=AsyncMock(), pipeline_id="preferred", call_connected_intent="")
+    lab.calls.upsert(contract.call_id, state="in_call", owner="media_test", caller="peer", callee="app")
+    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
+        reservation=reservation, on_complete=AsyncMock())
     decoded, converted = [], []
     detach = media.decoder.add_pcm_observer(lambda pcm, _fmt: decoded.append(pcm))
-    convert = media.rx_converter.convert
+    convert = PcmFrameConverter.convert
 
-    def observe_conversion(pcm):
-        converted.append(pcm)
-        return convert(pcm)
+    def observe_conversion(converter, pcm, **kwargs):
+        if converter.src == fmt.audio_format and converter.dst == LOCAL_PCM_FORMAT:
+            converted.append(pcm)
+        return convert(converter, pcm, **kwargs)
 
-    media.rx_converter.convert = observe_conversion
+    monkeypatch.setattr(PcmFrameConverter, "convert", observe_conversion)
+    await media.start()
     media._accepting_input = True
     try:
         cursor = 0
         for sequence, count in enumerate(packet_samples, 1):
-            media.handle_rtp(struct.pack("!BBHII", 0x80, 8, sequence, cursor, 100) + bytes([0xD5]) * count,
+            media.audio_leg.receive_rtp(struct.pack("!BBHII", 0x80, 8, sequence, cursor, 100) + bytes([0xD5]) * count,
                              ("192.0.2.2", 40000))
             cursor += count
         expected_native = struct.pack("<160h", *([8] * 160))
         assert b"".join(decoded) == expected_native
         assert converted == [expected_native]  # One fixed 8 kHz/20 ms resampler input.
-        assert media.counters["rtp_rx"] == len(packet_samples) and media.counters["drop_decode"] == 0
+        assert media.audio_leg.counters["rtp_rx"] == len(packet_samples) and media.audio_leg.counters["decode_error"] == 0
         output = media.rx_queue.get_nowait()
         assert len(output) == 640  # Assist consumes 16 kHz/20 ms signed 16-bit mono.
         samples = struct.unpack("<320h", output)
@@ -188,4 +202,5 @@ async def test_standard_8khz_pcma_keeps_fixed_resampling_quantum_and_assist_16kh
     finally:
         detach()
         await media.stop()
+        await lab.calls.terminate_call_wait(contract.call_id, reason="test_finished")
         assert reservation.released

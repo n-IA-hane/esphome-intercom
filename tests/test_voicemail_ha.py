@@ -546,7 +546,11 @@ async def test_phone_rename_preserves_private_mailbox_settings(mailbox_lab, cust
 
 
 async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(browser_lab, tmp_path, monkeypatch):
-    import socket
+    from types import SimpleNamespace
+    from aiohttp import WSMsgType
+    from custom_components.voip_stack.audio_ws import encode_audio_frame
+    from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+    from .test_retained_browser_video_handoff_ha import attach_recipient_audio
     from unittest.mock import AsyncMock
     from custom_components import voip_stack
     from custom_components.voip_stack.phone_config import _add_phone_subentry
@@ -597,8 +601,8 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
             recording.set()
 
     unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, state)
-    source = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    source.setblocking(False)
+    workers = []
+    boundary = None
     try:
         session = await originate(lab)
         token = session.token
@@ -611,23 +615,38 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
         assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
         received = asyncio.Event()
         detach = app.media.decoder.add_pcm_observer(lambda *_args: received.set())
-        source.bind(("127.0.0.1", app.invite.remote_rtp_port))
-        fmt = app.invite.recv_format
-        frames = fmt.sample_rate * fmt.frame_ms // 1000
-        packet = rtp.build_packet(rtp.RtpPacket(fmt.payload_type, 0, 0, 567,
-                                               struct.pack(f"!{frames}h", *([1800] * frames))))
-        await lab.hass.loop.sock_sendto(source, packet, ("127.0.0.1", app.media.local_rtp_port))
+        state = SimpleNamespace(lab=lab, call_id=session.call_id, tasks=workers)
+        audio, boundary = await attach_recipient_audio(state,
+            lab.runtime.endpoints.require("browser"), client_id="browser-owner")
+        capture = parse_audio_format_token(boundary.json[-1]["tx_format"])
+        frames = capture.nominal_frame_samples
+        payload = encode_audio_frame(struct.pack(f"<{frames}h", *([1800] * frames)))
+        for _ in range(12):
+            boundary.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=payload))
+            await asyncio.sleep(capture.frame_ms / 1000)
         await asyncio.wait_for(received.wait(), 2)
         detach()
+        recorded_format = app.media.decoder.output_pcm
         await lab.calls.request_termination(session.call_id, TerminationIntent("test_hangup"))
         archive = await get_archive(lab.hass)
         message = archive.list("kitchen")[0]
         with wave.open(str(archive.segment_path(message["id"], "kitchen")), "rb") as wav:
-            assert wav.readframes(frames) == struct.pack(f"<{frames}h", *([1800] * frames))
+            assert wav.getframerate() == recorded_format.sample_rate
+            assert wav.getnchannels() == recorded_format.channels
+            recorded = wav.readframes(wav.getnframes())
+            values = struct.unpack(f"<{len(recorded)//2}h", recorded)
+            # The archive keeps the decoded native rate. Compare a complete
+            # settled block; no fixed 16 kHz conversion is imposed on recording.
+            assert any(all(abs(value - 1800) <= 1 for value in values[start:start + 320])
+                for start in range(0, len(values) - 319, 320))
         assert message["caller"] == "browser"
         assert not lab.calls.sessions
     finally:
-        source.close()
+        if boundary is not None:
+            boundary.force_close()
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
         unsubscribe()
 
 

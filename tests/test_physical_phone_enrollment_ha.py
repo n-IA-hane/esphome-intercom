@@ -32,8 +32,12 @@ async def test_admin_retry_survives_reload_and_first_valid_http_download_closes_
     # A real local private source lets the native DHCP matcher keep its loopback exclusion.
     # The kernel loops both ends of this exchange back to the current test host.
     # Core's mock_network fixture patches the module attribute with a fictitious host.
+    try:
+        adapters = get_host_adapters()
+    except PermissionError:
+        pytest.skip("This runner cannot enumerate a real private IPv4 interface for native DHCP enrollment")
     addresses = [ipaddress.ip_interface(f"{address.ip}/{address.network_prefix}")
-                 for adapter in get_host_adapters() for address in adapter.ips if address.is_IPv4]
+                 for adapter in adapters for address in adapter.ips if address.is_IPv4]
     local = next((ip for ip in addresses if ip.ip.is_private and not ip.ip.is_loopback and ip.network.prefixlen <= 29), None)
     if local is None:
         pytest.skip("A local private IPv4 is required for this wire test")

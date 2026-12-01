@@ -6,9 +6,11 @@ import asyncio
 from dataclasses import replace
 from functools import partial
 from .core.audio_capabilities import HA_AUDIO_CAPABILITIES
+from .core.media.local_offer import LocalOfferExchange, LocalOfferOutcome, LocalOfferStatus
 from .core import sdp, sip
 from .core.sip_dialog import apply_remote_offer_media, notify_media_commit
 from .core.sip_transaction import SessionTimerDriver
+from .core.sip_reliable import next_reliable_provisional
 from .audio_rtcp import remote_audio_rtcp_fields
 from .inbound_identity import identity_fields
 from .media_address import async_normalize_media_contract, MediaAddressError
@@ -36,21 +38,68 @@ class SipServerOffers:
         extra_headers: tuple[tuple[str, str], ...] = (),
         response_callback=None,
     ) -> SipInvite | None:
-        """Negotiate one local video offer without publishing its media state."""
+        """Compatibility adapter for the shared typed local-offer result."""
+        outcome = await self.async_prepare_local_offer(
+            call_id, local_video_rtp_port=local_video_rtp_port,
+            video_formats=video_formats, video_direction=video_direction,
+            timeout=timeout, session_refresh=session_refresh,
+            extra_headers=extra_headers, response_callback=response_callback,
+        )
+        return outcome.candidate
+
+
+    async def async_prepare_local_offer(
+        self,
+        call_id: str,
+        *,
+        local_video_rtp_port: int,
+        video_formats: tuple[sdp.RtpVideoFormat, ...],
+        video_direction: str = "sendrecv",
+        timeout: float = 8.0,
+        session_refresh: bool = False,
+        extra_headers: tuple[tuple[str, str], ...] = (),
+        response_callback=None,
+        offer_template: str | None = None,
+        expected_invite: SipInvite | None = None,
+    ) -> LocalOfferOutcome[SipInvite]:
+        """Prepare one complete accepted contract under the shared outcome rules."""
 
         dialog = self.active_dialogs.get(call_id)
+        exchange = LocalOfferExchange[SipInvite](
+            previous=expected_invite or (dialog.invite if dialog is not None else None),
+        )
+
+        async def settle(candidate=None):
+            if exchange.outcome is not None:
+                return exchange.outcome
+            exchange.candidate = candidate
+            active = self.active_dialogs.get(call_id)
+            outcome = exchange.settle(active.invite if active is not None else None)
+            if (outcome.status is LocalOfferStatus.DIALOG_ENDED
+                    and dialog is not None and active is dialog
+                    and dialog.invite is exchange.previous):
+                async def retire_owned():
+                    if (self.active_dialogs.get(call_id) is dialog
+                            and dialog.invite is exchange.previous):
+                        await self._terminate_dialog(call_id, "media_incompatible")
+
+                await async_wait_for_cleanup(asyncio.create_task(retire_owned()))
+            return outcome
         if (
             dialog is None
             or dialog.invite is None
+            or (expected_invite is not None and dialog.invite is not expected_invite)
             or dialog.prepared_video_reinvite is not None
             or dialog.update_in_progress
             or dialog.local_offer_in_progress
+            or dialog.termination_task is not None
             or dialog.media_lock.locked()
             or (not video_formats and not session_refresh)
             or int(local_video_rtp_port) < 0
         ):
-            return None
+            return await settle()
         previous = dialog.invite
+        exchange.previous = previous
         deadline = asyncio.get_running_loop().time() + max(0.0, float(timeout))
         direction = (
             "inactive" if int(local_video_rtp_port) == 0 else video_direction
@@ -60,12 +109,12 @@ class SipServerOffers:
         dialog.local_video_reinvite_status = 0
         dialog.local_video_reinvite_reason = ""
         try:
-            current_local_sdp = dialog.local_sdp_body or dialog.answer_sdp
+            current_local_sdp = offer_template or dialog.local_sdp_body or dialog.answer_sdp
             current_audio_formats = tuple(sdp.offered_pcm_formats(
                 current_local_sdp, optional_mappings=legacy_pcm_compatibility(previous.peer_profile == "dahua").optional_mappings,
             ))
             if not current_audio_formats:
-                return None
+                return await settle()
             offer = current_local_sdp if session_refresh else sdp.build_video_reoffer(
                 current_local_sdp, video_port=int(local_video_rtp_port),
                 video_formats=dialog.codec_policy.video_formats(tuple(video_formats)), video_direction=direction)
@@ -78,15 +127,55 @@ class SipServerOffers:
                 offer = sdp.rewrite_sdp_origin(
                     offer, dialog.local_sdp_session_id, next_version
                 )
-            response = await self._send_dialog_request(
-                call_id,
-                dialog,
-                "INVITE",
-                body=offer.encode(),
-                content_type="application/sdp",
-                extra_headers=extra_headers,
-                timeout=timeout,
-            )
+            early_candidate = None
+            acknowledged = {}
+
+            async def handle_provisional(message, _address):
+                nonlocal early_candidate
+                reliable = next_reliable_provisional(message, acknowledged)
+                if reliable is None:
+                    return
+                prack = await self._send_dialog_request(
+                    call_id, dialog, "PRACK", extra_headers=(("RAck", reliable.rack),),
+                    timeout=max(0.0, deadline - asyncio.get_running_loop().time()),
+                    is_current=lambda: dialog.invite is previous,
+                )
+                if prack is None or not 200 <= int(prack.status_code or 0) < 300:
+                    raise ConnectionAbortedError("Reliable provisional response was not acknowledged")
+                acknowledged[reliable.key] = reliable.rseq
+                if message.body and early_candidate is None:
+                    early_candidate = await self._local_offer_answer_candidate(
+                        call_id, dialog, previous, offer, message,
+                        current_audio_formats=current_audio_formats,
+                        local_video_rtp_port=local_video_rtp_port,
+                        video_formats=video_formats, deadline=deadline,
+                    )
+                    if early_candidate is None:
+                        raise sdp.SdpError("Reliable provisional answer cannot be applied")
+                    exchange.accepted_answer = True
+
+            try:
+                async with asyncio.timeout_at(deadline):
+                    response = await self._send_dialog_request(
+                        call_id, dialog, "INVITE", body=offer.encode(),
+                        content_type="application/sdp", extra_headers=extra_headers,
+                        timeout=max(0.0, deadline - asyncio.get_running_loop().time()),
+                        is_current=lambda: dialog.invite is previous,
+                        on_sent=exchange.mark_sent, on_provisional=handle_provisional,
+                    )
+            except TimeoutError:
+                response = None
+            if response is not None:
+                exchange.received(int(response.status_code or 0), response.reason)
+                if (200 <= int(response.status_code or 0) < 300
+                        and self.active_dialogs.get(call_id) is dialog and dialog.invite is previous):
+                    # A target refresh is already accepted even if its media
+                    # answer proves unusable. ACK/BYE must reach that target.
+                    remote_target = sip.contact_target_uri(response)
+                    if remote_target:
+                        dialog.remote_target_uri = remote_target
+            else:
+                exchange.reason = "Request Timeout" if exchange.sent else "Offer not sent"
             if response_callback is not None:
                 response_callback(response)
             dialog.local_video_reinvite_status = int(
@@ -95,11 +184,8 @@ class SipServerOffers:
             dialog.local_video_reinvite_reason = (
                 str(response.reason or "") if response is not None else "Request Timeout"
             )
-            if (
-                response is None
-                or not 200 <= int(response.status_code or 0) < 300
-                or not response.body
-            ):
+            if (response is None or int(response.status_code or 0) in {408, 481}
+                    or (not 200 <= int(response.status_code or 0) < 300 and early_candidate is None)):
                 _LOGGER.warning(
                     "SIP local video re-INVITE missing final answer call_id=%s "
                     "status=%s body=%s",
@@ -107,107 +193,118 @@ class SipServerOffers:
                     response.status_code if response is not None else None,
                     bool(response is not None and response.body),
                 )
-                return None
-            sdp.validate_sdp_answer(
-                offer,
-                response.body,
-                allow_inactive_rejected_media_port=int(local_video_rtp_port) == 0,
-            )
-            audio = sdp.negotiate_answer_directional(
-                response.body,
-                [fmt.audio_format for fmt in current_audio_formats],
-                [fmt.audio_format for fmt in current_audio_formats],
-                local_offer_direction=previous.local_audio_direction,
-                local_offer_sdp=offer,
-                compatibility=legacy_pcm_compatibility(previous.peer_profile == "dahua"),
-                local_capabilities=HA_AUDIO_CAPABILITIES,
-                previous_payloads=dialog.audio_payloads,
-                established=sdp.RtpPcmDirection(previous.send_format, previous.recv_format,
-                    previous.recv_formats),
-            )
-            if audio is None:
-                _LOGGER.warning(
-                    "SIP local video re-INVITE audio answer incompatible call_id=%s "
-                    "offer=[%s] answer=[%s] expected_tx=%s expected_rx=%s direction=%s",
-                    call_id,
-                    ", ".join(sdp.offered_media_descriptions(offer)),
-                    ", ".join(sdp.offered_media_descriptions(response.body)),
-                    ",".join(fmt.wire_token() for fmt in current_audio_formats),
-                    ",".join(fmt.wire_token() for fmt in current_audio_formats),
-                    previous.local_audio_direction,
+                return await settle()
+            candidate = early_candidate
+            if candidate is None:
+                candidate = await self._local_offer_answer_candidate(
+                    call_id, dialog, previous, offer, response,
+                    current_audio_formats=current_audio_formats,
+                    local_video_rtp_port=local_video_rtp_port,
+                    video_formats=video_formats, deadline=deadline,
                 )
-                return None
-            parsed = sdp.parse_sdp(response.body)
-            video_pair = (
-                sdp.negotiate_video_answer_directional(
-                    response.body, video_formats
-                )
-                if int(local_video_rtp_port) > 0
-                else None
-            )
-            video_send = video_pair.send if video_pair is not None else None
-            video_recv = video_pair.recv if video_pair is not None else None
-            remote_video = (
-                sdp.parse_video_sdp(response.body)
-                if video_send is not None
-                else None
-            )
-            # A rejected video stream does not undo the accepted audio answer.
-            # Its port, payloads and timing must reach the same atomic commit.
-            candidate = replace(
-                previous,
-                remote_sdp=response.body,
-                send_format=audio.send,
-                recv_format=audio.recv,
-                recv_formats=audio.recv_formats,
-                send_formats=audio.send_formats,
-                audio_payloads=audio.payloads,
-                dtmf_direction=audio.dtmf_direction,
-                remote_rtp_host=str(parsed["connection_ip"]),
-                remote_rtp_port=int(parsed["media_port"]),
-                **remote_audio_rtcp_fields(response.body),
-                remote_audio_direction=str(parsed["direction"]),
-                local_audio_direction=sdp.local_direction_for_offer(
-                    str(parsed["direction"]),
-                    remote_connection_held=bool(parsed["connection_held"]),
-                ),
-                remote_audio_connection_held=bool(parsed["connection_held"]),
-                video_format=video_send,
-                local_video_format=video_recv,
-                video_answer_format=video_recv,
-                **sdp.RemoteMediaTarget.from_section(
-                    remote_video, rtcp_mux=False
-                ).as_remote_video_fields(),
-            )
-            try:
-                candidate = await async_normalize_media_contract(candidate,
-                    timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
-            except MediaAddressError:
-                # The final answer is already ACKed. Keeping the previous media
-                # contract here would contradict the completed negotiation.
-                if self.active_dialogs.get(call_id) is dialog and dialog.invite is previous:
-                    await self._terminate_dialog(call_id, "media_incompatible")
-                return None
-            except asyncio.CancelledError:
-                if self.active_dialogs.get(call_id) is dialog and dialog.invite is previous:
-                    await async_wait_for_cleanup(asyncio.create_task(
-                        self._terminate_dialog(call_id, "media_incompatible")))
-                raise
+            if candidate is None:
+                exchange.reason = "Accepted answer cannot be applied"
+                return await settle()
             if self.active_dialogs.get(call_id) is not dialog or dialog.invite is not previous:
-                return None
+                return await settle()
             dialog.prepared_video_reinvite = (previous, candidate, offer)
             dialog.local_sdp_session_version = next_version
             prepared = True
-            return candidate
-        except (TypeError, ValueError, sdp.SdpError, sip.SipError):
+            return await settle(candidate)
+        except (TypeError, ValueError, sdp.SdpError, sip.SipError, ConnectionError, OSError):
             _LOGGER.exception(
                 "SIP local video re-INVITE answer rejected call_id=%s",
                 call_id,
             )
-            return None
+            return await settle()
         finally:
+            if exchange.outcome is None:
+                await settle()
             if not prepared:
                 dialog.local_offer_in_progress = False
+
+
+    async def _local_offer_answer_candidate(
+        self, call_id, dialog, previous, offer, response, *, current_audio_formats,
+        local_video_rtp_port, video_formats, deadline,
+    ) -> SipInvite | None:
+        """Use one complete SDP candidate builder for provisional/final answers."""
+        if (not response.body or
+                response.header("Content-Type").split(";", 1)[0].strip().lower() != "application/sdp"):
+            return None
+        sdp.validate_sdp_answer(
+            offer,
+            response.body,
+            allow_inactive_rejected_media_port=int(local_video_rtp_port) == 0,
+        )
+        audio = sdp.negotiate_answer_directional(
+            response.body,
+            [fmt.audio_format for fmt in current_audio_formats],
+            [fmt.audio_format for fmt in current_audio_formats],
+            local_offer_direction=previous.local_audio_direction,
+            local_offer_sdp=offer,
+            compatibility=legacy_pcm_compatibility(previous.peer_profile == "dahua"),
+            local_capabilities=HA_AUDIO_CAPABILITIES,
+            previous_payloads=dialog.audio_payloads,
+            established=sdp.RtpPcmDirection(previous.send_format, previous.recv_format,
+                previous.recv_formats),
+        )
+        if audio is None:
+            _LOGGER.warning(
+                "SIP local video re-INVITE audio answer incompatible call_id=%s "
+                "offer=[%s] answer=[%s] expected_tx=%s expected_rx=%s direction=%s",
+                call_id,
+                ", ".join(sdp.offered_media_descriptions(offer)),
+                ", ".join(sdp.offered_media_descriptions(response.body)),
+                ",".join(fmt.wire_token() for fmt in current_audio_formats),
+                ",".join(fmt.wire_token() for fmt in current_audio_formats),
+                previous.local_audio_direction,
+            )
+            return None
+        parsed = sdp.parse_sdp(response.body)
+        video_pair = (
+            sdp.negotiate_video_answer_directional(
+                response.body, video_formats
+            )
+            if int(local_video_rtp_port) > 0
+            else None
+        )
+        video_send = video_pair.send if video_pair is not None else None
+        video_recv = video_pair.recv if video_pair is not None else None
+        remote_video = (
+            sdp.parse_video_sdp(response.body)
+            if video_send is not None
+            else None
+        )
+        # A rejected video stream does not undo the accepted audio answer.
+        # Its port, payloads and timing must reach the same atomic commit.
+        candidate = replace(
+            previous,
+            remote_sdp=response.body,
+            send_format=audio.send,
+            recv_format=audio.recv,
+            recv_formats=audio.recv_formats,
+            send_formats=audio.send_formats,
+            audio_payloads=audio.payloads,
+            dtmf_direction=audio.dtmf_direction,
+            remote_rtp_host=str(parsed["connection_ip"]),
+            remote_rtp_port=int(parsed["media_port"]),
+            **remote_audio_rtcp_fields(response.body),
+            remote_audio_direction=str(parsed["direction"]),
+            local_audio_direction=sdp.local_direction_for_offer(
+                str(parsed["direction"]),
+                remote_connection_held=bool(parsed["connection_held"]),
+            ),
+            remote_audio_connection_held=bool(parsed["connection_held"]),
+            video_format=video_send,
+            local_video_format=video_recv,
+            video_answer_format=video_recv,
+            **sdp.RemoteMediaTarget.from_section(
+                remote_video, rtcp_mux=False
+            ).as_remote_video_fields(),
+        )
+        return await async_normalize_media_contract(candidate,
+            timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
 
 
     def commit_prepared_reinvite(
@@ -222,8 +319,10 @@ class SipServerOffers:
         if (
             dialog is None
             or dialog.invite is not previous
+            or dialog.termination_task is not None
             or dialog.prepared_video_reinvite is None
-            or dialog.prepared_video_reinvite[:2] != (previous, candidate)
+            or dialog.prepared_video_reinvite[0] is not previous
+            or dialog.prepared_video_reinvite[1] is not candidate
         ):
             return False
         dialog.install_invite(candidate)
@@ -232,6 +331,46 @@ class SipServerOffers:
         dialog.local_offer_in_progress = False
         dialog.renegotiations += 1
         return True
+
+
+    async def restore_prepared_reinvite(
+        self, call_id: str, previous: SipInvite, candidate: SipInvite,
+        *, previous_local_sdp: str, video_offer_formats=None,
+        commit: bool = True,
+    ) -> SipInvite | None:
+        """Negotiate compensation and return its actual complete answer.
+
+        ``commit=False`` leaves the fresh candidate staged for the shared media
+        transition owner. Restoring a Python snapshot is never compensation for
+        an offer already accepted by the remote phone.
+        """
+        dialog = self.active_dialogs.get(call_id)
+        if dialog is None:
+            return None
+        if dialog.invite is previous:
+            if not self.commit_prepared_reinvite(call_id, previous, candidate):
+                return None
+        elif dialog.invite is not candidate:
+            return None
+        video = sdp.parse_video_sdp(previous_local_sdp)
+        formats = tuple(sdp.offered_video_formats(previous_local_sdp)) or tuple(
+            item for item in (previous.video_format, candidate.video_format) if item is not None)
+        if video_offer_formats is not None:
+            formats = video_offer_formats(formats)
+        result = await self.async_prepare_local_offer(
+            call_id, local_video_rtp_port=int(video["media_port"]) if video else 0,
+            video_formats=tuple(formats),
+            video_direction=str(video["direction"]) if video else "inactive",
+            offer_template=previous_local_sdp, expected_invite=candidate,
+            session_refresh=not bool(formats),
+        )
+        restored = result.candidate
+        if restored is not None:
+            if not commit or self.commit_prepared_reinvite(call_id, candidate, restored):
+                return restored
+        if self.active_dialogs.get(call_id) is dialog and dialog.invite is candidate:
+            await self._terminate_dialog(call_id, "media_compensation_failed")
+        return None
 
 
     def abort_prepared_reinvite(
@@ -245,7 +384,8 @@ class SipServerOffers:
         dialog = self.active_dialogs.get(call_id)
         if dialog is None or dialog.prepared_video_reinvite is None:
             return
-        if dialog.prepared_video_reinvite[:2] != (previous, candidate):
+        if (dialog.prepared_video_reinvite[0] is not previous
+                or dialog.prepared_video_reinvite[1] is not candidate):
             return
         dialog.prepared_video_reinvite = None
         dialog.local_offer_in_progress = False
@@ -399,63 +539,30 @@ class SipServerOffers:
         if method == "UPDATE":
             return await self._send_dialog_request(call_id, dialog, method,
                 extra_headers=extra_headers, timeout=timeout)
-        previous, response = dialog.invite, None
+        from .sip_local_media import apply_endpoint_local_offer
+
+        response = None
 
         def received(message):
             nonlocal response
             response = message
 
-        try:
+        async def prepare():
             local = dialog.local_sdp_body or dialog.answer_sdp
             video = sdp.parse_video_sdp(local)
-            candidate = await self.async_prepare_video_reinvite(call_id,
+            return await self.async_prepare_video_reinvite(call_id,
                 local_video_rtp_port=int(video["media_port"]) if video else 0,
                 video_formats=tuple(sdp.offered_video_formats(local)),
                 video_direction=str(video["direction"]) if video else "inactive",
                 timeout=timeout, session_refresh=True, extra_headers=extra_headers,
                 response_callback=received)
-        except (ValueError, sdp.SdpError, sip.SipError):
-            return None
-        if candidate is None:
-            return response if response is not None and int(response.status_code or 0) >= 300 else None
-        result = None
-        try:
-            if self.on_media_update is not None:
-                result = await self.on_media_update(previous, candidate, "INVITE")
-                if result is None or not 200 <= result.status < 300:
-                    self.abort_prepared_reinvite(call_id, previous, candidate)
-                    return None
-            elif replace(candidate, remote_sdp=previous.remote_sdp) != previous:
-                self.abort_prepared_reinvite(call_id, previous, candidate)
-                return None
 
-            async def commit_current():
-                if self.active_dialogs.get(call_id) is not dialog or dialog.invite is not previous:
-                    raise ConnectionAbortedError("SIP refresh dialog changed during preparation")
-                if result is not None and result.commit is not None:
-                    await result.commit()
-
-            async def publish():
-                if result is not None and result.finalize is not None:
-                    await result.finalize()
-                if not self.commit_prepared_reinvite(call_id, previous, candidate):
-                    raise ConnectionAbortedError("SIP refresh dialog changed before commit")
-                if response is not None and (target := sip.contact_target_uri(response)):
-                    dialog.remote_target_uri = target
-                if result is not None:
-                    notify_media_commit(result.on_committed, candidate)
-
-            if not await apply_remote_offer_media(commit_current,
-                    result.rollback if result is not None else None, finalize=publish):
-                self.abort_prepared_reinvite(call_id, previous, candidate)
-                return None
+        applied = await apply_endpoint_local_offer(self, prepare, call_id=call_id)
+        if applied:
+            if response is not None and (target := sip.contact_target_uri(response)):
+                dialog.remote_target_uri = target
             return response
-        except asyncio.CancelledError:
-            self.abort_prepared_reinvite(call_id, previous, candidate)
-            raise
-        except Exception:
-            self.abort_prepared_reinvite(call_id, previous, candidate)
-            return None
+        return response if response is not None and int(response.status_code or 0) >= 300 else None
 
 
     def _arm_session_timer(

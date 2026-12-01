@@ -59,7 +59,7 @@ SHOW_VIDEO = r"""async ({mode,width,height,frameWidth,frameHeight,padded})=>{
  const {voipStackEngine:engine}=await import('/voip-stack-engine.js?v=dev');
  window.engine=engine;engine._endpointId=phone.endpoint_id;engine._deviceId=phone.device_id;engine._callId='pixel-call';
  engine.claimSoftphoneSession('pixel-call',phone.endpoint_id);engine._state='ACTIVE';
- const video=await engine._loadVideo();video._callId='pixel-call';video._active=true;video._canReceive=true;
+ const video=await engine._loadVideo();video._callId='pixel-call';video._endpointId=phone.endpoint_id;video._active=true;video._canReceive=true;
  card._render();
  const source=document.createElement('canvas');source.width=frameWidth;source.height=frameHeight;
  const ctx=source.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,frameWidth,frameHeight);
@@ -169,6 +169,20 @@ def test_small_video_slot_keeps_only_the_left_handset_as_hangup(video_page, pres
     page = video_page
     page.evaluate("current={...current,send_video:true,video_camera_send_enabled:true}")
     geometry = show_video(page, presenter, slot, (640, 360))
+    # This geometry case starts with an active camera. Account preference alone
+    # does not enable capture in an established call: the production control
+    # correctly reflects the media engine's effective camera state.
+    page.evaluate("""() => {
+      engine._video._cameraEnabled=true;card._render();
+      const call=hass.callService;
+      hass.callService=async(domain,service,data)=>{
+        const result=await call(domain,service,data);
+        if(domain==='voip_stack'&&service==='set_send_video'){
+          engine._video._cameraEnabled=Boolean(data.send_video);
+        }
+        return result;
+      };
+    }""")
     page.evaluate("""() => {
       window.hangups=0; window.parks=[]; card._hangup=()=>hangups++;
       const send=hass.connection.sendMessagePromise;
@@ -235,7 +249,8 @@ def test_small_video_slot_keeps_only_the_left_handset_as_hangup(video_page, pres
         assert page.evaluate("hangups") == 0
         assert page.evaluate("services.filter(item=>item.service==='hangup').length") == 0
     assert page.evaluate("parks.length") == 1
-    assert page.evaluate("parks[0].service_data") == {"device_id": "desk-device"}
+    assert page.evaluate("parks[0].service_data") == {
+        "device_id": "desk-device", "call_id": "pixel-call"}
     phone.get_by_role("button", name="Hang up call", exact=True).click()
     assert page.evaluate("hangups") == 1
     assert geometry["hangup"]["width"] == 48

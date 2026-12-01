@@ -60,6 +60,9 @@ async def test_inherited_account_no_answer_routes_the_same_browser_caller(browse
     await wait_until(lambda: session.state == 'in_call')
     assert session.token == token
     assert len(lab.phones[1].invites) == 1
+    # Publication of the replacement precedes asynchronous retirement of
+    # the old dialog. Observe CANCEL at the peer within the existing bound.
+    await wait_until(lambda: any(request.method == 'CANCEL' for request in lab.phones[0].requests))
     assert any(request.method == 'CANCEL' for request in lab.phones[0].requests)
     await lab.calls.request_termination(session.call_id, TerminationIntent('test_done'))
 

@@ -1,19 +1,13 @@
 """Prepare an ordinary browser B-leg without retiring application media."""
 
 import asyncio
-from dataclasses import replace
 
 from .browser_playback import BROWSER_MEDIA_START_TIMEOUT, BrowserPlayback
+from .browser_media_connection import reserve_browser_connection
 from .call_projection import publish_phone_projection
-from .core.media.negotiator import browser_media_contract
-from .endpoint_session import CleanupStage
-from .local_call_media import ApplicationCallSource
-from .local_media_bridge import LocalMediaBridge
-from .media_ports import RtpPortReservation
-from .media_reservation import release_media_reservation
+from .endpoint_session import CleanupStage, SessionHandoff
 from .runtime_data import require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
-from .sip_listener import SipInvite
 
 
 async def forward_application_to_browser(runtime, registry, session, invite, endpoint, application, *,
@@ -23,14 +17,18 @@ async def forward_application_to_browser(runtime, registry, session, invite, end
     preparation_owner = session.owner
     metadata_keys = ("endpoint_id", "dest_endpoint_id", "target_endpoint_id", "session_device_id", "media_client_id", "ring_endpoint_ids")
     previous_metadata = {key: session.metadata.get(key) for key in metadata_keys}
-    media, prepared, reservation = application.media if application is not None else None, None, None
+    media, prepared = application.media if application is not None else None, None
     playback = BrowserPlayback()
     playback_key = f"browser_playback:{call_id}"
     previous_playback = registry.resource_for(call_id, "browser_playback")
+    previous_connection = registry.resource_for(call_id, "relay")
+    previous_descriptor = registry.resource_for(call_id, "softphone_media")
+    previous_preanswered = registry.resource_for(call_id, "preanswered")
+    browser_owner_kind = f"browser_transfer_owner:{endpoint.endpoint_id}"
+    previous_browser_owner = registry.resource_for(call_id, browser_owner_kind)
     playback_replaced = False
     media_key = f"softphone_media_endpoint:{endpoint.endpoint_id}:{call_id}"
     descriptor = None
-    gateway_video = None
     committed = False
     owner_key = f"{endpoint.endpoint_id}|{call_id}"
     future = asyncio.get_running_loop().create_future()
@@ -59,66 +57,37 @@ async def forward_application_to_browser(runtime, registry, session, invite, end
         session.ensure_live(token)
         if owned_source is not None:
             owned_source.validate()
-            await owned_source.prepare_video_hold()
         elif registry.resource_for(call_id, "relay") is not media:
             raise RuntimeError("The source media owner changed")
-        reservation = RtpPortReservation.allocate(runtime.hass)
-        audio = browser_media_contract()
-        fmt = audio.send
-        browser_audio = dict(send_format=audio.send, recv_format=audio.recv,
-            send_formats=audio.send_formats, recv_formats=audio.recv_formats,
-            remote_rtp_host=runtime.local_ip, remote_rtp_port=reservation.ports[0],
-            local_audio_direction="sendrecv", remote_audio_connection_held=False)
-        if isinstance(invite, ApplicationCallSource):
-            events = audio.dtmf_direction
-            receive_event, send_event = (events.recv, events.send) if events is not None else (None, None)
-            browser_invite = replace(invite, **browser_audio, remote_sdp="", source_host=runtime.local_ip,
-                dtmf_payload_type=receive_event.payload_type if receive_event is not None else None,
-                dtmf_clock_rate=receive_event.sample_rate if receive_event is not None else 8000,
-                dtmf_events=receive_event.events if receive_event is not None else frozenset(),
-                recv_dtmf_formats=events.recv_formats if events is not None else (),
-                send_dtmf_formats=events.send_formats if events is not None else (),
-                send_dtmf_payload_type=send_event.payload_type if send_event is not None else None,
-                send_dtmf_clock_rate=send_event.sample_rate if send_event is not None else 8000,
-                send_dtmf_events=send_event.events if send_event is not None else frozenset(),
-                video_format=None, send_video_format=None, recv_video_format=None, answer_video_format=None,
-                remote_video_rtp_port=0, remote_video_rtcp_port=0, remote_video_payload_types=())
-        elif isinstance(invite, SipInvite):
-            browser_invite = replace(invite, **browser_audio, audio_payloads=audio.payloads,
-                dtmf_direction=audio.dtmf_direction, remote_sdp=b"",
-                local_send_capabilities=(fmt.audio_format,), local_recv_capabilities=(fmt.audio_format,),
-                video_format=None, local_video_format=None)
-        else:
-            raise TypeError("Browser handoff requires an accepted SIP source media contract")
-        if owned_source is not None:
-            prepared = await LocalMediaBridge.prepare_owned_source(owned_source, browser_invite, reservation,
-                preserve_destination_ports=True)
-        else:
-            prepared = await LocalMediaBridge.prepare(media, browser_invite, right_port=reservation.ports[1],
-                defer_held_video=True)
-        descriptor = {"invite": replace(browser_invite, remote_rtp_port=prepared.relay.right_port),
-            "local_rtp_port": reservation.ports[0], "local_video_rtp_port": 0,
-            "rtp_reservation": reservation, "endpoint_id": endpoint.endpoint_id,
-            "media_client_id": str(decision.get("media_client_id") or "")}
-        from .config import transport_config
-        from .const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
-        config = transport_config(runtime.hass)
-        video = (owned_source.held_video.relay if owned_source is not None and owned_source.held_video is not None
-                 else getattr(media, "video_relay", None))
-        if video is not None:
-            from .browser_gateway_video import BrowserGatewayVideo
-            from .sip_bridge import invite_video_rtp_peer
-            source_peer = (owned_source.held_video.source if owned_source is not None
-                           else getattr(application, "video_source", None) or invite_video_rtp_peer(invite))
-            video_allowed = bool(config.get(CONF_SIP_VIDEO, False) and endpoint.supports("video"))
-            descriptor["video_policy_enabled"] = video_allowed
-            gateway_video = BrowserGatewayVideo.reserve(runtime.hass, session, descriptor, video, source_peer,
-                camera_send=bool(video_allowed and decision.get("accept_video", True) and config.get(CONF_VIDEO_CAMERA_SEND, False)
-                    and decision.get("send_video", False)), receive_video=bool(video_allowed and decision.get("accept_video", True)),
-                source_client=owned_source.client if owned_source is not None else getattr(application, "source_client", None),
-                source_capability=owned_source)
-        registry.own_resource(call_id, media_key, descriptor, lambda _reason: release_media_reservation(descriptor),
-                              stage=CleanupStage.RESERVATION, generation=session.generation)
+        local_source = application.local_source if application is not None else None
+        if (local_source is not None and local_source.committed
+                and local_source.established and not local_source.outgoing):
+            # The selected browser can use the existing in-process transport.
+            # Keep the application live until the exact answer wins, then let
+            # its retained source publish one synchronous local connection.
+            async with session.video_intent_lock:
+                session.ensure_live(token)
+                local_source.validate_application_source()
+                if application.media is not media or registry.resource_for(call_id, "relay") is not media:
+                    raise RuntimeError("The local application media owner changed")
+                local_source.connect_browser(endpoint.endpoint_id,
+                    str(decision.get("media_client_id") or ""),
+                    send_video=bool(decision.get("send_video", False)),
+                    accept_video=bool(decision.get("accept_video", True)))
+                committed = True
+            await application.release_media_for_forward()
+            await application.close("forwarded")
+            registry.release_resource(call_id, application.resource_name, value=application)
+            return
+        source = owned_source or media
+        prepared = await reserve_browser_connection(runtime.hass, session, source,
+            endpoint_id=endpoint.endpoint_id, media_client_id=str(decision.get("media_client_id") or ""),
+            camera_send=bool(decision.get("send_video", False)),
+            receive_video=bool(decision.get("accept_video", True)), playback=playback,
+            source_client=owned_source.client if owned_source is not None else getattr(application, "source_client", None),
+            source_capability=owned_source)
+        descriptor = prepared.descriptor
+        prepared.stage_descriptor()
         if previous_playback is not None:
             session.release_resource(playback_key, value=previous_playback)
         playback_replaced = True
@@ -138,51 +107,42 @@ async def forward_application_to_browser(runtime, registry, session, invite, end
         owner = require_runtime_data(runtime.hass).media.owners_for("audio").get(owner_key)
         if owner is None or owner.released.is_set():
             raise RuntimeError("The selected browser media connection ended")
-        prepared.validate()
+        await prepared.prepare()
+        session.ensure_live(token)
+        if owned_source is not None:
+            owned_source.validate()
+        if registry.resource_for(call_id, "relay") is not previous_connection:
+            raise RuntimeError("The source media connection changed before browser commit")
+        if registry.resource_for(call_id, "softphone_media") is not previous_descriptor:
+            raise RuntimeError("The source media descriptor changed before browser commit")
+        if registry.resource_for(call_id, "preanswered") is not previous_preanswered:
+            raise RuntimeError("The source application descriptor changed before browser commit")
+        if registry.resource_for(call_id, browser_owner_kind) is not previous_browser_owner:
+            raise RuntimeError("The selected browser media owner changed before commit")
         async def close_browser(_reason):
             owner.revoke()
             await owner.released.wait()
-        if gateway_video is not None and descriptor["local_video_rtp_port"]:
-            prepared.video_update = await gateway_video.prepare(descriptor["camera_send_authorized"])
-            await prepared.video_update.commit()
-            prepared.validate()
-        await prepared.acquire_source()
-        relay = prepared.commit()
+        # Publish call policy and the complete audio/video consumer set without
+        # yielding. A rejected owner transition leaves the original route live.
+        def publish(_connection):
+            if previous_browser_owner is not None:
+                registry.release_resource(call_id, f"{browser_owner_kind}:{call_id}", value=previous_browser_owner)
+            registry.own_resource(call_id, f"{browser_owner_kind}:{call_id}", owner,
+                close_browser, stage=CleanupStage.OBSERVER, generation=session.generation)
+            session.update_metadata(endpoint_id=endpoint.endpoint_id, dest_endpoint_id=endpoint.endpoint_id,
+                target_endpoint_id=endpoint.endpoint_id, session_device_id=endpoint.device_id,
+                media_client_id=descriptor["media_client_id"])
+            if registry.transition(call_id, owner="ha_softphone", state="in_call", callee=endpoint.name,
+                    route_kind="ha_softphone", expected_generation=token.generation) is None:
+                raise RuntimeError("The browser source changed before commit")
+            registry.take_pending_invite(call_id)
+        relay = prepared.commit(publish=publish)
         committed = True
-        registry.own_resource(call_id, f"browser_transfer_owner:{endpoint.endpoint_id}:{call_id}", owner,
-                              close_browser, stage=CleanupStage.OBSERVER, generation=session.generation)
-        # The same bound source transport is now the relay's left leg.
-        if media is not None:
-            registry.release_resource(call_id, f"relay:{call_id}", value=media)
-        registry.attach_relay(call_id, relay)
-        # Staging is only the playback preparation window. Keep the exact
-        # descriptor already borrowed by AudioWS as the one canonical owner.
-        registry.release_resource(call_id, media_key, value=descriptor, generation=session.generation)
-        registry.attach_media(call_id, descriptor)
-        if gateway_video is not None:
-            gateway_video.relay = relay
-        if owned_source is not None:
-            owned_source.release_to_session(relay)
-        if owned_source is not None and owned_source.client is not None:
-            from .bridge_media_updates import BridgeMediaUpdateBinder
-
-            BridgeMediaUpdateBinder(runtime.hass).attach_audio_side(owned_source.client, relay,
-                source_call_id=call_id, side="left")
-        await relay.start()
+        if previous_browser_owner is not None and previous_browser_owner is not owner:
+            previous_browser_owner.revoke()
+            await previous_browser_owner.released.wait()
+        await prepared.finalize()
         session.ensure_live(token)
-        session.update_metadata(endpoint_id=endpoint.endpoint_id, dest_endpoint_id=endpoint.endpoint_id,
-            target_endpoint_id=endpoint.endpoint_id, session_device_id=endpoint.device_id,
-            media_client_id=descriptor["media_client_id"])
-        if registry.transition(call_id, owner="ha_softphone", state="in_call", callee=endpoint.name,
-                route_kind="ha_softphone", expected_generation=token.generation) is None:
-            raise RuntimeError("The browser source changed before completion")
-        registry.take_pending_invite(call_id)
-        if gateway_video is not None:
-            gateway_video.source_capability = None
-            if gateway_video.source_client is not None:
-                gateway_video.source_client.video_receive_allowed = bool(descriptor["video_receive_allowed"]
-                    and gateway_video.source_client.video_offer_formats)
-            gateway_video.publish()
         if application is not None:
             await application.release_media_for_forward()
             await application.close("forwarded")
@@ -197,17 +157,17 @@ async def forward_application_to_browser(runtime, registry, session, invite, end
                 owns_preparation = (session.live and session.owner == preparation_owner
                     and registry.get_session(call_id, generation=token.generation) is session
                     and (staged is descriptor or staged is None))
-                owner = require_runtime_data(runtime.hass).media.owners_for("audio").get(owner_key)
-                if (owner is not None and staged is descriptor and descriptor is not None
-                        and owner.client_id == descriptor["media_client_id"]):
-                    owner.revoke()
-                    await owner.released.wait()
+                if staged is descriptor and descriptor is not None:
+                    owners = [require_runtime_data(runtime.hass).media.owners_for(kind).get(owner_key)
+                        for kind in ("audio", "video")]
+                    owners = [item for item in owners if item is not None
+                        and item.client_id == descriptor["media_client_id"]]
+                    for owner in owners:
+                        owner.revoke()
+                    for owner in owners:
+                        await owner.released.wait()
                 if prepared is not None:
                     await prepared.rollback()
-                if owned_source is not None:
-                    await owned_source.rollback_video()
-                if reservation is not None:
-                    release_media_reservation(descriptor) if descriptor is not None else reservation.release()
                 if session.live:
                     session.release_resource(media_key, value=descriptor)
                     session.release_resource(playback_key, value=playback)

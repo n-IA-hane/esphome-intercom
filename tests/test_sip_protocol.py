@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from .support.sip_policy import configured_registrar_policy
+from .permanent_media_support import make_memory_relay, close_relay
 
 from dataclasses import replace
 
@@ -32,6 +33,18 @@ from .voip_phase1_support import (
     types,
     unittest,
 )
+
+
+def _permanent_relay(*, released=None, **options):
+    fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
+    relay = make_memory_relay(
+        sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
+        sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt), **options)
+    if released is not None:
+        for leg in (relay.left_media, relay.right_media):
+            leg.stream.lease = types.SimpleNamespace(
+                release=lambda port=leg.local_port: released.append(port))
+    return relay
 
 
 class SipRegisteredTcpRecoveryTest(unittest.IsolatedAsyncioTestCase):
@@ -1081,22 +1094,8 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_rtp_relay_concurrent_stop_is_single_owner_and_failure_safe(self) -> None:
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            on_release=released.append,
-        )
-
-        class FakeTransport:
-            def __init__(self) -> None:
-                self.closed = 0
-
-            def close(self) -> None:
-                self.closed += 1
+        released = []
+        relay = _permanent_relay(released=released)
 
         class FailingVideoRelay:
             def __init__(self) -> None:
@@ -1110,52 +1109,46 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 await self.release.wait()
                 raise OSError("video teardown failed")
 
-        left_transport = FakeTransport()
-        right_transport = FakeTransport()
-        video = FailingVideoRelay()
-        relay.left_transport = left_transport  # type: ignore[assignment]
-        relay.right_transport = right_transport  # type: ignore[assignment]
-        relay.video_relay = video
-
+        left_transport, right_transport = relay.left_transport, relay.right_transport
+        codecs = (relay.left_media.receiver, relay.left_media.encoder,
+                  relay.right_media.receiver, relay.right_media.encoder)
+        video = relay.video_relay = FailingVideoRelay()
         first = asyncio.create_task(relay.stop())
         second = asyncio.create_task(relay.stop())
-        await video.entered.wait()
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertEqual(left_transport.closed, 1)
-        self.assertEqual(right_transport.closed, 1)
-        first.cancel()
-        await asyncio.sleep(0)
-        first.cancel()
-        await asyncio.sleep(0)
-        self.assertFalse(first.done())
-        video.release.set()
-        with self.assertRaises(asyncio.CancelledError):
-            await first
-        await second
-        await relay.stop()
+        try:
+            await video.entered.wait()
+            self.assertFalse(relay.connected)
+            # Detaching the connection cannot release either signaling leg.
+            self.assertEqual(released, [])
+            self.assertEqual((left_transport.close_calls, right_transport.close_calls), (0, 0))
+            self.assertEqual(codecs, (relay.left_media.receiver, relay.left_media.encoder,
+                                     relay.right_media.receiver, relay.right_media.encoder))
+            first.cancel()
+            await asyncio.sleep(0)
+            first.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(first.done())
+            video.release.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await first
+            await second
+            await relay.stop()
+            self.assertEqual(video.calls, 1)
+            self.assertEqual(released, [])
+            self.assertEqual((left_transport.close_calls, right_transport.close_calls), (0, 0))
+        finally:
+            video.release.set()
+            await asyncio.gather(first, second, return_exceptions=True)
+            await close_relay(relay)
+        self.assertEqual(sorted(released), [42000, 42002])
+        self.assertEqual((left_transport.close_calls, right_transport.close_calls), (1, 1))
 
-        self.assertEqual(video.calls, 1)
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertEqual(left_transport.closed, 1)
-        self.assertEqual(right_transport.closed, 1)
-
-    async def test_rtp_relay_stop_cancels_and_joins_inflight_start(self) -> None:
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            on_release=released.append,
-        )
-
-        class FakeSocket:
-            def __init__(self) -> None:
-                self.closed = False
-
-            def close(self) -> None:
-                self.closed = True
+    async def test_media_leg_close_cancels_and_joins_inflight_start(self) -> None:
+        # Binding now belongs to the permanent RTP/RTCP stream, independently
+        # of any relay. Exercise the same late endpoint-factory completion.
+        media = _load_intercom_module("media_leg")
+        ports = _load_intercom_module("media_ports")
+        released = []
 
         class FakeTransport:
             def __init__(self) -> None:
@@ -1164,82 +1157,74 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             def close(self) -> None:
                 self.closed = True
 
-        sockets = [FakeSocket(), FakeSocket()]
-        transports: list[FakeTransport] = []
-        entered = asyncio.Event()
-        resume = asyncio.Event()
+        allocated = []
+        transports = []
+        entered, resume = asyncio.Event(), asyncio.Event()
+        stream = media.MediaStream(42000, lease=types.SimpleNamespace(
+            release=lambda: released.append(42000)))
 
-        def fake_socket(_port: int) -> FakeSocket:
-            return sockets.pop(0)
+        def fake_socket(_port):
+            value = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            value.bind(("127.0.0.1", 0))
+            allocated.append(value)
+            return value
 
         async def delayed_endpoint(*_args, **_kwargs):
             entered.set()
             try:
                 await resume.wait()
             except asyncio.CancelledError:
-                # Model an endpoint factory that completes ownership transfer
-                # while cancellation is already in flight.
                 await resume.wait()
             transport = FakeTransport()
             transports.append(transport)
             return transport, object()
 
-        relay._rtp_socket = fake_socket  # type: ignore[method-assign]
-        loop = asyncio.get_running_loop()
-        with patch.object(
-            loop,
-            "create_datagram_endpoint",
-            side_effect=delayed_endpoint,
+        with patch.object(ports, "bind_sip_audio_socket", side_effect=fake_socket), patch.object(
+            asyncio.get_running_loop(), "create_datagram_endpoint", side_effect=delayed_endpoint,
         ):
-            start = asyncio.create_task(relay.start())
-            await entered.wait()
-            stop = asyncio.create_task(relay.stop())
+            start = asyncio.create_task(stream.start())
+            await asyncio.wait_for(entered.wait(), 1)
+            close = asyncio.create_task(stream.close())
             await asyncio.sleep(0)
-            self.assertFalse(stop.done())
+            self.assertFalse(close.done())
             resume.set()
-            with self.assertRaises(asyncio.CancelledError):
+            with self.assertRaisesRegex(RuntimeError, "ended while binding"):
                 await start
-            await stop
-            await relay.stop()
-
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertIsNone(relay.left_transport)
-        self.assertIsNone(relay.right_transport)
+            await close
+            await stream.close()
+        self.assertEqual(released, [42000])
+        self.assertIsNone(stream.rtp_transport)
+        self.assertIsNone(stream.rtcp_transport)
         self.assertTrue(all(transport.closed for transport in transports))
-        with self.assertRaisesRegex(RuntimeError, "already been stopped"):
-            await relay.start()
+        self.assertTrue(all(sock.fileno() == -1 for sock in allocated))
+        with self.assertRaisesRegex(RuntimeError, "has ended"):
+            await stream.start()
 
     async def test_rtp_relay_debug_write_failure_does_not_break_teardown(self) -> None:
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            on_release=released.append,
-        )
+        released = []
+        writes = []
+        relay = _permanent_relay(released=released, debug_capture=True,
+            capture_directory=Path("unused"), capture_name="failing-relay-debug")
         relay._capture_buffers["left"] = bytearray(b"audio")
 
         def fail_write() -> None:
+            writes.append(True)
             raise OSError("diagnostic filesystem unavailable")
 
-        relay._write_debug_capture_files = fail_write  # type: ignore[method-assign]
-
-        await relay.stop()
-        await relay.stop()
-
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertEqual(relay._capture_buffers, {})
+        relay._write_debug_capture_files = fail_write
+        try:
+            await relay.stop()
+            await relay.stop()
+            self.assertEqual(released, [])
+            self.assertEqual(relay._capture_buffers, {})
+            self.assertEqual(writes, [True])
+        finally:
+            await close_relay(relay)
+        self.assertEqual(sorted(released), [42000, 42002])
 
     def test_rtp_relay_debug_capture_rolls_back_partial_leg_group(self) -> None:
         fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-        )
+        relay = _permanent_relay()
         real_commit = sip_rtp_bridge.commit_capture_file
         commits = 0
 
@@ -1250,39 +1235,28 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 raise OSError("relay diagnostic rename failed")
             real_commit(temporary, destination)
 
-        with (
-            tempfile.TemporaryDirectory() as temp_dir,
-            patch.object(
-                sip_rtp_bridge,
-                "debug_capture_transaction",
-                side_effect=lambda _directory: contextlib.nullcontext(),
-            ),
-            patch.object(
-                sip_rtp_bridge,
-                "commit_capture_file",
-                side_effect=fail_second_commit,
-            ),
-            patch.object(sip_rtp_bridge, "prune_debug_captures"),
-        ):
-            directory = Path(temp_dir)
-            relay._capture_snapshot = {
-                "left": (b"left", fmt, directory / "left.wav"),
-                "right": (b"right", fmt, directory / "right.wav"),
-            }
-            with self.assertRaisesRegex(OSError, "rename failed"):
-                relay._write_debug_capture_files()
-            self.assertEqual(list(directory.iterdir()), [])
+        try:
+            with (
+                tempfile.TemporaryDirectory() as temp_dir,
+                patch.object(sip_rtp_bridge, "debug_capture_transaction",
+                    side_effect=lambda _directory: contextlib.nullcontext()),
+                patch.object(sip_rtp_bridge, "commit_capture_file", side_effect=fail_second_commit),
+                patch.object(sip_rtp_bridge, "prune_debug_captures"),
+            ):
+                directory = Path(temp_dir)
+                relay._capture_snapshot = {
+                    "left": (b"left", fmt, directory / "left.wav"),
+                    "right": (b"right", fmt, directory / "right.wav"),
+                }
+                with self.assertRaisesRegex(OSError, "rename failed"):
+                    relay._write_debug_capture_files()
+                self.assertEqual(list(directory.iterdir()), [])
+        finally:
+            asyncio.run(close_relay(relay))
 
     async def test_rtp_relay_child_cancellation_does_not_poison_teardown(self) -> None:
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            on_release=released.append,
-        )
+        released = []
+        relay = _permanent_relay(released=released)
 
         class CancelledVideoRelay:
             calls = 0
@@ -1291,72 +1265,67 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 self.calls += 1
                 raise asyncio.CancelledError
 
-        video = CancelledVideoRelay()
-        relay.video_relay = video
-
-        await relay.stop()
-        await relay.stop()
-
-        self.assertEqual(video.calls, 1)
-        self.assertEqual(released, [(42000, 42002)])
-        self.assertIsNone(relay.video_relay)
+        video = relay.video_relay = CancelledVideoRelay()
+        try:
+            await relay.stop()
+            await relay.stop()
+            self.assertEqual(video.calls, 1)
+            self.assertEqual(released, [])
+            self.assertIsNone(relay.video_relay)
+        finally:
+            await close_relay(relay)
+        self.assertEqual(sorted(released), [42000, 42002])
 
     async def test_rtp_relay_drops_debug_snapshot_when_writer_pool_is_full(self) -> None:
         capture_limits = _load_intercom_module("debug_capture")
-        reserved = 0
-        released: list[tuple[int, int]] = []
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=42000,
-            right_port=42002,
-            debug_capture=True,
-            capture_directory=Path("unused"),
-            capture_name="bounded-relay-debug",
-            on_release=released.append,
-        )
+        reserved, released = 0, []
+        relay = _permanent_relay(released=released, debug_capture=True,
+            capture_directory=Path("unused"), capture_name="bounded-relay-debug")
         relay._capture_buffers["left"].extend(b"audio")
         try:
-            for _index in range(
-                capture_limits.DEBUG_CAPTURE_MAX_PENDING_WRITES
-            ):
+            for _index in range(capture_limits.DEBUG_CAPTURE_MAX_PENDING_WRITES):
                 self.assertTrue(capture_limits.try_reserve_debug_capture_write())
                 reserved += 1
             await relay.stop()
+            self.assertEqual(released, [])
         finally:
             for _index in range(reserved):
                 capture_limits.release_debug_capture_write()
-
+            await close_relay(relay)
         self.assertEqual(relay.debug_capture_dropped_writes, 1)
         self.assertEqual(relay._capture_snapshot, {})
-        self.assertEqual(released, [(42000, 42002)])
+        self.assertEqual(sorted(released), [42000, 42002])
 
-    async def test_rtp_relay_partial_bind_failure_releases_first_socket(self) -> None:
-        first = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        first.bind(("127.0.0.1", 0))
-        blocker.bind(("127.0.0.1", 0))
-        left_port = first.getsockname()[1]
-        right_port = blocker.getsockname()[1]
+    async def test_media_leg_partial_bind_failure_releases_first_socket(self) -> None:
+        media = _load_intercom_module("media_leg")
+        # Fail RTCP after this same permanent leg has bound its RTP socket.
+        while True:
+            first = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            first.bind(("127.0.0.1", 0))
+            local_port = first.getsockname()[1]
+            try:
+                blocker.bind(("127.0.0.1", local_port + 1))
+                break
+            except OSError:
+                first.close()
+                blocker.close()
         first.close()
-        fmt = audio_format.AudioFormat(16000, "s16le", 1, 20)
-        relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
-            left_port=left_port,
-            right_port=right_port,
-        )
+        released = []
+        stream = media.MediaStream(local_port, lease=types.SimpleNamespace(
+            release=lambda: released.append(local_port)))
         try:
             with self.assertRaises(OSError):
-                await relay.start()
+                await stream.start()
             probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
-                probe.bind(("0.0.0.0", left_port))
+                probe.bind(("0.0.0.0", local_port))
             finally:
                 probe.close()
         finally:
+            await stream.close()
             blocker.close()
+        self.assertEqual(released, [local_port])
 
     async def test_incompatible_invite_200_is_acked_then_closed_with_bye(self) -> None:
         class FakeTransport:
@@ -2729,6 +2698,16 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
             remote_uri="sip:ESP@127.0.0.2",
             remote_target_uri="sip:ESP@127.0.0.2:5060",
         )
+        accepted = client.dialog
+        rejected = asyncio.Event()
+        send = client.transport.sendto
+
+        def observe_response(raw, addr):
+            send(raw, addr)
+            if sip.parse_message(raw).status_code == 488:
+                rejected.set()
+
+        client.transport.sendto = observe_response
 
         def request(method: str, cseq: int, *, remote_tag: str = "remote") -> bytes:
             return sip.build_request(
@@ -2745,15 +2724,25 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
                 b"v=0\r\na=sendonly\r\n",
             )
 
-        client.queue.put_nowait((request("INVITE", 2, remote_tag="wrong"), ("127.0.0.2", 5060)))
-        client.queue.put_nowait((request("INVITE", 3), ("127.0.0.2", 5060)))
-        client.queue.put_nowait((request("ACK", 3), ("127.0.0.2", 5060)))
-        client.queue.put_nowait((request("BYE", 4), ("127.0.0.2", 5060)))
-
-        self.assertEqual(await client.wait_for_dialog_termination(timeout=0.1), "remote_hangup")
-        responses = [sip.parse_message(raw) for raw, _addr in sent]
-        self.assertEqual([response.status_code for response in responses], [481, 488, 200])
-        self.assertIn("Session renegotiation is not supported", responses[1].header("Warning"))
+        watcher = asyncio.create_task(client.wait_for_dialog_termination())
+        try:
+            client.queue.put_nowait((request("INVITE", 2, remote_tag="wrong"), ("127.0.0.2", 5060)))
+            client.queue.put_nowait((request("INVITE", 3), ("127.0.0.2", 5060)))
+            client.queue.put_nowait((request("ACK", 3), ("127.0.0.2", 5060)))
+            await asyncio.wait_for(rejected.wait(), 1)
+            self.assertIs(client.dialog, accepted)
+            self.assertFalse(watcher.done())
+            client.queue.put_nowait((request("BYE", 4), ("127.0.0.2", 5060)))
+            self.assertEqual(await asyncio.wait_for(watcher, 1), "remote_hangup")
+            responses = [sip.parse_message(raw) for raw, _addr in sent]
+            self.assertEqual([response.status_code for response in responses], [481, 488, 200])
+            self.assertIn("Session renegotiation is not supported", responses[1].header("Warning"))
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+            client.dialog = None
+            client.transport = None
+            await client.close()
 
     async def test_refer_deadline_includes_serialization_with_reader_active(self):
         client, _current, _sent, _negotiated = self._confirmed_audio_client()
@@ -3507,7 +3496,10 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         published: list[object] = []
 
         async def on_media_update(_previous, updated, method):
-            self.assertEqual(method, "INVITE")
+            # The offer was already sent in our 200; this ACK contains the
+            # accepted answer, so the media layer must not initiate an offer
+            # to another leg or rewrite this contract as a remote offer.
+            self.assertEqual(method, "LOCAL_OFFER")
 
             async def commit() -> None:
                 committed.append(updated.remote_rtp_port)

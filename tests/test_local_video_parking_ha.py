@@ -203,7 +203,7 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
         supported = _ha_softphone_state(lab.hass, parker)['parking']['video_supported']
         if preparation != 'normal':
             from custom_components.voip_stack.local_call_media import LocalCallMedia
-            original_start = LocalCallMedia.start
+            original_start = LocalCallMedia.prepare
             entered, release = asyncio.Event(), asyncio.Event()
             snapshot = bridge.require_call(call_id)
             async def blocked(media):
@@ -212,7 +212,7 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
                 await release.wait()
                 raise RuntimeError('injected application preparation failure')
             with monkeypatch.context() as fault:
-                fault.setattr(LocalCallMedia, 'start', blocked)
+                fault.setattr(LocalCallMedia, 'prepare', blocked)
                 pending = asyncio.create_task(lab.hass.services.async_call('voip_stack', 'park',
                     {'device_id': 'device-' + parker}, blocking=True))
                 await asyncio.wait_for(entered.wait(), 2)
@@ -244,10 +244,15 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
             {'device_id': 'device-' + parker}, blocking=True, return_response=True)
         assert response['call_id'] == call_id
         application = lab.calls.resource_for(call_id, 'parking')
-        held_video_owner = application.media.video_relay is not None
-        assert supported and application.media.video_relay is not None
-        assert all(peer.video_format.direction == 'inactive' for peer in (
-            application.media.video_relay.left, application.media.video_relay.right))
+        hold = application.media.video_hold
+        held_video_owner = hold is not None
+        assert supported and hold is not None and hold.current
+        retained_owner = lab.calls.get_leg_media(call_id, f'local:{retained}')
+        retained_browser_owner = lab.calls.get_leg_media(call_id, f'browser:{retained}')
+        assert retained_owner is not None and retained_owner.video is hold.stream
+        retained_video_identity = (hold.stream, hold.stream.rtp_transport, hold.stream.rtcp_transport,
+            hold.stream.rtp_socket.fileno(), hold.stream.rtcp_socket.fileno(), hold.stream.lease)
+        assert hold.peer.video_format.encoding == 'VP8'
         assert lab.runtime.endpoints.get(retained).active_call_id == call_id
         assert not lab.runtime.endpoints.get(parker).active_call_id
         if pickup_kind == 'browser':
@@ -256,7 +261,11 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
             resumed = bridge.require_call(call_id)
             assert resumed.caller_endpoint_id == retained and resumed.callee_endpoint_id == 'local-c'
             assert resumed.video_active and resumed.video_direction_for(retained) == ('sendrecv' if retained_camera else 'recvonly')
-            assert not lab.runtime.rtp_port_pool['used']
+            assert lab.calls.get_leg_media(call_id, f'local:{retained}') is retained_owner
+            assert lab.calls.get_leg_media(call_id, f'browser:{retained}') is retained_browser_owner
+            assert not retained_owner.closed and not retained_browser_owner.closed
+            assert (hold.stream, hold.stream.rtp_transport, hold.stream.rtcp_transport,
+                hold.stream.rtp_socket.fileno(), hold.stream.rtcp_socket.fileno(), hold.stream.lease) == retained_video_identity
             left = bridge.acquire_media(call_id, retained, 'owner-a' if retained == 'local-a' else 'owner-b')
             right = bridge.acquire_media(call_id, 'local-c', 'owner-c')
             for sender, receiver in ((left, right), (right, left)):
@@ -269,17 +278,25 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
             await lab.hass.services.async_call('voip_stack', 'park',
                 {'device_id': 'device-' + retained}, blocking=True)
             assert get_parking_lot(lab.hass).calls['701'].session.call_id == call_id
-            assert lab.calls.resource_for(call_id, 'parking').media.video_relay is not None
+            second_hold = lab.calls.resource_for(call_id, 'parking').media.video_hold
+            assert second_hold is not None and second_hold.current
+            await until(lambda: retained_owner.closed and retained_browser_owner.closed)
+            assert retained_video_identity[-1].released
+            next_owner = lab.calls.get_leg_media(call_id, 'local:local-c')
+            next_browser_owner = lab.calls.get_leg_media(call_id, 'browser:local-c')
+            assert next_owner is not None and next_owner.video is second_hold.stream
             await lab.hass.services.async_call('voip_stack', 'pickup', {'device_id': 'device-' + parker,
                 'slot': '701', 'media_client_id': 'owner-repickup', 'send_video': True, 'accept_video': True}, blocking=True)
             assert bridge.require_call(call_id).caller_endpoint_id == 'local-c'
             assert bridge.require_call(call_id).callee_endpoint_id == parker
             assert bridge.require_call(call_id).video_active
-            assert not lab.runtime.rtp_port_pool['used']
+            assert lab.calls.get_leg_media(call_id, 'local:local-c') is next_owner
+            assert lab.calls.get_leg_media(call_id, 'browser:local-c') is next_browser_owner
+            assert not next_owner.closed and not next_browser_owner.closed
             return
         if pickup_kind == 'video-sip':
-            from custom_components.voip_stack.local_media_bridge import LocalMediaBridge
-            original_prepare = LocalMediaBridge.prepare
+            from custom_components.voip_stack.media_connections import PreparedMediaConnection
+            original_prepare = PreparedMediaConnection.prepare
             source = lab.calls.resource_for(call_id, 'browser_source')
             previous_invite, previous_descriptor = source.invite, source.media['invite']
             ports = set(lab.runtime.rtp_port_pool['used'])
@@ -290,7 +307,7 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
                 raise RuntimeError('injected pickup preparation failure')
 
             with monkeypatch.context() as fault:
-                fault.setattr(LocalMediaBridge, 'prepare', classmethod(fail_pickup))
+                fault.setattr(PreparedMediaConnection, 'prepare', classmethod(fail_pickup))
                 outcome = await picker.invite(target='701', remote_host='127.0.0.1',
                     remote_sip_port=lab.runtime.transport_config['sip_port'], timeout=3)
                 if outcome == 'ringing':
@@ -314,7 +331,8 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
         assert outcome == 'in_call', 'A normal audio phone must retrieve a parked local video conversation'
         media = audio_ws_view._active_softphone_media_session(lab.hass, retained)
         descriptor = lab.calls.resource_for(call_id, 'softphone_media')
-        assert media.local_rtp_port == descriptor['rtp_reservation'].ports[0]
+        assert media.audio_leg is descriptor['audio_leg']
+        assert media.local_rtp_port == descriptor['audio_leg'].local_port
         source_audio = Browser()
         browsers.append(source_audio)
         tasks.append(asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, source_audio, media,
@@ -388,8 +406,11 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
                             pending.cancel()
                         await asyncio.gather(pending, return_exceptions=True)
                 assert lab.calls.resource_for(call_id, 'relay') is owner
-                assert source.invite.video_format.direction == previous_direction
-                assert source.caller_video_send is retained_camera
+                # Cancellation restores the media route, while the latest OFF
+                # still revokes permission. A compensating update cannot grant
+                # the camera again; a later explicit ON below can do so.
+                assert source.invite.video_format.direction == 'recvonly'
+                assert source.caller_video_send is False
                 assert not owner.video_relay._staged_peers
             for enabled in (False, True, retained_camera):
                 await lab.hass.services.async_call('voip_stack', 'set_send_video',
@@ -398,12 +419,19 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
                 (tmp_path / 'public-camera-intent.json').write_text(json.dumps({
                     'send_video_requested': enabled, 'effective_can_send': effective.can_send,
                     'effective_can_receive': effective.can_receive,
+                    'descriptor_direction': descriptor.get('video_direction'),
+                    'source_direction': source.invite.video_format.direction,
+                    'source_receive': source.caller_video_receive,
+                    'relay_peer_directions': [lab.calls.resource_for(call_id, 'relay').video_relay.left.video_format.direction,
+                        lab.calls.resource_for(call_id, 'relay').video_relay.right.video_format.direction],
                     'source_state': _ha_softphone_state(lab.hass, retained)}, indent=2) + '\n')
                 assert effective.can_send is enabled
-                assert effective.can_receive
+                assert effective.can_receive, (descriptor.get('video_direction'), source.invite.video_format.direction,
+                    source.caller_video_receive, lab.calls.resource_for(call_id, 'relay').video_relay.left.video_format.direction,
+                    lab.calls.resource_for(call_id, 'relay').video_relay.right.video_format.direction)
             video = video_ws_view._active_video_session(lab.hass, retained)
             assert video is not None and video.can_send is retained_camera and video.can_receive
-            video_ws_view._detach_video_socket(lab.hass, video)
+            video_ws_view._bind_video_stream(lab.hass, video)
             browser_video = Browser()
             browsers.append(browser_video)
             tasks.append(asyncio.create_task(video_ws_view._run_video_session(lab.hass, browser_video, video,
@@ -476,18 +504,22 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
                                history=received_history)
         else:
             relay = lab.calls.resource_for(call_id, 'relay')
-            assert relay.video_relay is not None
-            assert relay.video_relay.left.video_format.direction == 'inactive'
+            assert relay.video_relay is None
+            assert lab.calls.get_leg_media(call_id, f'local:{retained}') is retained_owner
+            assert (hold.stream, hold.stream.rtp_transport, hold.stream.rtcp_transport,
+                hold.stream.rtp_socket.fileno(), hold.stream.rtcp_socket.fileno(), hold.stream.lease) == retained_video_identity
         await lab.hass.services.async_call('voip_stack', 'park', {'device_id': 'device-bedroom0'}, blocking=True)
         parked_again = lab.calls.resource_for(call_id, 'parking')
-        assert parked_again is not None and parked_again.media.video_relay is not None
-        assert parked_again.video_source.video_format.direction == 'sendrecv'
+        assert parked_again is not None and parked_again.media.video_hold is not None
+        assert parked_again.media.video_hold.current
+        assert parked_again.media.video_hold.stream is retained_owner.video
         await lab.hass.services.async_call('voip_stack', 'pickup', {'device_id': 'device-local-c',
             'slot': '701', 'media_client_id': 'owner-c', 'send_video': True, 'accept_video': True}, blocking=True)
         resumed = bridge.require_call(call_id)
         assert resumed.caller_endpoint_id == retained and resumed.callee_endpoint_id == 'local-c'
         assert resumed.video_direction_for(retained) == ('sendrecv' if retained_camera else 'recvonly')
-        assert not lab.runtime.rtp_port_pool['used']
+        assert lab.calls.get_leg_media(call_id, f'local:{retained}') is retained_owner
+        assert not retained_owner.closed and not retained_browser_owner.closed
     finally:
         owner = lab.calls.resource_for(call_id, 'relay') if call_id else None
         video = getattr(owner, 'video_relay', None)

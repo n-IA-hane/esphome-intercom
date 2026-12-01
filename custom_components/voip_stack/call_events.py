@@ -247,6 +247,17 @@ def fire_call_event(
         context = Context()
     fire_with_call_context(hass, CALL_EVENT, event, context)
     fire_with_call_context(hass, SIP_CALL_STATE_EVENT, event, context)
+    if scope == "session":
+        # Media and phone publication are separate commits. Wake the exact
+        # endpoint worker after the authoritative phone state is available;
+        # RTP counters do not publish lifecycle or manufacture generations.
+        from .runtime_data import runtime_data
+        runtime = runtime_data(hass)
+        audio = (runtime.media.sessions_for("audio").get((
+            session.call_id if session is not None else call_id,
+            str(event.get("endpoint_id") or ""))) if runtime is not None else None)
+        if audio is not None:
+            audio.update_event.set()
     if event.get("route_request") or event["state"] == "route_requested":
         fire_with_call_context(hass, SIP_ROUTE_REQUEST_EVENT, event, context)
     if event.get("direction") == "incoming" and (

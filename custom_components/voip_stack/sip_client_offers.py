@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from .core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from .core.media.payload_map import PayloadConflict, PayloadMap
+from .core.media.local_offer import LocalOfferExchange, LocalOfferOutcome, LocalOfferStatus
 from .core import sdp, sip
 from .core.sip_auth import DigestChallengeTracker, build_digest_authorization
+from .core.sip_reliable import next_reliable_provisional, requires_prack
 from .core.sip_dialog import PreparedDialogIdentity, build_dialog_request
 import logging
 
@@ -35,13 +38,68 @@ class SipLocalOffers:
         extra_headers: tuple[tuple[str, str], ...] = (),
         response_callback=None,
     ) -> SipDialog | None:
-        """Change video with one serialized in-dialog offer, without publishing it."""
+        """Compatibility adapter for the shared typed local-offer result."""
+        outcome = await self.async_prepare_local_offer(
+            local_video_rtp_port=local_video_rtp_port, video_formats=video_formats,
+            video_direction=video_direction, timeout=timeout,
+            offer_template=offer_template, expected_dialog=expected_dialog,
+            media_sockets=media_sockets, _restore_media_endpoints=_restore_media_endpoints,
+            session_refresh=session_refresh, extra_headers=extra_headers,
+            response_callback=response_callback,
+        )
+        return outcome.candidate
+
+
+    async def async_prepare_local_offer(
+        self,
+        *,
+        local_video_rtp_port: int,
+        video_formats: tuple[sdp.RtpVideoFormat, ...],
+        video_direction: str = "sendrecv",
+        timeout: float = 8.0,
+        offer_template: str | None = None,
+        expected_dialog: SipDialog | None = None,
+        media_sockets: dict | None = None,
+        _restore_media_endpoints: dict | None = None,
+        session_refresh: bool = False,
+        extra_headers: tuple[tuple[str, str], ...] = (),
+        response_callback=None,
+    ) -> LocalOfferOutcome[SipDialog]:
+        """Prepare one complete accepted contract under the shared outcome rules."""
+
+        exchange = LocalOfferExchange[SipDialog](previous=expected_dialog or self.dialog)
+        accepted_fallback = None
+        accepted_dialog = None
+        accepted_target = ""
+
+        def settle(candidate=None, *, retain_accepted=True):
+            if (candidate is None and retain_accepted and accepted_fallback is not None
+                    and self.dialog is exchange.previous
+                    and exchange.sip_status >= 300 and exchange.sip_status not in {408, 481}):
+                # A declined optional retry cannot undo the preceding 2xx.
+                # Hand its complete audio/video generation to the media owner.
+                self._prepared_reinvite = accepted_fallback
+                candidate = accepted_fallback[1]
+                exchange.reason = "Optional retry declined; preceding accepted media remains authoritative"
+            exchange.candidate = candidate
+            outcome = exchange.settle(self.dialog)
+            if (outcome.status is LocalOfferStatus.DIALOG_ENDED
+                    and exchange.previous is not None and self.dialog is exchange.previous):
+                remote = accepted_dialog or exchange.previous
+                self._start_bye_request_transaction(
+                    remote.remote_host, remote.remote_sip_port,
+                    accepted_target or remote.remote_target_uri or remote.remote_uri,
+                    remote.local_uri, remote.remote_uri, route_set=remote.route_set,
+                )
+                self._prepared_reinvite = None
+                self.dialog = None
+            return outcome
 
         deadline = asyncio.get_running_loop().time() + timeout
         try:
             await asyncio.wait_for(self._local_offer_lock.acquire(), timeout=timeout)
         except TimeoutError:
-            return None
+            return settle()
         try:
             current = self.dialog
             offered_video = tuple(video_formats)
@@ -59,7 +117,8 @@ class SipLocalOffers:
                 or local_video_port < 0
                 or (removing_video and current.video_format is None and not session_refresh)
             ):
-                return None
+                return settle()
+            exchange.previous = current
             if current._local_media_endpoints is None:
                 current._local_media_endpoints = dict(self.media_endpoints)
             mapped_endpoints = (self.media_endpoints if _restore_media_endpoints is None
@@ -68,14 +127,14 @@ class SipLocalOffers:
                 previous_endpoint = mapped_endpoints.get("video")
                 if previous_endpoint is None or previous_endpoint.local_port != local_video_port:
                     if media_sockets is None or self.discover_media_sockets is None:
-                        return None
+                        return settle()
                     if set(media_sockets) != {"video", "video_rtcp"} or media_sockets["video"].getsockname()[1] != local_video_port:
-                        return None
+                        return settle()
                     try:
                         async with asyncio.timeout(min(3, max(0, deadline - asyncio.get_running_loop().time()))):
                             additional = await self.discover_media_sockets(media_sockets)
                     except (OSError, ValueError):
-                        return None
+                        return settle()
                     mapped_endpoints = {**mapped_endpoints, **additional}
             fallback_target = ""
             imageattr_round = 0
@@ -139,21 +198,22 @@ class SipLocalOffers:
                         "SIP local video re-INVITE could not be prepared call_id=%s",
                         self.dialog_ids.call_id,
                     )
-                    return None
+                    return settle()
 
                 try:
                     await asyncio.wait_for(self._dialog_request_lock.acquire(), timeout=max(0, deadline - asyncio.get_running_loop().time()))
                 except TimeoutError:
-                    return None
+                    return settle()
                 try:
                     if self.dialog is not current:
-                        return None
+                        return settle()
                     _LOGGER.info(
                         "SIP TX re-INVITE call_id=%s offered=[%s]",
                         self.dialog_ids.call_id,
                         ", ".join(sdp.offered_media_descriptions(offer)),
                     )
                     early_candidate: SipDialog | None = None
+                    early_reliable = False
                     final_addr = (next_host, next_port)
 
                     async def handle_request(message, addr) -> None:
@@ -164,15 +224,19 @@ class SipLocalOffers:
                             raise ConnectionAbortedError(terminal)
 
                     async def handle_provisional(message, addr) -> None:
-                        nonlocal early_candidate
+                        nonlocal early_candidate, early_reliable, accepted_dialog, accepted_fallback
+                        reliable = requires_prack(message)
+                        if reliable and next_reliable_provisional(message, self._reliable_rseq) is None:
+                            return
                         status = int(message.status_code or 0)
                         self.last_sip_status_code = status
                         self.last_sip_reason = message.reason
                         if not await self._ack_reliable_provisional(
-                            message, addr, process_early_media=False
+                            message, addr, process_early_media=False,
+                            timeout=max(0.0, deadline - asyncio.get_running_loop().time()),
                         ):
                             raise ConnectionAbortedError("provisional_rejected")
-                        if message.body:
+                        if message.body and not early_reliable:
                             early_candidate = self._dialog_candidate_from_answer(
                                 current,
                                 offer,
@@ -192,6 +256,19 @@ class SipLocalOffers:
                                     early_candidate = None
                             if early_candidate is None or self._closing or self._closed:
                                 raise ConnectionAbortedError("invalid_early_answer")
+                            if reliable:
+                                # Provisional responses do not refresh a confirmed
+                                # dialog's target. The final2xx does that separately.
+                                early_candidate = replace(early_candidate, remote_target_uri=current.remote_target_uri)
+                                early_reliable = True
+                                exchange.accepted_answer = True
+                                accepted_dialog = early_candidate
+                                accepted_fallback = (
+                                    current, replace(early_candidate, imageattr_fallback_needed=False),
+                                    offered_video if early_candidate.video_format is not None else (),
+                                    video_direction if early_candidate.video_format is not None else "inactive",
+                                    mapped_endpoints,
+                                )
 
                     def capture_final(_message, addr) -> None:
                         nonlocal final_addr
@@ -202,28 +279,28 @@ class SipLocalOffers:
                             request, next_host, next_port, method="INVITE", timeout=max(0, deadline - asyncio.get_running_loop().time()),
                             active=lambda: self.dialog is current,
                             on_provisional=handle_provisional, on_final=capture_final,
+                            on_sent=exchange.mark_sent,
                         )
-                    except (ConnectionAbortedError, ConnectionError, OSError):
-                        return None
+                    except (ConnectionAbortedError, ConnectionError, OSError, sip.SipError, sdp.SdpError, ValueError) as error:
+                        exchange.reason = str(error)
+                        return settle()
+                    if message is not None:
+                        exchange.received(int(message.status_code or 0), message.reason)
                     if response_callback is not None:
                         response_callback(message)
                     if message is None:
-                        self._start_bye_request_transaction(
-                            current.remote_host,
-                            current.remote_sip_port,
-                            current.remote_target_uri or current.remote_uri,
-                            current.local_uri,
-                            current.remote_uri,
-                            route_set=current.route_set,
-                        )
-                        self.dialog = None
-                        return None
+                        exchange.reason = "Request Timeout" if exchange.sent else "Offer not sent"
+                        return settle()
                     addr = final_addr
                     status = int(message.status_code or 0)
                     self.last_sip_status_code = status
                     self.last_sip_reason = message.reason
                     if 200 <= status < 300:
-                        candidate = (
+                        try:
+                            accepted_target = sip.contact_target_uri(message) or current.remote_target_uri or current.remote_uri
+                        except (TypeError, ValueError, sip.SipError):
+                            accepted_target = current.remote_target_uri or current.remote_uri
+                        candidate = early_candidate if early_reliable else (
                             self._dialog_candidate_from_answer(
                                 current,
                                 offer,
@@ -239,26 +316,26 @@ class SipLocalOffers:
                             else early_candidate
                         )
                         if candidate is not None:
+                            candidate = replace(candidate, remote_target_uri=accepted_target)
                             try:
                                 candidate = await async_normalize_media_contract(
                                     candidate, timeout=max(0, deadline - asyncio.get_running_loop().time()))
                             except MediaAddressError:
                                 candidate = None
+                        if candidate is not None:
+                            accepted_dialog = candidate
                         if self._closing or self._closed:
                             candidate = None
                         remote_tag = sip.extract_tag(message.header("To"))
-                        ack_target = (
-                            candidate.remote_target_uri
-                            if candidate is not None
-                            else current.remote_target_uri or current.remote_uri
-                        )
+                        ack_target = accepted_target
                         try:
                             async with asyncio.timeout_at(deadline):
                                 signaling = await self._prepare_dialog_signaling_target(ack_target, current.route_set)
                         except (OSError, RuntimeError, TimeoutError, sip.SipError):
-                            return None
+                            exchange.reason = "Accepted answer signaling target is unusable"
+                            return settle()
                         if self.dialog is not current:
-                            return None
+                            return settle()
                         self._commit_dialog_signaling_target(signaling)
                         acked = self._send_ack(
                             current.remote_host,
@@ -271,17 +348,15 @@ class SipLocalOffers:
                             remote_tag=remote_tag,
                         )
                         if candidate is None or not acked:
-                            self._start_bye_request_transaction(
-                                current.remote_host,
-                                current.remote_sip_port,
-                                ack_target,
-                                current.local_uri,
-                                current.remote_uri,
-                                route_set=current.route_set,
-                            )
-                            self.dialog = None
-                            return None
+                            exchange.reason = "Accepted answer cannot be applied" if candidate is None else "ACK failed"
+                            return settle()
                         if candidate.imageattr_fallback_needed and imageattr_round == 0:
+                            accepted_fallback = (
+                                current, replace(candidate, imageattr_fallback_needed=False),
+                                offered_video if candidate.video_format is not None else (),
+                                video_direction if candidate.video_format is not None else "inactive",
+                                mapped_endpoints,
+                            )
                             imageattr_round += 1
                             offered_video = sdp.remove_image_attributes(offered_video)
                             offer_template = sdp.remove_image_attributes(offer)
@@ -298,7 +373,7 @@ class SipLocalOffers:
                             ),
                             mapped_endpoints,
                         )
-                        return candidate
+                        return settle(candidate)
                     self._send_invite_error_ack(
                         message,
                         addr[0],
@@ -316,15 +391,18 @@ class SipLocalOffers:
                             challenge = challenges.claim(header, message.header_values(
                                 "Proxy-Authenticate" if status == 407 else "WWW-Authenticate"))
                         except ValueError:
-                            return None
+                            return settle()
                         pending_auth[header] = (challenge, 0)
                         continue
-                    if status in {408, 481}:
-                        self.dialog = None
-                    return None
+                    return settle()
                 finally:
                     self._dialog_request_lock.release()
+            return settle()
         finally:
+            if exchange.outcome is None:
+                # Cancellation or a transport exception after sending an offer
+                # must not revive a possibly replaced remote contract.
+                settle(retain_accepted=False)
             self._local_offer_lock.release()
 
 
@@ -376,7 +454,8 @@ class SipLocalOffers:
 
 
     async def restore_prepared_reinvite(self, previous: SipDialog, candidate: SipDialog,
-                                       *, video_offer_formats=None) -> SipDialog | None:
+                                       *, video_offer_formats=None,
+                                       commit: bool = True) -> SipDialog | None:
         """Compensate a remotely accepted offer while its dialog is still ours."""
         if self.dialog is previous:
             if not self.commit_prepared_reinvite(previous, candidate):
@@ -387,16 +466,24 @@ class SipLocalOffers:
             item for item in (previous.video_format, candidate.video_format) if item is not None)
         if video_offer_formats is not None:
             formats = video_offer_formats(formats)
+        # Compensation cannot grant receive consent revoked by a newer user
+        # intent. Direction conversion remains in the common SDP policy.
+        restore_direction = sdp.constrained_video_direction(
+            sdp.local_direction_for_remote(previous.local_video_direction or "inactive"),
+            allow_send=True, allow_receive=self.video_receive_allowed,
+        )
         restored = await self.async_prepare_video_reinvite(
             local_video_rtp_port=previous.local_video_rtp_port if previous.video_format else 0,
             video_formats=tuple(formats),
-            video_direction=previous.local_video_direction or "inactive",
+            video_direction=restore_direction,
             offer_template=previous.local_sdp_body,
             expected_dialog=candidate,
             _restore_media_endpoints=previous._local_media_endpoints,
+            session_refresh=not bool(formats),
         )
-        if restored is not None and self.commit_prepared_reinvite(candidate, restored):
-            return restored
+        if restored is not None:
+            if not commit or self.commit_prepared_reinvite(candidate, restored):
+                return restored
         if self.dialog is candidate:
             await self.terminate(timeout=1.5)
         return None
@@ -411,7 +498,7 @@ class SipLocalOffers:
 
         prepared = self._prepared_reinvite
         if (
-            (prepared is None or prepared[:2] != (previous, candidate))
+            (prepared is None or prepared[0] is not previous or prepared[1] is not candidate)
             and self.dialog is not candidate
         ):
             return

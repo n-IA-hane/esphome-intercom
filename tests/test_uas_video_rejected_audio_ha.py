@@ -204,13 +204,19 @@ async def test_inbound_send_video_preserves_active_audio_owner(lab, monkeypatch,
         assert store["video_failure_reason"] == ("" if accept_video else "video_rejected")
         if not accept_video:
             assert media["local_video_rtp_port"] == 0
-            assert all(media.get(key) is None for key in ("video_rtp_socket", "video_rtcp_socket", "video_rtp_reservation"))
-            assert set(lab.runtime.rtp_port_pool.get("used", ())) == used_before
+            retained_video = lab.calls.get_leg_media(call_id, call_id).video
+            assert retained_video is media["video_stream"]
+            assert media["video_rtp_socket"] is retained_video.rtp_socket
+            assert media["video_rtcp_socket"] is retained_video.rtcp_socket
+            assert not retained_video.closed and not retained_video.lease.released
+            assert set(lab.runtime.rtp_port_pool.get("used", ())) == used_before | {retained_video.local_port}
             offered_video = sdp.parse_video_sdp(peer.requests[0].body)
             assert offered_video is not None and offered_video["media_port"] > 0
+            assert offered_video["media_port"] == retained_video.local_port
             for port in (offered_video["media_port"], offered_video["media_port"] + 1):
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                    probe.bind(("0.0.0.0", port))
+                    with pytest.raises(OSError):
+                        probe.bind(("0.0.0.0", port))
         if audio_delta:
             await until(lambda: any(item.get("type") == "media_update" for item in browser.contracts))
         # Audio continues on the previous route while the offer is pending.
@@ -246,6 +252,10 @@ async def test_inbound_send_video_preserves_active_audio_owner(lab, monkeypatch,
         browser.force_close()
         await asyncio.wait_for(worker, 2)
         assert_call_resources_released(lab)
+        if not accept_video:
+            assert retained_video.closed and retained_video.lease.released
+            assert retained_video.rtp_socket.fileno() == -1
+            assert retained_video.rtcp_socket.fileno() == -1
     finally:
         browser.force_close()
         if not invite.done():

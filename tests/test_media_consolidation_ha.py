@@ -1,5 +1,7 @@
 """Production media contracts for the approved standard-SDP consolidation."""
 
+from custom_components.voip_stack.media_leg import MediaStream
+
 from dataclasses import replace
 import math
 from time import perf_counter
@@ -15,6 +17,9 @@ from custom_components.voip_stack.core.media.bridge import payload_relay_compati
 from custom_components.voip_stack.core.media.payload_map import PayloadMap
 from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
 from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+from .permanent_media_support import (
+    make_relay, make_memory_relay, close_relay, MemoryDatagramTransport, connect_memory_video,
+)
 
 pytestmark = pytest.mark.ha
 
@@ -179,26 +184,30 @@ def test_source_transition_needs_two_consecutive_valid_packets():
     assert not state.admit(pcm_packet(1, ssrc=7))
 
 
-class Transport:
+class Transport(MemoryDatagramTransport):
     def __init__(self):
-        self.sent = []
+        super().__init__()
 
     def sendto(self, data, address):
         self.sent.append(rtp.parse_packet(data))
 
 
-def test_encoded_relay_preserves_sequence_loss_reorder_and_timestamps():
+async def test_encoded_relay_preserves_sequence_loss_reorder_and_timestamps(monkeypatch):
     fmt = sdp.RtpPcmFormat(96, "L16", 8000, 1, 20, max_frame_ms=20)
     left = RtpPeer("192.0.2.2", 40000, 96, fmt.audio_format, rtp_format=fmt)
     right = RtpPeer("192.0.2.3", 41000, 97, fmt.audio_format,
                     rtp_format=replace(fmt, payload_type=97), sequence=100, timestamp=1000)
-    relay = SipRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
-    relay.right_transport = Transport()
+    relay = make_memory_relay(left, right, transports=(Transport(), Transport()))
+    def unexpected_decode(*_args, **_kwargs):
+        pytest.fail("An encoded relay must not decode or arm a PCM reorder timer")
+    monkeypatch.setattr(relay.left_media.receiver, "decode_rtp", unexpected_decode)
+    monkeypatch.setattr(relay.left_media.receiver, "decode_native_rtp", unexpected_decode)
     for sequence in (0, 2, 1, 2, 4):
-        relay.handle_packet("left", rtp.build_packet(pcm_packet(sequence)), (left.host, left.port))
+        relay.left_media.stream.receive(rtp.build_packet(pcm_packet(sequence)), (left.host, left.port))
     assert [packet.sequence for packet in relay.right_transport.sent] == [100, 102, 101, 104]
     assert [packet.timestamp for packet in relay.right_transport.sent] == [1000, 1320, 1160, 1640]
-    assert relay.left_decoder is None and relay.right_encoder is None
+    assert relay.left_media.receiver.pending_reorder_deadline is None
+    await close_relay(relay)
 
 
 @pytest.mark.parametrize("source_rate,target_rate,stop_hz", [
@@ -229,7 +238,7 @@ def test_streaming_downsampling_rejects_independent_out_of_band_signal(
     assert alias_db < -55
 
 
-def test_rtp_dtmf_bridge_keeps_progress_duration_and_end_without_repeating_ivr_callback():
+async def test_rtp_dtmf_bridge_keeps_progress_duration_and_end_without_repeating_ivr_callback():
     from custom_components.voip_stack.dtmf import build_telephone_event_payload
 
     fmt = sdp.RtpPcmFormat(96, "L16", 8000, 1, 20, max_frame_ms=20)
@@ -240,22 +249,22 @@ def test_rtp_dtmf_bridge_keeps_progress_duration_and_end_without_repeating_ivr_c
                     dtmf_clock_rate=8000, send_dtmf_clock_rate=16000,
                     send_dtmf_payload_type=111)
     callbacks = []
-    relay = SipRtpRelay(left=left, right=right, left_port=42000, right_port=42002,
+    relay = make_memory_relay(left, right, transports=(Transport(), Transport()),
                        on_dtmf=lambda *args: callbacks.append(args))
-    relay.right_transport = Transport()
     for sequence, duration, ended in ((1, 400, False), (2, 8000, False), (3, 9600, True), (4, 9600, True)):
         incoming = rtp.RtpPacket(101, sequence, 1000, 7,
             build_telephone_event_payload("5", duration=duration, end=ended), marker=sequence == 1)
-        relay.handle_packet("left", rtp.build_packet(incoming), (left.host, left.port))
+        relay.left_media.stream.receive(rtp.build_packet(incoming), (left.host, left.port))
     packets = relay.right_transport.sent
     assert callbacks == [("left", "5", "rtp_event")]
     assert [int.from_bytes(packet.payload[2:4], "big") for packet in packets] == [800, 16000, 19200, 19200]
     assert [bool(packet.payload[1] & 128) for packet in packets] == [False, False, True, True]
     assert {packet.payload_type for packet in packets} == {111}
     assert len({packet.timestamp for packet in packets}) == 1
+    await close_relay(relay)
 
 
-def test_mixed_video_transcoding_keeps_feedback_for_the_relayed_direction():
+async def test_mixed_video_transcoding_keeps_feedback_for_the_relayed_direction():
     from custom_components.voip_stack.core import video_rtcp
     from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 
@@ -269,19 +278,20 @@ def test_mixed_video_transcoding_keeps_feedback_for_the_relayed_direction():
     video = sdp.RtpVideoFormat(payload_type=102, encoding="H264")
     left = VideoRtpPeer("192.0.2.2", 40000, 40001, video, rx_ssrc=7)
     right = VideoRtpPeer("192.0.2.3", 41000, 41001, replace(video, payload_type=103), rx_ssrc=8)
-    relay = SipVideoRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(42000), right_stream=MediaStream(42002))
     relay._transcode.directions = {"left"}
-    transport = RtcpTransport()
-    relay._transports[("right", True)] = transport
+    connect_memory_video(relay)
+    transport = relay.right_stream.rtcp_transport
     feedback = video_rtcp.build_pli(7, 8)
     sender = video_rtcp.build_sender_compound(7, None, ntp_seconds=1, ntp_fraction=0,
         rtp_timestamp=1000, packet_count=2, octet_count=2000)
     relay.handle_rtcp("left", sender + feedback, (left.host, left.rtcp_port))
     assert len(transport.sent) == 1
-    packets = video_rtcp.parse_compound(transport.sent[0])
+    packets = video_rtcp.parse_compound(transport.sent[0][0])
     assert [packet.packet_type for packet in packets] == [201, 202, 206]
     assert packets[0].fmt == 0 and packets[0].payload == (7).to_bytes(4, "big")
     assert packets[-1].payload == (7).to_bytes(4, "big") + (8).to_bytes(4, "big")
+    await relay.stop()
 
 
 @pytest.mark.parametrize("source_rate,target_rate", [(8000, 48000), (16000, 48000), (8000, 16000)])
@@ -353,7 +363,7 @@ def test_bridge_preserves_the_destination_receiver_rate_when_source_is_narrower(
     assert optimized.recv_rtp_formats[0].sample_rate == 16000
 
 
-def test_long_dtmf_clock_conversion_preserves_elapsed_time_across_segments():
+async def test_long_dtmf_clock_conversion_preserves_elapsed_time_across_segments():
     from custom_components.voip_stack.dtmf import build_telephone_event_payload
 
     source = sdp.RtpPcmFormat(96, "L16", 8000, 1, 20, max_frame_ms=20)
@@ -363,13 +373,12 @@ def test_long_dtmf_clock_conversion_preserves_elapsed_time_across_segments():
     right = RtpPeer("192.0.2.3", 41000, 97, target.audio_format, rtp_format=target,
                     dtmf_payload_type=110, dtmf_clock_rate=48000)
     callbacks = []
-    relay = SipRtpRelay(left=left, right=right, left_port=42000, right_port=42002,
+    relay = make_memory_relay(left, right, transports=(Transport(), Transport()),
                        on_dtmf=lambda *args: callbacks.append(args))
-    relay.right_transport = Transport()
     for sequence, duration, ended in ((1, 400, False), (2, 40000, False), (3, 48000, True)):
         packet = rtp.RtpPacket(101, sequence, 1000, 7,
             build_telephone_event_payload("5", duration=duration, end=ended), marker=sequence == 1)
-        relay.handle_packet("left", rtp.build_packet(packet), (left.host, left.port))
+        relay.left_media.stream.receive(rtp.build_packet(packet), (left.host, left.port))
     packets = relay.right_transport.sent
     elapsed = [((packet.timestamp - packets[0].timestamp) & 0xFFFFFFFF)
                + int.from_bytes(packet.payload[2:4], "big") for packet in packets]
@@ -377,6 +386,7 @@ def test_long_dtmf_clock_conversion_preserves_elapsed_time_across_segments():
     assert sum(bool(packet.payload[1] & 128) for packet in packets) == 1
     assert callbacks == [("left", "5", "rtp_event")]
     assert len({packet.timestamp for packet in packets}) > 1
+    await close_relay(relay)
 
 
 def test_segmented_input_press_triggers_ivr_only_once():
@@ -394,43 +404,78 @@ def test_segmented_input_press_triggers_ivr_only_once():
     assert {report.timestamp for report in results} == {1000}
 
 
-async def test_reversing_existing_relay_retains_sources_and_recording_roles():
-    from custom_components.voip_stack.sip_rtp_bridge import _RelayProtocol
+async def test_reversing_existing_relay_retains_sources_and_recording_roles(socket_enabled):
+    """A new graph reverses roles while both real RTP/RTCP legs remain fixed."""
+    import asyncio
+    import socket
+    import struct
 
-    class OwnedTransport(Transport):
-        def __init__(self, protocol):
-            super().__init__()
-            self.protocol = protocol
-
-        def get_protocol(self):
-            return self.protocol
-
-        def is_closing(self):
-            return False
-
-        def close(self):
-            pass
-
+    peers = []
+    for _ in range(2):
+        peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        peer.bind(("127.0.0.1", 0))
+        peer.setblocking(False)
+        peers.append(peer)
     fmt = sdp.RtpPcmFormat(96, "L16", 8000, 1, 20, max_frame_ms=20)
-    left = RtpPeer("192.0.2.2", 40000, 96, fmt.audio_format, rtp_format=fmt)
-    right = RtpPeer("192.0.2.3", 41000, 96, fmt.audio_format, rtp_format=fmt)
-    relay = SipRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
-    relay.left_transport = OwnedTransport(_RelayProtocol(relay, "left"))
-    relay.right_transport = OwnedTransport(_RelayProtocol(relay, "right"))
+    left = RtpPeer("127.0.0.1", peers[0].getsockname()[1], 96, fmt.audio_format, rtp_format=fmt)
+    right = RtpPeer("127.0.0.1", peers[1].getsockname()[1], 96, fmt.audio_format, rtp_format=fmt)
+    relay = make_relay(left, right)
+    reverse = None
     observed = []
-    detach = relay.observe_audio(lambda side, pcm, audio: observed.append(side))
+    removers = []
+    loop = asyncio.get_running_loop()
+
+    def identity(leg):
+        return (leg, leg.stream, leg.transport, leg.stream.rtcp_transport,
+            leg.stream.rtp_socket.fileno(), leg.stream.rtcp_socket.fileno(),
+            leg.receiver, leg.receiver.receive_state, leg.encoder, leg.sender)
+
+    async def exchange(route, sender, receiver, side, sequence, ssrc, value):
+        from custom_components.voip_stack.core.sip_stun import is_stun_message
+        payload = struct.pack("!160h", *([value] * 160))
+        raw = rtp.build_packet(rtp.RtpPacket(96, sequence, sequence * 160, ssrc, payload))
+        await loop.sock_sendto(peers[sender], raw, ("127.0.0.1", getattr(route, side + "_port")))
+        async with asyncio.timeout(2):
+            while True:
+                data, address = await loop.sock_recvfrom(peers[receiver], 4096)
+                if is_stun_message(data):
+                    continue
+                packet = rtp.parse_packet(data)
+                if packet.payload == payload:
+                    target = "right" if side == "left" else "left"
+                    assert address[1] == getattr(route, target + "_port")
+                    return packet
+
     try:
-        relay.handle_packet("left", rtp.build_packet(pcm_packet(0)), (left.host, left.port))
-        receive_owner = relay._receive_states["left"]
-        async with relay.media_reconfiguration_guard():
-            relay.reverse_held_sides()
-        assert relay.right is left and relay._receive_states["right"] is receive_owner
-        assert relay.right_port == 42000 and relay.right_transport.get_protocol().side == "right"
-        relay.handle_packet("right", rtp.build_packet(pcm_packet(1)), (left.host, left.port))
-        assert observed == ["left", "right"]
-    finally:
-        detach()
+        await relay.start()
+        initial = tuple(identity(leg) for leg in (relay.left_media, relay.right_media))
+        removers.append(relay.observe_audio(lambda side, _pcm, _fmt: observed.append(("old", side))))
+        first = await exchange(relay, 0, 1, "left", 0, 7, 100)
+        receive_owner = relay.left_media.receiver.receive_state
+        assert receive_owner.ssrc == 7
+        reverse = SipRtpRelay(left_media=relay.right_media, right_media=relay.left_media)
+        await reverse.start()
+        removers.append(reverse.observe_audio(lambda side, _pcm, _fmt: observed.append(("new", side))))
         await relay.stop()
+        assert reverse.connected and not relay.connected
+        assert identity(reverse.right_media) == initial[0]
+        assert identity(reverse.left_media) == initial[1]
+        assert reverse.right_media.receiver.receive_state is receive_owner
+        second = await exchange(reverse, 0, 1, "right", 1, 7, 500)
+        await exchange(reverse, 1, 0, "left", 0, 8, 900)
+        assert observed == [("old", "left"), ("new", "right"), ("new", "left")]
+        assert second.ssrc == first.ssrc
+        assert (second.sequence - first.sequence) & 65535 == 1
+        assert (second.timestamp - first.timestamp) & 0xFFFFFFFF == 160
+        assert tuple(identity(leg) for leg in (reverse.right_media, reverse.left_media)) == initial
+    finally:
+        for remove in removers:
+            remove()
+        if reverse is not None:
+            await reverse.stop()
+        await close_relay(relay)
+        for peer in peers:
+            peer.close()
 
 
 async def test_audio_reorder_deadline_flushes_a_dtx_tail_once_through_its_callback():
@@ -491,14 +536,18 @@ async def test_reorder_close_cancels_old_generation_without_repeating_native_obs
         prepared.close()
 
 
-async def test_encoded_relay_keeps_no_decode_reorder_timer_for_packet_gaps():
+async def test_encoded_relay_keeps_no_decode_reorder_timer_for_packet_gaps(monkeypatch):
     fmt = sdp.RtpPcmFormat(96, "L16", 8000, 1, 20, max_frame_ms=20)
     left = RtpPeer("192.0.2.2", 40000, 96, fmt.audio_format, rtp_format=fmt)
     right = RtpPeer("192.0.2.3", 41000, 97, fmt.audio_format,
                     rtp_format=replace(fmt, payload_type=97))
-    relay = SipRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
-    relay.right_transport = Transport()
+    relay = make_memory_relay(left, right, transports=(Transport(), Transport()))
+    def unexpected_decode(*_args, **_kwargs):
+        pytest.fail("An encoded relay must not decode or arm a PCM reorder timer")
+    monkeypatch.setattr(relay.left_media.receiver, "decode_rtp", unexpected_decode)
+    monkeypatch.setattr(relay.left_media.receiver, "decode_native_rtp", unexpected_decode)
     for sequence in (0, 2):
-        relay.handle_packet("left", rtp.build_packet(pcm_packet(sequence)), (left.host, left.port))
-    assert relay.left_decoder is None and relay.left_to_right is None
+        relay.left_media.stream.receive(rtp.build_packet(pcm_packet(sequence)), (left.host, left.port))
+    assert relay.left_media.receiver.pending_reorder_deadline is None
     assert len(relay.right_transport.sent) == 2
+    await close_relay(relay)

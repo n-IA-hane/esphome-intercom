@@ -96,7 +96,7 @@ def test_bridge_publishes_canonical_dtmf_and_translates_info(monkeypatch) -> Non
         relay_dtmf=lambda side, digit, *, duration_ms=160: relayed.append((side, digit)),
     )
     client = SimpleNamespace(on_info_dtmf=None)
-    dtmf_events.attach_dtmf_event_bridge(
+    callbacks = dtmf_events.attach_dtmf_event_bridge(
         hass,
         relay,
         call_id="source-call",
@@ -107,7 +107,8 @@ def test_bridge_publishes_canonical_dtmf_and_translates_info(monkeypatch) -> Non
     )
 
     relay.on_dtmf("left", "6", "rfc4733")
-    client.on_info_dtmf("7", 160)
+    callbacks["right"][0]("7", 160)
+    assert client.on_info_dtmf is None
 
     assert relayed == [("right", "7")]
     assert [event[0] for event in bus.events] == [
@@ -178,6 +179,7 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
     session = SimpleNamespace(
         metadata={"ingress": "extension", "direction": "outgoing"},
         route_kind="direct",
+        call_id="outbound-call", caller="Casa", callee="Codex",
     )
     registry = SimpleNamespace(
         event_context=lambda _call_id: SimpleNamespace(state="in_call"),
@@ -191,16 +193,12 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
         ha_context=lambda _call_id: None,
     )
     monkeypatch.setattr(dtmf_events, "call_registry", lambda _hass: registry)
-    client = SimpleNamespace(on_info_dtmf=None)
-
-    dtmf_events.attach_direct_client_dtmf_events(
-        hass,
-        client,
-        call_id="outbound-call",
-        caller="Casa",
-        callee="Codex",
-    )
-    client.on_info_dtmf("8", 160)
+    from .voip_phase1_support import _load_intercom_module
+    signaling = _load_intercom_module("media_signaling")
+    binding = SimpleNamespace(leg=SimpleNamespace(role="callee"),
+        current=lambda: (session, None, None))
+    callback = signaling._direct_info_event(hass, binding)
+    callback("8", 160)
 
     payload = bus.events[0][1]
     assert payload["digit"] == "8"
@@ -209,6 +207,9 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
     assert payload["side"] == "right"
     assert payload["transport"] == "sip_info"
     assert payload["direction"] == "outgoing"
+    binding.current = lambda: (None, None, None)
+    callback("9", 160)
+    assert len(bus.events) == 1
 
 
 class _InfoRequest:

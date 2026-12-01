@@ -41,13 +41,14 @@ class AssistEndpoint:
         self,
         invite: SipInvite,
         *,
-        reservation: RtpPortReservation,
-        local_rtp_port: int,
+        reservation: RtpPortReservation | None,
+        local_rtp_port: int | None = None,
         roster_entries: list[RosterEntry],
         source: str,
         called_extension: str,
         release_reservation_on_failure: bool = True,
         existing_media: LocalCallMedia | None = None,
+        prepared_connection=None,
     ) -> LocalCallMedia:
         """Attach an accepted SIP dialog to the configured Assist pipeline."""
 
@@ -119,6 +120,10 @@ class AssistEndpoint:
                 ),
             )
         if existing_media is None:
+            if local_rtp_port is None:
+                if reservation is None:
+                    raise RuntimeError("The initial Assist participant has no allocation")
+                local_rtp_port = reservation.ports[0]
             media = AssistMediaSession(
                 self.hass, invite=invite, local_rtp_port=local_rtp_port,
                 reservation=reservation,
@@ -133,45 +138,78 @@ class AssistEndpoint:
             )
             media.conversation = conversation
             media.start_consumer(conversation._pipeline_loop)
+        previous_connection = registry.resource_for(invite.call_id, "relay")
+        session = None
+
+        def publish(accepted):
+            nonlocal session, completion_token
+            if accepted is not media:
+                raise RuntimeError("The prepared Assist application changed before publication")
+            session = registry.upsert(
+                invite.call_id,
+                state=CallState.IN_CALL.value,
+                owner="assist",
+                caller=caller_name,
+                callee=destination_name,
+                route_kind=RouteAction.ASSIST.value,
+                ingress=call_ingress,
+                origin=call_ingress,
+            )
+            completion_token = session.token
+            registry.set_bridge_link(invite.call_id, assist_leg_id)
+            if prepared_connection is not None:
+                from .media_connections import publish_application_connection
+                publish_application_connection(self.hass, session, media,
+                    previous_connection=previous_connection)
+            else:
+                registry.attach_relay(invite.call_id, media)
+            registry.add_leg(
+                invite.call_id,
+                invite.call_id,
+                role="trunk" if call_ingress == "trunk" else "caller",
+                state=CallState.IN_CALL.value,
+            )
+            registry.add_leg(
+                invite.call_id,
+                assist_leg_id,
+                role="assist",
+                state=CallState.IN_CALL.value,
+            )
+            from .assist_call import attach_assist_application
+            from .runtime_data import require_runtime_data
+            local_ip = str(require_runtime_data(self.hass).transport_config.get("advertise_host") or invite.request_uri.host)
+            attach_assist_application(self.hass, session, invite, media, destination_name, local_ip)
+            if prepared_connection is not None:
+                from .inbound_answer import claim_runtime_answer
+                local_source = prepared_connection.source
+                def claim():
+                    return claim_runtime_answer(registry, session, owner="assist",
+                        caller=caller_name, callee=destination_name, route_kind=RouteAction.ASSIST.value,
+                        endpoint_id=local_source.call.caller_endpoint_id,
+                        source_endpoint_id=local_source.call.caller_endpoint_id,
+                        media_client_id=local_source.call.caller_media_owner_id)
+                if not (claim() if session.answer_committed else session.claim_answer(session.token, claim)):
+                    raise RuntimeError("The retained Assist participant lost its answer claim")
+
         try:
-            await media.start()
+            if prepared_connection is not None:
+                if prepared_connection.media is not media:
+                    raise RuntimeError("The prepared Assist media belongs to another application")
+                prepared_connection.commit(publish=publish)
+            else:
+                await media.start()
+                publish(media)
         except BaseException:
             completion_token = None
             completion_ready.set()
-            if release_reservation_on_failure:
+            if prepared_connection is not None:
+                await prepared_connection.rollback()
+            else:
+                await media.stop()
+            if release_reservation_on_failure and reservation is not None:
                 reservation.release()
             raise
-
-        session = registry.upsert(
-            invite.call_id,
-            state=CallState.IN_CALL.value,
-            owner="assist",
-            caller=caller_name,
-            callee=destination_name,
-            route_kind=RouteAction.ASSIST.value,
-            ingress=call_ingress,
-            origin=call_ingress,
-        )
-        completion_token = session.token
         completion_ready.set()
-        registry.set_bridge_link(invite.call_id, assist_leg_id)
-        registry.attach_relay(invite.call_id, media)
-        registry.add_leg(
-            invite.call_id,
-            invite.call_id,
-            role="trunk" if call_ingress == "trunk" else "caller",
-            state=CallState.IN_CALL.value,
-        )
-        registry.add_leg(
-            invite.call_id,
-            assist_leg_id,
-            role="assist",
-            state=CallState.IN_CALL.value,
-        )
-        from .assist_call import attach_assist_application
-        from .runtime_data import require_runtime_data
-        local_ip = str(require_runtime_data(self.hass).transport_config.get("advertise_host") or invite.request_uri.host)
-        attach_assist_application(self.hass, session, invite, media, destination_name, local_ip)
         publish_bridge_projection(
             self.hass,
             session,

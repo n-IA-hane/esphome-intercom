@@ -239,9 +239,9 @@ def test_audio_only_trunk_does_not_reserve_video_for_incoming_video(monkeypatch)
     monkeypatch.setattr(endpoint_dialing, "sip_trunk", lambda _hass: trunk)
     monkeypatch.setattr(endpoint_dialing, "reuse_registered_trunk_flow", lambda *_args: True)
     monkeypatch.setattr(endpoint_dialing, "peer_video_codec", lambda *_args: "H264")
-    def unexpected_reservation(_hass):
-        pytest.fail("Audio-only trunk reserved video media")
-    monkeypatch.setattr(endpoint_dialing, "reserve_sip_video_relay_media", unexpected_reservation)
+    def unexpected_reservation(*_args, **_kwargs):
+        pytest.fail("Audio-only trunk prepared video media")
+    monkeypatch.setattr(endpoint_dialing, "prepare_pending_video_connection", unexpected_reservation)
     leg = dialer.prepare_outbound_leg(
         member="100", peers=[], roster_entries=[], local_name="Caller",
         local_rtp_port_index=1, uri_override="sip:100@example.test",

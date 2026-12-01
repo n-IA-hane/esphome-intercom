@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -36,25 +37,26 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
     reached, continue_cutover, terminating, continue_cleanup = (
         asyncio.Event() for _ in range(4))
     application = session = service_task = cutover_task = None
+    browser_tasks = []
     evidence = {"pickup_method": pickup_method, "boundary": boundary, "interruption": interruption}
     original_release = ParkingCall.release_media_for_forward
     original_cleanup = EndpointCallSession._run_termination
-    from custom_components.voip_stack import browser_dialog_updates
-    original_bind = browser_dialog_updates.attach_browser_dialog_updates
+    from custom_components.voip_stack import media_signaling
+    original_prepare = media_signaling.prepare_browser_audio_strategy
     original_attach = runtime.calls.attach_media
     late_updates = []
 
-    def bind_browser(*args, **kwargs):
-        if session is not None and not session.live and kwargs.get("source_call_id") == session.call_id:
-            late_updates.append("browser_binding")
-        return original_bind(*args, **kwargs)
+    def prepare_browser(hass, call_id, endpoint_id, prepared):
+        if session is not None and not session.live and call_id == session.call_id:
+            late_updates.append("browser_strategy")
+        return original_prepare(hass, call_id, endpoint_id, prepared)
 
     def attach_media(call_id, *args, **kwargs):
         if session is not None and not session.live and call_id == session.call_id:
             late_updates.append("media_attachment")
         return original_attach(call_id, *args, **kwargs)
 
-    monkeypatch.setattr(browser_dialog_updates, "attach_browser_dialog_updates", bind_browser)
+    monkeypatch.setattr(media_signaling, "prepare_browser_audio_strategy", prepare_browser)
     monkeypatch.setattr(runtime.calls, "attach_media", attach_media)
 
     async def pause_cutover(current):
@@ -62,9 +64,11 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
         if current is not application or cutover_task is not None:
             return await original_release(current)
         assert session.owner == "ha_softphone" and session.state == "in_call"
-        assert session.answer_committed
+        connection = runtime.calls.resource_for(session.call_id, "relay")
+        assert connection.connected and connection.audio_leg is retained_audio
         media = runtime.calls.resource_for(session.call_id, "softphone_media")
-        assert media is not None and media["rtp_reservation"] is retained_reservation
+        assert media is not None and media["audio_leg"] is retained_audio
+        assert retained_audio.stream.lease is retained_reservation
         assert runtime.calls.resource_for(session.call_id, "preanswered") is None
         evidence["commit_observed"] = True
         cutover_task = asyncio.current_task()
@@ -97,7 +101,8 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
             "device_id": operator.device_id, "call_id": call_id,
         }, blocking=True, return_response=True)
         application = runtime.calls.resource_for(call_id, "parking")
-        retained_reservation = application.media.reservation
+        retained_audio = application.media.audio_leg
+        retained_reservation = retained_audio.stream.lease
         retained_preanswered = runtime.calls.resource_for(call_id, "preanswered")
         ports = set(runtime.runtime.rtp_port_pool["used"])
         command = {"device_id": operator.device_id, "media_client_id": "cutover-browser"}
@@ -106,6 +111,13 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
             "slot": parked["slot"], "call_id": call_id, "expected_generation": generation})
         service_task = asyncio.create_task(runtime.hass.services.async_call(
             "voip_stack", service, command, blocking=True, return_response=True))
+        from .test_retained_browser_video_handoff_ha import attach_recipient_audio
+        await wait_until(lambda: service_task.done() or runtime.calls.resource_for(call_id,
+            f"softphone_media_endpoint:{operator.endpoint_id}") is not None)
+        if service_task.done():
+            await service_task
+        browser_state = SimpleNamespace(lab=runtime, call_id=call_id, tasks=browser_tasks)
+        await attach_recipient_audio(browser_state, operator, client_id="cutover-browser")
         await asyncio.wait_for(reached.wait(), 3)
         assert runtime.runtime.rtp_port_pool["used"] == ports
         if interruption == "caller_bye":
@@ -117,6 +129,18 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
             # waiting for it; HA may deliberately shield that external waiter.
             cutover_task.cancel()
         continue_cutover.set()
+        # The common connection drains any postcommit termination before it
+        # returns. Observe that owner, then release the deliberate cleanup gate.
+        stopping = asyncio.create_task(terminating.wait())
+        try:
+            done, _ = await asyncio.wait((service_task, stopping), timeout=3,
+                return_when=asyncio.FIRST_COMPLETED)
+            assert done, "The committed handoff lost both result and termination owner"
+            if stopping in done:
+                continue_cleanup.set()
+        finally:
+            stopping.cancel()
+            await asyncio.gather(stopping, return_exceptions=True)
         result = (await asyncio.wait_for(asyncio.gather(service_task, return_exceptions=True), 3))[0]
         evidence["service_result"] = type(result).__name__
         if interruption == "caller_bye":
@@ -132,7 +156,8 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
                 assert session.owner == "parking", "An occupied slot cannot point at a browser-owned call"
                 assert application.media is not None and not application.media.closed.is_set()
                 restored = runtime.calls.resource_for(call_id, "preanswered")
-                assert restored is not None and restored.get("rtp_reservation") is retained_reservation, \
+                assert restored is not None and restored.get("audio_leg") is retained_audio
+                assert retained_audio.stream.lease is retained_reservation, \
                     "A restored slot must retain its original media lease for the next pickup"
                 assert runtime.calls.resource_for(call_id, "softphone_media") is None
                 assert not runtime.runtime.endpoints.require(operator.endpoint_id).active_call_id
@@ -153,7 +178,7 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
             # It may complete or tear down through the session owner; it must
             # never claim that a half-retired receiver is a recoverable slot.
             assert isinstance(result, BaseException)
-            assert session.terminal_reason == "parking_answer_cutover_failed"
+            assert session.terminal_reason == "media_handoff_failed"
             evidence["postcommit_failure"] = session.terminal_reason
         continue_cleanup.set()
         await wait_until(lambda: not runtime.calls.sessions)
@@ -170,6 +195,9 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
         continue_cleanup.set()
         if service_task is not None:
             await asyncio.gather(service_task, return_exceptions=True)
+        for browser_task in browser_tasks:
+            browser_task.cancel()
+        await asyncio.gather(*browser_tasks, return_exceptions=True)
         for active in tuple(runtime.calls.sessions.values()):
             if active.live:
                 await runtime.calls.request_termination(active.call_id, TerminationIntent("test_cleanup"))

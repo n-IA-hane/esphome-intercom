@@ -166,8 +166,8 @@ async def outgoing_reserved_card_call(runtime, card):
     await runtime.hass.async_block_till_done()
     call_id = ""
     try:
-        # Requesting video allocates a real combined reservation. This peer
-        # declines video, leaving its live audio port owned by the SIP client.
+        # A declined video offer leaves the accepted audio on the same
+        # permanent SIP leg, independently of any later browser consumer.
         await runtime.hass.services.async_call("voip_stack", "call", {
             "device_id": card.device_id, "destination": "bedroom0",
             "media_client_id": card.endpoint_id + "-owner",
@@ -178,7 +178,8 @@ async def outgoing_reserved_card_call(runtime, card):
         session = runtime.calls.get_session(call_id)
         client = runtime.calls.sip_client_for(call_id)
         assert client is not None and client.dialog is not None
-        assert client.media_reservation is not None and client.audio_rtp_socket is not None
+        assert client.audio_media is not None and not client.audio_media.closed
+        assert client.audio_media.stream.rtp_socket.fileno() >= 0
         assert client.dialog.video_format is None
         yield client, runtime.phones[0].rtp_socket, session
     finally:
@@ -195,23 +196,29 @@ async def test_failed_application_adoption_keeps_original_reservation_and_udp_us
     worker = None
     async with outgoing_reserved_card_call(runtime, card) as (_caller, audio, session):
         source = OwnedSipSource.capture(runtime.hass, session, card.endpoint_id)
-        assert source is not None and source.active is None and source.reservation is not None
-        reservation = source.reservation
+        assert source is not None and source.active is None
+        media = source.audio_leg
+        lease = media.stream.lease
+        assert lease is not None and not lease.released
         descriptor = runtime.calls.resource_for(session.call_id, "softphone_media")
-        assert source.client is not None and reservation is source.client.media_reservation
-        assert source.local_port in reservation.ports
-        original = source.client.audio_rtp_socket
+        assert source.client is not None and media is source.client.audio_media
+        assert source.local_port == lease.port
+        original = media.stream.rtp_socket
         assert original is not None and original.fileno() >= 0
         original_fd = original.fileno()
+        owner_state = (media.sender, media.encoder, media.receiver, media.attachment,
+            media.stream.rtcp_socket.fileno())
         async def installation_failure(_self):
             raise OSError("deterministic endpoint installation failure")
         async def complete(reason):
             await runtime.calls.request_termination(session.call_id, TerminationIntent(reason))
         with monkeypatch.context() as context:
-            context.setattr(LocalCallMedia, "start", installation_failure)
+            context.setattr(LocalCallMedia, "prepare", installation_failure)
             with pytest.raises(OSError, match="endpoint installation"):
                 await source.adopt_application(complete)
-        assert not source.adopted and not reservation.released
+        assert not source.adopted and not lease.released
+        assert owner_state == (media.sender, media.encoder, media.receiver, media.attachment,
+            media.stream.rtcp_socket.fileno())
         assert original.fileno() == original_fd
         assert runtime.calls.resource_for(session.call_id, "softphone_media") is descriptor
         assert card.endpoint_id in session.endpoint_claims
@@ -229,7 +236,7 @@ async def test_failed_application_adoption_keeps_original_reservation_and_udp_us
                 connection, endpoint_id=card.endpoint_id))
             received = await asyncio.wait_for(browser.audio.get(), 2)
             assert received and session.live
-            assert not reservation.released
+            assert not lease.released
         finally:
             if worker is not None:
                 worker.cancel()

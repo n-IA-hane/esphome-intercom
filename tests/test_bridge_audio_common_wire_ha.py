@@ -153,13 +153,13 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
         # existing fallback ready; actual compatible10ms packets still bypass it.
         if not relay.left_to_right_passthrough:
             assert relay.left_decoder is not None and relay.right_encoder is not None
-            assert relay.left_to_right is not None
+            assert relay.left_media.attachment.native_pcm
+            assert relay.right_media.encoder is relay.right_encoder
         if expected_return_rate == target_rate and not relay.right_to_left_passthrough:
             # Equal PCM geometry needs only packet reframing when the final
             # receive and transmit contracts choose different nominal quanta.
-            src, dst = relay.right_to_left.src, relay.right_to_left.dst
+            src, dst = relay.right_decoder.output_pcm, relay.left_encoder.input_format
             assert (src.sample_rate, src.pcm_format, src.channels) == (dst.sample_rate, dst.pcm_format, dst.channels)
-            assert src == relay.right.inbound_rtp_format.audio_format
             assert dst == relay.left.outbound_rtp_format.audio_format
         # Both final SDP contracts must agree with media and the UAS dialog.
         endpoint = sip_endpoint_manager(lab.hass)
@@ -191,11 +191,12 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
         target_samples = observed["send"].sample_rate // 100
         target_payload = struct.pack(f"!{target_samples}h", *([3000] * target_samples))
         target_port = int(re.search(rb"m=audio (\d+)", observed["offer"])[1])
-        decoder, converter = relay.right_decoder, relay.right_to_left
+        decoder = relay.right_decoder
         actual = decoder.format_for(observed["send"].payload_type) if decoder is not None else relay.right.inbound_rtp_format
         quantum_ms = actual.frame_ms if decoder is not None and decoder.requires_fixed_input(actual) else 10
-        if converter is not None and converter.requires_fixed_input:
-            quantum_ms = max(quantum_ms, decoder.output_pcm.frame_ms)
+        # Typed native PCM is queued on the destination leg; its encoder
+        # consumes one actual output quantum, with no graph-owned converter.
+        quantum_ms = max(quantum_ms, relay.left_encoder.input_format.frame_ms)
         back_count = max(1, (int(quantum_ms) + 9) // 10)
         for index in range(back_count):
             await lab.hass.loop.sock_sendto(target.rtp_socket, rtp.build_packet(rtp.RtpPacket(

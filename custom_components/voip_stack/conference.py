@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 from dataclasses import dataclass, field
 import logging
-import random
 import secrets
 import time
 from typing import Any
@@ -27,10 +26,10 @@ from .endpoint_session import CleanupStage, TerminationInitiator
 from .endpoint_registry import EndpointBusyError
 from .fsm import CallState, TerminalReason
 from .groups import GROUP_TYPE_CONFERENCE
-from .media_ports import RtpPortReservation
-from .core.rtp import RtpPacket, build_packet, next_sequence, next_timestamp, parse_packet
+from .media_ports import RtpPortReservation, attach_leg_media
+from .audio_media_leg import AudioMediaLeg, acquire_client_audio
 from .core.sdp import build_answer_directional
-from .core import rtp, sdp
+from .core import sdp
 from .session_cleanup import async_wait_for_cleanup
 from .runtime_data import (
     browser_phone,
@@ -38,8 +37,6 @@ from .runtime_data import (
     endpoint_directory,
     sip_endpoint_runtime,
 )
-from .core.rtp_payload import RtpPayloadEncoder
-from .rtp_audio_receiver import RtpAudioReceiver
 from .sip_listener import SipInvite, SipInviteResult
 from .call_events import fire_call_event as _fire_call_event
 from .phone_endpoint import EndpointAvailability
@@ -76,52 +73,50 @@ def mix_frames(frames: list[bytes]) -> list[bytes]:
 
 @dataclass(slots=True)
 class _ConferenceLeg:
+    """A mixer membership; transport and codec state stay on the SIP leg."""
+
     call_id: str
     caller: str
     role: str
-    remote_host: str
-    remote_port: int
-    in_converter: PcmFrameConverter
-    out_converter: PcmFrameConverter
     endpoint_id: str = ""
-    local_ports: tuple[int, int] = (0, 0)
-    transport: asyncio.DatagramTransport | None = None
-    decoder: RtpAudioReceiver | None = None
-    dtmf_decoder: Any = None
-    encoder: RtpPayloadEncoder | None = None
+    media: AudioMediaLeg | None = None
+    attachment: Any = None
     local_out: asyncio.Queue[bytes] | None = None
-    client: Any | None = None
-    port_reservation: RtpPortReservation | None = None
     in_fifo: list[bytes] = field(default_factory=list)
-    sequence: int = field(default_factory=lambda: random.randrange(0, 0xFFFF))
-    timestamp: int = field(default_factory=lambda: random.randrange(0, 0xFFFFFFFF))
-    ssrc: int = field(default_factory=lambda: random.randrange(1, 0xFFFFFFFF))
-    clock_rate: int = 0
-    rx_ssrc: int | None = None
-    rx_packets: int = 0
-    tx_packets: int = 0
+    local_rx_packets: int = 0
+    local_tx_packets: int = 0
     dropped_frames: int = 0
-    can_receive: bool = True
-    can_send: bool = True
-    connection_held: bool = False
-    rx_suppressed: int = 0
     tx_suppressed: int = 0
-    advertised_host: str = ""
-    signaling_host: str = ""
+    input_converter: PcmFrameConverter = field(default_factory=lambda:
+        PcmFrameConverter(CONFERENCE_FORMAT, CONFERENCE_FORMAT))
 
+    @property
+    def rx_packets(self):
+        return self.media.counters["rtp_rx"] if self.media is not None else self.local_rx_packets
 
-class _ConferenceRtpProtocol(asyncio.DatagramProtocol):
-    def __init__(self, room: "ConferenceRoom", leg_id: str, *, paused: bool = False) -> None:
-        self.room = room
-        self.leg_id = leg_id
-        self.paused = paused
+    @property
+    def tx_packets(self):
+        return self.media.counters["rtp_tx"] if self.media is not None else self.local_tx_packets
 
-    def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        if self.paused:
-            transport.pause_reading()
+    @property
+    def can_receive(self):
+        return self.media.can_receive if self.media is not None else True
 
-    def datagram_received(self, data: bytes, addr) -> None:
-        self.room.handle_rtp(self.leg_id, data, addr)
+    @property
+    def can_send(self):
+        return self.media.can_send if self.media is not None else True
+
+    @property
+    def connection_held(self):
+        return bool(self.media is not None and self.media.contract.remote_audio_connection_held)
+
+    @property
+    def rx_suppressed(self):
+        return self.media.counters["drop_direction"] if self.media is not None else 0
+
+    @property
+    def remote_port(self):
+        return self.media.remote_port if self.media is not None else 0
 
 
 class ConferenceRoom:
@@ -143,87 +138,116 @@ class ConferenceRoom:
         self._closed = False
         self._ha_softphone_announced: dict[str, str] = {}
 
+    def _session_for(self, call_id: str):
+        registry = call_registry(self.hass)
+        session = registry.get_session(registry.resolve_session_id(call_id))
+        if session is None:
+            session = registry.upsert(call_id, state=CallState.IN_CALL.value,
+                owner="bridge", callee=self.name, route_kind=GROUP_TYPE_CONFERENCE,
+                conference_room=self.name)
+        if not session.live:
+            raise RuntimeError("The conference call ended during media preparation")
+        return session
+
+    def _own_media(self, call_id: str, media: AudioMediaLeg, *, client=None) -> None:
+        """Publish the signaling leg, then give its lifetime the media owner."""
+        registry = call_registry(self.hass)
+        session = self._session_for(call_id)
+        if client is not None:
+            registry.attach_sip_client(session.call_id, call_id, client,
+                role="callee", state=CallState.IN_CALL.value)
+            owner_leg_id = registry.client_leg_for(client, call_id=session.call_id).leg_id
+        elif not registry.observe_leg(session.call_id, call_id, role="caller",
+                sip_call_id=call_id, state=CallState.IN_CALL.value,
+                generation=session.generation):
+            raise RuntimeError("The conference participant no longer owns its call")
+        else:
+            owner_leg_id = call_id
+        attach_leg_media(self.hass, session.call_id, owner_leg_id, "audio", media)
+
+    def _connect_member(self, leg: _ConferenceLeg) -> None:
+        """The mixer consumes PCM; the signaling leg keeps every RTP resource."""
+        if leg.media is None:
+            raise ValueError("A SIP conference member requires its media leg")
+        from .media_leg import MediaConnection
+        prepared = leg.media.prepare_consumer(leg,
+            on_pcm=lambda pcm, _format: self._receive_pcm(leg, pcm),
+            pcm_format=CONFERENCE_FORMAT,
+            on_discontinuity=lambda: self._clear_input(leg))
+        from .media_signaling import prepare_application_strategy
+        prepared.attachment.signaling = prepare_application_strategy(
+            self.hass, self._session_for(leg.call_id).call_id, leg.media)
+        connection = MediaConnection(prepared)
+        previous = self.legs.get(leg.call_id)
+        try:
+            connection.commit(flush=False)
+            leg.attachment = prepared.attachment
+            self.legs[leg.call_id] = leg
+            if self._task is None or self._task.done():
+                self._task = self.hass.async_create_task(self._mix_loop())
+            connection.flush()
+        except BaseException:
+            connection.rollback()
+            if self.legs.get(leg.call_id) is leg:
+                if previous is None:
+                    self.legs.pop(leg.call_id, None)
+                else:
+                    self.legs[leg.call_id] = previous
+            raise
+
     async def join(
         self,
         invite: SipInvite,
         *,
         ring_endpoints: tuple[tuple[str, str], ...] = (),
     ) -> SipInviteResult:
-        if len(self.legs) >= MAX_CONFERENCE_LEGS:
+        if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS or invite.call_id in self.legs:
             return SipInviteResult(486, "Busy Here", to_tag="", decline_reason=TerminalReason.BUSY.value)
-        port_reservation = RtpPortReservation.allocate(self.hass)
-        local_ports = port_reservation.ports
-        transport: asyncio.DatagramTransport | None = None
-        leg: _ConferenceLeg | None = None
+        from .media_connections import acquire_incoming_endpoint
+
+        media = None
+        leg = None
+        owned = False
         try:
-            loop = asyncio.get_running_loop()
-            transport, _ = await loop.create_datagram_endpoint(
-                lambda: _ConferenceRtpProtocol(self, invite.call_id),
-                local_addr=("0.0.0.0", local_ports[0]),
-            )
-            # Capacity can change while the socket bind yields to the event
-            # loop. Recheck before publishing the leg so concurrent joins
-            # cannot exceed the fixed mixer bound.
-            if self._closed or (invite.call_id not in self.legs and len(self.legs) >= MAX_CONFERENCE_LEGS):
-                transport.close()
-                transport = None
-                port_reservation.release()
+            session = self._session_for(invite.call_id)
+            endpoint = await acquire_incoming_endpoint(self.hass, session.call_id,
+                invite, already_answered=session.answer_committed)
+            media = endpoint.audio_leg
+            self._own_media(invite.call_id, media)
+            owned = True
+            await media.start()
+            if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS or invite.call_id in self.legs:
+                await EndpointTerminationHandler(self.hass).terminate_reason(
+                    invite.call_id, TerminalReason.BUSY.value, TerminationInitiator.INTERNAL)
                 return SipInviteResult(486, "Busy Here", to_tag="", decline_reason=TerminalReason.BUSY.value)
             was_empty = not self.legs
-            leg = _ConferenceLeg(
-                call_id=invite.call_id,
-                caller=invite.caller,
-                role="owner" if was_empty else "manual",
-                endpoint_id="",
-                remote_host=invite.remote_rtp_host,
-                advertised_host=invite.remote_rtp_host,
-                signaling_host=invite.source_host,
-                remote_port=int(invite.remote_rtp_port),
-                local_ports=local_ports,
-                transport=transport,
-                port_reservation=port_reservation,
-                decoder=RtpAudioReceiver(invite.recv_format, tuple(getattr(invite, "recv_formats", ()))),
-                encoder=RtpPayloadEncoder(invite.send_format),
-                in_converter=PcmFrameConverter(invite.recv_format.audio_format, CONFERENCE_FORMAT),
-                out_converter=PcmFrameConverter(CONFERENCE_FORMAT, invite.send_format.audio_format),
-                can_receive=invite.local_audio_direction in {"recvonly", "sendrecv"},
-                can_send=(
-                    invite.local_audio_direction in {"sendonly", "sendrecv"}
-                    and not invite.remote_audio_connection_held
-                ),
-                connection_held=invite.remote_audio_connection_held,
-            )
-            self._bind_receive_callback(leg)
-            self._bind_dtmf(leg, invite)
-            self.legs[invite.call_id] = leg
-            if self._task is None or self._task.done():
-                self._task = self.hass.async_create_task(self._mix_loop())
-            if was_empty:
-                for endpoint_id, call_id in ring_endpoints:
-                    self._set_softphone_ringing(
-                        invite,
-                        endpoint_id=endpoint_id,
-                        call_id=call_id,
-                    )
+            leg = _ConferenceLeg(call_id=invite.call_id, caller=invite.caller,
+                role="owner" if was_empty else "manual", media=media)
+            self._connect_member(leg)
+            for endpoint_id, call_id in ring_endpoints:
+                self._set_softphone_ringing(invite, endpoint_id=endpoint_id, call_id=call_id)
             if was_empty:
                 self._fire("conference_started", invite.call_id, count=1)
             self._fire("conference_participant_joined", invite.call_id, caller=invite.caller, count=len(self.legs))
             answer = build_answer_directional(
-                self.local_ip,
-                self.local_ip,
-                local_ports[0],
-                invite.send_format,
-                invite.recv_format,
+                self.local_ip, self.local_ip, media.local_port,
+                invite.send_format, invite.recv_format,
                 recv_formats=invite.recv_formats, send_formats=invite.send_formats,
-                audio_rtcp=invite.audio_rtcp_min_interval > 0, remote_sdp=invite.remote_sdp, dtmf_direction=getattr(invite, "dtmf_direction", None),
-            )
+                audio_rtcp=invite.audio_rtcp_min_interval > 0,
+                remote_sdp=invite.remote_sdp,
+                dtmf_direction=getattr(invite, "dtmf_direction", None))
             return SipInviteResult(200, "OK", answer_sdp=answer, to_tag="", media_contract=invite)
         except BaseException:
             if leg is not None and self.legs.get(invite.call_id) is leg:
                 self.legs.pop(invite.call_id, None)
-            if transport is not None:
-                transport.close()
-            port_reservation.release()
+                if leg.attachment is not None:
+                    leg.attachment.detach()
+            if owned:
+                await EndpointTerminationHandler(self.hass).terminate_reason(
+                    invite.call_id, TerminalReason.TRANSPORT_UNREACHABLE.value,
+                    TerminationInitiator.MEDIA)
+            elif media is not None:
+                await media.close()
             raise
 
     async def add_client_leg(
@@ -235,155 +259,67 @@ class ConferenceRoom:
         port_reservation: RtpPortReservation,
         role: str = "manual",
     ) -> bool:
-        if self._closed:
-            port_reservation.release()
-            return False
-        if call_id not in self.legs and len(self.legs) >= MAX_CONFERENCE_LEGS:
-            port_reservation.release()
-            return False
         dialog = getattr(client, "dialog", None)
-        if dialog is None:
+        if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS or call_id in self.legs or dialog is None:
             port_reservation.release()
             return False
-        local_ports = port_reservation.ports
-        transport: asyncio.DatagramTransport | None = None
-        leg: _ConferenceLeg | None = None
-        bound_socket = None
+        media = None
+        leg = None
+        owned = False
         try:
-            loop = asyncio.get_running_loop()
-            bound_socket = port_reservation.take_audio_socket(int(dialog.local_rtp_port))
-            transport, _ = await loop.create_datagram_endpoint(
-                lambda: _ConferenceRtpProtocol(self, call_id, paused=True),
-                **({"sock": bound_socket} if bound_socket is not None
-                   else {"local_addr": ("0.0.0.0", int(dialog.local_rtp_port))}),
-            )
-            bound_socket = None
-            if self._closed or (call_id not in self.legs and len(self.legs) >= MAX_CONFERENCE_LEGS):
-                transport.close()
-                transport = None
-                port_reservation.release()
+            session = self._session_for(call_id)
+            call_registry(self.hass).attach_sip_client(session.call_id, call_id, client,
+                role="callee", state=CallState.IN_CALL.value)
+            owned = True
+            media = acquire_client_audio(self.hass, client, call_id=session.call_id,
+                reservation=port_reservation)
+            self._own_media(call_id, media, client=client)
+            owned = True
+            port_reservation.release()
+            await media.start()
+            if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS or call_id in self.legs:
+                await EndpointTerminationHandler(self.hass).terminate_reason(
+                    call_id, TerminalReason.BUSY.value, TerminationInitiator.INTERNAL)
                 return False
             was_empty = not self.legs
-            leg = _ConferenceLeg(
-                call_id=call_id,
-                caller=caller,
-                role=role,
-                endpoint_id="",
-                remote_host=dialog.remote_rtp_host,
-                advertised_host=dialog.remote_rtp_host,
-                signaling_host=dialog.signaling_host or dialog.remote_host,
-                remote_port=int(dialog.remote_rtp_port),
-                local_ports=local_ports,
-                transport=transport,
-                port_reservation=port_reservation,
-                decoder=RtpAudioReceiver(dialog.recv_format, tuple(getattr(dialog, "recv_formats", ()))),
-                encoder=RtpPayloadEncoder(dialog.send_format, send_formats=dialog.send_formats, match_received_codec=dialog.match_received_codec),
-                in_converter=PcmFrameConverter(dialog.recv_format.audio_format, CONFERENCE_FORMAT),
-                out_converter=PcmFrameConverter(CONFERENCE_FORMAT, dialog.send_format.audio_format),
-                client=client,
-                can_receive=dialog.local_audio_direction in {"recvonly", "sendrecv"},
-                can_send=(
-                    dialog.local_audio_direction in {"sendonly", "sendrecv"}
-                    and not dialog.remote_audio_connection_held
-                ),
-                connection_held=dialog.remote_audio_connection_held,
-            )
-            self._bind_receive_callback(leg)
-            self._bind_dtmf(leg, dialog)
-            self.legs[call_id] = leg
-            transport.resume_reading()
-            if self._task is None or self._task.done():
-                self._task = self.hass.async_create_task(self._mix_loop())
+            leg = _ConferenceLeg(call_id=call_id, caller=caller, role=role, media=media)
+            self._connect_member(leg)
             if was_empty:
                 self._fire("conference_started", call_id, count=1)
             self._fire("conference_participant_joined", call_id, caller=caller, count=len(self.legs))
             return True
         except BaseException:
-            if bound_socket is not None:
-                bound_socket.close()
             if leg is not None and self.legs.get(call_id) is leg:
                 self.legs.pop(call_id, None)
-            if transport is not None:
-                transport.close()
-            port_reservation.release()
+                if leg.attachment is not None:
+                    leg.attachment.detach()
+            if owned:
+                await EndpointTerminationHandler(self.hass).terminate_reason(
+                    call_id, TerminalReason.TRANSPORT_UNREACHABLE.value,
+                    TerminationInitiator.MEDIA)
+            elif media is not None:
+                await media.close()
             raise
+        finally:
+            port_reservation.release()
 
-    def _bind_dtmf(self, leg, negotiated):
-        from .dtmf import RtpDtmfDecoder
-        from .local_call_media import source_dtmf_formats
+    def _clear_input(self, leg: _ConferenceLeg) -> None:
+        leg.dropped_frames += len(leg.in_fifo)
+        leg.in_fifo.clear()
 
-        formats = source_dtmf_formats(negotiated)
-        if formats:
-            leg.dtmf_decoder = RtpDtmfDecoder(formats, audio_receiver=leg.decoder)
-
-    def _bind_receive_callback(self, leg):
-        if leg.decoder is not None:
-            leg.decoder.set_reorder_callback(
-                lambda frames: self._receive_pcm(leg, frames),
-                lambda error: self._receive_error(leg, error))
-
-    def _receive_error(self, leg, error):
-        if self.legs.get(leg.call_id) is leg and not self._closed:
-            leg.dropped_frames += 1
-            _LOGGER.debug("Deferred conference RTP audio drop room=%s call_id=%s: %s", self.name, leg.call_id, error)
-
-    def _receive_pcm(self, leg, pcm_frames):
+    def _receive_pcm(self, leg: _ConferenceLeg, pcm: bytes) -> None:
         if self.legs.get(leg.call_id) is not leg or self._closed:
             return
-        if leg.decoder.last_source_changed or leg.decoder.last_gap_ms:
-            leg.in_converter = PcmFrameConverter(leg.in_converter.src, leg.in_converter.dst)
-            leg.dropped_frames += len(leg.in_fifo)
-            leg.in_fifo.clear()
-        for frame in (frame for pcm in pcm_frames for frame in leg.in_converter.convert(pcm)):
-            if len(leg.in_fifo) >= 3:
-                leg.in_fifo.pop(0)
-                leg.dropped_frames += 1
-            leg.in_fifo.append(frame)
+        if len(leg.in_fifo) >= 3:
+            leg.in_fifo.pop(0)
+            leg.dropped_frames += 1
+        leg.in_fifo.append(pcm)
 
     def handle_rtp(self, call_id: str, data: bytes, addr) -> None:
+        """Feed diagnostic packets through the same permanent leg admission."""
         leg = self.legs.get(call_id)
-        if leg is None:
-            return
-        if leg.decoder is None:
-            return
-        if not leg.can_receive:
-            leg.rx_suppressed += 1
-            return
-        if not rtp.accepts_source_host(
-            str(addr[0]), current_host=leg.remote_host,
-            advertised_host=leg.advertised_host, signaling_host=leg.signaling_host,
-        ):
-            return
-        try:
-            packet = parse_packet(data)
-            if leg.dtmf_decoder is not None and leg.dtmf_decoder.accepts(packet.payload_type):
-                report = leg.dtmf_decoder.decode_report(data)
-                if report is not None and report.shared_audio:
-                    if report.source_changed:
-                        leg.decoder.reset_source()
-                        leg.in_converter = PcmFrameConverter(leg.in_converter.src, leg.in_converter.dst)
-                        leg.in_fifo.clear()
-                    leg.decoder.observe_non_audio_sequence(packet.sequence)
-                    leg.rx_ssrc, leg.remote_port = report.ssrc, int(addr[1])
-                    leg.remote_host = str(addr[0])
-                return
-            if leg.decoder.format_for(packet.payload_type) is None:
-                raise ValueError(
-                    f"unnegotiated payload type {packet.payload_type}"
-                )
-            pcm_frames = leg.decoder.decode_rtp(packet,
-                normalize_frames=leg.in_converter.requires_fixed_input)
-            if not leg.decoder.last_packet_accepted:
-                return
-            leg.rx_ssrc = leg.decoder.source_ssrc
-            leg.remote_host, leg.remote_port = str(addr[0]), int(addr[1])
-            leg.rx_packets += 1
-            if leg.encoder is not None:
-                leg.encoder.follow_received(leg.decoder.format_for(packet.payload_type))
-            self._receive_pcm(leg, pcm_frames)
-        except Exception as err:
-            _LOGGER.debug("Conference RTP frame ignored room=%s call_id=%s: %s", self.name, call_id, err)
-            return
+        if leg is not None and leg.media is not None:
+            leg.media.stream.receive(data, addr)
 
     async def leave(self, call_id: str, reason: str = "remote_hangup") -> bool:
         leg = self.legs.pop(call_id, None)
@@ -458,55 +394,19 @@ class ConferenceRoom:
             manager.rooms.pop(self.name, None)
 
     async def _dispose_leg(self, leg: _ConferenceLeg, *, reason: str) -> None:
-        # Detach the socket from the mixer immediately, but keep the reserved
-        # port until dialog teardown has completed.  A late 2xx/RTP packet must
-        # never land on a port already reassigned to an unrelated call.
-        transport = leg.transport
-        leg.transport = None
-        if transport is not None:
-            transport.close()
-        for resource in (leg.decoder, leg.encoder):
-            close = getattr(resource, "close", None)
-            if close is not None:
-                close()
-        reservation = leg.port_reservation
-        leg.port_reservation = None
-        client = leg.client
-        leg.client = None
-        if client is None:
-            try:
-                await EndpointTerminationHandler(self.hass).terminate_reason(
-                    leg.call_id, reason, TerminationInitiator.RUNTIME)
-            finally:
-                if reservation is not None:
-                    reservation.release()
-            return
-
-        async def close_client() -> None:
-            if reason != "remote_hangup":
-                with contextlib.suppress(Exception, asyncio.CancelledError):
-                    await client.terminate()
-            with contextlib.suppress(Exception, asyncio.CancelledError):
-                await client.close()
-
-        async def close_client_and_release() -> None:
-            try:
-                await close_client()
-            finally:
-                if reservation is not None:
-                    reservation.release()
-
-        cleanup = asyncio.create_task(
-            close_client_and_release(),
-            name=f"voip-conference-client-close-{self.name}-{leg.call_id}",
-        )
-        await async_wait_for_cleanup(cleanup)
+        # Removing a connection never closes its transport. The authoritative
+        # signaling lifetime drains codecs, sockets and leases after signaling.
+        if leg.attachment is not None:
+            leg.attachment.detach()
+            leg.attachment = None
+        self._clear_input(leg)
+        await EndpointTerminationHandler(self.hass).terminate_reason(
+            leg.call_id, reason, TerminationInitiator.RUNTIME)
 
     def _input_frame(self, leg):
-        """Use the existing mixer tick to continue a negotiated CN period."""
-        if not leg.in_fifo and leg.decoder is not None and leg.decoder.comfort_noise_active:
-            for pcm in leg.decoder.take_comfort_noise():
-                leg.in_fifo.extend(leg.in_converter.convert(pcm))
+        """The media engine supplies CN on the mixer's existing pacing tick."""
+        if not leg.in_fifo and leg.media is not None:
+            leg.media.tick_pcm()
         return leg.in_fifo.pop(0) if leg.in_fifo else _silence()
 
     async def _mix_loop(self) -> None:
@@ -526,47 +426,22 @@ class ConferenceRoom:
                 leg_items = list(self.legs.items())
                 input_frames = [self._input_frame(leg) for _call_id, leg in leg_items]
                 for (_call_id, leg), mixed in zip(leg_items, mix_frames(input_frames), strict=True):
-                    for out_frame in leg.out_converter.convert(mixed):
-                        if leg.local_out is not None:
-                            if leg.local_out.full():
-                                with contextlib.suppress(asyncio.QueueEmpty):
-                                    leg.local_out.get_nowait()
-                                leg.dropped_frames += 1
-                            leg.local_out.put_nowait(out_frame)
-                            leg.tx_packets += 1
-                            continue
-                        if leg.transport is None or leg.encoder is None:
-                            continue
-                        if not leg.can_send or leg.connection_held:
+                    if leg.local_out is not None:
+                        if leg.local_out.full():
+                            with contextlib.suppress(asyncio.QueueEmpty):
+                                leg.local_out.get_nowait()
+                            leg.dropped_frames += 1
+                        leg.local_out.put_nowait(mixed)
+                        leg.local_tx_packets += 1
+                    elif leg.media is not None and leg.attachment is not None and leg.attachment.current:
+                        if not leg.media.can_send:
                             leg.tx_suppressed += 1
-                            leg.timestamp = next_timestamp(
-                                leg.timestamp,
-                                leg.encoder.fmt.rtp_timestamp_step,
-                            )
-                            continue
                         try:
-                            payload = leg.encoder.encode(out_frame)
-                            rtp.use_audio_clock(leg, leg.encoder.fmt.rtp_clock_rate)
-                            packet = RtpPacket(
-                                payload_type=leg.encoder.fmt.payload_type,
-                                sequence=leg.sequence,
-                                timestamp=leg.timestamp,
-                                ssrc=leg.ssrc,
-                                payload=payload,
-                            )
-                            leg.transport.sendto(build_packet(packet), (leg.remote_host, leg.remote_port))
-                            leg.sequence = next_sequence(leg.sequence)
-                            leg.tx_packets += 1
+                            leg.media.send_pcm(mixed, CONFERENCE_FORMAT)
                         except Exception as err:
-                            _LOGGER.debug("Conference RTP send failed room=%s call_id=%s: %s", self.name, leg.call_id, err)
-                        finally:
-                            # RTP timestamps describe the media clock, not the
-                            # number of successfully emitted packets. Preserve
-                            # wall-clock audio time across an encode/send drop.
-                            leg.timestamp = next_timestamp(
-                                leg.timestamp,
-                                leg.encoder.fmt.rtp_timestamp_step,
-                            )
+                            leg.dropped_frames += 1
+                            _LOGGER.debug("Conference media send failed room=%s call_id=%s: %s",
+                                self.name, leg.call_id, err)
         except asyncio.CancelledError:
             raise
         finally:
@@ -612,10 +487,6 @@ class ConferenceRoom:
             caller="HA",
             role="ha",
             endpoint_id=endpoint_id,
-            remote_host="",
-            remote_port=0,
-            in_converter=PcmFrameConverter(CONFERENCE_FORMAT, CONFERENCE_FORMAT),
-            out_converter=PcmFrameConverter(CONFERENCE_FORMAT, CONFERENCE_FORMAT),
             local_out=queue,
         )
         if self._task is None or self._task.done():
@@ -647,8 +518,8 @@ class ConferenceRoom:
         leg = self.legs.get(call_id)
         if leg is None:
             return
-        leg.rx_packets += 1
-        for frame in leg.in_converter.convert(pcm):
+        leg.local_rx_packets += 1
+        for frame in leg.input_converter.convert(pcm):
             if len(leg.in_fifo) >= 3:
                 leg.in_fifo.pop(0)
                 leg.dropped_frames += 1

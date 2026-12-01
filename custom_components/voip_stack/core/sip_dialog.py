@@ -16,6 +16,23 @@ _MediaContract = TypeVar("_MediaContract")
 _LOGGER = logging.getLogger(__name__)
 
 
+def prepared_media_is_current(validate: Callable[[], None] | None) -> bool:
+    """Revalidate the prepared owner immediately before accepting an offer.
+
+    Preparation may await another participant. The unchanged SIP dialog is
+    insufficient if its media owner or connection was replaced meanwhile.
+    This check and the final response write form one synchronous boundary.
+    """
+    if validate is None:
+        return True
+    try:
+        validate()
+    except Exception:
+        _LOGGER.debug("Prepared SIP media is no longer current", exc_info=True)
+        return False
+    return True
+
+
 def notify_media_commit(callback: Callable[[_MediaContract], None] | None, contract: _MediaContract) -> None:
     """Notify observers only after the signaling owner publishes its contract."""
     if callback is not None:

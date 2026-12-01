@@ -93,6 +93,7 @@ const engine = {{
   softphoneCallId: "",
   ownedSoftphoneCalls: new Map(),
   mediaIntent: null,
+  coalesceSoftphoneAnswer(_endpoint, _call, answer) {{ return answer(); }},
   mediaCleanupPending: false,
   videoVisible: false,
   videoCameraEnabled: false,

@@ -1,11 +1,13 @@
 """Retained JPEG receiver limits survive public HA parking and compensation."""
 
 from dataclasses import asdict, replace
+import asyncio
 import json
 import pytest
 from tests import test_owned_video_hold_sequence_ha as held
 from tests.test_queue_call_ha import queue_lab as queue_lab
 from tests.test_trunk_calls_ha import trunks as trunks
+from tests.test_parked_browser_video_retarget_ha import pickup, verify_resumed_browser_media
 from custom_components.voip_stack import video_ws_view
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
@@ -65,9 +67,7 @@ def independent_240px_peer(monkeypatch, request):
                         and direction != "inactive"
                         and getattr(self, "legacy_active", False)
                     )
-                    if dialect == "legacy_on_retarget" and direction == "inactive":
-                        if self.video_port and port != self.video_port:
-                            self.legacy_active = True
+                    if dialect == "legacy_on_retarget":
                         incompatible = getattr(self, "legacy_active", False)
                     attributes = (
                         "26 send [x=640,y=480] recv [x=640,y=480]"
@@ -82,6 +82,10 @@ def independent_240px_peer(monkeypatch, request):
                         + attributes.encode()
                         + b"\r\n",
                     )
+                framerate = getattr(self, "answer_framerate", None)
+                if code == 200 and framerate is not None:
+                    body = body.replace(b"a=rtpmap:26 JPEG/90000\r\n",
+                        b"a=rtpmap:26 JPEG/90000\r\n" + f"a=framerate:{framerate}\r\n".encode())
                 self.contracts.append(
                     {
                         "cseq": request.header("CSeq"),
@@ -156,18 +160,7 @@ async def test_public_park_and_browser701_keep_retained240px_receiver_contract(
         ),
         "application_remote_sdp": str(getattr(application.invite, "remote_sdp", "")),
     }
-    await state.lab.hass.services.async_call(
-        "voip_stack",
-        "call",
-        {
-            "device_id": picker.device_id,
-            "destination": "701",
-            "media_client_id": "imageattr-picker-owner",
-            "send_video": True,
-            "receive_video": True,
-        },
-        blocking=True,
-    )
+    await pickup(state, picker)
     await held.wait_until(
         lambda: (
             video_ws_view._active_video_session(state.lab.hass, picker.endpoint_id)
@@ -189,9 +182,8 @@ async def test_public_park_and_browser701_keep_retained240px_receiver_contract(
     (tmp_path / "imageattr-boundary-red.json").write_text(
         json.dumps(evidence, indent=2, default=repr) + "\n"
     )
-    assert "a=imageattr:" in state.peer.contracts[1]["offer"], (
-        "FIRST HOLD OFFER LOST RFC6236 ATTRIBUTE NEGOTIATION"
-    )
+    assert len(state.peer.contracts) == 1, "A connection move must not send a SIP offer"
+    assert "a=imageattr:" in state.peer.contracts[0]["offer"]
     assert after_park["dialog_send"]["image_attributes"] is not None
     assert after_park["application_invite_send"]["image_attributes"] is not None
     assert video.send_video_format.image_attributes is not None, (
@@ -203,6 +195,8 @@ async def test_public_park_and_browser701_keep_retained240px_receiver_contract(
         "Browser HELLO omitted actual fixed peer receiver limits"
     )
 
+    await verify_resumed_browser_media(state, picker, receive_video=False)
+
 
 @pytest.mark.parametrize("independent_240px_peer", ["legacy_on_hold"], indirect=True)
 async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollback(
@@ -211,7 +205,7 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
     state = source_call
     await held.verify_browser_media(state)
     from custom_components.voip_stack.bridge_media_updates import (
-        prepare_source_video_update,
+        compensate_source_media, prepare_source_video_update,
     )
 
     stale_formats = tuple(
@@ -231,7 +225,7 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
         video_formats=stale_formats,
         video_direction="sendonly",
     )
-    assert first is not None and first.commit()
+    await publish_prepared_source(state, first)
     assert "a=imageattr:" not in state.client.dialog.local_sdp_body
     state.owned._refresh_dialog()
     first_removed = next(
@@ -240,9 +234,8 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
         if "a=imageattr:" not in row["offer"]
     )
     before_rollback = len(state.peer.contracts)
-    assert await first.restore(
-        local_video_rtp_port=state.peer.video_port, video_formats=stale_formats
-    )
+    assert await compensate_source_media(state.lab.hass, state.call_id, first,
+        owner_guard=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client) is not None
     state.owned._refresh_dialog()
     second = await prepare_source_video_update(
         state.lab.hass,
@@ -252,10 +245,9 @@ async def test_current_local_legacy_removal_is_kept_for_next_hold_step_and_rollb
         video_formats=stale_formats,
         video_direction="inactive",
     )
-    assert second is not None and second.commit()
-    assert await second.restore(
-        local_video_rtp_port=state.peer.video_port, video_formats=stale_formats
-    )
+    await publish_prepared_source(state, second)
+    assert await compensate_source_media(state.lab.hass, state.call_id, second,
+        owner_guard=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client) is not None
     state.owned._refresh_dialog()
     evidence = {
         "offers": state.peer.contracts,
@@ -457,7 +449,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
             )
         )
         await asyncio.wait_for(boundary.ready.wait(), 2)
-        await held.wait_until(lambda: audio.handoff_transport is not None)
+        await held.wait_until(lambda: audio.audio_leg.stream.rtp_transport is not None)
         initial = video_ws_view._active_video_session(
             state.hass, controller.endpoint_id
         )
@@ -474,18 +466,9 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
             5,
         )
         assert parked["call_id"] == call_id and parked["slot"] == "701"
-        await state.hass.services.async_call(
-            "voip_stack",
-            "call",
-            {
-                "device_id": picker.device_id,
-                "destination": "701",
-                "media_client_id": "uas-picker-owner",
-                "send_video": True,
-                "receive_video": True,
-            },
-            blocking=True,
-        )
+        from types import SimpleNamespace
+        picked = SimpleNamespace(lab=state, call_id=call_id, tasks=tasks)
+        await pickup(picked, picker)
         await held.wait_until(
             lambda: (
                 video_ws_view._active_video_session(state.hass, picker.endpoint_id)
@@ -526,15 +509,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
         audio = audio_ws_view._active_softphone_media_session(
             state.hass, picker.endpoint_id
         )
-        picked_boundary = held.BrowserBoundary()
-        tasks.append(
-            asyncio.create_task(
-                audio_ws_view._run_audio_session(
-                    state.hass, picked_boundary, audio, endpoint_id=picker.endpoint_id
-                )
-            )
-        )
-        await asyncio.wait_for(picked_boundary.ready.wait(), 2)
+        picked_boundary = picked.boundary
         rate, _pcm, channels, ptime = picked_boundary.json[0]["tx_format"].split(":")
         samples = round(int(rate) * float(ptime) / 1000) * int(channels)
         peer_format = caller.dialog.send_format
@@ -635,146 +610,154 @@ def test_offer_adapter_preserves_non_jpeg_and_other_jpeg_contract_fields():
     assert _source_video_offer_kwargs(original, "") is original
 
 
-async def test_existing_restore_owner_default_signature_is_unchanged():
+async def test_compensation_returns_a_new_staged_full_answer_without_publishing_it():
+    from types import SimpleNamespace
     from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
 
-    class ExistingOwner:
-        async def restore_prepared_reinvite(self, previous, candidate):
-            assert previous == "old" and candidate == "new"
-            return candidate
+    previous = SimpleNamespace(call_id="wire", local_sdp_body="previous")
+    candidate = SimpleNamespace(call_id="wire", local_sdp_body="accepted")
+    fresh = SimpleNamespace(call_id="wire", local_sdp_body="fresh", max_framerate=13)
 
-    prepared = PreparedEndpointVideoReinvite(ExistingOwner(), None, "old", "new")
-    assert prepared.video_offer_formats_for_restore is None
-    assert await prepared.restore(local_video_rtp_port=40002, video_formats=())
+    class SignalingOwner:
+        dialog = previous
+        def commit_prepared_reinvite(self, old, updated):
+            assert self.dialog is old
+            self.dialog = updated
+            return True
+        async def restore_prepared_reinvite(self, old, updated, *, commit):
+            assert old is previous and updated is candidate and commit is False
+            return fresh
+
+    endpoint = SignalingOwner()
+    prepared = PreparedEndpointVideoReinvite(endpoint, None, previous, candidate)
+    compensation = await prepared.compensate(previous)
+    assert compensation is not None and compensation.previous is candidate
+    assert compensation.candidate is fresh and not compensation.committed
+    assert endpoint.dialog is candidate
+    assert compensation.commit() and endpoint.dialog is fresh
+
+
+async def publish_prepared_source(state, prepared):
+    from custom_components.voip_stack.media_leg_updates import prepare_accepted_leg_update
+    assert prepared is not None
+    old = state.client.dialog
+    update = await prepare_accepted_leg_update(state.lab.hass, state.call_id,
+        old, prepared.candidate, before_commit=prepared.commit,
+        validate_owner=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client)
+    await update.commit()
+    state.owned._refresh_dialog()
+    return state.client.dialog
+
+
+def permanent_identity(state):
+    owner = state.lab.calls.get_leg_media(state.call_id, state.client.dialog.call_id)
+    return (owner, owner.audio, owner.audio.stream.rtp_socket.fileno(),
+        owner.audio.stream.rtcp_socket.fileno(), owner.video,
+        owner.video.rtp_socket.fileno(), owner.video.rtcp_socket.fileno(),
+        owner.audio.stream.lease, owner.video.lease)
 
 
 @pytest.mark.parametrize("independent_240px_peer", ["legacy_on_resume"], indirect=True)
 @pytest.mark.parametrize("unrelated_framerate_change", [False, True])
 async def test_accepted_resume_legacy_withdrawal_compensates_the_held_contract(
-    source_call, tmp_path, monkeypatch, unrelated_framerate_change
+    source_call, tmp_path, unrelated_framerate_change,
 ):
-    import socket
     from custom_components.voip_stack.bridge_media_updates import (
-        prepare_source_video_update,
+        compensate_source_media, prepare_source_video_update,
     )
-
+    from custom_components.voip_stack.video_media_leg import video_leg
     state = source_call
-    await state.lab.hass.services.async_call(
-        "voip_stack",
-        "park",
-        {"device_id": state.endpoint.device_id},
-        blocking=True,
-        return_response=True,
-    )
+    identity = permanent_identity(state)
+    await state.lab.hass.services.async_call("voip_stack", "park",
+        {"device_id": state.endpoint.device_id}, blocking=True, return_response=True)
     previous = state.client.dialog
-    stale = tuple(
-        fmt
-        for fmt in (previous.recv_video_format, previous.send_video_format)
-        if fmt is not None
-    )
-    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    probe.bind(("127.0.0.1", 0))
-    try:
-        state.peer.legacy_active = True
-        prepared = await prepare_source_video_update(
-            state.lab.hass,
-            state.call_id,
-            source_client=state.client,
-            local_video_rtp_port=probe.getsockname()[1],
-            video_formats=stale,
-            video_direction="sendonly",
-        )
-        assert prepared is not None and prepared.commit()
-        accepted = state.client.dialog
-        assert "a=imageattr:" not in accepted.local_sdp_body
-        if unrelated_framerate_change:
-            original_restore = state.client.restore_prepared_reinvite
-
-            async def changed_after_accepted_restore(*args, **kwargs):
-                result = await original_restore(*args, **kwargs)
-                if result is not None:
-                    result.video_format = replace(result.video_format, max_framerate=13)
-                return result
-
-            monkeypatch.setattr(
-                state.client,
-                "restore_prepared_reinvite",
-                changed_after_accepted_restore,
-            )
-        restored = await prepared.restore()
-        (tmp_path / "accepted-legacy-held-restore.json").write_text(
-            json.dumps(
-                {
-                    "offers": state.peer.contracts,
-                    "previous": format_contract(previous.video_format),
-                    "accepted": format_contract(accepted.video_format),
-                    "restored": restored,
-                    "current": format_contract(state.client.dialog.video_format),
-                },
-                indent=2,
-            )
-            + "\n"
-        )
-        assert restored is not unrelated_framerate_change, (
-            "Legacy withdrawal is valid only when the complete remaining held contract is unchanged"
-        )
-    finally:
-        probe.close()
+    state.peer.legacy_active = True
+    prepared = await prepare_source_video_update(state.lab.hass, state.call_id,
+        source_client=state.client, local_video_rtp_port=identity[4].local_port,
+        video_formats=(previous.recv_video_format, previous.send_video_format),
+        video_direction="sendrecv")
+    accepted = await publish_prepared_source(state, prepared)
+    assert "a=imageattr:" not in accepted.local_sdp_body
+    if unrelated_framerate_change:
+        # The independent UA changes its actual answer, before parsing and the
+        # common media preparation. A previous Python snapshot is never edited.
+        state.peer.answer_framerate = 13
+    restored = await compensate_source_media(state.lab.hass, state.call_id, prepared,
+        owner_guard=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client)
+    assert restored is not None and state.client.dialog is restored
+    assert restored is not previous and restored.local_video_direction == previous.local_video_direction
+    assert "a=imageattr:" not in restored.local_sdp_body
+    assert restored.send_video_format.max_framerate == (13 if unrelated_framerate_change else None)
+    assert restored.recv_video_format.max_framerate is None
+    owner = identity[0]
+    peer = video_leg(owner.video).peer
+    assert peer.recv_format == restored.recv_video_format
+    assert peer.send_format == restored.send_video_format
+    assert permanent_identity(state) == identity
+    assert not identity[-1].released and not identity[-2].released
+    assert all(row["video_port"] == owner.video.local_port for row in state.peer.events)
+    application = state.lab.calls.resource_for(state.call_id, "parking")
+    assert application.media.video_hold.current and application.media.video_hold.stream is owner.video
+    (tmp_path / "accepted-legacy-held-restore.json").write_text(json.dumps({
+        "offers": state.peer.contracts, "previous": format_contract(previous.video_format),
+        "accepted": format_contract(accepted.video_format),
+        "actual_compensation": format_contract(restored.video_format),
+        "rtp_ports": [owner.audio.local_port, owner.video.local_port],
+    }, indent=2))
 
 
-@pytest.mark.parametrize(
-    "independent_240px_peer", ["legacy_on_retarget"], indirect=True
-)
+@pytest.mark.parametrize("independent_240px_peer", ["legacy_on_retarget"], indirect=True)
 @pytest.mark.parametrize("unrelated_framerate_change", [False, True])
-async def test_second_held_retarget_legacy_withdrawal_preserves_owned_source_rollback(
-    source_call, tmp_path, monkeypatch, unrelated_framerate_change
+async def test_repeated_hold_rollback_preserves_current_legacy_receiver_contract(
+    source_call, tmp_path, unrelated_framerate_change,
 ):
+    from custom_components.voip_stack.bridge_media_updates import (
+        compensate_source_media, prepare_source_video_update,
+    )
+    from custom_components.voip_stack.media_connections import prepare_source_application
     state = source_call
     await held.verify_browser_media(state)
-    original_port = state.peer.video_port
-    original_audio = state.client.dialog.send_format, state.client.dialog.recv_format
-    hold = await state.owned.prepare_video_hold()
-    assert hold.update.commit()
-    assert len(hold.update.steps) == 2
-    first, second = hold.update.steps
-    if unrelated_framerate_change:
-        original_restore = state.client.restore_prepared_reinvite
-
-        async def changed_after_accepted_restore(*args, **kwargs):
-            result = await original_restore(*args, **kwargs)
-            if result is not None:
-                result.video_format = replace(result.video_format, max_framerate=13)
-            return result
-
-        monkeypatch.setattr(
-            state.client, "restore_prepared_reinvite", changed_after_accepted_restore
-        )
-    restored = await hold.update.restore()
-    (tmp_path / "second-held-retarget-withdrawal.json").write_text(
-        json.dumps(
-            {
-                "offers": state.peer.contracts,
-                "original_port": original_port,
-                "first_accepted": format_contract(first.candidate.video_format),
-                "second_accepted": format_contract(second.candidate.video_format),
-                "first_local_sdp": first.candidate.local_sdp_body,
-                "second_local_sdp": second.candidate.local_sdp_body,
-                "restored": restored,
-                "current": format_contract(state.client.dialog.video_format),
-            },
-            indent=2,
-        )
-        + "\n"
-    )
-    assert restored is not unrelated_framerate_change
-    if restored:
-        assert (
-            state.peer.video_port == original_port
-            and state.peer.direction == "sendonly"
-        )
-        assert (
-            state.client.dialog.send_format,
-            state.client.dialog.recv_format,
-        ) == original_audio
-        await state.owned.rollback_video()
+    identity = permanent_identity(state)
+    owner = identity[0]
+    original_audio, original_video = owner.audio.attachment, owner.video.attachment
+    counts = []
+    for cycle in range(2):
+        before = len(state.peer.contracts)
+        plan = await prepare_source_application(state.owned, lambda _reason: None,
+            validate_source=lambda: state.owned.validate(media_idle=False))
+        try:
+            assert owner.audio.attachment is original_audio and owner.video.attachment is original_video
+            plan.commit()
+            assert plan.media.video_hold.current and plan.media.video_hold.stream is owner.video
+        finally:
+            await plan.rollback()
+        assert len(state.peer.contracts) == before
+        assert permanent_identity(state) == identity
+        assert owner.audio.attachment is original_audio and original_audio.current
+        assert owner.video.attachment is original_video and original_video.current
         await held.verify_browser_media(state)
+        counts.append(len(state.peer.contracts))
+        if cycle == 0:
+            state.peer.legacy_active = True
+            previous = state.client.dialog
+            prepared = await prepare_source_video_update(state.lab.hass, state.call_id,
+                source_client=state.client, local_video_rtp_port=owner.video.local_port,
+                video_formats=(previous.recv_video_format, previous.send_video_format),
+                video_direction="sendrecv")
+            await publish_prepared_source(state, prepared)
+            if unrelated_framerate_change:
+                state.peer.answer_framerate = 13
+            restored = await compensate_source_media(state.lab.hass, state.call_id, prepared,
+                owner_guard=lambda: state.lab.calls.sip_client_for(state.call_id) is state.client)
+            assert restored is not None
+            state.owned._refresh_dialog()
+            assert "a=imageattr:" not in restored.local_sdp_body
+            assert restored.send_video_format.max_framerate == (13 if unrelated_framerate_change else None)
+            assert restored.recv_video_format.max_framerate is None
+    (tmp_path / "same-leg-hold-rollback.json").write_text(json.dumps({
+        "offers": state.peer.contracts, "offer_counts_after_holds": counts,
+        "actual_final_contract": format_contract(state.client.dialog.video_format),
+        "local_video_port": owner.video.local_port,
+    }, indent=2))
+    assert all(row["video_port"] == owner.video.local_port for row in state.peer.events)
+    assert not identity[-1].released and not identity[-2].released

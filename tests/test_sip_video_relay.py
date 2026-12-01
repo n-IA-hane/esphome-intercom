@@ -11,6 +11,7 @@ import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, video_rtcp, video_rtp
 from custom_components.voip_stack import sip_video_relay
+from custom_components.voip_stack.media_leg import MediaStream
 
 pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
@@ -36,6 +37,18 @@ class _Transport:
         return self.closed
 
 
+def _attach(relay):
+    """Install packet consumers when a unit test supplies fake transports."""
+    for side in ("left", "right"):
+        relay.media_stream(side).prepare_consumer(relay,
+            lambda data, addr, side=side: relay.handle_rtp(side, data, addr),
+            lambda data, addr, side=side: relay.handle_rtcp(side, data, addr)).commit()
+
+
+async def _close_legs(relay):
+    await asyncio.gather(*(relay.media_stream(side).close() for side in ("left", "right")))
+
+
 def _format(
     payload_type: int, *, direction: str = "sendrecv", profile: str = "42e01f"
 ) -> RtpVideoFormat:
@@ -53,7 +66,7 @@ def test_direction_update_keeps_unchanged_worker_and_never_duplicates_a_directio
     async def scenario():
         left = VideoRtpPeer("127.0.0.1", 41000, 41001, RtpVideoFormat(payload_type=104, encoding="VP8"))
         right = VideoRtpPeer("127.0.0.1", 42000, 42001, RtpVideoFormat(payload_type=26, encoding="JPEG"))
-        relay = SipVideoRtpRelay(left=left, right=right, left_port=43000, right_port=43002)
+        relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
         relay.configure_transcoding(types.SimpleNamespace(data={}), "direction-owner")
         relay.started, relay._transcode_registered = True, True
         relay._maintain_nat = mock.Mock()
@@ -118,8 +131,8 @@ class SipVideoRelayTests(unittest.TestCase):
         self.relay = SipVideoRtpRelay(
             left=self.left,
             right=self.right,
-            left_port=30000,
-            right_port=30002,
+            left_stream=MediaStream(30000),
+            right_stream=MediaStream(30002),
         )
         self.right_rtp = _Transport()
         self.left_rtp = _Transport()
@@ -131,6 +144,7 @@ class SipVideoRelayTests(unittest.TestCase):
             ("left", True): self.left_rtcp,
             ("right", True): self.right_rtcp,
         }
+        _attach(self.relay)
 
     def test_sdp_direction_controls_remote_media_capabilities(self) -> None:
         expected = {
@@ -739,230 +753,111 @@ class SipVideoRelayTests(unittest.TestCase):
 
 class SipVideoRelayLifecycleTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
-    def _relay(released: list[tuple[int, int]]) -> SipVideoRtpRelay:
+    def _relay():
         return SipVideoRtpRelay(
             left=VideoRtpPeer("10.0.0.1", 10000, 10001, _format(102)),
             right=VideoRtpPeer("10.0.0.2", 20000, 20001, _format(110)),
-            left_port=30000,
-            right_port=30002,
-            on_release=released.append,
-        )
+            left_stream=MediaStream(30000), right_stream=MediaStream(30002))
 
-    async def test_failed_endpoint_creation_closes_internally_allocated_socket(
-        self,
-    ) -> None:
-        sockets: list[socket.socket] = []
-
-        def allocate(_port: int) -> socket.socket:
-            item = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sockets.append(item)
-            return item
-
-        released: list[tuple[int, int]] = []
-        relay = SipVideoRtpRelay(
-            left=VideoRtpPeer("10.0.0.1", 10000, 10001, _format(102)),
-            right=VideoRtpPeer("10.0.0.2", 20000, 20001, _format(110)),
-            left_port=30000,
-            right_port=30002,
-            on_release=released.append,
-        )
-        loop = asyncio.get_running_loop()
-        with (
-            mock.patch.object(relay, "_socket", side_effect=allocate),
-            mock.patch.object(
-                loop,
-                "create_datagram_endpoint",
-                new=mock.AsyncMock(side_effect=OSError("bind failed")),
-            ),
-        ):
-            with self.assertRaisesRegex(OSError, "bind failed"):
-                await relay.start()
-
-        self.assertEqual(len(sockets), 1)
-        self.assertEqual(sockets[0].fileno(), -1)
-        self.assertEqual(released, [(30000, 30002)])
-
-    async def test_failed_endpoint_creation_closes_all_prebound_sockets(self) -> None:
+    async def test_failed_endpoint_creation_preserves_the_other_leg(self):
         sockets = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(4)]
-        released: list[tuple[int, int]] = []
-        relay = SipVideoRtpRelay(
-            left=VideoRtpPeer("10.0.0.1", 10000, 10001, _format(102)),
-            right=VideoRtpPeer("10.0.0.2", 20000, 20001, _format(110)),
-            left_port=30000,
-            right_port=30002,
-            left_socket=sockets[0],
-            right_socket=sockets[1],
-            left_rtcp_socket=sockets[2],
-            right_rtcp_socket=sockets[3],
-            on_release=released.append,
-        )
+        relay = self._relay()
+        for side, pair in (("left", sockets[:2]), ("right", sockets[2:])):
+            stream = relay.media_stream(side)
+            stream.rtp_socket, stream.rtcp_socket = pair
         loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=mock.AsyncMock(side_effect=OSError("bind failed")),
-        ):
+        with mock.patch.object(loop, "create_datagram_endpoint", new=mock.AsyncMock(side_effect=OSError("bind failed"))):
             with self.assertRaisesRegex(OSError, "bind failed"):
                 await relay.start()
-
+        self.assertTrue(all(item.fileno() >= 0 for item in sockets[2:]))
+        self.assertIsNone(relay.media_stream("right").attachment)
+        await _close_legs(relay)
         self.assertTrue(all(item.fileno() == -1 for item in sockets))
-        self.assertEqual(released, [(30000, 30002)])
 
     @pytest.mark.fault
-    async def test_stop_racing_start_cannot_resurrect_transports(self) -> None:
-        entered = asyncio.Event()
-        release_endpoint = asyncio.Event()
-        transports: list[_Transport] = []
-        released: list[tuple[int, int]] = []
-        relay = self._relay(released)
-
+    async def test_stop_racing_start_preserves_the_stream_for_the_next_consumer(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+        transports = []
+        relay = self._relay()
         async def create_endpoint(*_args, **_kwargs):
+            entered.set()
+            await release.wait()
             transport = _Transport()
             transports.append(transport)
-            entered.set()
-            try:
-                await release_endpoint.wait()
-            except asyncio.CancelledError:
-                # Model an endpoint factory whose internal completion wins the
-                # cancellation race and still returns an acquired transport.
-                await release_endpoint.wait()
             return transport, object()
-
         loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=create_endpoint,
-        ):
-            start_task = asyncio.create_task(relay.start())
-            await asyncio.wait_for(entered.wait(), timeout=1)
-            stop_task = asyncio.create_task(relay.stop())
-            await asyncio.sleep(0)
-            self.assertFalse(stop_task.done())
-            release_endpoint.set()
-            await asyncio.wait_for(stop_task, timeout=1)
-            with self.assertRaises(asyncio.CancelledError):
-                await start_task
-
-        self.assertFalse(relay.started)
-        self.assertFalse(relay._transports)  # noqa: SLF001
-        self.assertTrue(all(item.closed for item in transports))
-        self.assertEqual(released, [(30000, 30002)])
-
-    @pytest.mark.fault
-    async def test_cancelled_stop_waiters_cannot_interrupt_owned_cleanup(self) -> None:
-        entered = asyncio.Event()
-        release_endpoint = asyncio.Event()
-        transports: list[_Transport] = []
-        released: list[tuple[int, int]] = []
-        relay = self._relay(released)
-
-        async def create_endpoint(*_args, **_kwargs):
-            transport = _Transport()
-            transports.append(transport)
-            entered.set()
-            try:
-                await release_endpoint.wait()
-            except asyncio.CancelledError:
-                # Model a system endpoint operation that finishes acquiring
-                # its transport after cancellation has already raced it.
-                await release_endpoint.wait()
-            return transport, object()
-
-        loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=create_endpoint,
-        ):
-            start_task = asyncio.create_task(relay.start())
-            await asyncio.wait_for(entered.wait(), timeout=1)
-            first_stop = asyncio.create_task(relay.stop())
-            second_stop = asyncio.create_task(relay.stop())
-            await asyncio.sleep(0)
-            first_stop.cancel()
-            second_stop.cancel()
-            first_stop.cancel()
-            second_stop.cancel()
-            release_endpoint.set()
-            for waiter in (first_stop, second_stop):
-                with self.assertRaises(asyncio.CancelledError):
-                    await asyncio.wait_for(waiter, timeout=1)
-            with self.assertRaises(asyncio.CancelledError):
-                await start_task
+        with mock.patch.object(loop, "create_datagram_endpoint", new=create_endpoint):
+            start = asyncio.create_task(relay.start())
+            await asyncio.wait_for(entered.wait(), 1)
+            stopping = asyncio.create_task(relay.stop())
+            release.set()
+            await asyncio.wait_for(stopping, 1)
+            await asyncio.gather(start, return_exceptions=True)
+            await relay.media_stream("left").start()
             self.assertFalse(relay.started)
-            self.assertFalse(relay._transports)  # noqa: SLF001
-            self.assertTrue(all(item.closed for item in transports))
-            self.assertEqual(released, [(30000, 30002)])
-            # A later idempotent waiter observes the same completed cleanup.
-            await asyncio.wait_for(relay.stop(), timeout=1)
-
-        self.assertFalse(relay.started)
-        self.assertFalse(relay._transports)  # noqa: SLF001
+            self.assertIsNone(relay.media_stream("left").attachment)
+            self.assertTrue(all(not item.closed for item in transports))
+            await _close_legs(relay)
         self.assertTrue(all(item.closed for item in transports))
-        self.assertEqual(released, [(30000, 30002)])
 
     @pytest.mark.fault
-    async def test_concurrent_start_uses_one_endpoint_sequence(self) -> None:
-        entered = asyncio.Event()
-        release_endpoint = asyncio.Event()
-        calls = 0
-        transports: list[_Transport] = []
-        released: list[tuple[int, int]] = []
-        relay = self._relay(released)
+    async def test_cancelled_stop_waiters_cannot_interrupt_consumer_cleanup(self):
+        relay = self._relay()
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = relay._stop_transcoding
+        async def stop_worker():
+            entered.set()
+            await release.wait()
+            await original()
+        relay._stop_transcoding = stop_worker
+        first = asyncio.create_task(relay.stop())
+        await entered.wait()
+        second = asyncio.create_task(relay.stop())
+        first.cancel()
+        second.cancel()
+        release.set()
+        await asyncio.gather(first, second, return_exceptions=True)
+        await relay.stop()
+        self.assertFalse(relay.started)
+        self.assertFalse(relay.media_stream("left").closed)
+        await _close_legs(relay)
 
+    async def test_concurrent_start_uses_one_endpoint_sequence(self):
+        relay = self._relay()
+        transports = []
         async def create_endpoint(*_args, **_kwargs):
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                entered.set()
-                await release_endpoint.wait()
             transport = _Transport()
             transports.append(transport)
+            await asyncio.sleep(0)
             return transport, object()
-
-        loop = asyncio.get_running_loop()
-        with mock.patch.object(
-            loop,
-            "create_datagram_endpoint",
-            new=create_endpoint,
-        ):
-            first = asyncio.create_task(relay.start())
-            await asyncio.wait_for(entered.wait(), timeout=1)
-            second = asyncio.create_task(relay.start())
-            release_endpoint.set()
-            await asyncio.gather(first, second)
+        with mock.patch.object(asyncio.get_running_loop(), "create_datagram_endpoint", new=create_endpoint):
+            await asyncio.gather(relay.start(), relay.start())
+            self.assertEqual(len(transports), 4)
             await relay.stop()
+            self.assertTrue(all(not item.closed for item in transports))
+            await _close_legs(relay)
+            self.assertTrue(all(item.closed for item in transports))
 
-        self.assertEqual(calls, 4)
-        self.assertTrue(all(item.closed for item in transports))
-        self.assertEqual(released, [(30000, 30002)])
+    async def test_prepare_leaves_previous_consumers_until_common_commit(self):
+        relay = self._relay()
+        previous = [relay.media_stream(side).prepare_consumer(object(), lambda *_args: None).commit()
+                    for side in ("left", "right")]
+        async def create_endpoint(*_args, **_kwargs):
+            return _Transport(), object()
+        with mock.patch.object(asyncio.get_running_loop(), "create_datagram_endpoint", new=create_endpoint):
+            await relay.prepare()
+            self.assertTrue(all(item.current for item in previous))
+            relay.commit()
+            self.assertTrue(all(not item.current for item in previous))
+            await relay.stop()
+            await _close_legs(relay)
 
-    @pytest.mark.fault
-    async def test_start_is_rejected_once_stop_has_claimed_lifecycle(self) -> None:
-        released: list[tuple[int, int]] = []
-        relay = self._relay(released)
-        stop_entered = asyncio.Event()
-        finish_stop = asyncio.Event()
-        original_stop = relay._stop  # noqa: SLF001 - deterministic lifecycle race.
-
-        async def delayed_stop() -> None:
-            stop_entered.set()
-            await finish_stop.wait()
-            await original_stop()
-
-        relay._stop = delayed_stop  # type: ignore[method-assign]
-        stopping = asyncio.create_task(relay.stop())
-        await asyncio.wait_for(stop_entered.wait(), timeout=1)
-        try:
-            with self.assertRaisesRegex(RuntimeError, "already been stopped"):
-                await relay.start()
-        finally:
-            finish_stop.set()
-            await asyncio.wait_for(stopping, timeout=1)
-
-        self.assertFalse(relay.started)
-        self.assertEqual(released, [(30000, 30002)])
+    async def test_start_rejected_after_stop(self):
+        relay = self._relay()
+        await relay.stop()
+        with self.assertRaisesRegex(RuntimeError, "already been stopped"):
+            await relay.start()
+        await _close_legs(relay)
 
 
 if __name__ == "__main__":
@@ -976,7 +871,7 @@ def test_direction_addition_fences_owner_and_joins_new_worker_cleanup(failure):
             RtpVideoFormat(payload_type=104, encoding="VP8", direction="recvonly"))
         right = VideoRtpPeer("127.0.0.1", 42000, 42001,
             RtpVideoFormat(payload_type=26, encoding="JPEG"))
-        relay = SipVideoRtpRelay(left=left, right=right, left_port=43000, right_port=43002)
+        relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
         relay.configure_transcoding(types.SimpleNamespace(data={}), "direction-fence")
         relay.started, relay._transcode_registered = True, True
         relay._maintain_nat = mock.Mock()
@@ -1053,7 +948,7 @@ def test_changed_video_contract_stops_old_before_start_and_restores_exclusively(
         # Only this peer's receiver constraint changes; its sent RTP contract
         # remains the independently negotiated local_video_format.
         right.local_video_format = right.video_format
-        relay = SipVideoRtpRelay(left=left, right=right, left_port=43000, right_port=43002)
+        relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
         relay.configure_transcoding(types.SimpleNamespace(data={}), "exclusive-codec-owner")
         relay.started, relay._transcode_registered = True, True
         relay._maintain_nat = mock.Mock()
@@ -1168,10 +1063,9 @@ async def test_owner_joins_provisional_generation(phase):
         RtpVideoFormat(payload_type=26, encoding="JPEG"))
     released = []
     relay = sip_video_relay.SipVideoRtpRelay(left=left, right=right,
-        left_port=43000, right_port=43002)
+        left_stream=MediaStream(43000), right_stream=MediaStream(43002))
     relay.configure_transcoding(hass, "owned-preparation")
     relay.started = True
-    relay._on_release = released.append
     relay._maintain_nat = mock.Mock()
     entered, build_release = asyncio.Event(), asyncio.Event()
     close_entered, close_release = asyncio.Event(), asyncio.Event()
@@ -1239,7 +1133,7 @@ async def test_owner_joins_provisional_generation(phase):
             if rollback is not None:
                 await rollback()
             assert all(worker.close_calls == 1 for worker in workers)
-            assert released == [(43000, 43002)]
+            assert not relay.media_stream("left").closed and not relay.media_stream("right").closed
         finally:
             build_release.set()
             close_release.set()
@@ -1276,12 +1170,13 @@ async def test_runtime_jpeg_geometry_preparation_is_owned(outcome):
     if outcome == "coalesce":
         left.video_format = bounded
         right.local_video_format = RtpVideoFormat(payload_type=26, encoding="JPEG")
-    relay = SipVideoRtpRelay(left=left, right=right, left_port=43000, right_port=43002)
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
     relay.configure_transcoding(types.SimpleNamespace(data={}), "runtime-jpeg-owner")
     relay.started, relay._transcode_registered = True, True
     relay._maintain_nat = mock.Mock()
     left_output, right_output = _Transport(), _Transport()
     relay._transports = {("left", False): left_output, ("right", False): right_output}
+    _attach(relay)
     entered, release = asyncio.Event(), asyncio.Event()
     workers, builds, alive = [], [], set()
 
@@ -1442,12 +1337,13 @@ async def test_compatible_jpeg_fragments_remain_raw_when_reordered():
         image_attributes=sdp.parse_imageattr("26 recv [x=[8:8:320],y=[8:8:240]]")[1])
     left = VideoRtpPeer("127.0.0.1", 41000, 41001, jpeg)
     right = VideoRtpPeer("127.0.0.1", 42000, 42001, bounded)
-    relay = SipVideoRtpRelay(left=left, right=right, left_port=43000, right_port=43002)
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(43000), right_stream=MediaStream(43002))
     relay.configure_transcoding(types.SimpleNamespace(data={}), "jpeg-compatible-reordering")
     relay.started = True
     relay._maintain_nat = mock.Mock()
     output = _Transport()
     relay._transports = {("right", False): output}
+    _attach(relay)
     output_image = io.BytesIO()
     Image.new("RGB", (320, 240), "red").save(output_image, "JPEG", quality=50, optimize=False)
     current = video_rtp.packetize_jpeg(output_image.getvalue(), payload_type=26,

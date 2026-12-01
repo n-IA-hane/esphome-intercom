@@ -257,13 +257,15 @@ class PagingJob:
                 async def complete(_reason):
                     await media.stop()
 
+                from .audio_media_leg import acquire_client_audio
+                audio_leg = acquire_client_audio(hass, attempt.client, call_id=call_id,
+                    reservation=attempt.ports)
                 media = LocalCallMedia(hass, invite=LocalAudioContract.from_dialog(attempt.client.dialog),
-                    local_rtp_port=attempt.ports.ports[0], reservation=attempt.ports,
-                    on_complete=complete, rtp_socket=attempt.client.audio_rtp_socket)
+                    local_rtp_port=audio_leg.local_port, reservation=attempt.ports,
+                    on_complete=complete, audio_leg=audio_leg,
+                    owner_leg_id=attempt.client.dialog_ids.call_id, session_call_id=call_id)
                 if not media.can_send:
                     return DialOutcome(DialDisposition.MEDIA_INCOMPATIBLE, 488, "cannot_receive_audio")
-                media.release_reservation_on_stop = False
-                attempt.client.audio_rtp_socket = None
                 sinks[attempt.candidate_id] = media
                 registry.own_resource(call_id, f"relay:{attempt.client.dialog_ids.call_id}", media,
                     lambda _reason, media=media: media.stop(), stage=CleanupStage.MEDIA,

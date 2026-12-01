@@ -214,31 +214,8 @@ def attach_dtmf_event_bridge(
         return False
 
     relay.on_dtmf_fallback = _fallback
-    if client is not None:
-        client.on_info_video = lambda: _request_video_refresh(hass, dest_call_id)
-        client.on_info_dtmf = lambda digit, duration_ms: _emit("right", digit, "sip_info", duration_ms=duration_ms)
-    if source_client is not None:
-        source_client.on_info_video = lambda: _request_video_refresh(hass, call_id)
-        source_client.on_info_dtmf = lambda digit, duration_ms: _emit("left", digit, "sip_info", duration_ms=duration_ms)
-
-
-def attach_direct_client_dtmf_events(
-    hass: HomeAssistant,
-    client,
-    *,
-    call_id: str,
-    caller: str,
-    callee: str,
-) -> None:
-    """Project SIP INFO received by a direct outbound softphone dialog."""
-
-    client.on_info_dtmf = lambda digit, _duration_ms: publish_dtmf_event(
-        hass,
-        call_id=call_id,
-        dest_call_id="",
-        caller=caller,
-        callee=callee,
-        side="right",
-        digit=digit,
-        transport="sip_info",
-    )
+    return {
+        side: (lambda digit, duration_ms, side=side: _emit(side, digit, "sip_info", duration_ms=duration_ms),
+            lambda wire_id=wire_id: _request_video_refresh(hass, wire_id))
+        for side, wire_id in (("left", call_id), ("right", dest_call_id))
+    }

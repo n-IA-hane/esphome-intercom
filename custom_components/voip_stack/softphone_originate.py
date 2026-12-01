@@ -753,8 +753,8 @@ async def _async_prepare_browser_sip_call(
         video_rtcp_socket=video_rtcp_socket,
     )
 
-    from .browser_dialog_updates import attach_browser_dialog_updates
-    attach_browser_dialog_updates(hass, client, endpoint_id, source_device_id)
+    from .media_signaling import initial_browser_signaling
+    initial_browser_signaling(hass, client, endpoint_id, source_device_id)
     from .sip_runtime import configure_local_contact
     configure_local_contact(hass, client)
     if use_trunk and trunk is not None:
@@ -793,14 +793,13 @@ async def _async_prepare_browser_sip_call(
             target_endpoint.endpoint_id if target_endpoint is not None else ""
         ),
     )
-    from .dtmf_events import attach_direct_client_dtmf_events
     from .browser_playback import BrowserPlayback
     from .endpoint_session import CleanupStage
 
     async def prepare_browser_provisional_media(candidate):
         # Provisional SDP belongs to an early branch, never client.dialog.
         current = registry.get_session(session.call_id)
-        if (current is not session or not current.live or current.owner != "ha_softphone"
+        if (current is not session or not current.live
                 or registry.sip_client_for(session.call_id) is not client
                 or client.dialog is not None
                 or client.early_dialogs.get(candidate.remote_tag) is not candidate):
@@ -808,25 +807,16 @@ async def _async_prepare_browser_sip_call(
         selected = current.metadata.get("browser_early_media_tag")
         if selected and selected != candidate.remote_tag:
             return None
-        from .sip_client import PreparedDialogMediaUpdate
+        from .media_leg_updates import prepare_initial_client_media
+        prepared_media = await prepare_initial_client_media(hass, current, client, candidate,
+            endpoint_id=endpoint_id, provisional=True)
         async def commit():
-            if not registry.is_generation_current(session.call_id, session.generation):
-                raise RuntimeError("provisional media belongs to a terminated browser call")
-            from .audio_rtcp import async_prepare_browser_rtcp
-            await async_prepare_browser_rtcp(hass, current, candidate, client=client)
-            current.update_metadata(browser_early_media_tag=candidate.remote_tag)
-            audio = require_runtime_data(hass).media.sessions_for("audio").get((session.call_id, endpoint_id))
-            if audio is not None:
-                from .media_session_updates import commit_audio_session_update
-                commit_audio_session_update(audio, candidate,
-                    dtmf_payload_type=candidate.dtmf_payload_type, dtmf_events=candidate.dtmf_events)
+            await prepared_media.commit()
             publish_phone_projection(hass, current, endpoint_id,
                 direction="outgoing", early_media=True,
                 audio_direction=candidate.local_audio_direction,
                 sip_status_code=client.last_sip_status_code, last_sip_event="SIP_RESPONSE")
-        async def rollback():
-            return None
-        return PreparedDialogMediaUpdate(commit=commit, rollback=rollback)
+        return replace(prepared_media, commit=commit)
 
     client.on_provisional_media = prepare_browser_provisional_media
 
@@ -836,13 +826,6 @@ async def _async_prepare_browser_sip_call(
         playback.close, stage=CleanupStage.OBSERVER, generation=session.generation,
     )
 
-    attach_direct_client_dtmf_events(
-        hass,
-        client,
-        call_id=client.dialog_ids.call_id,
-        caller=local_name,
-        callee=dialed_target,
-    )
     attach_outbound_connected_identity_state(
         hass,
         client,
@@ -888,14 +871,26 @@ async def _async_prepare_browser_sip_call(
             if video_enabled else "inactive",
             video_failure_reason=video_failure_reason,
     )
+    from .endpoint_routing import is_local_listener_uri
+    # A self-call has two signaling endpoints with the same SIP Call-ID.
+    # Give the UAC its own CallLeg before the listener can allocate the UAS
+    # transport; application routing continues through the same dispatcher.
+    leg_id = (f"uac:{client.dialog_ids.call_id}"
+        if is_local_listener_uri(uri, local_ip=local_ip, sip_port=int(cfg["sip_port"]))
+        else client.dialog_ids.call_id)
     registry.attach_sip_client(
         client.dialog_ids.call_id,
-        client.dialog_ids.call_id,
+        leg_id,
         client,
         role="ha_softphone",
         state=CallState.CALLING.value,
         trunk_id=trunk_selection.identity if use_trunk else "",
     )
+    if local_video_rtp_port:
+        from .media_ports import acquire_media_stream, attach_leg_media
+        client.video_stream = acquire_media_stream(hass, local_video_rtp_port,
+            reservation=video_reservation, rtp_socket=video_rtp_socket, rtcp_socket=video_rtcp_socket)
+        attach_leg_media(hass, session.call_id, leg_id, "video", client.video_stream)
     return _PreparedBrowserSipCall(target=destination, client=client, registry=registry,
         session=session, uri=uri, local_rtp_port=local_rtp_port,
         target_device_id=target_device_id, video_enabled=video_enabled,

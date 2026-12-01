@@ -94,7 +94,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._lastEndInfo ? this._lastKnownMirrorDestination || destination : destination", cycler)
 
     def test_esp_answer_call_is_a_pure_button_press(self) -> None:
-        body = _method_body(self.source, "async _answer")
+        body = _method_body(self.source, "async _answerOnce")
         self.assertIn("const softphoneAction = this._isHaSoftphoneMode()", body)
         esp_branch = body.split("if (softphoneAction)", 1)[1]
         esp_branch = esp_branch.split("catch (err)", 1)[0]
@@ -343,7 +343,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("device_id: deviceId", service_scope)
         self.assertNotIn("{ endpoint_id:", service_scope)
 
-        answer = _method_body(self.source, "async _answer")
+        answer = _method_body(self.source, "async _answerOnce")
         ha_answer = answer.split("if (softphoneAction)", 1)[1].split(
             'await this._pressEspButton(this._callButtonEntityId, "Call")', 1
         )[0]
@@ -494,7 +494,11 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("requirePersistentPermission: false", maybe_answer)
 
     def test_softphone_actions_capture_call_identity_before_async_work(self) -> None:
-        answer = _method_body(self.source, "async _answer")
+        answer = _method_body(self.source, "async _answerOnce")
+        coalesced = _method_body(self.source, "async _answer")
+        self.assertLess(coalesced.index("const callId ="), coalesced.index("await "))
+        self.assertIn("coalesceSoftphoneAnswer(endpointId, callId", coalesced)
+        self.assertIn("this._sessionCallId() !== callId", coalesced)
         decline = _method_body(self.source, "async _decline")
         hangup = _method_body(self.source, "async _hangup")
         auto_answer = _method_body(self.source, "async _tryAutoAnswer")
@@ -525,7 +529,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("receiveVideo,", start)
 
     def test_video_answer_preflights_camera_and_auto_answer_uses_page_check(self) -> None:
-        answer = _method_body(self.source, "async _answer")
+        answer = _method_body(self.source, "async _answerOnce")
         start = _method_body(self.source, "async _startHaSoftphoneCall")
         auto_answer = _method_body(self.source, "async _tryAutoAnswer")
         engine = (

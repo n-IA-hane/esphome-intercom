@@ -64,3 +64,45 @@ async def test_detached_or_replaced_relay_revokes_tool_authority(lab):
     tool = current_call_tools(lab.hass, context.context)[0]
     media.conversation.detached = True
     assert (await tool.async_call(lab.hass, ToolInput(tool.name, {}), context))["error"] == "call_context_expired"
+
+
+@pytest.mark.parametrize("status", ["connected", "failed_resumed"])
+@pytest.mark.parametrize("replace_call", [False, True])
+async def test_transfer_result_after_hangup_does_not_mutate_ended_or_successor_call(lab, monkeypatch, status, replace_call):
+    from custom_components.voip_stack.assist_call_tools import current_call_tools
+    from custom_components.voip_stack.forward_plan import TransferResult
+    from custom_components.voip_stack.phone_directory import PhoneDirectory
+
+    session, _media, context = add_assist(lab)
+    lab.runtime.directory = PhoneDirectory(lab.roster)
+    transfer = next(tool for tool in current_call_tools(lab.hass, context.context) if tool.action == "transfer")
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def forward(**_kwargs):
+        async def settle():
+            entered.set()
+            await release.wait()
+            return TransferResult(status)
+        return asyncio.create_task(settle())
+
+    monkeypatch.setattr(lab.calls, "forward_call", forward)
+    task = asyncio.create_task(transfer.async_call(lab.hass,
+        ToolInput(transfer.name, {"destination": "bedroom0"}), context))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+        successor = None
+        if replace_call:
+            successor, _next_media, _next_context = add_assist(lab, session.call_id)
+            assert successor.generation != session.generation
+            successor.update_metadata(assist_transfer_result="successor_value")
+        release.set()
+        assert await asyncio.wait_for(task, 1) == {"status": "ended"}
+        if successor is not None:
+            assert successor.metadata["assist_transfer_result"] == "successor_value"
+            assert successor.live
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

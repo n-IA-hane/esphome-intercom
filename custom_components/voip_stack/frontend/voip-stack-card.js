@@ -2966,6 +2966,25 @@ class VoipStackCard extends HTMLElement {
   }
 
   async _answer(options = {}) {
+    const softphoneAction = this._isHaSoftphoneMode();
+    const endpointId = this._getSoftphoneEndpointId();
+    const callId = String(options.callId || this._sessionCallId() || "");
+    const lifecycle = this._lifecycleGeneration;
+    try {
+      if (!softphoneAction || !callId) return await this._answerOnce(options);
+      if (this._softphoneSnapshot?.can_control !== false && phoneCallPresentation(this._softphoneSnapshot).incoming) {
+        this._showError("");
+      }
+      return await voipStackEngine.coalesceSoftphoneAnswer(endpointId, callId,
+        () => this._answerOnce({...options, callId}));
+    } catch (error) {
+      if (lifecycle !== this._lifecycleGeneration ||
+          (softphoneAction && (this._getSoftphoneEndpointId() !== endpointId || this._sessionCallId() !== callId))) return;
+      this._showError(error.message || String(error));
+    }
+  }
+
+  async _answerOnce(options = {}) {
     if (this._isHaSoftphoneMode() && this._softphoneSnapshot?.can_control === false) return;
     if (this._isHaSoftphoneMode() && !phoneCallPresentation(this._softphoneSnapshot).incoming) return;
     if (this._starting || this._stopping) return;
@@ -3069,13 +3088,12 @@ class VoipStackCard extends HTMLElement {
         // the media session.  If HA recreates the card while the service call
         // is in flight, the replacement adopts the authoritative backend
         // state; the detached element must never compensate with a hangup.
-        return;
+        return this._softphoneSnapshot;
       }
 
       await this._pressEspButton(this._callButtonEntityId, "Call");
     } catch (err) {
-      if (operationId !== this._callOperationId) return;
-      this._showError(err.message || String(err));
+      if (operationId !== this._callOperationId) throw err;
       const endpointId = this._getSoftphoneEndpointId();
       if (
         claimedSoftphoneMedia &&
@@ -3088,6 +3106,7 @@ class VoipStackCard extends HTMLElement {
       ) {
         voipStackEngine.releaseSoftphoneSession(callId, endpointId);
       }
+      throw err;
     } finally {
       if (mediaIntentToken) voipStackEngine.releaseMediaIntent(mediaIntentToken);
       if (operationId === this._callOperationId) {

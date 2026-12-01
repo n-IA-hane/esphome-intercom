@@ -62,6 +62,7 @@ from .core.sip_dialog import (
     SubscriptionDialog,
     apply_remote_offer_media,
     notify_media_commit,
+    prepared_media_is_current,
     build_dialog_request,
 )
 from .sip_tcp_io import (
@@ -212,6 +213,9 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.allow_video_transcoding = bool(allow_video_transcoding)
         self.media_reservation = media_reservation
         self.audio_rtp_socket: socket.socket | None = None
+        self.audio_media = None
+        self._media_closed = asyncio.Event()
+        self.video_stream = None
         self.video_rtp_socket = video_rtp_socket
         self.video_rtcp_socket = video_rtcp_socket
         self.target_resolver = target_resolver or SipServerResolver()
@@ -390,6 +394,14 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             _LOGGER.warning("Deferred SIP cleanup failed: %s", type(error).__name__,
                             exc_info=(type(error), error, error.__traceback__))
 
+    async def wait_media_closed(self):
+        """Keep call leases until the SIP close task has retired the dialog."""
+        if self._close_task is not None:
+            self._close_task.add_done_callback(lambda _task: self._media_closed.set())
+            await self._media_closed.wait()
+            if self._close_task.done():
+                await asyncio.shield(self._close_task)
+
     async def _close(self) -> None:
         self._uas_invite_2xx.cancel()
         self._uas_delayed_offer = None
@@ -405,24 +417,24 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.media_socket_provider = None
         self.discover_media_sockets = None
         self.media_endpoints.clear()
-        rtcp_socket, self.audio_rtcp_socket = self.audio_rtcp_socket, None
-        if rtcp_socket is not None:
-            rtcp_socket.close()
-        audio_socket = self.audio_rtp_socket
-        self.audio_rtp_socket = None
-        if audio_socket is not None:
-            audio_socket.close()
-        video_socket = self.video_rtp_socket
-        self.video_rtp_socket = None
-        if video_socket is not None:
-            video_socket.close()
-        video_rtcp_socket = self.video_rtcp_socket
-        self.video_rtcp_socket = None
-        if video_rtcp_socket is not None:
-            video_rtcp_socket.close()
-        if reservation is not None and hasattr(reservation, "release"):
-            reservation.release()
-
+        audio_media = self.audio_media
+        if audio_media is not None:
+            audio_media.quiesce()
+        for name, stream_name in (("audio_rtp_socket", "rtp_socket"), ("audio_rtcp_socket", "rtcp_socket")):
+            audio_socket = getattr(self, name)
+            setattr(self, name, None)
+            if (audio_socket is not None and (audio_media is None
+                    or audio_socket is not getattr(audio_media.stream, stream_name))):
+                audio_socket.close()
+        video_stream = self.video_stream
+        if video_stream is not None:
+            video_stream.quiesce()
+        for name, stream_name in (("video_rtp_socket", "rtp_socket"), ("video_rtcp_socket", "rtcp_socket")):
+            video_socket = getattr(self, name)
+            setattr(self, name, None)
+            if (video_socket is not None and (video_stream is None
+                    or video_socket is not getattr(video_stream, stream_name))):
+                video_socket.close()
         # ``invite()`` and ``wait_for_final()`` shield the SIP transaction
         # from a cancelled UI/service waiter.  Closing therefore first gives
         # the current owner a bounded opportunity to complete the standard
@@ -493,6 +505,13 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             self._dialog_result.set_result("closed")
         self._dialog_monitor_task = None
         self.dialog = None
+        if audio_media is not None:
+            await audio_media.close()
+        if video_stream is not None:
+            await video_stream.close()
+        if reservation is not None and hasattr(reservation, "release"):
+            reservation.release()
+        self._media_closed.set()
         pending = self._event_waiters()
         if pending:
             if self.retain_signaling is not None:
@@ -556,6 +575,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self._dialog_termination_task = None
         self._exceptional_bye_tasks.clear()
         self.dialog = None
+        self._prepared_reinvite = None
         self.early_dialogs.clear()
         self._terminated_invite_branches.clear()
         self._reliable_rseq.clear()
@@ -1146,7 +1166,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 remote_target_uri=delayed.remote_target_uri,
             )
         unchanged = self._same_dialog_media(current, updated)
-        commit = rollback = on_committed = None
+        commit = rollback = on_committed = finalize = None
         advertised_endpoints = dict(self.media_endpoints)
         incompatible_update = False
 
@@ -1161,12 +1181,18 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     await self._terminate_confirmed_dialog()
         if self.on_media_update is not None:
             try:
-                prepared_update = await self.on_media_update(current, updated, "INVITE")
+                # The answer in ACK is already accepted. Its owner may apply
+                # or reject it, but cannot conduct another offer or rewrite it.
+                prepared_update = await self.on_media_update(current, updated, "LOCAL_OFFER")
                 if isinstance(prepared_update, PreparedDialogMediaUpdate):
                     commit, rollback = prepared_update.commit, prepared_update.rollback
                     on_committed = prepared_update.on_committed
+                    finalize = prepared_update.finalize
                     proposed_port = prepared_update.answer_video_rtp_port
                     incompatible_update = proposed_port is not None and int(proposed_port) != updated.local_video_rtp_port
+                    if prepared_update.media_contract is not None:
+                        from .sip_local_media import same_media_contract
+                        incompatible_update |= not same_media_contract(updated, prepared_update.media_contract)
                     if prepared_update.answer_media_endpoints is not None:
                         active = {"audio", "audio_rtcp"}
                         if updated.video_format is not None and updated.local_video_rtp_port:
@@ -1205,7 +1231,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             requested_timer, local_role="uas", now=asyncio.get_running_loop().time(),
         )
         self.dialog = updated
-        notify_media_commit(on_committed, updated)
+        try:
+            notify_media_commit(on_committed, updated)
+        finally:
+            if finalize is not None:
+                await async_wait_for_cleanup(asyncio.create_task(finalize(), name="voip-dialog-media-finalize"))
         await self._complete_imageattr_fallback()
         return None if self.dialog is not None else "media_update_failed"
 
@@ -1222,7 +1252,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 sdp.remove_image_attributes(answer), legacy, **kwargs,
             ), True
 
-    async def _complete_imageattr_fallback(self) -> None:
+    async def _complete_imageattr_fallback(self, *, initial: bool = False) -> None:
         """Use the existing serialized offer owner for one optional fallback."""
 
         current = self.dialog
@@ -1235,67 +1265,19 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         formats = sdp.remove_image_attributes(sdp.offered_video_formats(current.local_sdp_body))
         if not formats or current.local_video_rtp_port == 0:
             return
-        candidate = await self.async_prepare_video_reinvite(
-            local_video_rtp_port=current.local_video_rtp_port,
-            video_formats=formats,
-            video_direction=current.local_video_direction,
-            offer_template=sdp.remove_image_attributes(current.local_sdp_body),
-            expected_dialog=current,
-        )
-        if candidate is None:
-            return
-        commit = rollback = on_committed = None
-        committed = False
-        try:
-            if self.on_media_update is not None:
-                update = await self.on_media_update(current, candidate, "INVITE")
-                if isinstance(update, PreparedDialogMediaUpdate):
-                    commit, rollback = update.commit, update.rollback
-                    on_committed = update.on_committed
-                else:
-                    commit = update
-                if commit is None and not self._same_dialog_media(current, candidate):
-                    return
+        from .sip_local_media import apply_endpoint_local_offer
 
-            async def commit_current():
-                if self.dialog is not current:
-                    raise ConnectionAbortedError("SIP dialog changed during media preparation")
-                if commit is not None:
-                    await commit()
-
-            async def publish():
-                nonlocal committed
-                if not self.commit_prepared_reinvite(current, candidate):
-                    raise ConnectionAbortedError("SIP dialog changed during media commit")
-                committed = True
-                notify_media_commit(on_committed, candidate)
-
-            async def rollback_unpublished():
-                # Cancellation can arrive while the common finalize barrier
-                # is completing. Publication is the irreversible commit point.
-                if not committed and rollback is not None:
-                    await rollback()
-
-            await apply_remote_offer_media(commit_current, rollback_unpublished, finalize=publish)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            _LOGGER.exception(
-                "SIP image-size fallback media preparation failed call_id=%s",
-                self.dialog_ids.call_id,
+        async def prepare():
+            return await self.async_prepare_video_reinvite(
+                local_video_rtp_port=current.local_video_rtp_port,
+                video_formats=formats,
+                video_direction=current.local_video_direction,
+                offer_template=sdp.remove_image_attributes(current.local_sdp_body),
+                expected_dialog=current,
             )
-        finally:
-            # The peer already accepted this generation. The common media
-            # compensation restores the previous contract before releasing
-            # its reservation, and refuses to overwrite a newer dialog.
-            if not committed:
-                prepared = self._prepared_reinvite
-                if prepared is not None and prepared[0] is current and prepared[1] is candidate:
-                    await self.restore_prepared_reinvite(current, candidate)
-                    # A BYE or a newer generation forbids compensation. The
-                    # old reservation still belongs to this completed owner.
-                    if self._prepared_reinvite is prepared and self.dialog is not current and self.dialog is not candidate:
-                        self._prepared_reinvite = None
+
+        await apply_endpoint_local_offer(self, prepare,
+            initial_owner=self._invite_task if initial and self.on_media_update is None else None)
 
     def _request_matches_dialog(self, request: sip.SipMessage, _host: str, method: str) -> bool:
         """Match an in-dialog request using the RFC 3261 dialog identifiers.
@@ -1374,6 +1356,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             == updated.remote_audio_connection_held
             and previous.video_format == updated.video_format
             and previous.local_video_format == updated.local_video_format
+            and previous.video_answer_format == updated.video_answer_format
             and previous.remote_video_rtp_host == updated.remote_video_rtp_host
             and previous.remote_video_rtp_port == updated.remote_video_rtp_port
             and previous.remote_video_rtcp_host == updated.remote_video_rtcp_host
@@ -1566,6 +1549,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 remote_audio_connection_held=bool(parsed["connection_held"]),
                 video_format=video,
                 local_video_format=local_video,
+                video_answer_format=None if local_offer_sdp else video_answer,
                 imageattr_fallback_needed=imageattr_fallback,
                 local_video_rtp_port=(local_video_port if video is not None else 0),
                 local_video_direction=local_video_direction,
@@ -1797,8 +1781,9 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         updated: SipDialog | None = None
         commit: DialogMediaCommit | None = None
         rollback: DialogMediaCommit | None = None
-        on_committed = None
+        on_committed = finalize = None
         prepared_endpoints = None
+        validate_media = None
 
         async def discard_prepared():
             nonlocal rollback
@@ -1865,13 +1850,31 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                             commit = prepared_update.commit
                             rollback = prepared_update.rollback
                             on_committed = prepared_update.on_committed
+                            finalize = prepared_update.finalize
+                            validate_media = prepared_update.validate
                             prepared_endpoints = (dict(prepared_update.answer_media_endpoints)
                                 if prepared_update.answer_media_endpoints is not None else None)
                             answer_video_format = (
                                 prepared_update.answer_video_format
                             )
+                            if prepared_update.media_contract is not None:
+                                admitted = prepared_update.media_contract
+                                if admitted.call_id != updated.call_id:
+                                    raise ValueError("The admitted media belongs to another SIP leg")
+                                updated = admitted
+                                answer = sdp.build_answer_directional(
+                                    self.local_ip, self.media_ip, updated.local_rtp_port,
+                                    updated.send_format, updated.recv_format,
+                                    recv_formats=updated.recv_formats, send_formats=updated.send_formats,
+                                    audio_rtcp=updated.audio_rtcp_min_interval > 0,
+                                    dtmf_direction=updated.dtmf_direction, remote_sdp=request.body,
+                                    video_port=updated.local_video_rtp_port,
+                                    video_format=updated.answer_video_format,
+                                    audio_direction=updated.local_audio_direction,
+                                    video_direction=updated.local_video_direction)
+                                updated = replace(updated, local_sdp_body=answer)
                             rebuilt_video_answer = False
-                            if prepared_update.answer_video_rtp_port is not None:
+                            if prepared_update.answer_video_rtp_port is not None and prepared_update.media_contract is None:
                                 answer_port = int(prepared_update.answer_video_rtp_port)
                                 if answer_port and not updated.local_video_rtp_port and updated.video_format is not None:
                                     # Reuse the negotiated directional answer, rather than
@@ -1889,7 +1892,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                                         rebuilt_video_answer = True
                                 else:
                                     updated = replace(updated, local_video_rtp_port=answer_port)
-                            if answer_video_format is not None:
+                            if answer_video_format is not None and prepared_update.media_contract is None:
                                 video_pair = sdp.video_offer_answer_directional(
                                     updated.video_format,
                                     answer_video_format,
@@ -1916,9 +1919,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                                         updated,
                                         video_format=video_pair.send,
                                         local_video_format=video_pair.recv,
+                                        video_answer_format=answer_video_format,
                                         local_sdp_body=answer,
                                     )
-                            elif prepared_update.answer_video_rtp_port is not None and not rebuilt_video_answer:
+                            elif (prepared_update.answer_video_rtp_port is not None
+                                    and prepared_update.media_contract is None and not rebuilt_video_answer):
                                 answer = sdp.build_answer_directional(
                                     self.local_ip,
                                     self.media_ip,
@@ -1930,7 +1935,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                                     dtmf_direction=updated.dtmf_direction,
                                     remote_sdp=request.body,
                                     video_port=updated.local_video_rtp_port,
-                                    video_format=updated.video_format,
+                                    video_format=updated.answer_video_format,
                                     audio_direction=updated.local_audio_direction,
                                     video_direction=updated.local_video_direction,
                                 )
@@ -1992,6 +1997,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             await discard_prepared()
             self._send_response_to_request(request, host, port, 481, "Call/Transaction Does Not Exist")
             return "remote_hangup" if self.dialog is None else None
+        if 200 <= status < 300 and not prepared_media_is_current(validate_media):
+            status, reason = 488, "Not Acceptable Here"
         if not 200 <= status < 300:
             await discard_prepared()
         if status == 415:
@@ -2055,13 +2062,17 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 self._uas_invite_2xx.cancel()
                 await self._terminate_confirmed_dialog()
                 return "media_update_failed"
-            if self._uas_invite_ack_timeout.is_set() or self.dialog is None:
-                return "ack_timeout"
-            if prepared_endpoints is not None:
-                self.media_endpoints = dict(prepared_endpoints)
-                updated._local_media_endpoints = dict(self.media_endpoints)
-            self.dialog = updated
-            notify_media_commit(on_committed, updated)
+            try:
+                if self._uas_invite_ack_timeout.is_set() or self.dialog is None:
+                    return "ack_timeout"
+                if prepared_endpoints is not None:
+                    self.media_endpoints = dict(prepared_endpoints)
+                    updated._local_media_endpoints = dict(self.media_endpoints)
+                self.dialog = updated
+                notify_media_commit(on_committed, updated)
+            finally:
+                if finalize is not None:
+                    await async_wait_for_cleanup(asyncio.create_task(finalize(), name="voip-dialog-media-finalize"))
         elif (
             200 <= status < 300
             and refreshed_remote_target
@@ -2158,6 +2169,10 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 reply(sip.build_uas_response(request, 481, "Call/Transaction Does Not Exist"))
 
     def _publish_dialog_terminal(self, terminal):
+        if self.dialog is None:
+            # A remotely accepted answer can still await the media cutover
+            # when BYE wins. Its reservation belongs to this ended dialog.
+            self._prepared_reinvite = None
         if self._dialog_result is None:
             return
         if not self._dialog_result.done():
@@ -2374,50 +2389,16 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             nonlocal response
             response = message
 
-        try:
-            candidate = await self.async_prepare_video_reinvite(
+        async def prepare():
+            return await self.async_prepare_video_reinvite(
                 local_video_rtp_port=current.local_video_rtp_port,
                 video_formats=tuple(sdp.offered_video_formats(current.local_sdp_body)),
                 video_direction=current.local_video_direction,
                 timeout=timeout, expected_dialog=current, session_refresh=True,
                 extra_headers=extra_headers, response_callback=received)
-        except (ValueError, sdp.SdpError, sip.SipError):
-            return None
-        if candidate is None:
-            return response if response is not None and int(response.status_code or 0) >= 300 else None
-        commit = rollback = on_committed = None
-        try:
-            if self.on_media_update is not None:
-                update = await self.on_media_update(current, candidate, "INVITE")
-                if isinstance(update, PreparedDialogMediaUpdate):
-                    commit, rollback, on_committed = update.commit, update.rollback, update.on_committed
-                else:
-                    commit = update
-            if commit is None and not self._same_dialog_media(current, candidate):
-                self.abort_prepared_reinvite(current, candidate)
-                return None
-
-            async def publish():
-                if not self.commit_prepared_reinvite(current, candidate):
-                    raise ConnectionAbortedError("SIP refresh dialog changed before commit")
-                notify_media_commit(on_committed, candidate)
-
-            async def commit_current():
-                if self.dialog is not current:
-                    raise ConnectionAbortedError("SIP refresh dialog changed during preparation")
-                if commit is not None:
-                    await commit()
-
-            if not await apply_remote_offer_media(commit_current, rollback, finalize=publish):
-                self.abort_prepared_reinvite(current, candidate)
-                return None
-            return response
-        except asyncio.CancelledError:
-            self.abort_prepared_reinvite(current, candidate)
-            raise
-        except Exception:
-            self.abort_prepared_reinvite(current, candidate)
-            return None
+        from .sip_local_media import apply_endpoint_local_offer
+        settled = await apply_endpoint_local_offer(self, prepare)
+        return response if settled or response is not None and int(response.status_code or 0) >= 300 else None
 
     async def _monitor_dialog(self) -> str:
         ack_timeout = asyncio.create_task(self._uas_invite_ack_timeout.wait())
@@ -2948,6 +2929,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 remote_audio_connection_held=bool(parsed["connection_held"]),
                 video_format=video_send,
                 local_video_format=video_recv,
+                video_answer_format=None,
                 imageattr_fallback_needed=imageattr_fallback,
                 local_video_rtp_port=(
                     local_video_rtp_port if video_send is not None else 0

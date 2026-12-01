@@ -110,7 +110,8 @@ def _patch_route_prefix(
 
 
 @pytest.mark.parametrize("invalid", [None, "trunk", "ended", "generation", "claim", "account", "leg", "flow"])
-async def test_local_browser_source_requires_current_account_generation_and_owned_client(monkeypatch, invalid):
+@pytest.mark.parametrize("leg_id", ["call-1", "uac:call-1"])
+async def test_local_browser_source_requires_current_account_generation_and_owned_client(monkeypatch, invalid, leg_id):
     from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
     from custom_components.voip_stack.sip_ingress import owned_local_call_source
 
@@ -122,9 +123,10 @@ async def test_local_browser_source_requires_current_account_generation_and_owne
     session = SimpleNamespace(call_id="call-1", live=invalid != "ended", generation=7,
         metadata={"source_endpoint_id": "source"},
         endpoint_claims={"source": "destination" if invalid == "claim" else "source"},
-        legs={"call-1": SimpleNamespace(dialog=client, role="ha_softphone",
+        legs={leg_id: SimpleNamespace(dialog=client, role="ha_softphone",
             phase=LegPhase.CLOSING if invalid == "leg" else LegPhase.INVITING)})
     registry = SimpleNamespace(component=lambda _name: None, sip_client_for=lambda _id: client,
+        client_leg_for=lambda value, **_: session.legs[leg_id] if value is client else None,
         get_session=lambda _id, generation=None: None if generation is not None and invalid == "generation" else session)
     invite = replace(_invite(), received_via_trunk=invalid == "trunk")
     correlated = owned_local_call_source(invite, registry, SimpleNamespace(get=lambda _id: endpoint),

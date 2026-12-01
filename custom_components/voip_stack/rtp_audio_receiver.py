@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass
 from time import monotonic
 import asyncio
 import logging
@@ -15,6 +16,14 @@ from .core.media.codecs import CODECS
 _LOGGER = logging.getLogger(__name__)
 _REORDER_PACKETS = 4
 _REORDER_DELAY_S = 0.06
+
+
+@dataclass(frozen=True, slots=True)
+class DecodedPcmFrame:
+    """One decoded packet with its actual PCM type, independent of SDP order."""
+
+    pcm: bytes
+    format: object
 
 
 class RtpAudioReceiver:
@@ -69,7 +78,7 @@ class RtpAudioReceiver:
         self._comfort_payload_type: int | None = None
         self._receive_state = receive_state if receive_state is not None else rtp.RtpReceiveState()
         self.source_clock_rate = 0
-        self._ordered: dict[int, tuple[rtp.RtpPacket, bool, bool]] = {}
+        self._ordered: dict[int, tuple[rtp.RtpPacket, bool, bool, bool]] = {}
         self._next_sequence: int | None = None
         self._next_timestamp: int | None = None
         self._synthetic_ms = 0.0
@@ -169,7 +178,7 @@ class RtpAudioReceiver:
 
     @property
     def has_pending_media(self):
-        return any(deliver for _packet, _normalize, deliver in self._ordered.values())
+        return any(deliver for _packet, _normalize, deliver, _native in self._ordered.values())
 
     def set_reorder_callback(self, callback, on_error=None):
         """Deliver deferred PCM through the same existing media consumer."""
@@ -221,7 +230,7 @@ class RtpAudioReceiver:
         return self._drain_ordered(force=True)
 
     def decode_rtp(self, packet: rtp.RtpPacket, *, normalize_frames=False, admitted=False,
-                   deliver_frames=True) -> list[bytes]:
+                   deliver_frames=True, native_frames=False) -> list[bytes | DecodedPcmFrame]:
         """Decode each RTP packet once with bounded reordering and one-shot expiry."""
         self.last_packet_accepted = self.last_source_changed = False
         fmt = self.format_for(packet.payload_type)
@@ -249,8 +258,12 @@ class RtpAudioReceiver:
             return []
         self.last_packet_accepted = True
         self.source_clock_rate = fmt.rtp_clock_rate
-        self._ordered[packet.sequence] = (packet, normalize_frames, deliver_frames)
+        self._ordered[packet.sequence] = (packet, normalize_frames, deliver_frames, native_frames)
         return self._drain_ordered(force=len(self._ordered) >= _REORDER_PACKETS)
+
+    def decode_native_rtp(self, packet, *, admitted=False):
+        """Decode ordered native PCM without an intermediate selected format."""
+        return self.decode_rtp(packet, admitted=admitted, native_frames=True)
 
     def _drain_ordered(self, *, force=False):
         self.last_gap_ms = 0.0
@@ -263,7 +276,7 @@ class RtpAudioReceiver:
                         break
                     self._next_sequence = min(self._ordered,
                         key=lambda seq: (seq - self._next_sequence) & 65535)
-                current, normalize_frames, deliver_frames = self._ordered[self._next_sequence]
+                current, normalize_frames, deliver_frames, native_frames = self._ordered[self._next_sequence]
                 current_format = self.format_for(current.payload_type)
                 if current_format is None:
                     self._ordered.pop(self._next_sequence)
@@ -297,6 +310,8 @@ class RtpAudioReceiver:
                 native, selected = current_format.audio_format, self.output_pcm
                 if not deliver_frames:
                     decoded = [self.decode_packet(current.payload_type, current.payload)]
+                elif native_frames:
+                    decoded = [DecodedPcmFrame(self.decode_packet(current.payload_type, current.payload), native)]
                 elif (not normalize_frames and not self.has_pending_pcm and
                         (self._active_format is None or PcmFrameConverter.same_pcm_format(
                             native, self._active_format.audio_format)) and
@@ -426,7 +441,7 @@ class RtpAudioReceiver:
             self._decoders[self._comfort_payload_type].end_comfort_noise()
             self._comfort_payload_type = None
 
-    def take_comfort_noise(self, *, normalize_frames=True) -> list[bytes]:
+    def take_comfort_noise(self, *, normalize_frames=True, native_frames=False) -> list[bytes | DecodedPcmFrame]:
         """Supply the next silence-period quantum from this receiver's SID."""
         payload_type = self._comfort_payload_type
         if payload_type is None:
@@ -438,6 +453,9 @@ class RtpAudioReceiver:
         pcm = self._decoders[payload_type].generate_comfort_noise()
         self._synthetic_ms += len(pcm) * 1000 / (
             fmt.audio_format.sample_rate * fmt.audio_format.channels * fmt.audio_format.container_bytes_per_sample)
+        if native_frames:
+            self._observe_decoded(fmt, pcm)
+            return [DecodedPcmFrame(pcm, fmt.audio_format)]
         return self._accept_decoded(fmt, pcm, normalize_frames=normalize_frames)
 
     def close(self):

@@ -261,18 +261,18 @@ async def test_pickup_preparation_cannot_steal_answered_or_cancelled_call(
         from custom_components.voip_stack.dialog_info import snapshot
         await wait_for(lambda: any(item.state == "early" for item in snapshot(runtime.runtime, "transfer_b")))
     entered, release = asyncio.Event(), asyncio.Event()
-    start = SipRtpRelay.start
+    prepare = SipRtpRelay.prepare
     first = True
 
-    async def gated(relay):
+    async def gated(relay, **updates):
         nonlocal first
         if first:
             first = False
             entered.set()
             await release.wait()
-        return await start(relay)
+        return await prepare(relay, **updates)
 
-    monkeypatch.setattr(SipRtpRelay, "start", gated)
+    monkeypatch.setattr(SipRtpRelay, "prepare", gated)
     try:
         await asyncio.to_thread(picker.command, "/dial pickup.transfer_b")
         await asyncio.wait_for(entered.wait(), 3)
@@ -281,9 +281,20 @@ async def test_pickup_preparation_cannot_steal_answered_or_cancelled_call(
         endpoint = sip_endpoint_manager(runtime.hass).udp_server.endpoint
         picker_id = next(key for key in endpoint.pending_invites if key != session.call_id)
         picker_transaction = endpoint.pending_invites[picker_id]
+        source_owner = runtime.calls.get_leg_media(session.call_id, session.call_id)
+        assert source_owner is not None and source_owner.audio is not None
+        source_audio = source_owner.audio
+        source_lease = source_audio.stream.lease
+        source_port = source_audio.local_port
+        source_fds = None
         if winner == "original_answer":
             await asyncio.to_thread(original.command, "/accept")
             await wait_for(lambda: session.state == "in_call")
+            assert runtime.calls.get_leg_media(session.call_id, session.call_id) is source_owner
+            assert source_owner.audio is source_audio
+            source_fds = (source_audio.stream.rtp_socket.fileno(),
+                          source_audio.stream.rtcp_socket.fileno())
+            assert all(fd >= 0 for fd in source_fds)
         elif winner == "caller_hangup":
             await asyncio.to_thread(caller.hangup)
             # Writing the peer's PTY does not mean CANCEL reached the PBX.
@@ -312,6 +323,17 @@ async def test_pickup_preparation_cannot_steal_answered_or_cancelled_call(
             await wait_for(lambda: session.state == "in_call")
         if winner != "caller_hangup":
             assert session.live
+            assert runtime.calls.get_leg_media(session.call_id, session.call_id) is source_owner
+            assert source_owner.audio is source_audio
+            assert source_audio.stream.lease is source_lease
+            assert not source_lease.released
+            assert source_audio.local_port == source_port
+            if source_fds is not None:
+                assert (source_audio.stream.rtp_socket.fileno(),
+                        source_audio.stream.rtcp_socket.fileno()) == source_fds
+                relay = runtime.calls.resource_for(session.call_id, "relay")
+                assert relay.left_media is source_audio
+                await wait_for(lambda: relay.left_tx_packets >= 5 and relay.right_tx_packets >= 5)
             await asyncio.to_thread(caller.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
         assert not runtime.runtime.rtp_port_pool.get("used")
@@ -477,7 +499,10 @@ async def test_sip_phone_picks_up_local_browser_call(
         )
         assert any(pcm)
         relay = runtime.calls.resource_for(call.call_id, "relay")
-        assert relay.right_tx_packets > 0 and relay.left_tx_packets > 0
+        destination_id = runtime.calls.bridge_link_for(call.call_id)
+        audio = runtime.calls.get_leg_media(call.call_id, destination_id).audio
+        assert relay.audio_leg is media.audio_leg is audio
+        assert audio.counters["rtp_tx"] > 0 and audio.counters["rtp_rx"] > 0
         await asyncio.to_thread(registered_phones[2].hangup)
         async with asyncio.timeout(3):
             while runtime.calls.sessions:
@@ -702,7 +727,11 @@ async def test_directed_pickup_of_parking_return_keeps_answered_caller(
 
     await asyncio.to_thread(caller.dial, "700")
     session = next(iter(runtime.calls.sessions.values()))
-    source_transport = runtime.calls.resource_for(session.call_id, "relay").transport
+    source_audio = runtime.calls.resource_for(session.call_id, "relay").audio_leg
+    source_transport = source_audio.transport
+    source_identity = (source_audio.receiver, source_audio.encoder, source_audio.sender,
+        source_audio.stream.rtcp_transport, source_audio.stream.rtp_socket.fileno(),
+        source_audio.stream.rtcp_socket.fileno())
     await wait_for(
         lambda: session.owner == "router"
         and any(
@@ -800,13 +829,18 @@ async def test_directed_pickup_of_parking_return_keeps_answered_caller(
             assert runtime.runtime.endpoints.get("browser-picker").active_call_id == session.call_id
             assert runtime.calls.resource_for(session.call_id, "pickup") is None
             relay = runtime.calls.resource_for(session.call_id, "relay")
-            assert relay.left_transport is source_transport
+            assert relay.audio_leg is source_audio
+            assert relay.audio_leg.transport is source_transport
             await wait_for(lambda: any(any(frame) for frame in browser.frames))
         else:
             await asyncio.to_thread(picker.dial, "pickup.transfer_b")
         await wait_for(lambda: session.state == "in_call")
+        assert (source_audio.receiver, source_audio.encoder, source_audio.sender,
+            source_audio.stream.rtcp_transport, source_audio.stream.rtp_socket.fileno(),
+            source_audio.stream.rtcp_socket.fileno()) == source_identity
         if picker_kind == "sip":
             relay = runtime.calls.resource_for(session.call_id, "relay")
+            assert relay.left_media is source_audio
             assert relay.left_transport is source_transport
             await wait_for(
                 lambda: relay.left_tx_packets > 20 and relay.right_tx_packets > 20
@@ -834,17 +868,30 @@ async def test_directed_pickup_of_parking_return_keeps_answered_caller(
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b", "video": ("transfer_a", "transfer_c")}], indirect=True)
-async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(registered_phones, trunks, monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("registered_phones", "source_answered", "failure"),
+    [
+        ({"manual": "transfer_b", "video": ("transfer_a", "transfer_c")}, False, ""),
+        ({"manual": "transfer_b", "video": ("transfer_a", "transfer_b", "transfer_c")}, True, ""),
+        ({"manual": "transfer_b", "video": ("transfer_a", "transfer_b", "transfer_c")}, True, "flush"),
+    ],
+    indirect=["registered_phones"],
+    ids=["ringing", "answered-parking-return", "answered-pickup-flush-rollback"],
+)
+async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(
+    registered_phones, trunks, monkeypatch, tmp_path, source_answered, failure
+):
     from collections import defaultdict
     from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
     from .test_sip_phone_transfers_ha import assert_h264_color_bars
 
     runtime = trunks
     entry = config_entry(runtime.hass)
-    runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
+    runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {
+        **entry.data["parking"], "enabled": True, "timeout": 1,
+        "return_timeout": 10, "return_destination": "transfer_b"}})
     captured = defaultdict(list)
-    original_start = SipVideoRtpRelay.start
+    original_prepare = SipVideoRtpRelay.prepare
     class Capture:
         def __init__(self, transport, key):
             self.transport, self.key = transport, key
@@ -854,13 +901,14 @@ async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(registe
             self.transport.sendto(raw, address)
         def __getattr__(self, name):
             return getattr(self.transport, name)
-    async def start(relay):
-        await original_start(relay)
+    async def prepare(relay):
+        result = await original_prepare(relay)
         for key, transport in tuple(relay._transports.items()):
             if not key[1] and not isinstance(transport, Capture):
                 relay._transports[key] = Capture(transport, (id(relay), key[0]))
-    monkeypatch.setattr(SipVideoRtpRelay, "start", start)
-    caller, _ringing, picker = registered_phones
+        return result
+    monkeypatch.setattr(SipVideoRtpRelay, "prepare", prepare)
+    caller, ringing, picker = registered_phones
     async def wait_for(predicate):
         async with asyncio.timeout(7):
             while not predicate():
@@ -868,8 +916,102 @@ async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(registe
     await asyncio.to_thread(caller.command, "/dial transfer_b")
     await wait_for(lambda: any(s.state == "remote_ringing" for s in runtime.calls.sessions.values()))
     session = next(iter(runtime.calls.sessions.values()))
-    await asyncio.to_thread(picker.dial, "pickup.transfer_b")
-    await wait_for(lambda: session.state == "in_call")
+    owner = source_identity = video_identity = None
+    if source_answered:
+        # A real answered H264 dialog, retained through REFER parking and its
+        # return route, is the source. Initial dial-to-parking only accepts audio.
+        await asyncio.to_thread(ringing.command, "/accept")
+        await wait_for(lambda: session.state == "in_call")
+        original_relay = runtime.calls.resource_for(session.call_id, "relay")
+        await wait_for(lambda: original_relay.video_relay is not None
+            and all(len(captured[(id(original_relay.video_relay), side)]) >= 5
+                for side in ("left", "right")))
+        owner = runtime.calls.get_leg_media(session.call_id, session.call_id)
+        assert owner is not None and owner.video is not None and owner.audio is not None
+        audio, video_stream = owner.audio, owner.video
+        video_identity = (video_stream, video_stream.lease,
+            video_stream.rtp_socket.fileno(), video_stream.rtcp_socket.fileno())
+        source_identity = (audio, audio.sender, audio.stream.lease,
+            audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno())
+        await asyncio.to_thread(ringing.command,
+            f'/transfer sip:700@127.0.0.1:{runtime.runtime.transport_config["sip_port"]}')
+        await wait_for(lambda: session.owner == "router" and any(
+            leg.endpoint_id == "transfer_b" and leg.state == "remote_ringing"
+            for leg in session.legs.values()))
+        pending = runtime.calls.resource_for(session.call_id, "preanswered")
+        assert pending is not None and pending["final_response_sent"]
+        assert caller.read().count("Call established") == 1
+    recipient = picker
+    if failure:
+        from custom_components.voip_stack.media_connections import PreparedMediaConnection
+        from custom_components.voip_stack.media_leg import MediaConnection
+
+        preceding_relay = runtime.calls.resource_for(session.call_id, "relay")
+        preceding_link = runtime.calls.bridge_link_for(session.call_id)
+        preceding_wire, preceding_leg = next((identity, leg) for identity, leg in session.legs.items()
+            if leg.endpoint_id == "transfer_b" and leg.state == "remote_ringing")
+        preceding_client = runtime.calls.sip_client_for(preceding_wire)
+        preceding_forward = runtime.calls.task_for(session.call_id, "forward")
+        preceding_policy = (session.owner, session.state, dict(session.metadata))
+        preceding_legs = dict(session.legs)
+        preceding_ports = set(runtime.runtime.rtp_port_pool["used"])
+        failed, rolled_back = asyncio.Event(), asyncio.Event()
+        staged = []
+        actual_commit = PreparedMediaConnection.commit
+        actual_flush = MediaConnection.flush
+        actual_rollback = PreparedMediaConnection.rollback
+
+        def capture_commit(prepared, **kwargs):
+            if prepared.session_call_id == session.call_id:
+                staged.append(prepared)
+            return actual_commit(prepared, **kwargs)
+
+        def fail_after_publication(connection):
+            if staged and connection is staged[0].connection:
+                assert session.state == "in_call" and session.owner == "bridge"
+                assert runtime.calls.resource_for(session.call_id, "relay") is staged[0].relay
+                assert runtime.calls.resource_for(session.call_id, "pickup").claimed
+                assert staged[0].destination_leg_id in session.legs
+                assert not preceding_leg.closed
+                failed.set()
+                raise RuntimeError("injected pickup flush failure")
+            return actual_flush(connection)
+
+        async def observe_rollback(prepared):
+            try:
+                return await actual_rollback(prepared)
+            finally:
+                if staged and prepared is staged[0]:
+                    rolled_back.set()
+
+        with monkeypatch.context() as fault:
+            fault.setattr(PreparedMediaConnection, "commit", capture_commit)
+            fault.setattr(MediaConnection, "flush", fail_after_publication)
+            fault.setattr(PreparedMediaConnection, "rollback", observe_rollback)
+            await asyncio.to_thread(picker.command, "/dial pickup.transfer_b")
+            await asyncio.wait_for(failed.wait(), 7)
+            await asyncio.wait_for(rolled_back.wait(), 7)
+            await wait_for(lambda: not runtime.runtime.endpoints.get("transfer_c").active_call_id)
+        assert runtime.calls.get_session(session.call_id) is session and session.live
+        assert (session.owner, session.state, dict(session.metadata)) == preceding_policy
+        assert session.legs == preceding_legs and session.legs[preceding_wire] is preceding_leg
+        assert runtime.calls.sip_client_for(preceding_wire) is preceding_client
+        assert preceding_client.dialog is None
+        assert runtime.calls.bridge_link_for(session.call_id) == preceding_link
+        assert runtime.calls.task_for(session.call_id, "forward") is preceding_forward
+        assert runtime.calls.resource_for(session.call_id, "relay") is preceding_relay
+        assert runtime.calls.resource_for(session.call_id, "pickup") is None
+        assert runtime.runtime.rtp_port_pool["used"] == preceding_ports
+        assert runtime.runtime.endpoints.get("transfer_b").active_call_id == session.call_id
+        assert caller.read().count("Call established") == 1
+        # The original ringing peer can still answer the very same return
+        # attempt after the failed pickup; media below must resume both ways.
+        recipient = ringing
+        await asyncio.to_thread(ringing.command, "/accept")
+    else:
+        await asyncio.to_thread(picker.dial, "pickup.transfer_b")
+    await wait_for(lambda: session.state == "in_call" and session.owner == "bridge"
+        and getattr(runtime.calls.resource_for(session.call_id, "relay"), "video_relay", None) is not None)
     relay = runtime.calls.resource_for(session.call_id, "relay")
     assert relay.video_relay is not None
     video = relay.video_relay
@@ -877,7 +1019,13 @@ async def test_sip_pickup_negotiates_video_and_forwards_decodable_frames(registe
     for side in ("left", "right"):
         assert_h264_color_bars(captured[(id(video), side)], tmp_path / f"pickup-{side}.h264")
     assert relay.left_tx_packets > 0 and relay.right_tx_packets > 0
-    await asyncio.to_thread(picker.hangup)
+    if source_identity is not None:
+        assert runtime.calls.get_leg_media(session.call_id, session.call_id) is owner
+        assert (owner.video, owner.video.lease, owner.video.rtp_socket.fileno(), owner.video.rtcp_socket.fileno()) == video_identity
+        assert (owner.audio, owner.audio.sender, owner.audio.stream.lease,
+            owner.audio.stream.rtp_socket.fileno(), owner.audio.stream.rtcp_socket.fileno()) == source_identity
+    assert caller.read().count("Call established") == 1
+    await asyncio.to_thread(recipient.hangup)
     await wait_for(lambda: not runtime.calls.sessions)
     assert not runtime.runtime.rtp_port_pool["used"]
 
@@ -921,6 +1069,8 @@ async def test_sip_pickup_wins_a_ringing_group_without_redialing_caller(register
     else:
         await asyncio.to_thread(picker.dial, "pickup." + pickup_target)
     await wait_for(lambda: session.state == "in_call")
+    # PBX publication precedes the peer receiving and processing its 200 OK.
+    await wait_for(lambda: "Call established" in caller.read())
     assert caller.read().count("Call established") == 1
     assert "Call established" not in ringing.read()
     relay = runtime.calls.resource_for(session.call_id, "relay")
@@ -1225,10 +1375,10 @@ async def test_pickup_rollback_survives_repeated_cancellation(trunks, registered
     ports = set(runtime.runtime.rtp_port_pool['used'])
     entered, stopping, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     preparation = relay_owner = None
-    original_start, original_stop = SipRtpRelay.start, SipRtpRelay.stop
-    async def start(relay):
+    original_prepare, original_stop = SipRtpRelay.prepare, SipRtpRelay.stop
+    async def prepare(relay, **updates):
         nonlocal preparation, relay_owner
-        await original_start(relay)
+        await original_prepare(relay, **updates)
         if relay_owner is None:
             relay_owner = relay
             preparation = asyncio.current_task()
@@ -1239,7 +1389,7 @@ async def test_pickup_rollback_survives_repeated_cancellation(trunks, registered
             stopping.set()
             await release.wait()
         await original_stop(relay)
-    monkeypatch.setattr(SipRtpRelay, "start", start)
+    monkeypatch.setattr(SipRtpRelay, "prepare", prepare)
     monkeypatch.setattr(SipRtpRelay, "stop", stop)
     try:
         await asyncio.to_thread(picker.command, "/dial pickup.transfer_b")

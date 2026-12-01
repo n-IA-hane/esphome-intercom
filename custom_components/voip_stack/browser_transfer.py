@@ -3,10 +3,7 @@
 import asyncio
 
 from .endpoint_session import CleanupStage, SessionHandoff, TerminationIntent
-from .local_softphone_runtime import PendingLocalSource, start_local_softphone_call
-from .local_call_media import LocalAudioContract
-from .media_session_updates import commit_audio_session_update, commit_video_session_update
-from .runtime_data import require_runtime_data
+from .local_softphone_runtime import PendingLocalSource
 from .session_cleanup import async_wait_for_cleanup
 from .forward_plan import await_forward_result
 
@@ -22,8 +19,6 @@ class RetainedBrowserSource(PendingLocalSource):
         self.original_route = session.route_kind
         self.transaction = client._incoming_refer_task or asyncio.current_task()
         self.retired_leg = None
-        self.retained_reservation = None
-        self.retained_sockets = {}
         self.retirement_callbacks = []
         self.referrer_wire_id = client.dialog_ids.call_id
         # The REFER usage, not its terminating transferor, now controls this
@@ -31,8 +26,10 @@ class RetainedBrowserSource(PendingLocalSource):
         self.watcher_retired = self.registry.cancel_task(session.call_id,
             f"client_watcher:{self.referrer_wire_id}") is not None
 
-    async def retire_destination(self):
-        self.validate()
+    def prepare_handoff(self, *, video_prepared=False):
+        # REFER owns the exact referrer until its terminal NOTIFY. Its existing
+        # commit/after_refer split supplies this source's staged retirement.
+        return None
 
     def validate(self):
         session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
@@ -53,28 +50,11 @@ class RetainedBrowserSource(PendingLocalSource):
                              self.retired_leg.close, stage=CleanupStage.LEG)
         if self.call.callee_endpoint_id:
             self.registry.release_endpoint_claim(session.call_id, self.call.callee_endpoint_id)
-        reservation = getattr(self.previous_client, "media_reservation", None)
-        if reservation is not None:
-            self.retained_reservation = reservation.transfer()
-            self.previous_client.media_reservation = None
-        self.retained_sockets = {}
-        for name in ("video_rtp_socket", "video_rtcp_socket"):
-            value = getattr(self.previous_client, name, None)
-            if value is not None:
-                self.retained_sockets[name] = value
-                setattr(self.previous_client, name, None)
-        self.previous_client.on_media_update = None
-        self.previous_client.on_info_dtmf = None
-        self.previous_client.on_info_video = None
         self.retired = True
         super().commit(keep_media=keep_media)
 
     def preserve_handoff(self, handoff):
-        handoff.preserve(self, "retired", "committed", "retired_leg", "retained_reservation", "retained_sockets")
-        handoff.preserve(self.previous_client, "media_reservation", "video_rtp_socket", "video_rtcp_socket")
-        reservation = getattr(self.previous_client, "media_reservation", None)
-        if reservation is not None:
-            handoff.preserve(reservation, "released", "_audio_sockets")
+        handoff.preserve(self, "retired", "committed", "retired_leg")
 
     def after_refer(self, callback):
         """The final RFC 3515 NOTIFY still owns the referring dialog."""
@@ -138,19 +118,8 @@ class RetainedBrowserSource(PendingLocalSource):
         session = self.validate()
         with SessionHandoff(self.registry, session) as handoff:
             self.preserve_handoff(handoff)
-            self.commit()
-            self.registry.take_pending_invite(session.call_id)
-            self.registry.release_endpoint_claim(session.call_id, endpoint_id)
-            self.registry.release_endpoint_claim(session.call_id, self.call.caller_endpoint_id)
-            start_local_softphone_call(self.hass, self.call.caller_endpoint_id, endpoint_id,
-                call_id=session.call_id, caller_owner_id=self.call.caller_media_owner_id,
-                answered_owner_id=media_owner_id, preserve_controller=True,
-                request_video=self.caller_video_receive, enable_caller_video_send=self.caller_video_send)
-        runtime = require_runtime_data(self.hass)
-        for kind in ("audio", "video"):
-            owner = runtime.media.owners_for(kind).get(f"{self.call.caller_endpoint_id}|{session.call_id}")
-            if owner is not None:
-                owner.revoke()
+            self.commit(keep_media=True)
+            self.redirect_browser(endpoint_id, answered_owner_id=media_owner_id)
         self.after_refer(self.close_referrer)
 
     async def forward_to_browser(self, runtime, endpoint, *, timeout):
@@ -174,58 +143,11 @@ class RetainedBrowserSource(PendingLocalSource):
                 self.registry.release_endpoint_claim(session.call_id, endpoint.endpoint_id)
 
     def prepare_bridge_media(self, relay, video_answer=None, *, video_relay=None):
-        """Keep the answered browser's existing sockets during its peer handoff."""
-        from dataclasses import replace
-        from .local_softphone_runtime import LOCAL_RTP_HOST
-        from .core.sdp import local_direction_for_remote
-        descriptor = dict(self.original_media)
-        descriptor.update(rtp_loopback=True, remote_rtp_host=LOCAL_RTP_HOST,
-            remote_rtp_port=relay.left_port, send_format=self.invite.recv_format,
-            recv_format=self.invite.send_format, endpoint_id=self.call.caller_endpoint_id,
-            media_client_id=self.call.caller_media_owner_id, video_direction="inactive")
-        if video_answer is None or video_relay is None:
-            descriptor.update(local_video_rtp_port=0, invite=replace(self.invite, video_format=None,
-                local_video_format=None, video_answer_format=None))
-            return descriptor
-        port = int(self.original_media.get("local_video_rtp_port")
-                   or getattr(self.previous_client, "local_video_rtp_port", 0) or 0)
-        if not port:
-            raise RuntimeError("The answered browser has no negotiated video socket")
-        video_relay.left.port, video_relay.left.rtcp_port = port, port + 1
-        for name in ("video_rtp_socket", "video_rtcp_socket"):
-            if descriptor.get(name) is None:
-                descriptor[name] = getattr(self.previous_client, name, None)
-        descriptor.update(invite=replace(self.invite, remote_video_rtp_host=LOCAL_RTP_HOST,
-            remote_video_rtp_port=video_relay.left_port, remote_video_rtcp_host=LOCAL_RTP_HOST,
-            remote_video_rtcp_port=video_relay.left_port + 1), local_video_rtp_port=port,
-            video_direction=local_direction_for_remote(video_answer.direction), camera_send_authorized=self.caller_video_send)
-        return descriptor
+        """Use the retained browser's permanent adapter, never the referrer's fd."""
+        return super().prepare_bridge_media(relay, video_answer, video_relay=video_relay)
 
     def connected(self, destination, route_kind):
         super().connected(destination, route_kind)
-        runtime = require_runtime_data(self.hass)
-        active = runtime.media.sessions_for("audio").get((self.token.call_id, self.call.caller_endpoint_id))
-        descriptor = self.registry.resource_for(self.token.call_id, "softphone_media")
-        if descriptor is not None:
-            descriptor.update(self.retained_sockets)
-            if self.retained_reservation is not None:
-                descriptor["rtp_reservation"] = self.retained_reservation
-        if active is not None and descriptor is not None and descriptor.get("rtp_loopback"):
-            negotiated = LocalAudioContract(self.token.call_id, remote_rtp_host=descriptor["remote_rtp_host"],
-                remote_rtp_port=descriptor["remote_rtp_port"], send_format=descriptor["send_format"],
-                recv_format=descriptor["recv_format"])
-            active.signaling_host = negotiated.remote_rtp_host
-            active.send_dtmf_info = None
-            commit_audio_session_update(active, negotiated, dtmf_payload_type=None, dtmf_events=())
-        video = runtime.media.sessions_for("video").get((self.token.call_id, self.call.caller_endpoint_id))
-        if video is not None and descriptor is not None:
-            video_invite = descriptor.get("invite")
-            if getattr(video_invite, "video_format", None) is not None and descriptor.get("local_video_rtp_port"):
-                commit_video_session_update(video, video_invite, local_direction=descriptor["video_direction"])
-            else:
-                video.removed = True
-                video.media_generation += 1
-                video.update_event.set()
         self.after_refer(self.close_referrer)
 
 

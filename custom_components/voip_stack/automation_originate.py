@@ -75,22 +75,9 @@ def _application_call_routes(hass, preparation):
 async def _bind_outgoing_application_media(hass, registry, session, application, client, media, *, started=False):
     """Install one admitted SIP output under the existing application owner."""
     call_id = session.call_id
-    media.release_reservation_on_stop = False
     registry.attach_relay(call_id, media)
-    client.audio_rtp_socket = None
     application.media = media
-    media.on_dtmf = application.handle_dtmf
-    media.on_dtmf_fallback = application.send_dtmf_info
-    client.on_info_dtmf = lambda digit, _duration: application.handle_dtmf("right", digit, "sip_info")
-    async def update_media(_current, updated, _method):
-        commit = media.prepare_media_update(LocalAudioContract.from_dialog(updated))
-        async def apply():
-            if (not registry.is_generation_current(call_id, session.generation)
-                    or registry.resource_for(call_id, "relay") is not media):
-                raise RuntimeError("The local application media owner changed")
-            commit()
-        return apply
-    client.on_media_update = update_media
+    media.bind_application(application)
     from .bridge_manager import async_watch_owned_sip_dialog
     watcher = hass.async_create_task(async_watch_owned_sip_dialog(registry, call_id, client, session.generation))
     registry.attach_client_watcher(client.dialog_ids.call_id, watcher)
@@ -478,10 +465,13 @@ async def _async_originate_application_call(
         async def complete(reason):
             registry.request_termination(call_id, TerminationIntent(reason), generation=session.generation)
 
+        from .audio_media_leg import acquire_client_audio
+        audio = acquire_client_audio(hass, client, call_id=call_id, reservation=attempt.ports)
         media = LocalCallMedia(
             hass, invite=LocalAudioContract.from_dialog(client.dialog),
-            local_rtp_port=attempt.ports.ports[0], reservation=attempt.ports,
-            on_complete=complete, rtp_socket=client.audio_rtp_socket,
+            local_rtp_port=audio.local_port, reservation=attempt.ports,
+            on_complete=complete, audio_leg=audio,
+            owner_leg_id=client.dialog_ids.call_id, session_call_id=call_id,
         )
         if not media.can_send:
             raise ServiceValidationError("The destination cannot receive announcement audio")

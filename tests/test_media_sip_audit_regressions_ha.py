@@ -82,58 +82,64 @@ async def local_media():
     fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20, max_frame_ms=20)
     contract = LocalAudioContract("audit-media", "192.0.2.2", 40000, fmt, fmt,
                                   local_audio_direction="recvonly")
-    # No transport is started; this invokes the actual receive owner directly.
-    reservation = SimpleNamespace(release=lambda: None)
-    media = LocalCallMedia(None, invite=contract, local_rtp_port=42000,
-                          reservation=reservation, on_complete=None)
+    from .permanent_media_support import make_memory_audio_leg
+    from custom_components.voip_stack.local_call_media import LOCAL_PCM_FORMAT
+    # The transport boundary is recorded; admission/decoding and the real
+    # application PCM attachment are production owners.
+    leg = make_memory_audio_leg(contract)
+    media = LocalCallMedia(None, invite=contract, local_rtp_port=leg.local_port,
+                          audio_leg=leg, reservation=None, on_complete=None)
+    media._attachment = leg.prepare_consumer(media, on_pcm=media._receive_pcm,
+        pcm_format=LOCAL_PCM_FORMAT, on_discontinuity=media._drain_rx).commit()
     try:
         yield media
     finally:
         await media.stop()
+        await leg.close()
 
 
 async def test_malformed_first_packet_cannot_pin_the_legitimate_rtp_source():
     async with local_media() as media:
-        media.handle_rtp(packet(ssrc=999, malformed=True), ("192.0.2.2", 40001))
+        media.audio_leg.receive_rtp(packet(ssrc=999, malformed=True), ("192.0.2.2", 40001))
         assert media.remote_ssrc is None and media.remote_rtp_port == 40000
-        media.handle_rtp(packet(), ("192.0.2.2", 40000))
+        media.audio_leg.receive_rtp(packet(), ("192.0.2.2", 40000))
         assert media.remote_ssrc == 100 and media.remote_rtp_port == 40000
         assert media.counters["rtp_rx"] == 1
-        assert media.counters["drop_decode"] == 1 and media.counters["drop_ssrc"] == 0
+        assert media.counters["decode_error"] == 1 and media.counters["drop_sequence"] == 0
 
 
 async def test_only_valid_same_ssrc_media_can_rebind_the_symmetric_port():
     async with local_media() as media:
-        media.handle_rtp(packet(), ("192.0.2.2", 40000))
-        media.handle_rtp(packet(malformed=True, sequence=2, timestamp=320), ("192.0.2.2", 40001))
+        media.audio_leg.receive_rtp(packet(), ("192.0.2.2", 40000))
+        media.audio_leg.receive_rtp(packet(malformed=True, sequence=2, timestamp=320), ("192.0.2.2", 40001))
         assert media.remote_rtp_port == 40000
-        media.handle_rtp(packet(sequence=2, timestamp=320), ("192.0.2.2", 40002))
+        media.audio_leg.receive_rtp(packet(sequence=2, timestamp=320), ("192.0.2.2", 40002))
         assert media.remote_ssrc == 100 and media.remote_rtp_port == 40002
-        media.handle_rtp(packet(ssrc=999, sequence=3, timestamp=640), ("192.0.2.2", 40003))
+        media.audio_leg.receive_rtp(packet(ssrc=999, sequence=3, timestamp=640), ("192.0.2.2", 40003))
         assert media.remote_ssrc == 100 and media.remote_rtp_port == 40002
-        assert media.counters["drop_decode"] == media.counters["drop_ssrc"] == 1
+        assert media.counters["decode_error"] == media.counters["drop_sequence"] == 1
 
 
 async def test_valid_short_packet_establishes_source_before_emitting_a_pcm_frame():
     async with local_media() as media:
         media._accepting_input = True
-        media.handle_rtp(packet(samples=160), ("192.0.2.2", 40001))
+        media.audio_leg.receive_rtp(packet(samples=160), ("192.0.2.2", 40001))
         assert media.remote_ssrc == 100 and media.remote_rtp_port == 40001
-        assert media.counters["rtp_rx"] == 1 and media.counters["drop_decode"] == 0
+        assert media.counters["rtp_rx"] == 1 and media.counters["decode_error"] == 0
         assert media.rx_queue.empty()
-        media.handle_rtp(packet(samples=160, sequence=2, timestamp=160), ("192.0.2.2", 40001))
+        media.audio_leg.receive_rtp(packet(samples=160, sequence=2, timestamp=160), ("192.0.2.2", 40001))
         assert media.counters["rtp_rx"] == 2
         assert media.rx_queue.get_nowait() == struct.pack("<320h", *([1234] * 320))
 
 
 @pytest.mark.parametrize(("host", "pt", "counter"), [
-    ("192.0.2.3", 96, "drop_addr"), ("192.0.2.2", 97, "drop_payload_type")])
+    ("192.0.2.3", 96, "drop_addr"), ("192.0.2.2", 97, "drop_payload")])
 async def test_unnegotiated_ip_or_payload_cannot_establish_rtp_source(host, pt, counter):
     async with local_media() as media:
-        media.handle_rtp(packet(ssrc=999, pt=pt), (host, 40001))
+        media.audio_leg.receive_rtp(packet(ssrc=999, pt=pt), (host, 40001))
         assert media.remote_ssrc is None and media.remote_rtp_port == 40000
         assert media.counters[counter] == 1
-        media.handle_rtp(packet(), ("192.0.2.2", 40000))
+        media.audio_leg.receive_rtp(packet(), ("192.0.2.2", 40000))
         assert media.remote_ssrc == 100 and media.counters["rtp_rx"] == 1
 
 

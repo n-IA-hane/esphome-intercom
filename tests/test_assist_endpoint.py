@@ -21,6 +21,11 @@ def _load(name: str):
         package.__path__ = [str(PKG_DIR)]
         sys.modules[PKG_NAME] = package
     full_name = f"{PKG_NAME}.{name}"
+    # Share production value/exception identities with the protocol fixtures.
+    # Reloading roster after the SIP fixtures import it leaves PhoneDirectory
+    # raising a different RosterError class under the same module name.
+    if full_name in sys.modules:
+        return sys.modules[full_name]
     spec = importlib.util.spec_from_file_location(full_name, PKG_DIR / f"{name}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

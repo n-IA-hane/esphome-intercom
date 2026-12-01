@@ -118,9 +118,14 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
             workers.append(worker)
             browser.ready()
             await asyncio.wait_for(caller_connected.wait(), 2)
+            source_leg = lab.calls.client_leg_for(client, call_id=state["call_id"])
+            assert source_leg is not None
             async with asyncio.timeout(2):
-                while client.dialog is None:
+                while client.dialog is None or source_leg.phase.value != "answered":
                     await asyncio.sleep(0)
+            source_audio = source_leg.media.audio
+            assert source_audio is client.audio_media
+            assert client.audio_rtp_socket is None
             fmt = client.dialog.send_format
             count = fmt.audio_format.nominal_frame_samples
             sample = 6000 + cycle * 1000
@@ -130,7 +135,8 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
                 payload = struct.pack(f"!{count}h", *([sample] * count))
                 raw = rtp.build_packet(rtp.RtpPacket(fmt.payload_type, index,
                     index * fmt.rtp_timestamp_step, 0x12345000 + cycle, payload))
-                await lab.hass.loop.sock_sendto(client.audio_rtp_socket, raw,
+                # The permanent CallLeg has adopted the SIP client's socket.
+                assert source_audio.stream.send_rtp(raw,
                     (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
                 await asyncio.sleep(fmt.frame_ms / 1000)
             async with asyncio.timeout(2):

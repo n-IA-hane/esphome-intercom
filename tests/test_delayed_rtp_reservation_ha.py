@@ -108,8 +108,9 @@ async def test_initial_delayed_offer_is_bound_before_sdp_without_decoders(trunks
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_both_preanswer_leg_packets_survive_transport_adoption(trunks):
-    from custom_components.voip_stack.media_ports import RtpPortReservation, release_sip_rtp_port_pair
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+    from custom_components.voip_stack.media_ports import RtpPortReservation
+    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from .permanent_media_support import make_reserved_relay, close_relay
 
     lab = trunks
     reservation = RtpPortReservation.allocate(lab.hass)
@@ -121,17 +122,15 @@ async def test_both_preanswer_leg_packets_survive_transport_adoption(trunks):
         peer.bind((host, 0))
         peer.setblocking(False)
     fmt = AudioFormat(16000, frame_ms=20)
-    relay = SipRtpRelay(left=RtpPeer("127.0.0.2", left.getsockname()[1], 96, fmt),
-        right=RtpPeer("127.0.0.3", right.getsockname()[1], 97, fmt),
-        left_port=reservation.ports[0], right_port=reservation.ports[1],
-        on_release=lambda ports: release_sip_rtp_port_pair(lab.hass, ports))
+    relay = make_reserved_relay(lab.hass, reservation,
+        RtpPeer("127.0.0.2", left.getsockname()[1], 96, fmt),
+        RtpPeer("127.0.0.3", right.getsockname()[1], 97, fmt))
     first_left = struct.pack("!320h", *([1234] * 320))
     first_right = struct.pack("!320h", *([-2345] * 320))
     try:
         for peer, port, pt, payload in [(left, relay.left_port, 96, first_left), (right, relay.right_port, 97, first_right)]:
             peer.sendto(rtp.build_packet(rtp.RtpPacket(pt, 617, 1000, pt, payload)), ("127.0.0.1", port))
-        reservation.transfer_audio_sockets(relay)
-        reservation.detach()
+        reservation.release()
         await relay.start()
         assert tuple(t.get_extra_info("socket").fileno() for t in (relay.left_transport, relay.right_transport)) == fds
         async with asyncio.timeout(1):
@@ -141,25 +140,26 @@ async def test_both_preanswer_leg_packets_survive_transport_adoption(trunks):
         assert rtp.parse_packet(returned_right).payload == first_left
         assert relay.forwarded == 2 and relay.dropped == 0
     finally:
-        await relay.stop()
+        await close_relay(relay)
         reservation.release()
+        assert not lab.runtime.rtp_port_pool.get("used")
         left.close()
         right.close()
 
 
-async def test_local_receiver_and_spare_keep_queued_packets_and_exact_fds(application, monkeypatch):
-    from custom_components.voip_stack import local_application, local_call_media
-    from custom_components.voip_stack.local_media_bridge import LocalMediaBridge
+async def test_local_receiver_keeps_source_fd_and_new_destination_keeps_queued_first_packet(application, monkeypatch):
+    from custom_components.voip_stack import local_application, media_leg
+    from custom_components.voip_stack.media_connections import PreparedMediaConnection
 
     app, registry, caller, released = application
     owner = local_application.RtpPortReservation.allocate(app.hass)
     owner.bind_audio_sockets()
     source, spare = (owner.audio_socket(port) for port in owner.ports)
-    source_fd, spare_fd = source.fileno(), spare.fileno()
+    source_fd = source.fileno()
     first_payload = struct.pack("!320h", *([2345] * 320))
     first = rtp.build_packet(rtp.RtpPacket(96, 511, 640, 123, first_payload))
     seen, arrived = [], asyncio.Event()
-    original = local_call_media._LocalRtpProtocol.datagram_received
+    original = media_leg._MediaProtocol.datagram_received
 
     def receive(protocol, raw, address):
         original(protocol, raw, address)
@@ -167,7 +167,7 @@ async def test_local_receiver_and_spare_keep_queued_packets_and_exact_fds(applic
             seen.append(raw)
             arrived.set()
 
-    monkeypatch.setattr(local_call_media._LocalRtpProtocol, "datagram_received", receive)
+    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", receive)
     picker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     picker.bind(("127.0.0.1", 0))
     picker.setblocking(False)
@@ -179,14 +179,29 @@ async def test_local_receiver_and_spare_keep_queued_packets_and_exact_fds(applic
         await asyncio.wait_for(arrived.wait(), 2)
         assert seen == [first] and media.counters["rtp_rx"] == 1
         assert media.transport.get_extra_info("socket").fileno() == source_fd
-        assert owner.audio_socket(owner.ports[0]) is None and owner.audio_socket(owner.ports[1]) is spare
+        assert owner.released and owner._audio_sockets is None
+        assert spare.fileno() == -1, "An application has no phantom second SIP peer"
+        source_leg = media.audio_leg
+        source_identity = (source_leg, source_leg.stream.lease, media.transport,
+            source_leg.receiver, source_leg.encoder, source_leg.sender)
         second_payload = struct.pack("!320h", *([-3456] * 320))
         second = rtp.build_packet(rtp.RtpPacket(96, 512, 960, 456, second_payload))
-        picker.sendto(second, ("127.0.0.1", owner.ports[1]))
-        handoff = await LocalMediaBridge.prepare(media, replace(app.invite, remote_rtp_port=picker.getsockname()[1]))
-        assert handoff.relay.right_transport.get_extra_info("socket").fileno() == spare_fd
-        assert spare.recv(4096, socket.MSG_PEEK) == second, "Prepared spare must retain RTP until commit"
+        destination = replace(app.invite, call_id="automation-picker",
+            remote_rtp_port=picker.getsockname()[1])
+        handoff = await PreparedMediaConnection.prepare(media, destination)
+        right = handoff.relay.right_media
+        right_fd = right.stream.rtp_socket.fileno()
+        assert right.stream.rtp_socket is not spare and right_fd != source_fd
+        assert not handoff.relay.connected and source_leg.attachment.owner is media
+        picker.sendto(second, ("127.0.0.1", right.local_port))
+        async with asyncio.timeout(2):
+            while right.counters["rtp_rx"] != 1:
+                await asyncio.sleep(0)
+        assert not handoff.relay.connected
         relay = handoff.commit()
+        assert (source_leg, source_leg.stream.lease, media.transport,
+            source_leg.receiver, source_leg.encoder, source_leg.sender) == source_identity
+        assert relay.right_transport.get_extra_info("socket").fileno() == right_fd
         assert relay.left_transport.get_extra_info("socket").fileno() == source_fd
         async with asyncio.timeout(2):
             while True:
@@ -197,13 +212,15 @@ async def test_local_receiver_and_spare_keep_queued_packets_and_exact_fds(applic
         await relay.stop()
         await media.stop()
         owner.release()
-        assert released == [owner.ports]
+        assert source_leg.stream.rtp_socket.fileno() == source_fd
     finally:
         if handoff is not None:
             await handoff.relay.stop()
         await registry.shutdown()
         owner.release()
         picker.close()
+    assert released == [owner.ports[0]]
+    assert source.fileno() == -1 and right.stream.rtp_socket.fileno() == -1
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -262,9 +279,11 @@ async def test_reserved_dtmf_reader_borrows_then_returns_same_fd(trunks, finish)
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_browser_receiver_adopts_reserved_fd_and_first_packet(trunks, monkeypatch):
     from types import SimpleNamespace
-    from custom_components.voip_stack import audio_ws_view as view, audio_ws
+    from custom_components.voip_stack import audio_ws
     from custom_components.voip_stack.media_ports import RtpPortReservation
     from custom_components.voip_stack.local_call_media import LocalAudioContract
+    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from .test_retained_browser_video_handoff_ha import attach_recipient_audio
 
     lab = trunks
     owner = RtpPortReservation.allocate(lab.hass)
@@ -277,54 +296,49 @@ async def test_browser_receiver_adopts_reserved_fd_and_first_packet(trunks, monk
     invite = LocalAudioContract("browser-reserved", "127.0.0.2", peer.getsockname()[1], fmt, fmt,
         remote_sdp=f"v=0\r\nc=IN IP4 127.0.0.2\r\nm=audio {peer.getsockname()[1]} RTP/AVP 96\r\na=rtpmap:96 L16/16000/1\r\na=ptime:20\r\n",
         source_host="127.0.0.2")
-    lab.calls.upsert(invite.call_id, state="in_call", owner="ha_softphone")
-    lab.calls.attach_media(invite.call_id, {"invite": invite, "local_rtp_port": owner.ports[0], "rtp_reservation": owner})
-    store = {"call_id": invite.call_id, "state": "in_call"}
-    monkeypatch.setattr(view, "active_media_call", lambda *_: SimpleNamespace(call_id=invite.call_id, registry=lab.calls))
-    monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
-    monkeypatch.setattr(view, "_listen_for_call_end", lambda *_: (asyncio.Event(), lambda: None))
-    session = view._active_softphone_media_session(lab.hass, "reservation-browser")
-    assert session.rtp_reservation is owner
+    endpoint = PhoneEndpoint(endpoint_id="reservation-browser", name="Reservation browser",
+        username="reservation-browser", device_id="reservation-browser-device",
+        kind="browser", availability="available", capabilities=frozenset({"audio", "dtmf"}))
+    lab.runtime.endpoints.register(endpoint)
+    lab.calls.upsert(invite.call_id, state="in_call", owner="ha_softphone", endpoint_id=endpoint.endpoint_id)
+    lab.calls.claim_endpoint(invite.call_id, endpoint.endpoint_id, role="destination")
+    lab.calls.attach_media(invite.call_id, {"invite": invite, "endpoint_id": endpoint.endpoint_id,
+        "local_rtp_port": owner.ports[0], "rtp_reservation": owner})
+    lab.runtime.softphones[endpoint.endpoint_id] = {
+        "endpoint_id": endpoint.endpoint_id, "call_id": invite.call_id,
+        "state": "in_call", "direction": "incoming",
+    }
     raw = rtp.build_packet(rtp.RtpPacket(96, 718, 640, 99, struct.pack("!320h", *([3456] * 320))))
     peer.sendto(raw, ("127.0.0.1", owner.ports[0]))
+    assert source.recv(4096, socket.MSG_PEEK) == raw
     adopted = []
     original_create = lab.hass.loop.create_datagram_endpoint
 
     async def create(*args, **kwargs):
         if kwargs.get("sock") is source:
-            adopted.append(kwargs["sock"].fileno())
+            adopted.append(source.fileno())
         return await original_create(*args, **kwargs)
 
     monkeypatch.setattr(lab.hass.loop, "create_datagram_endpoint", create)
-
-    class Browser:
-        def __init__(self):
-            self.audio, self.messages = asyncio.Queue(), asyncio.Queue()
-        def force_close(self):
-            pass
-        async def send_json(self, _value):
-            pass
-        async def send_bytes(self, value):
-            self.audio.put_nowait(value)
-        def __aiter__(self):
-            return self
-        async def __anext__(self):
-            return await self.messages.get()
-
-    browser = Browser()
-    worker = asyncio.create_task(view._run_audio_session(lab.hass, browser, session, endpoint_id="reservation-browser"))
+    tasks = []
     try:
+        session, browser = await attach_recipient_audio(
+            SimpleNamespace(lab=lab, call_id=invite.call_id, tasks=tasks), endpoint,
+            client_id="reserved-browser-owner")
+        owner.release()
+        assert session.audio_leg.stream.rtp_socket is source
         # Playback retains the SIP quantum at the card's native 48 kHz clock.
         frame = audio_ws.decode_audio_frame(await asyncio.wait_for(browser.audio.get(), 2))
         assert len(frame) == 960 * 2
         samples = struct.unpack("<960h", frame)
-        # Ignore only the resampler's startup response to the initial DC step.
         assert all(abs(value - 3456) <= 3 for value in samples[64:])
         assert adopted == [fd] and owner.audio_socket(owner.ports[0]) is None
+        assert session.audio_leg.counters["rtp_rx"] == 1
         assert browser.audio.empty()
     finally:
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         owner.release()
         peer.close()
         barrier = lab.calls.request_termination(invite.call_id, TerminationIntent("test_done"))
@@ -338,7 +352,7 @@ async def test_browser_receiver_adopts_reserved_fd_and_first_packet(trunks, monk
 @pytest.mark.parametrize("route_kind", ["direct", "group"])
 async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions(trunks, monkeypatch, route_kind):
     from custom_components.voip_stack.roster import RosterEntry
-    from custom_components.voip_stack import sip_rtp_bridge
+    from custom_components.voip_stack import media_leg
     from custom_components.voip_stack.core.codec_policy import CodecPolicy
 
     lab = trunks
@@ -394,14 +408,14 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
             phone.rtp_socket.sendto(observed["destination_raw"], ("127.0.0.1", port))
 
     monkeypatch.setattr(phone, "datagram_received", receive_phone)
-    original_packet = sip_rtp_bridge._RelayProtocol.datagram_received
+    original_packet = media_leg._MediaProtocol.datagram_received
 
     def received_packet(protocol, raw, address):
         if raw in (observed.get("source_raw"), observed.get("destination_raw")):
             consumed.append(raw)
         original_packet(protocol, raw, address)
 
-    monkeypatch.setattr(sip_rtp_bridge._RelayProtocol, "datagram_received", received_packet)
+    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", received_packet)
     caller.transport, caller.protocol = await lab.hass.loop.create_datagram_endpoint(lambda: protocol, local_addr=("127.0.0.2", 0))
     caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
     native_send = caller.transport.sendto

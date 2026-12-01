@@ -11,6 +11,7 @@ import logging
 import socket
 import struct as struct
 import time as time
+from typing import Any
 
 from aiohttp import WSMsgType, web
 
@@ -22,6 +23,8 @@ from .config import debug_mode, transport_config
 from .const import CONF_VIDEO_TRANSCODING
 from .media_debug import merge_media_debug
 from .media_call_lifetime import active_media_call, listen_for_media_call_end
+from .media_leg import MediaAttachment, MediaStream
+from .media_ports import acquire_media_stream, attach_leg_media
 from .media_ws_session import (
     async_claimed_media_websocket,
     async_wait_for_media_workers, async_stop_media_workers,
@@ -30,7 +33,7 @@ from .media_ws_session import (
 from .video_ws_io import (
     _ByteBudgetQueue as _ByteBudgetQueue,
     _RtpVideoProtocol as _RtpVideoProtocol,
-    async_open_video_receiver, async_open_receive_transcoder,
+    async_open_video_receiver, async_open_receive_transcoder, detach_video_consumer,
 )
 from .video_rtp_keepalive import run_symmetric_video_keepalive
 from .video_receive_state import VideoReceiveRoute, VideoReceiveState, video_receive_counters
@@ -128,16 +131,26 @@ class _VideoMediaSession:
     rtp_source: RtpSenderState | None = None
     rtp_socket: socket.socket | None = None
     rtcp_socket: socket.socket | None = None
+    media_stream: MediaStream | None = None
+    media_attachment: MediaAttachment | None = None
+    receiver_protocols: tuple | None = None
+    on_media_stream_changed: Callable[[], None] | None = None
     request_remote_keyframe: Callable[[], Awaitable[bool]] | None = None
     media_generation: int = 0
     removed: bool = False
     update_event: asyncio.Event = field(default_factory=asyncio.Event)
+    endpoint_id: str = ""
+    generation_updates: Any = None
 
     @property
     def requires_receive_transcoding(self) -> bool:
         """Return whether the browser's receive path needs transcoding."""
 
         return not sdp.browser_video_receive_supported(self.recv_video_format)
+
+    @property
+    def media_current(self) -> bool:
+        return bool(self.media_attachment is not None and self.media_attachment.current)
 
     @property
     def send_video_format(self) -> sdp.RtpVideoFormat:
@@ -264,6 +277,7 @@ class VoipVideoWebSocketView(HomeAssistantView):
                         ws,
                         local_bridge,
                         lease,
+                        on_ready=media_owner.media_ready,
                     )
                 else:
                     assert session is not None
@@ -286,13 +300,14 @@ class VoipVideoWebSocketView(HomeAssistantView):
                         await ws.close(code=1008, message=b"video media changed before attachment")
                         return ws
                     assert session is not None
-                    _detach_video_socket(hass, session)
+                    _bind_video_stream(hass, session)
                     await _run_video_session(
                         hass,
                         ws,
                         session,
                         request.transport,
                         endpoint_id=endpoint_id,
+                        on_ready=media_owner.media_ready,
                     )
         except WebSocketOwnerBusyError as err:
             raise web.HTTPConflict(
@@ -325,7 +340,10 @@ def _active_video_session(
     debug = debug_mode(hass)
     endpoint = sip_endpoint_manager(hass)
 
-    item = registry.resource_for(call_id, "softphone_media")
+    from .browser_media_descriptor import browser_media_descriptor
+    from .media_camera_authorization import camera_send_authorized
+    call = registry.get_session(registry.resolve_session_id(call_id))
+    item = browser_media_descriptor(registry, call_id, endpoint_id)
     if item is not None:
         invite = item.get("invite")
         video_format = getattr(invite, "video_format", None)
@@ -341,6 +359,7 @@ def _active_video_session(
                 item["video_rtp_source"] = rtp_source
             return _VideoMediaSession(
                 call_id=call_id,
+                endpoint_id=endpoint_id,
                 local_rtp_port=local_port,
                 remote_rtp_host=str(invite.remote_video_rtp_host),
                 remote_rtp_port=int(invite.remote_video_rtp_port),
@@ -362,7 +381,8 @@ def _active_video_session(
                 signaling_host=str(invite.source_host),
                 remote_video_payload_types=tuple(invite.remote_video_payload_types),
                 remote_connection_held=bool(invite.remote_video_connection_held),
-                camera_send_enabled=bool(item.get("camera_send_authorized", False)),
+                camera_send_enabled=camera_send_authorized(call, endpoint_id,
+                    bool(item.get("camera_send_authorized", False)), owner=item),
                 transcoding_enabled=transcode,
                 debug_mode=debug,
                 rtp_source=rtp_source,
@@ -379,6 +399,9 @@ def _active_video_session(
             # The canonical browser gateway owns its explicit video rejection.
             # Its retained SIP source can still have an inactive video dialog.
             return None
+    if item is None and (call is None or endpoint_id not in {
+            call.metadata.get("endpoint_id"), call.metadata.get("source_endpoint_id")}):
+        return None
     client = registry.sip_client_for(call_id)
     dialog = client.dialog if client is not None else None
     if dialog is None or dialog.video_format is None or not dialog.local_video_rtp_port:
@@ -392,6 +415,7 @@ def _active_video_session(
         client.video_rtp_source = rtp_source
     return _VideoMediaSession(
         call_id=call_id,
+        endpoint_id=endpoint_id,
         local_rtp_port=int(dialog.local_video_rtp_port),
         remote_rtp_host=str(dialog.remote_video_rtp_host),
         remote_rtp_port=int(dialog.remote_video_rtp_port),
@@ -408,7 +432,8 @@ def _active_video_session(
         signaling_host=str(dialog.signaling_host or dialog.remote_host),
         remote_video_payload_types=tuple(dialog.remote_video_payload_types),
         remote_connection_held=bool(dialog.remote_video_connection_held),
-        camera_send_enabled=client.video_direction in {"sendonly", "sendrecv"},
+        camera_send_enabled=camera_send_authorized(call, endpoint_id,
+            client.video_direction in {"sendonly", "sendrecv"}, owner=client),
         transcoding_enabled=transcode,
         debug_mode=debug,
         rtp_source=rtp_source,
@@ -418,13 +443,14 @@ def _active_video_session(
     )
 
 
-def _detach_video_socket(hass: HomeAssistant, session: _VideoMediaSession) -> None:
-    """Lend bound descriptors to this WebSocket, retaining the SIP receive queue."""
+def _bind_video_stream(hass: HomeAssistant, session: _VideoMediaSession) -> None:
+    """Resolve the permanent signaling-leg owner before attaching any reader."""
 
     registry = call_projection(hass)
     if registry is None:
-        return
-    item = registry.resource_for(session.call_id, "softphone_media")
+        raise RuntimeError("The video signaling leg is unavailable")
+    from .browser_media_descriptor import browser_media_descriptor
+    item = browser_media_descriptor(registry, session.call_id, session.endpoint_id)
     # A preanswered resource may exist without owning this video's contract;
     # _active_video_session then resolves the outbound client's descriptors.
     media_owns_video = isinstance(item, dict) and (
@@ -435,27 +461,55 @@ def _detach_video_socket(hass: HomeAssistant, session: _VideoMediaSession) -> No
     )
     if media_owns_video:
         owned = (item.get("video_rtp_socket"), item.get("video_rtcp_socket"))
+        reservation = item.get("video_rtp_reservation") or item.get("rtp_reservation")
+        stream = item.get("video_stream")
+        source_client = registry.source_sip_client_for(session.call_id)
+        source_leg = registry.client_leg_for(source_client, call_id=session.call_id)
+        if source_client is not None and source_leg is None:
+            raise RuntimeError("The source video signaling leg has ended")
+        leg_id = source_leg.leg_id if source_leg is not None else session.call_id
+        if item.get("video_leg_id"):
+            leg_id = item["video_leg_id"]
+        elif item.get("gateway_video") is not None:
+            endpoint_id = item.get("endpoint_id")
+            if not endpoint_id:
+                raise RuntimeError("The browser video connection has no endpoint")
+            leg_id = f"browser:{endpoint_id}"
     else:
         client = registry.sip_client_for(session.call_id)
-        if client is None:
-            return
+        client_leg = registry.client_leg_for(client, call_id=session.call_id)
+        if client_leg is None:
+            raise RuntimeError("The video signaling leg has ended")
         owned = (client.video_rtp_socket, client.video_rtcp_socket)
+        reservation = client.media_reservation
+        stream = getattr(client, "video_stream", None)
+        leg_id = client_leg.leg_id
     if any(expected is not current for expected, current in zip(
             (session.rtp_socket, session.rtcp_socket), owned, strict=True)):
         raise RuntimeError("video socket owner changed before attachment")
-    borrowed = []
-    try:
-        for original in owned:
-            borrowed.append(original.dup() if original is not None else None)
-    except BaseException:
-        for descriptor in borrowed:
-            if descriptor is not None:
-                descriptor.close()
-        raise
-    # The call retains the originals and closes them through its existing
-    # cleanup. Closing this WS's duplicates cannot unbind the SIP media port
-    # or lose SPS/PPS arriving before the replacement WS attaches.
-    session.rtp_socket, session.rtcp_socket = borrowed
+    if stream is None:
+        stream = acquire_media_stream(hass, session.local_rtp_port,
+            reservation=reservation, rtp_socket=owned[0], rtcp_socket=owned[1])
+    if stream.closed or stream.local_port != int(session.local_rtp_port):
+        raise RuntimeError("The video signaling leg changed before attachment")
+    attach_leg_media(hass, session.call_id, leg_id, "video", stream)
+    if media_owns_video:
+        item["video_stream"] = stream
+    else:
+        client.video_stream = stream
+    session.media_stream = stream
+    from .sip_video_relay import VideoRtpPeer
+    from .video_media_leg import video_leg
+    leg = video_leg(stream)
+    peer = VideoRtpPeer(host=session.remote_rtp_host, port=session.remote_rtp_port,
+        rtcp_host=session.remote_rtcp_host, rtcp_port=session.remote_rtcp_port,
+        signaling_host=session.signaling_host, video_format=session.send_video_format,
+        local_video_format=session.recv_video_format, connection_held=session.remote_connection_held)
+    leg.accept(leg.retained_peer(peer))
+    if "video_sender" in stream.state:
+        session.rtp_source = stream.state["video_sender"]
+    elif session.rtp_source is not None:
+        stream.state["video_sender"] = session.rtp_source
 
 
 async def _run_local_video_session(
@@ -463,6 +517,7 @@ async def _run_local_video_session(
     ws: web.WebSocketResponse,
     bridge,
     lease,
+    *, on_ready=None,
 ) -> None:
     """Relay browser VP8 access units between two local logical phones."""
     snapshot = bridge.require_call(lease.call_id)
@@ -634,6 +689,8 @@ async def _run_local_video_session(
     lifetime_task = asyncio.create_task(bridge.wait_closed(lease.call_id))
     tasks = (peer_task, control_task, browser_task, lifetime_task)
     try:
+        if on_ready is not None:
+            on_ready()
         done, _pending = await asyncio.wait(
             tasks,
             return_when=asyncio.FIRST_COMPLETED,
@@ -839,6 +896,7 @@ async def _run_video_session(
     websocket_transport: asyncio.BaseTransport | None = None,
     *,
     endpoint_id: str,
+    on_ready=None,
 ) -> None:
     route = VideoReceiveRoute.from_session(session)
 
@@ -859,18 +917,29 @@ async def _run_video_session(
         source_allowed=rtp_source_allowed,
         min_datagram_bytes=rtp.RTP_HEADER_SIZE,
     )
+    rtcp_queue = _ByteBudgetQueue(
+        maxsize=_VIDEO_RTCP_PACKET_QUEUE,
+        max_bytes=_VIDEO_RTCP_QUEUE_BYTES,
+        item_size=lambda item: len(item[0]),
+    )
+    rtcp_protocol = _RtpVideoProtocol(
+        rtcp_queue,
+        source_allowed=lambda host: host in {
+            str(session.remote_rtp_host), str(session.remote_rtcp_host),
+            str(session.signaling_host), route.remote_host, route.remote_rtcp_host,
+        },
+        min_datagram_bytes=4,
+    )
     loop = asyncio.get_running_loop()
     transport: asyncio.DatagramTransport | None = None
 
     try:
-        transport = await async_open_video_receiver(session, protocol)
+        transport = await async_open_video_receiver(session, protocol, rtcp_protocol)
     except asyncio.CancelledError:
-        if transport is not None:
-            transport.close()
+        detach_video_consumer(session)
         raise
     except (OSError, RuntimeError, ValueError) as err:
-        if transport is not None:
-            transport.close()
+        detach_video_consumer(session)
         _LOGGER.warning(
             "HA softphone video websocket rejected call_id=%s local_rtp=%s: %s",
             session.call_id,
@@ -880,8 +949,7 @@ async def _run_video_session(
         await ws.close(code=1013, message=b"video RTP port already in use")
         return
     except BaseException:
-        if transport is not None:
-            transport.close()
+        detach_video_consumer(session)
         raise
 
     assert transport is not None
@@ -895,10 +963,7 @@ async def _run_video_session(
 
     def close_setup_io() -> None:
         """Release I/O before awaiting potentially slow codec shutdown."""
-        transport.close()
-        if session.rtcp_socket is not None:
-            session.rtcp_socket.close()
-            session.rtcp_socket = None
+        detach_video_consumer(session)
         if transcode_transport is not None:
             transcode_transport.close()
 
@@ -910,13 +975,28 @@ async def _run_video_session(
         if jpeg_normalizer is not None:
             await jpeg_normalizer.async_close()
 
+    pending = session.media_stream.state.pop("browser_video_pipeline", None)
+    if pending is not None:
+        session.media_stream.resources.pop("browser_video_pipeline", None)
+    if pending is not None and (not session.requires_receive_transcoding
+            or pending[0] != _video_pipeline_signature(session)):
+        from .video_receive_generation import close_receive_pipeline
+        try:
+            await close_receive_pipeline(pending[1])
+        except BaseException:
+            await close_setup_resources()
+            raise
+        pending = None
     if session.requires_receive_transcoding:
         try:
-            pipeline = await async_open_receive_transcoder(
-                hass, session, transcoder_factory=FfmpegVideoTranscoder,
-                max_packets=_VIDEO_RTP_PACKET_QUEUE, max_bytes=_VIDEO_RTP_QUEUE_BYTES,
-                close_parent_io=close_setup_io,
-            )
+            if pending is not None:
+                pipeline = pending[1]
+            else:
+                pipeline = await async_open_receive_transcoder(
+                    hass, session, transcoder_factory=FfmpegVideoTranscoder,
+                    max_packets=_VIDEO_RTP_PACKET_QUEUE, max_bytes=_VIDEO_RTP_QUEUE_BYTES,
+                    close_parent_io=close_setup_io,
+                )
             transcode_transport = pipeline.transport
             transcode_protocol = pipeline.protocol
             transcoder = pipeline.transcoder
@@ -944,6 +1024,18 @@ async def _run_video_session(
         now=loop.time(),
     )
     session.rtp_source = rtp_source
+    session.media_stream.state["video_sender"] = rtp_source
+    from .video_media_leg import video_leg
+    video_leg(session.media_stream).receiver_ssrc = rtp_source.ssrc
+    accepted_peer = video_leg(session.media_stream).peer
+    if accepted_peer is not None:
+        route.remote_host, route.remote_port = accepted_peer.host, accepted_peer.port
+        route.remote_rtcp_host, route.remote_rtcp_port = accepted_peer.rtcp_host, accepted_peer.rtcp_port
+        route.latched_ssrc = accepted_peer.rx_ssrc
+        if accepted_peer.rx_ssrc is not None:
+            route.latched_source = (accepted_peer.host, accepted_peer.port)
+        if accepted_peer.rtcp_source_port is not None:
+            route.latched_rtcp_source = (accepted_peer.rtcp_host, accepted_peer.rtcp_source_port)
     sender = BrowserVideoSender(rtp_source, transport, rtp_send_lock, route.rtp_destination, loop)
     ssrc = sender.ssrc
     outbound_clock = rtp_source.clock
@@ -965,38 +1057,29 @@ async def _run_video_session(
         max_bytes=_VIDEO_ACCESS_UNIT_QUEUE_BYTES,
         item_size=lambda item: len(item.data),
     )
-    rtcp_transport: asyncio.DatagramTransport | None = None
-    rtcp_queue = _ByteBudgetQueue(
-        maxsize=_VIDEO_RTCP_PACKET_QUEUE,
-        max_bytes=_VIDEO_RTCP_QUEUE_BYTES,
-        item_size=lambda item: len(item[0]),
-    )
-    rtcp_protocol = _RtpVideoProtocol(
-        rtcp_queue,
-        source_allowed=lambda host: (
-            host
-            in {
-                str(session.remote_rtp_host),
-                str(session.remote_rtcp_host),
-                str(session.signaling_host),
-                route.remote_host,
-                route.remote_rtcp_host,
-            }
-        ),
-        min_datagram_bytes=4,
-    )
+    rtcp_transport = session.media_stream.rtcp_transport
     counters = video_receive_counters(int(rtp_source.keepalives))
     state = VideoReceiveState(route, browser_format, depacketizer,
         int(session.media_generation), _video_pipeline_signature(session), counters)
+    session.media_stream.state["video_browser_receive"] = state
+    session.media_stream.state["video_browser_consumer"] = session
     diagnostics = VideoReceiveDiagnostics(hass, endpoint_id, session, state,
         protocol, rtcp_protocol, transcode_protocol, loop,
         VideoDiagnosticHooks(_ha_softphone_store, debug_mode, merge_media_debug,
             _publish_ha_softphone_state, _sync_video_protocol_drop_counters))
     store_counters = diagnostics.store_counters
+
+    async def prepare_pipeline(candidate):
+        return await async_open_receive_transcoder(hass, candidate,
+            transcoder_factory=FfmpegVideoTranscoder,
+            max_packets=_VIDEO_RTP_PACKET_QUEUE, max_bytes=_VIDEO_RTP_QUEUE_BYTES)
+
     updates = VideoGenerationUpdates(session, state, registry, cached_parameter_sets,
         queue, media_queue, access_units, ws, ws_send_lock, rtp_send_lock,
         outbound_clock, closed, keepalive_updated, store_counters,
-        VideoGenerationHooks(_video_pipeline_signature, _video_negotiation_payload, _make_video_depacketizer))
+        VideoGenerationHooks(_video_pipeline_signature, _video_negotiation_payload, _make_video_depacketizer,
+            prepare_pipeline))
+    session.generation_updates = updates
     feedback = VideoRtcpWorkers(session, state, ssrc, outbound_clock, ws, ws_send_lock,
         closed, rtcp_queue, store_counters,
         VideoRtcpHooks(build_pli, build_fir, build_receiver_compound, build_sender_compound, parse_compound),
@@ -1005,6 +1088,25 @@ async def _run_video_session(
         closed, registry, transcoder, updates.refresh, feedback.request_key_frame, store_counters,
         VideoReceiveHooks(decode_browser_video_packet, _video_loss_requires_key_frame, _sync_video_reorder_counters),
         _MAX_BROWSER_RECEIVE_ACCESS_UNIT_BYTES, _VIDEO_RTP_RECEIVE_BURST_PACKETS)
+    if accepted_peer is not None:
+        receiver.receive_state = accepted_peer.receive_state
+        receiver.receive_generation = state.applied_media_generation
+    session.media_stream.state["video_browser_receiver"] = receiver
+
+    def stream_changed():
+        # Called synchronously after a common connection swap. In-flight
+        # packetizers recheck generation before writing their next datagram.
+        sender.transport = session.media_stream.rtp_transport
+        feedback.transport = session.media_stream.rtcp_transport
+        sender.source = session.rtp_source
+        sender.sequence, sender.ssrc = session.rtp_source.sequence, session.rtp_source.ssrc
+        feedback.ssrc = sender.ssrc
+        feedback.outbound_clock = session.rtp_source.clock
+        updates.outbound_clock = session.rtp_source.clock
+        session.media_stream.state.update(video_browser_receive=state,
+            video_browser_consumer=session, video_browser_receiver=receiver)
+        keepalive_updated.set()
+    session.on_media_stream_changed = stream_changed
     jpeg_normalizer = _BrowserJpegNormalizer(hass, session, counters)
 
     try:
@@ -1033,35 +1135,6 @@ async def _run_video_session(
         ),
         session.local_direction,
     )
-
-
-    try:
-        if session.rtcp_socket is not None:
-            rtcp_transport, _ = await loop.create_datagram_endpoint(
-                lambda: rtcp_protocol,
-                sock=session.rtcp_socket,
-            )
-        else:
-            rtcp_transport, _ = await loop.create_datagram_endpoint(
-                lambda: rtcp_protocol,
-                local_addr=("0.0.0.0", int(session.local_rtp_port) + 1),
-            )
-    except asyncio.CancelledError:
-        if active_sessions.get(active_key) is session:
-            active_sessions.pop(active_key, None)
-        await close_setup_resources()
-        raise
-    except (OSError, RuntimeError, ValueError) as err:
-        if session.rtcp_socket is not None:
-            session.rtcp_socket.close()
-            session.rtcp_socket = None
-        _LOGGER.debug("SIP video RTCP disabled call_id=%s: %s", session.call_id, err)
-    except BaseException:
-        if active_sessions.get(active_key) is session:
-            active_sessions.pop(active_key, None)
-        await close_setup_resources()
-        raise
-
     feedback.transport = rtcp_transport
 
     call_ended, remove_call_listener = listen_for_media_call_end(
@@ -1071,7 +1144,8 @@ async def _run_video_session(
 
     rx_task = asyncio.create_task(receiver.rtp_to_access_units())
     ws_task = asyncio.create_task(
-        _video_access_units_to_ws(ws, closed, access_units, ws_send_lock)
+        _video_access_units_to_ws(ws, closed, access_units, ws_send_lock,
+            media_current=lambda: session.media_current)
     )
     rtcp_task = asyncio.create_task(
         feedback.rtcp_reports(), name=f"voip-video-rtcp-{session.call_id}"
@@ -1118,6 +1192,8 @@ async def _run_video_session(
         asyncio.create_task(receiver.rtp_to_transcoder()) if transcoder is not None else None
     )
     try:
+        if on_ready is not None:
+            on_ready()
         critical_tasks = {
             browser_task,
             lifetime_task,
@@ -1136,6 +1212,9 @@ async def _run_video_session(
         )
     finally:
         closed.set()
+        if session.generation_updates is updates:
+            session.generation_updates = None
+        detach_video_consumer(session)
         if active_sessions.get(active_key) is session:
             active_sessions.pop(active_key, None)
         remove_call_listener()
@@ -1154,7 +1233,7 @@ async def _run_video_session(
         if feedback.keyframe_task is not None:
             tasks.append(feedback.keyframe_task)
         caller_cancelled = await async_stop_media_workers(
-            tasks, (transport, transcode_transport, rtcp_transport)
+            tasks, (transcode_transport,)
         )
         try:
             if transcoder is not None:

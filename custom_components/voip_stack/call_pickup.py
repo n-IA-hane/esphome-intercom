@@ -1,11 +1,11 @@
 """Directed pickup joins an identified phone to an existing ringing call."""
 
 import asyncio
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from homeassistant.exceptions import ServiceValidationError
 
-from .endpoint_session import CallToken, CleanupStage
+from .endpoint_session import CallToken, CleanupStage, SessionHandoff
 from .call_scope import call_belongs_to_endpoint, has_ringing_destination
 from .call_state import CallPrecondition
 from .runtime_data import require_runtime_data, sip_endpoint_manager
@@ -126,18 +126,11 @@ async def pickup_browser(call, endpoint, target):
 
 
 async def prepare_sip_pickup(hass, incoming, target, local_ip, *, call_id="", generation=None, leg_id=""):
-    from .core.sdp import build_answer_directional
     from .session_cleanup import async_wait_for_cleanup
-    from .core.rtp import AudioRtpSenderState
     from .call_projection import publish_bridge_projection, publish_media_route
-    from .dtmf_events import attach_dtmf_event_bridge
-    from .inbound_answer import async_commit_runtime_answer
-    from .local_softphone_runtime import PendingLocalSource, local_softphone_bridge
-    from .media_ports import RtpPortReservation
+    from .inbound_answer import AnswerTransaction, bind_final_response, confirm_existing_caller_leg
     from .pending_sip_destination import PendingSipDestination
-    from .sip_bridge import invite_rtp_peer, local_rtp_peer
-    from .local_media_bridge import LocalMediaBridge, application_rtp_peer
-    from .sip_rtp_bridge import SipRtpRelay, _RelayProtocol
+    from .media_connections import prepare_pickup_connection, local_pickup_source
     from .sip_runtime import send_final_response
     from .browser_phone_runtime import _release_ha_softphone_claim
 
@@ -167,27 +160,14 @@ async def prepare_sip_pickup(hass, incoming, target, local_ip, *, call_id="", ge
     if native is not None:
         source = native.invite
     if session.owner == "local_bridge":
-        bridge = local_softphone_bridge(hass)
-        local_source = PendingLocalSource(
-            hass,
-            bridge.get_call(session.call_id),
-            local_ip,
-            int(runtime.transport_config["sip_port"]),
-            video_peer_format=incoming.send_video_format,
-        )
+        local_source = local_pickup_source(hass, session, incoming, local_ip)
         source = local_source.invite
     elif (
         source is None
         and session.owner == "ha_softphone"
         and session.state == "remote_ringing"
     ):
-        local_source = PendingLocalSource(
-            hass,
-            None,
-            local_ip,
-            int(runtime.transport_config["sip_port"]),
-            call_id=session.call_id,
-        )
+        local_source = local_pickup_source(hass, session, incoming, local_ip)
         source = local_source.invite
     if source is None:
         return SipInviteResult(488, "Not Acceptable Here")
@@ -195,44 +175,20 @@ async def prepare_sip_pickup(hass, incoming, target, local_ip, *, call_id="", ge
     fork_answer = None
     claim = PickupClaim(picker, token=session.token)
     resource_name = f"pickup:{session.call_id}"
-    reservation = None
     relay = None
     media_handoff = None
-    source_video_answer = picker_video_answer = None
     local_media_descriptor = None
     local_media_adopted = False
+    local_descriptor_before = None
+    local_descriptor_staged = None
+    previous_relay = registry.resource_for(session.call_id, "relay")
     acquired = False
     committed = False
     rollback_task = None
-    changed = False
+    retirement = None
+    source_answered = False
     expected_owner = session.owner
     expected_state = session.state
-    preanswered = registry.resource_for(session.call_id, "preanswered") or {}
-    from .local_call_media import ApplicationCallSource
-
-    source_answered = bool(
-        isinstance(source, ApplicationCallSource)
-        or preanswered.get("final_response_sent")
-        or source.initial_response_sent
-    )
-    if source_answered and source.video_format is not None:
-        return SipInviteResult(488, "Not Acceptable Here")
-    source_ports = (
-        preanswered.get("rtp_reservation")
-        if source_answered and local_source is None
-        else None
-    )
-    if source_answered and local_source is None and source_ports is None:
-        source_ports = next(
-            (
-                resource.value
-                for resource in session.resources
-                if resource.name.startswith("pending_bridge_media:")
-            ),
-            None,
-        )
-        if source_ports is None:
-            return SipInviteResult(488, "Not Acceptable Here")
     previous_forward = (
         registry.task_for(session.call_id, "forward")
         if session.owner == "router" and fork_gate is None
@@ -274,22 +230,22 @@ async def prepare_sip_pickup(hass, incoming, target, local_ip, *, call_id="", ge
         if fork_answer is not None:
             fork_answer.finish(False)
         try:
-            if relay is not None:
+            if media_handoff is not None:
+                await media_handoff.rollback()
+            elif relay is not None:
                 await relay.stop()
         finally:
-            if local_media_descriptor is not None and not local_media_adopted:
-                from .media_reservation import release_video_media_reservation
-                release_video_media_reservation(local_media_descriptor)
-            if reservation is not None:
-                reservation.release()
+            if (local_source is not None and not local_media_adopted
+                    and local_descriptor_before is not None
+                    and local_source.media == local_descriptor_staged):
+                local_source.media.clear()
+                local_source.media.update(local_descriptor_before)
             if session.live:
                 if local_source is not None:
                     local_source.preserve_answered_local_claims()
                 registry.release_resource(session.call_id, resource_name, value=claim)
                 if acquired:
                     registry.release_endpoint_claim(session.call_id, picker)
-                if changed:
-                    await registry.terminate_call_wait(session.call_id, reason="pickup_failed")
 
     async def rollback():
         nonlocal rollback_task
@@ -312,69 +268,21 @@ async def prepare_sip_pickup(hass, incoming, target, local_ip, *, call_id="", ge
             session.call_id, picker, role="destination", adopt_transport=True
         )
         acquired = True
-        reservation = RtpPortReservation.allocate(hass)
-        left = (
-            local_rtp_peer("127.0.0.1", source.recv_format, source.send_format)
-            if local_source is not None
-            else application_rtp_peer(source)
-        )
-        right = invite_rtp_peer(incoming)
-        directions = (
-            left.can_send,
-            left.can_receive,
-            right.can_send,
-            right.can_receive,
-        )
-        relay = SipRtpRelay(
-            left=replace(left, can_send=False, can_receive=False),
-            right=replace(right, can_send=False, can_receive=False),
-            left_port=source_ports.ports[0]
-            if source_ports is not None
-            else reservation.ports[0],
-            right_port=reservation.ports[1],
-        )
-        from .sip_bridge import async_prepare_invite_pair_video
-        from .const import CONF_VIDEO_TRANSCODING
-        relay.video_relay, source_video_answer, picker_video_answer = await async_prepare_invite_pair_video(
-            hass, source, incoming, enable_transcoding=bool(runtime.transport_config.get(CONF_VIDEO_TRANSCODING, False)),
-            left_peer=local_source.video_rtp_peer() if local_source is not None else None)
         if local_source is not None:
-            local_media_descriptor = local_source.prepare_bridge_media(relay, source_video_answer)
-        if source_ports is not None:
-            sock = relay._rtp_socket(relay.right_port)
-            try:
-                relay.right_transport, _ = await hass.loop.create_datagram_endpoint(
-                    lambda: _RelayProtocol(relay, "right", paused=True), sock=sock
-                )
-                await relay.async_start_audio_rtcp("right", sock=reservation.take_audio_socket(relay.right_port + 1))
-            except BaseException:
-                sock.close()
-                raise
+            local_descriptor_before = dict(local_source.media)
+        media_handoff, source_answered = await prepare_pickup_connection(
+            hass, session, source, incoming, local_source=local_source, application=application)
+        if local_source is not None:
+            source = local_source.invite
+            local_media_descriptor = media_handoff.source_media_descriptor
+            local_descriptor_staged = dict(local_source.media)
         else:
-            await relay.start()
-        if (
-            source_ports is not None
-            and application is not None
-            and application.media is not None
-        ):
-            media = application.media
-            media_handoff = LocalMediaBridge(
-                media, media.invite, relay, media.transport
-            )
-            media_handoff.validate()
+            source = media_handoff.invite
+            if native is not None:
+                retirement = native.prepare_retirement()
+        relay = media_handoff.relay
         validate()
-        answer = build_answer_directional(
-            local_ip,
-            local_ip,
-            relay.right_port,
-            incoming.send_format,
-            incoming.recv_format,
-            recv_formats=incoming.recv_formats, send_formats=incoming.send_formats,
-            audio_rtcp=incoming.audio_rtcp_min_interval > 0, remote_sdp=incoming.remote_sdp, dtmf_direction=getattr(incoming, "dtmf_direction", None),
-            video_port=relay.video_relay.right_port if picker_video_answer is not None else 0,
-            video_format=picker_video_answer.video_format if picker_video_answer is not None else None,
-            video_direction=picker_video_answer.direction if picker_video_answer is not None else None,
-        )
+        answer = media_handoff.answer_sdp(local_ip)
         if fork_gate is not None:
             fork_answer = fork_gate.submit(picker)
             if not await asyncio.shield(fork_answer.selected):
@@ -394,26 +302,93 @@ async def prepare_sip_pickup(hass, incoming, target, local_ip, *, call_id="", ge
         await rollback()
         raise
 
-    async def commit():
-        nonlocal committed, changed, local_media_adopted
+    def preflight():
         validate()
+        media_handoff.validate()
+        if retirement is not None:
+            retirement.validate()
+        if registry.resource_for(session.call_id, "relay") is not previous_relay:
+            raise ServiceValidationError("The original conversation changed before pickup")
+
+    def publish_connection(connection):
+        if retirement is not None:
+            retirement.commit()
+            native.retired = True
+        if local_source is not None:
+            current = registry.resource_for(session.call_id, "browser_source")
+            if current is None:
+                registry.own_resource(session.call_id,
+                    f"browser_source:{session.call_id}", local_source, None)
+            elif current is not local_source:
+                raise ServiceValidationError("The browser source capability changed")
+        registry.attach_inbound_dialog(session.call_id, incoming.call_id,
+            sip_endpoint_manager(hass), endpoint_id=picker,
+            expected_generation=session.generation)
+        claimed = registry.transition(session.call_id, owner="bridge", state="in_call",
+            caller=session.caller, callee=incoming.caller, route_kind="pickup",
+            source_endpoint_id=str(session.metadata.get("source_endpoint_id") or ""),
+            dest_endpoint_id=picker, expected_generation=session.generation)
+        if claimed is None:
+            raise ServiceValidationError("The caller ended before pickup could complete")
+        confirm_existing_caller_leg(registry, claimed, source.call_id)
+        if previous_relay is not None:
+            if not registry.release_resource(session.call_id,
+                    f"relay:{session.call_id}", value=previous_relay):
+                raise ServiceValidationError("The preceding connection changed")
+            session.add_resource(f"pickup_retired_relay:{incoming.call_id}", previous_relay,
+                lambda _reason: previous_relay.stop(), stage=CleanupStage.MEDIA)
+        registry.attach_relay(session.call_id, connection)
+        registry.take_media(session.call_id, provisional=True)
+        registry.take_pending_invite(session.call_id)
+        if local_source is not None:
+            existing = registry.resource_for(session.call_id, "softphone_media")
+            if existing is not None:
+                registry.take_media(session.call_id)
+            registry.attach_media(session.call_id, local_media_descriptor)
+        registry.set_bridge_link(session.call_id, incoming.call_id)
+        session.update_metadata(target_endpoint_id=picker, connected_party=incoming.caller)
         claim.claimed = True
-        registry.transition(
-            session.call_id,
-            owner="router",
-            state="connecting",
-            expected_generation=session.generation,
-        )
-        changed = True
-        manager = sip_endpoint_manager(hass)
-        registry.attach_inbound_dialog(
-            session.call_id,
-            incoming.call_id,
-            manager,
-            endpoint_id=picker,
-            expected_generation=session.generation,
-        )
-        session.update_metadata(dest_endpoint_id=picker, target_endpoint_id=picker)
+
+    async def commit():
+        nonlocal committed, local_media_adopted
+        preflight()
+
+        def claim_answer():
+            with SessionHandoff(registry, session) as handoff:
+                handoff.preserve(claim, "claimed")
+                if retirement is not None:
+                    handoff.preserve(retirement, "committed")
+                    handoff.preserve(native, "retired")
+                media_handoff.commit(commit_owner=publish_connection)
+            return True
+
+        answer_owner = AnswerTransaction(session,
+            bind_final_response(send_final_response, hass, session.token, source))
+        result = await answer_owner.commit(
+            media_handoff.source_answer_sdp(local_ip)
+            if local_source is None and not source_answered else "",
+            claim=claim_answer, response_already_sent=source_answered)
+        if not result.committed:
+            raise ServiceValidationError("The caller ended before pickup could complete")
+        committed = True
+        local_media_adopted = local_source is not None
+        if fork_answer is not None:
+            fork_answer.finish(True)
+        registry.release_resource(session.call_id, resource_name, value=claim)
+        if local_source is not None:
+            local_source.connected(incoming.caller, "pickup")
+        elif native is None and fork_gate is None and target_endpoint.supports_ha_client:
+            _release_ha_softphone_claim(hass, session.call_id,
+                endpoint_id=target_endpoint.endpoint_id, destination=incoming.caller)
+        publish_media_route(hass, session.call_id, relay.media_route)
+        publish_bridge_projection(hass, session, event_type="answered", route_kind="pickup")
+        publish_bridge_projection(hass, session, event_type="picked_up", route_kind="pickup")
+
+    async def finalize():
+        if not committed:
+            return
+        if retirement is not None:
+            retirement.finalize()
         if previous_forward is not None:
             registry.cancel_task(session.call_id, "forward")
             retired = RetiredForward(target_endpoint.endpoint_id, previous_forward)
@@ -432,155 +407,18 @@ async def prepare_sip_pickup(hass, incoming, target, local_ip, *, call_id="", ge
                     registry.release_resource(session.call_id, name, value=retired)
 
             session.create_task(finish_old_route(), name="pickup-retired-forward")
-        if native is not None:
-            await native.retire()
-        elif local_source is not None:
-            await local_source.retire_destination()
-            local_source.pause()
-            local_source.commit()
-        else:
-            if fork_gate is None and target_endpoint.supports_ha_client:
-                _release_ha_softphone_claim(
-                    hass,
-                    session.call_id,
-                    endpoint_id=target_endpoint.endpoint_id,
-                    destination=incoming.caller,
-                )
-        if media_handoff is not None:
-            media_handoff.commit()
+        if previous_relay is not None:
+            await previous_relay.stop()
+            registry.release_resource(session.call_id,
+                f"pickup_retired_relay:{incoming.call_id}", value=previous_relay)
         if application is not None:
             await application.release_media_for_forward()
-        if not session.live:
-            raise ServiceValidationError("The caller ended during pickup")
-        # Retiring the previous destination may reassign this reservation.
-        # Take and detach from the same current owner, retaining its queued RTP.
-        current_source = source_ports
-        if current_source is not None:
-            current_source = (
-                registry.resource_for(session.call_id, "preanswered") or {}
-            ).get("rtp_reservation") or current_source
-        if relay.left_transport is None:
-            sock = current_source.take_audio_socket(relay.left_port) if current_source is not None else None
-            if sock is None:
-                sock = relay._rtp_socket(relay.left_port)
-            try:
-                relay.left_transport, _ = await hass.loop.create_datagram_endpoint(
-                    lambda: _RelayProtocol(relay, "left", paused=True), sock=sock
-                )
-            except BaseException:
-                sock.close()
-                raise
-        audio_source = preanswered.get("audio_rtp_source")
-        if isinstance(audio_source, AudioRtpSenderState):
-            relay.left.sequence, relay.left.timestamp, relay.left.ssrc = (
-                audio_source.sequence,
-                audio_source.timestamp,
-                audio_source.ssrc,
-            )
-        await relay.async_start_audio_rtcp("left", sock=(current_source.take_audio_socket(relay.left_port + 1)
-            if current_source is not None else None))
-        if source_ports is not None:
-            merged = RtpPortReservation.merge(
-                hass,
-                (current_source.ports, reservation.ports),
-                (relay.left_port, relay.right_port),
-            )
-            current_source.detach()
-            reservation.detach()
-            relay._on_release = lambda _ports: merged.release()
-        else:
-            relay._on_release = lambda _ports: reservation.release()
-        registry.attach_relay(session.call_id, relay)
-        registry.take_media(session.call_id, provisional=True)
-        if local_source is not None:
-            registry.own_resource(
-                session.call_id, f"browser_source:{session.call_id}", local_source, None
-            )
-            registry.attach_media(session.call_id, local_media_descriptor)
-            local_media_adopted = True
-        source_answer = (
-            build_answer_directional(
-                local_ip,
-                local_ip,
-                relay.left_port,
-                source.send_format,
-                source.recv_format,
-                recv_formats=source.recv_formats, send_formats=source.send_formats,
-                audio_rtcp=source.audio_rtcp_min_interval > 0, remote_sdp=source.remote_sdp, dtmf_direction=getattr(source, "dtmf_direction", None),
-                video_port=relay.video_relay.left_port if source_video_answer is not None else 0,
-                video_format=source_video_answer.video_format if source_video_answer is not None else None,
-                video_direction=source_video_answer.direction if source_video_answer is not None else None,
-            )
-            if local_source is None and not source_answered
-            else ""
-        )
-        result = await async_commit_runtime_answer(
-            registry,
-            session.call_id,
-            source_answer,
-            send_final_response=send_final_response,
-            response_context=hass,
-            owner="bridge",
-            caller=session.caller,
-            callee=incoming.caller,
-            route_kind="pickup",
-            source_endpoint_id=str(session.metadata.get("source_endpoint_id") or ""),
-            dest_endpoint_id=picker,
-            response_already_sent=source_answered or local_source is not None,
-            media_contract=source,
-        )
-        if not result.committed:
-            raise ServiceValidationError(
-                "The caller ended before pickup could complete"
-            )
-        registry.set_bridge_link(session.call_id, incoming.call_id)
-        session.update_metadata(
-            target_endpoint_id=picker, connected_party=incoming.caller
-        )
-        (
-            relay.left.can_send,
-            relay.left.can_receive,
-            relay.right.can_send,
-            relay.right.can_receive,
-        ) = directions
-        relay.left_transport.resume_reading()
-        relay.right_transport.resume_reading()
-        attach_dtmf_event_bridge(
-            hass,
-            relay,
-            call_id=session.call_id,
-            dest_call_id=incoming.call_id,
-            caller=session.caller,
-            callee=incoming.caller,
-            source_client=application.source_client
-            if application is not None
-            else None,
-        )
-        if application is not None and application.source_client is not None:
-            from .bridge_media_updates import BridgeMediaUpdateBinder
-
-            BridgeMediaUpdateBinder(hass).attach_audio_side(
-                application.source_client,
-                relay,
-                source_call_id=session.call_id,
-                side="left",
-            )
-        committed = True
-        if fork_answer is not None:
-            fork_answer.finish(True)
-        registry.release_resource(session.call_id, resource_name, value=claim)
-        if local_source is not None:
-            local_source.connected(incoming.caller, "pickup")
-        if application is not None:
             await application.close("picked_up")
             registry.release_resource(
                 session.call_id,
                 f"{application.owner}:{session.call_id}",
                 value=application,
             )
-        publish_media_route(hass, session.call_id, relay.media_route)
-        publish_bridge_projection(hass, session, event_type="answered", route_kind="pickup")
-        publish_bridge_projection(hass, session, event_type="picked_up", route_kind="pickup")
 
     return SipInviteResult(
         200,
@@ -589,6 +427,8 @@ async def prepare_sip_pickup(hass, incoming, target, local_ip, *, call_id="", ge
         media_contract=incoming,
         commit=commit,
         rollback=rollback,
+        finalize=finalize,
+        validate=preflight,
         connected_identity_name=session.caller,
         connected_identity_user=source.routing_caller,
     )
@@ -834,7 +674,6 @@ async def _pickup_group_phone(call, endpoint, session):
                     peers=peers,
                     roster_entries=entries,
                     local_name=session.caller,
-                    local_rtp_port_index=1,
                     invite=gate.invite,
                     source_call_id=session.call_id,
                     endpoint_id_override=endpoint.endpoint_id,

@@ -797,6 +797,10 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
             assert client.dialog is None and not session.answer_committed
         assert len(provider.invites) == 1 and not lab.phones[1].invites
         ports = (relay.left_port, relay.right_port) if relay is not None else None
+        source_media = relay.left_media if relay is not None else None
+        source_identity = (source_media.sender, source_media.encoder, source_media.receiver,
+            source_media.stream.lease, source_media.stream.rtp_socket.fileno(),
+            source_media.stream.rtcp_socket.fileno()) if source_media is not None else None
         generation = session.generation
         if mode == "cancel":
             cancel = [(name, value if name != "CSeq" else f"{ids.cseq} CANCEL") for name, value in invite_headers
@@ -938,8 +942,13 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                     dialog=replace(ids, remote_tag=sip.extract_tag(final.header("To"))), method="ACK")), listener)
                 active = audio_ws_view._active_softphone_media_session(lab.hass, endpoint.endpoint_id)
                 assert active.local_rtp_port == ports[0] and active.rtp_source.ssrc == packet.ssrc
-                assert lab.calls.resource_for(ids.call_id, "relay") is None
-                assert relay._stop_requested and relay.left_transport is None and relay.right_transport is None
+                from custom_components.voip_stack.media_connections import DirectBrowserConnection
+                direct = lab.calls.resource_for(ids.call_id, "relay")
+                assert isinstance(direct, DirectBrowserConnection) and direct.audio_leg is source_media
+                assert relay._stop_requested and not source_media.closed
+                assert source_identity == (source_media.sender, source_media.encoder, source_media.receiver,
+                    source_media.stream.lease, source_media.stream.rtp_socket.fileno(),
+                    source_media.stream.rtcp_socket.fileno())
                 assert session.generation == generation and session.owner == "ha_softphone" and not replacement.invites
                 class Browser:
                     def __init__(self):
@@ -1027,7 +1036,13 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
                 assert session.generation == generation and session.answer_committed
                 active_relay = lab.calls.resource_for(ids.call_id, "relay")
                 if relay is not None:
-                    assert active_relay is relay and (relay.left_port, relay.right_port) == ports
+                    assert active_relay.left_media is source_media and active_relay.left_port == ports[0]
+                    assert source_identity == (source_media.sender, source_media.encoder, source_media.receiver,
+                        source_media.stream.lease, source_media.stream.rtp_socket.fileno(),
+                        source_media.stream.rtcp_socket.fileno())
+                    if active_relay is not relay:
+                        assert relay._stop_requested
+                        assert active_relay.right_media is not relay.right_media
                 relay = active_relay
                 assert sum(resource.name == f"relay:{ids.call_id}" for resource in session.resources) == 1
                 source_socket = provider.rtp_socket if mode == "forward-resume" else replacement.rtp_socket
@@ -1103,32 +1118,36 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
 
 
 @pytest.mark.parametrize("encoding,rate,channels,pt", [("PCMA", 8000, 1, 8), ("G722", 8000, 1, 9), ("OPUS", 48000, 2, 111)])
-def test_early_media_prime_uses_negotiated_codec_and_owned_rtp_clock(encoding, rate, channels, pt):
+async def test_early_media_prime_uses_negotiated_codec_and_owned_rtp_clock(encoding, rate, channels, pt):
+    from dataclasses import replace
     from custom_components.voip_stack.core.sdp import RtpPcmFormat
     from custom_components.voip_stack.sip_client import RtpPayloadDecoder
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from .permanent_media_support import make_memory_relay, close_relay
 
     fmt = RtpPcmFormat(pt, encoding, rate, channels, 20)
     left = RtpPeer("127.0.0.1", 30000, pt, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt)
     right = RtpPeer("127.0.0.1", 30002, pt, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt,
         sequence=100, timestamp=1000, ssrc=0x12345678)
-    relay = SipRtpRelay(left=left, right=right, left_port=30004, right_port=30006)
-    sent = []
-
-    class Transport:
-        def sendto(self, raw, address):
-            sent.append((rtp.parse_packet(raw), address))
-
-    relay.right_transport = Transport()
-    assert relay.prime_silence("right")
-    packet, address = sent.pop()
-    assert address == (right.host, right.port)
-    assert (packet.payload_type, packet.sequence, packet.timestamp, packet.ssrc) == (pt, 100, 1000, 0x12345678)
-    decoded = RtpPayloadDecoder(fmt).decode(packet.payload)
-    samples = struct.unpack("<" + "h" * (len(decoded) // 2), decoded)
-    assert len(decoded) == fmt.audio_format.nominal_frame_bytes
-    assert max(abs(value) for value in samples) <= 32
-    assert right.sequence == 101 and right.timestamp == 1000 + fmt.rtp_timestamp_step
-    right.can_receive = False
-    assert not relay.prime_silence("right") and not sent
-    assert right.sequence == 101 and right.timestamp == 1000 + fmt.rtp_timestamp_step
+    relay = make_memory_relay(left, right, left_port=30004, right_port=30006)
+    sent = relay.right_media.stream.rtp_transport.sent
+    decoder = RtpPayloadDecoder(fmt)
+    try:
+        assert relay.prime_silence("right")
+        raw, address = sent.pop()
+        packet = rtp.parse_packet(raw)
+        assert address == (right.host, right.port)
+        assert (packet.payload_type, packet.sequence, packet.timestamp, packet.ssrc) == (pt, 100, 1000, 0x12345678)
+        decoded = decoder.decode(packet.payload)
+        samples = struct.unpack("<" + "h" * (len(decoded) // 2), decoded)
+        assert len(decoded) == fmt.audio_format.nominal_frame_bytes
+        assert max(abs(value) for value in samples) <= 32
+        sender = relay.right_media.sender
+        assert sender.sequence == 101 and sender.timestamp == 1000 + fmt.rtp_timestamp_step
+        relay.right_media.prepare_media_update(replace(relay.right_media.contract,
+            local_audio_direction="recvonly")).commit()
+        assert not relay.prime_silence("right") and not sent
+        assert sender.sequence == 101 and sender.timestamp == 1000 + fmt.rtp_timestamp_step
+    finally:
+        decoder.close()
+        await close_relay(relay)

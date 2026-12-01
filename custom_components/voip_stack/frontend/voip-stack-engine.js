@@ -191,6 +191,7 @@ class VoipStackEngine extends EventTarget {
     this._sessionAttachPromise = null;
     this._mediaClientId = mediaClientInstanceId();
     this._mediaIntent = null;
+    this._softphoneAnswerOperations = new Map();
     this._mediaRecoveryAttempts = new Set();
     // Auto Answer media results are cached in the engine so they survive HA
     // recreating the card, e.g. on a dashboard view change or during a call;
@@ -605,6 +606,23 @@ class VoipStackEngine extends EventTarget {
     if (this.hasOwnedSoftphoneSessionForOtherEndpoint(selected)) return false;
     this._mediaIntent = { endpointId: selected, token };
     return true;
+  }
+
+  coalesceSoftphoneAnswer(endpointId, callId, answer) {
+    const endpoint = String(endpointId || "").trim();
+    const call = String(callId || "");
+    if (!endpoint || !call) return Promise.reject(new Error("This incoming call is no longer ringing."));
+    const key = JSON.stringify([endpoint, call]);
+    const pending = this._softphoneAnswerOperations.get(key);
+    if (pending) return pending;
+    // A card and popup are views of the same page-owned operation. Register
+    // it before entering any permission/service await, while every different
+    // call still passes through the ordinary exclusive media-intent gate.
+    const operation = Promise.resolve().then(answer).finally(() => {
+      if (this._softphoneAnswerOperations.get(key) === operation) this._softphoneAnswerOperations.delete(key);
+    });
+    this._softphoneAnswerOperations.set(key, operation);
+    return operation;
   }
 
   releaseMediaIntent(token) {
@@ -1619,6 +1637,15 @@ class VoipStackEngine extends EventTarget {
   }
 
   async dashboardAnswer(owner, snapshot) {
+    if (this._dashboardIsBrowser(owner)) {
+      const callId = String(snapshot?.call_id || snapshot?.id || "");
+      return this.coalesceSoftphoneAnswer(owner.endpoint_id, callId,
+        () => this._dashboardAnswer(owner, snapshot));
+    }
+    return this._dashboardAnswer(owner, snapshot);
+  }
+
+  async _dashboardAnswer(owner, snapshot) {
     const callId = String(snapshot?.call_id || snapshot?.id || "");
     let result;
     await this._dashboardOperation(owner, async (browser) => {

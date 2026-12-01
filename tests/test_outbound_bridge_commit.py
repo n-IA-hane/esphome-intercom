@@ -1,458 +1,430 @@
+"""Outbound publication keeps real, permanent leg media under one HA owner.
+
+The SIP answer sender is the controlled boundary. Registry policy, allocation,
+RTP/RTCP, codecs, connection publication and cleanup are production objects.
+Independent UDP peers verify the resulting media path.
+"""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
+import socket
+import struct
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
+
+from custom_components.voip_stack import outbound_bridge_commit as module
+from custom_components.voip_stack.core import rtp, sdp, sip
+from custom_components.voip_stack.core.sip_stun import is_stun_message
+from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.media_ports import RtpPortReservation
+from custom_components.voip_stack.outbound_attempts import OutboundLeg
+from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+from custom_components.voip_stack.runtime_data import VoipStackRuntime
+from custom_components.voip_stack.sip_client import SipDialog
+from custom_components.voip_stack.sip_listener import SipInvite
 
 pytestmark = pytest.mark.ha
 
 
-@pytest.fixture(autouse=True)
-def media_projection(monkeypatch):
-    from custom_components.voip_stack import call_projection
-    projection = MagicMock()
-    monkeypatch.setattr(call_projection, "publish_media_route", projection)
-    return projection
+def _datagram():
+    value = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    value.bind(("127.0.0.1", 0))
+    value.setblocking(False)
+    return value
 
 
-@pytest.fixture(autouse=True)
-def reservation_runtime(monkeypatch):
-    """Keep the real reservation owner backed by this unit's admitted ports."""
-    from custom_components.voip_stack import media_ports
-
-    runtime = SimpleNamespace(rtp_port_pool={"used": {40000, 40002}})
-    monkeypatch.setattr(media_ports, "require_runtime_data", lambda _hass: runtime)
-    return runtime
+def _dialog(call_id, peer, local_port, fmt):
+    return SipDialog(target="desk", remote_host="127.0.0.1", remote_sip_port=5060,
+        remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
+        local_rtp_port=local_port, call_id=call_id,
+        local_uri="sip:ha@127.0.0.1", remote_uri="sip:desk@127.0.0.1",
+        send_format=fmt, recv_format=fmt, send_formats=(fmt,), recv_formats=(fmt,))
 
 
-def _fixture():
-    from custom_components.voip_stack.outbound_attempts import OutboundLeg
-    from custom_components.voip_stack.core.sdp import RtpPcmFormat
-    from custom_components.voip_stack.core.sip import parse_sip_uri
-    from custom_components.voip_stack.sip_listener import SipInvite
+class SignalingBoundary:
+    """An accepted typed dialog; native peer suites cover its wire exchange."""
 
-    client = SimpleNamespace(
-        dialog_ids=SimpleNamespace(call_id="dest-call"),
-        dialog=object(),
-        wait_for_dialog_termination=AsyncMock(return_value="remote_hangup"),
-    )
-    ports = SimpleNamespace(
-        ports=(40000, 40002), detach=MagicMock(), release=MagicMock()
-    )
-    winner = OutboundLeg("desk", "sip:desk@pbx", client, ports)
-    invite = SipInvite(
-        source_host="127.0.0.1",
-        source_port=5060,
-        request_uri=parse_sip_uri("sip:desk@127.0.0.1"),
-        caller_uri=parse_sip_uri("sip:door@127.0.0.1"),
-        target="desk",
-        caller="door",
-        call_id="source-call",
-        cseq="1 INVITE",
-        send_format=RtpPcmFormat(8, "PCMA", 8000, 1),
-        recv_format=RtpPcmFormat(0, "PCMU", 8000, 1),
-        remote_rtp_host="127.0.0.1",
-        remote_rtp_port=5000,
-        remote_sdp=(
-            "v=0\r\nc=IN IP4 127.0.0.1\r\n"
-            "m=audio 5000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\n"
-        ).encode(),
-    )
-    session = SimpleNamespace(generation=1, state="connecting", create_task=asyncio.create_task, cleanup_waits_for=lambda _task: False)
-    registry = SimpleNamespace(
-        register_bridge=MagicMock(return_value=session),
-        observe_leg=MagicMock(),
-        resource_for=MagicMock(return_value=None),
-        is_generation_current=MagicMock(return_value=True),
-        request_termination=MagicMock(return_value=None),
-        forget_bridge_link=MagicMock(),
-        close_leg=AsyncMock(return_value=True),
-        attach_relay=MagicMock(),
-        attach_media=MagicMock(),
-        take_pending_invite=MagicMock(),
-        take_media=MagicMock(return_value=None),
-    )
-    relay = SimpleNamespace(
-        left_port=40000,
-        right_port=40002,
-        media_route="ha_transcoding",
-        video_relay=None,
-        start=AsyncMock(),
-        stop=AsyncMock(),
-        attach_video_relay=MagicMock(),
-    )
-    return invite, winner, registry, relay
+    def __init__(self, dialog, reservation):
+        self.dialog = dialog
+        self.dialog_ids = SimpleNamespace(call_id=dialog.call_id)
+        self.media_reservation = reservation
+        self.audio_rtp_socket = self.audio_rtcp_socket = self.audio_media = None
+        self.video_rtp_socket = self.video_rtcp_socket = self.video_stream = None
+        self.local_video_rtp_port = 0
+        self.on_connected_identity = self.on_media_update = self.on_refer = None
+        self.connected_party, self.connected_uri = "desk", dialog.remote_uri
+        self.closed = self.terminated = 0
+        self.ended = asyncio.Event()
+        self.signaling_saw_live_media = []
+
+    async def wait_for_dialog_termination(self):
+        await self.ended.wait()
+        return "remote_hangup"
+
+    async def terminate(self):
+        self.terminated += 1
+        if self.audio_media is not None:
+            stream = self.audio_media.stream
+            self.signaling_saw_live_media.append((stream.rtp_socket.fileno(),
+                stream.rtcp_socket.fileno(), stream.lease.released, stream.quiesced))
+
+    async def close(self):
+        self.closed += 1
+        self.ended.set()
+
+    async def async_update_connected_identity(self, name, uri, *, expected_dialog, is_current):
+        return self.dialog is expected_dialog and is_current()
 
 
-def _pending_watchers() -> list[asyncio.Task]:
-    return [
-        task
-        for task in asyncio.all_tasks()
-        if task is not asyncio.current_task()
-        and task.get_name().startswith("voip-bridge-destination-")
-        and not task.done()
-    ]
+class BrowserPcmBoundary:
+    """Browser PCM input/output using the actual leg attachment protocol."""
+
+    def __init__(self, leg):
+        self.audio_leg, self.prepared_attachment = leg, None
+        self.received = asyncio.Queue()
+
+    def prepare_attachment(self, audio_leg=None):
+        target = audio_leg or self.audio_leg
+        self.prepared_attachment = target.prepare_consumer(self,
+            on_pcm=lambda pcm, fmt: self.received.put_nowait((pcm, fmt)),
+            pcm_format=target.receiver.output_pcm, variable_pcm=True)
+        return self.prepared_attachment
+
+    def activate_attachment(self):
+        assert self.prepared_attachment.attachment.current
+        self.audio_leg = self.prepared_attachment.leg
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("after_greeting", [False, True])
-async def test_commit_transfers_bridge_and_owns_destination_watcher(monkeypatch, media_projection, after_greeting):
-    from custom_components.voip_stack import outbound_bridge_commit as module
-    from custom_components.voip_stack.inbound_answer import AnswerCommitResult
+class BridgeHarness:
+    def __init__(self, hass, registry, runtime, reservation, peers):
+        self.hass, self.registry, self.runtime = hass, registry, runtime
+        self.ports, self.peers = reservation, peers
+        self.relays, self.video_peers = [], []
+        self.source_client = None
+        fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
+        self.invite = SipInvite(source_host="127.0.0.1", source_port=5060,
+            request_uri=sip.parse_sip_uri("sip:desk@127.0.0.1"),
+            caller_uri=sip.parse_sip_uri("sip:door@127.0.0.1"), target="desk", caller="door",
+            call_id="source-call", cseq="1 INVITE", send_format=fmt, recv_format=fmt,
+            send_formats=(fmt,), recv_formats=(fmt,),
+            remote_rtp_host="127.0.0.1", remote_rtp_port=peers[0].getsockname()[1],
+            remote_sdp=sdp.build_offer_directional("127.0.0.1", "127.0.0.1",
+                peers[0].getsockname()[1], [fmt.audio_format], [fmt.audio_format],
+                send_rtp_formats=(fmt,), recv_rtp_formats=(fmt,)).encode())
+        self.client = SignalingBoundary(_dialog("dest-call", peers[1], reservation.ports[1], fmt), reservation)
+        self.winner = OutboundLeg("desk", "sip:desk@127.0.0.1", self.client, reservation)
+        self.session = registry.upsert(self.invite.call_id, state="connecting", owner="bridge")
+        registry.observe_leg(self.invite.call_id, self.invite.call_id, role="caller", state="connecting")
+        registry.add_leg(self.invite.call_id, "dest-call", role="callee", state="in_call")
+        registry.attach_sip_client(self.invite.call_id, "dest-call", self.client, state="in_call")
 
-    invite, winner, registry, relay = _fixture()
-    if after_greeting:
-        registry.resource_for.return_value = {"audio_rtp_source": module.AudioRtpSenderState(7, 1000, 42)}
-        relay.left = SimpleNamespace()
-    binder = SimpleNamespace(attach=MagicMock())
-    monkeypatch.setattr(module, "build_invite_client_relay", lambda **_: relay)
-    monkeypatch.setattr(module, "attach_dtmf_event_bridge", MagicMock())
-    monkeypatch.setattr(module, "build_answer_directional", lambda *_a, **_k: "sdp")
-    monkeypatch.setattr(module, "BridgeMediaUpdateBinder", lambda _hass: binder)
-    monkeypatch.setattr(
-        module,
-        "async_commit_runtime_answer",
-        AsyncMock(return_value=AnswerCommitResult(True, True)),
-    )
-    monkeypatch.setattr(
-        module, "async_watch_sip_bridge_destination", AsyncMock()
-    )
+    @property
+    def data(self):
+        return module.BridgeCommitData(invite=self.invite, winner=self.winner,
+            local_ip="127.0.0.1", source_allocation=self.ports,
+            local_endpoint_id="browser", source_client=self.source_client)
 
-    result = await module.async_commit_outbound_bridge(
-        MagicMock(),
-        registry,
-        module.BridgeCommitData(
-            invite=invite,
-            winner=winner,
-            source_relay_port=40000,
-            dest_relay_port=40002,
-            local_ip="127.0.0.1",
-            release_port_pairs=(winner.ports.ports,),
-            detach_reservations=(winner.ports,),
-        ),
-        module.BridgeCommitPolicy(
-            route_kind="direct",
-            caller="door",
-            callee="desk",
-            connected_party="desk",
-        ),
-    )
-    await asyncio.sleep(0)
+    @property
+    def pool(self):
+        return self.runtime.rtp_port_pool["used"]
 
-    if after_greeting:
-        assert (relay.left.sequence, relay.left.timestamp, relay.left.ssrc) == (7, 1000, 42)
-    assert result is not None
-    relay.start.assert_awaited_once()
-    winner.ports.detach.assert_called_once()
-    registry.attach_relay.assert_called_once_with("source-call", relay)
-    binder.attach.assert_called_once()
-    assert media_projection.call_args.args[1:] == ("source-call", "ha_transcoding")
-    assert not _pending_watchers()
+    def policy(self, **kwargs):
+        return module.BridgeCommitPolicy(route_kind="direct", caller="door", callee="desk",
+            connected_party="desk", **kwargs)
 
+    async def commit(self, *, session=True, **policy):
+        return await module.async_commit_outbound_bridge(self.hass, self.registry,
+            self.data, self.policy(**policy), session=self.session if session else None)
 
-@pytest.mark.asyncio
-async def test_commit_reuses_registered_session_without_second_watcher(monkeypatch):
-    from custom_components.voip_stack import outbound_bridge_commit as module
-    from custom_components.voip_stack.inbound_answer import AnswerCommitResult
-
-    invite, winner, registry, relay = _fixture()
-    session = SimpleNamespace(generation=7, state="connecting", create_task=asyncio.create_task, cleanup_waits_for=lambda _task: False)
-    registry.is_generation_current = MagicMock(return_value=True)
-    registry.register_bridge.side_effect = AssertionError("duplicate bridge owner")
-    monkeypatch.setattr(module, "build_invite_client_relay", lambda **_: relay)
-    monkeypatch.setattr(module, "attach_dtmf_event_bridge", MagicMock())
-    monkeypatch.setattr(module, "build_answer_directional", lambda *_a, **_k: "sdp")
-    monkeypatch.setattr(
-        module,
-        "BridgeMediaUpdateBinder",
-        lambda _hass: SimpleNamespace(attach=MagicMock()),
-    )
-    monkeypatch.setattr(
-        module,
-        "async_commit_runtime_answer",
-        AsyncMock(return_value=AnswerCommitResult(True, True)),
-    )
-
-    result = await module.async_commit_outbound_bridge(
-        MagicMock(),
-        registry,
-        module.BridgeCommitData(
-            invite=invite,
-            winner=winner,
-            source_relay_port=40000,
-            dest_relay_port=40002,
-            local_ip="127.0.0.1",
-            release_port_pairs=(winner.ports.ports,),
-            detach_reservations=(winner.ports,),
-        ),
-        module.BridgeCommitPolicy(
-            route_kind="direct",
-            caller="door",
-            callee="desk",
-            connected_party="desk",
-        ),
-        session=session,
-    )
-    await asyncio.sleep(0)
-
-    assert result is not None
-    assert registry.is_generation_current.call_args.args == ("source-call", 7)
-    registry.register_bridge.assert_not_called()
-    assert not _pending_watchers()
-
-
-@pytest.mark.asyncio
-async def test_commit_atomically_transfers_provisional_video_owner(monkeypatch):
-    from custom_components.voip_stack import outbound_bridge_commit as module
-    from custom_components.voip_stack.inbound_answer import AnswerCommitResult
-
-    invite, winner, registry, relay = _fixture()
-    reservation = SimpleNamespace(release=MagicMock())
-    rtp_socket = SimpleNamespace(close=MagicMock())
-    rtcp_socket = SimpleNamespace(close=MagicMock())
-    pending_source = {
-        "video_rtp_reservation": reservation,
-        "video_rtp_socket": rtp_socket,
-        "video_rtcp_socket": rtcp_socket,
-    }
-    registry.take_media.return_value = pending_source
-    video_relay = SimpleNamespace(
-        left=SimpleNamespace(send_format=object(), recv_format=object()),
-        left_port=40008,
-    )
-    winner.video_relay = video_relay
-    relay.attach_video_relay.side_effect = lambda value: setattr(
-        relay, "video_relay", value
-    )
-    binder = SimpleNamespace(attach=MagicMock())
-    monkeypatch.setattr(module, "build_invite_client_relay", lambda **_: relay)
-    monkeypatch.setattr(
-        module,
-        "configure_answered_invite_video_relay",
-        lambda *_a, **_k: SimpleNamespace(direction="sendrecv"),
-    )
-    monkeypatch.setattr(module, "attach_dtmf_event_bridge", MagicMock())
-    monkeypatch.setattr(
-        module, "async_start_sip_bridge_media", AsyncMock(return_value=False)
-    )
-    activate_source = AsyncMock(return_value=True)
-    monkeypatch.setattr(
-        module,
-        "sip_endpoint_manager",
-        lambda _hass: SimpleNamespace(
-            async_activate_video_reinvite=activate_source
-        ),
-    )
-    monkeypatch.setattr(module, "build_answer_directional", lambda *_a, **_k: "")
-    monkeypatch.setattr(module, "BridgeMediaUpdateBinder", lambda _hass: binder)
-    monkeypatch.setattr(
-        module,
-        "async_commit_runtime_answer",
-        AsyncMock(return_value=AnswerCommitResult(True, True)),
-    )
-    monkeypatch.setattr(module, "async_watch_sip_bridge_destination", AsyncMock())
-
-    await module.async_commit_outbound_bridge(
-        MagicMock(),
-        registry,
-        module.BridgeCommitData(
-            invite=invite,
-            winner=winner,
-            source_relay_port=40000,
-            dest_relay_port=40002,
-            local_ip="127.0.0.1",
-            release_port_pairs=(winner.ports.ports,),
-            detach_reservations=(winner.ports,),
-        ),
-        module.BridgeCommitPolicy(
-            route_kind="trunk",
-            caller="provider",
-            callee="desk",
-            connected_party="desk",
-            response_already_sent=True,
-            consume_pending_source=True,
-        ),
-    )
-    await asyncio.sleep(0)
-
-    registry.attach_relay.assert_called_once_with("source-call", relay)
-    registry.take_media.assert_called_once_with("source-call", provisional=True)
-    assert pending_source == {}
-    reservation.release.assert_not_called()
-    rtp_socket.close.assert_not_called()
-    rtcp_socket.close.assert_not_called()
-    assert relay.video_relay is video_relay
-    activate_source.assert_awaited_once_with(
-        "source-call",
-        local_video_rtp_port=relay.video_relay.left_port,
-        video_formats=(
-            relay.video_relay.left.recv_format,
-            relay.video_relay.left.send_format,
-        ),
-        video_direction="sendrecv",
-    )
-    assert not _pending_watchers()
-
-
-@pytest.mark.asyncio
-async def test_preanswered_video_activation_uses_source_dialog(monkeypatch):
-    from custom_components.voip_stack.sip_endpoint import SipEndpointManager
-
-    send = object()
-    receive = object()
-    prepared = SimpleNamespace(commit=MagicMock(return_value=True))
-    endpoint = SimpleNamespace(
-        async_prepare_video_reinvite=AsyncMock(return_value=prepared)
-    )
-
-    assert await SipEndpointManager.async_activate_video_reinvite(
-        endpoint,
-        "source-call",
-        local_video_rtp_port=40008,
-        video_formats=(receive, send),
-        video_direction="sendrecv",
-    )
-    endpoint.async_prepare_video_reinvite.assert_awaited_once_with(
-        "source-call",
-        local_video_rtp_port=40008,
-        video_formats=(receive, send),
-        video_direction="sendrecv",
-    )
-    prepared.commit.assert_called_once_with()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["relay", "answer"])
-async def test_commit_failure_leaves_no_destination_watcher(monkeypatch, failure):
-    from custom_components.voip_stack import outbound_bridge_commit as module
-    from custom_components.voip_stack.inbound_answer import AnswerCommitResult
-
-    invite, winner, registry, relay = _fixture()
-    binder = SimpleNamespace(attach=MagicMock())
-    monkeypatch.setattr(module, "build_invite_client_relay", lambda **_: relay)
-    monkeypatch.setattr(module, "attach_dtmf_event_bridge", MagicMock())
-    monkeypatch.setattr(module, "build_answer_directional", lambda *_a, **_k: "sdp")
-    monkeypatch.setattr(module, "BridgeMediaUpdateBinder", lambda _hass: binder)
-    monkeypatch.setattr(
-        module,
-        "async_commit_runtime_answer",
-        AsyncMock(
-            return_value=AnswerCommitResult(
-                failure != "answer", failure != "answer", "claim_failed"
-            )
-        ),
-    )
-    if failure == "relay":
-        relay.start.side_effect = RuntimeError("media failed")
-
-    with pytest.raises(RuntimeError):
-        await module.async_commit_outbound_bridge(
-            MagicMock(),
-            registry,
-            module.BridgeCommitData(
-                invite=invite,
-                winner=winner,
-                source_relay_port=40000,
-                dest_relay_port=40002,
-                local_ip="127.0.0.1",
-                release_port_pairs=(winner.ports.ports,),
-                detach_reservations=(winner.ports,),
-            ),
-            module.BridgeCommitPolicy(
-                route_kind="direct",
-                caller="door",
-                callee="desk",
-                connected_party="desk",
-            ),
+    def enable_video(self):
+        from custom_components.voip_stack.sip_bridge import (
+            acquire_leg_video, invite_video_rtp_peer, dialog_video_rtp_peer,
         )
-    await asyncio.sleep(0)
+        from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+        self.video_peers = [_datagram(), _datagram()]
+        fmt = sdp.RtpVideoFormat(103, encoding="H264", packetization_mode=1)
+        self.invite = replace(self.invite, video_format=fmt, local_video_format=fmt,
+            video_answer_format=fmt, remote_video_rtp_host="127.0.0.1",
+            remote_video_rtp_port=self.video_peers[0].getsockname()[1], remote_video_payload_types=(103,))
+        source_id = self.source_client.dialog_ids.call_id if self.source_client else self.invite.call_id
+        left = acquire_leg_video(self.hass, self.invite.call_id, source_id)
+        right = acquire_leg_video(self.hass, self.invite.call_id, "dest-call")
+        self.client.local_video_rtp_port = right.local_port
+        self.client.dialog = replace(self.client.dialog, video_format=fmt, local_video_format=fmt,
+            video_answer_format=fmt, remote_video_rtp_host="127.0.0.1",
+            remote_video_rtp_port=self.video_peers[1].getsockname()[1],
+            local_video_rtp_port=right.local_port, local_video_direction="sendrecv",
+            remote_video_payload_types=(103,))
+        if self.source_client:
+            self.source_client.dialog = replace(self.source_client.dialog, video_format=fmt,
+                local_video_format=fmt, video_answer_format=fmt, local_video_direction="sendrecv",
+                local_video_rtp_port=left.local_port, remote_video_rtp_host="127.0.0.1",
+                remote_video_rtp_port=self.video_peers[0].getsockname()[1], remote_video_payload_types=(103,))
+        video = SipVideoRtpRelay(left=invite_video_rtp_peer(self.invite),
+            right=dialog_video_rtp_peer(self.client.dialog), left_stream=left, right_stream=right)
+        self.winner.video_relay = video
+        return video
 
-    assert not _pending_watchers()
+    async def terminate(self):
+        await self.registry.terminate_call_wait(self.invite.call_id, reason="remote_hangup")
+
+    def assert_released(self):
+        assert self.ports.released
+        assert not self.pool and not self.runtime.rtp_port_pool.get("leases")
+        assert not self.runtime.rtp_port_pool.get("streams")
+        assert self.client.terminated == self.client.closed == 1
+        assert all(rtp_fd >= 0 and rtcp_fd >= 0 and not released and quiesced
+            for rtp_fd, rtcp_fd, released, quiesced in self.client.signaling_saw_live_media)
+        assert not self.registry.client_watchers_snapshot()
+        assert (self.client.on_media_update, self.client.on_info_dtmf,
+            self.client.on_info_video, self.client.on_connected_identity) == self.fixed_callbacks
+        for relay in self.relays:
+            legs = (relay.audio_leg,) if hasattr(relay, "audio_leg") else (relay.left_media, relay.right_media)
+            assert all(leg.closed and leg.stream.lease.released for leg in legs)
+            assert all(leg.stream.rtp_socket.fileno() < 0 and leg.stream.rtcp_socket.fileno() < 0 for leg in legs)
 
 
 @pytest.fixture
-def owned_bridge(monkeypatch, socket_enabled, reservation_runtime):
-    """Real session, relay sockets and reservation release inventory."""
-    from custom_components.voip_stack import outbound_bridge_commit as module
-    from custom_components.voip_stack import media_ports
-    from custom_components.voip_stack.core.audio_format import AudioFormat
-    from custom_components.voip_stack.inbound_answer import AnswerCommitResult
-    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
-    import socket
-
-    invite, winner, _, _ = _fixture()
+async def owned_bridge(hass, monkeypatch, socket_enabled):
+    """A genuine config-entry runtime; no replacement media or lease allocator."""
+    from custom_components.voip_stack import call_projection
+    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
+    peers = [_datagram(), _datagram()]
+    endpoints = EndpointRegistry()
+    endpoints.register(PhoneEndpoint("browser", "Browser", EndpointKind.BROWSER))
     registry = SipEndpointRuntime(allow_dark_sessions=True)
     registry.activate()
-    session = registry.upsert(invite.call_id, state="connecting", owner="bridge")
-    pool = {(40000, 40002)}
-    releases = []
-
-    def release(_hass, ports):
-        assert ports in pool, "reservation was released twice"
-        pool.remove(ports)
-        reservation_runtime.rtp_port_pool["used"].difference_update(ports)
-        releases.append(ports)
-
-    winner.ports = media_ports.RtpPortReservation(object(), (40000, 40002))
-    monkeypatch.setattr(media_ports, "release_sip_rtp_port_pair", release)
-    monkeypatch.setattr(module, "attach_dtmf_event_bridge", MagicMock())
-    monkeypatch.setattr(module, "build_answer_directional", lambda *_a, **_k: "sdp")
-    monkeypatch.setattr(module, "async_commit_runtime_answer", AsyncMock(return_value=AnswerCommitResult(True, True)))
-    binder = SimpleNamespace(attach=MagicMock())
-    monkeypatch.setattr(module, "BridgeMediaUpdateBinder", lambda _: binder)
-    relays = []
-    peers = []
-    for _ in range(2):
-        peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        peer.bind(("127.0.0.1", 0))
-        peer.setblocking(False)
-        peers.append(peer)
+    runtime = VoipStackRuntime(transport_config={"rtp_port": min(peers[0].getsockname()[1], 60000)},
+        assist_config={}, trunk_config={}, endpoints=endpoints, phones=None, sip=registry)
+    entry = MockConfigEntry(domain="voip_stack", data={})
+    entry.add_to_hass(hass)
+    entry.runtime_data = runtime
+    reservation = RtpPortReservation.allocate(hass)
+    reservation.bind_audio_sockets()
+    h = BridgeHarness(hass, registry, runtime, reservation, peers)
+    h.projection = MagicMock()
+    h.answer = MagicMock(return_value=True)
+    monkeypatch.setattr(call_projection, "publish_media_route", h.projection)
+    monkeypatch.setattr(call_projection, "publish_bridge_projection", MagicMock())
+    monkeypatch.setattr(module, "send_final_response", h.answer)
+    from custom_components.voip_stack import media_signaling
+    h.signaling = media_signaling.ensure_leg_signaling(hass, h.client)
+    h.fixed_callbacks = (h.client.on_media_update, h.client.on_info_dtmf,
+        h.client.on_info_video, h.client.on_connected_identity)
+    h.prepare_strategies = MagicMock(wraps=media_signaling.prepare_bridge_audio_strategies)
+    monkeypatch.setattr(media_signaling, "prepare_bridge_audio_strategies", h.prepare_strategies)
+    original_build, original_start = module.build_invite_client_relay, module.async_start_sip_bridge_media
 
     def build(**kwargs):
-        fmt = AudioFormat(16000, "s16le", 1, 20)
-        relay = SipRtpRelay(
-            left=RtpPeer("127.0.0.1", peers[0].getsockname()[1], 96, fmt),
-            right=RtpPeer("127.0.0.1", peers[1].getsockname()[1], 96, fmt),
-            left_port=kwargs["source_relay_port"], right_port=kwargs["dest_relay_port"],
-            on_release=kwargs["on_release"],
-        )
-        relays.append(relay)
+        relay = original_build(**kwargs)
+        h.relays.append(relay)
         return relay
 
+    async def start(relay):
+        if relay not in h.relays:
+            h.relays.append(relay)
+        return await original_start(relay)
+
     monkeypatch.setattr(module, "build_invite_client_relay", build)
-    monkeypatch.setattr(module, "build_local_client_relay", build)
-    data = module.BridgeCommitData(
-        invite=invite, winner=winner, source_relay_port=40000, dest_relay_port=40002,
-        local_ip="127.0.0.1", release_port_pairs=(winner.ports.ports,),
-        detach_reservations=(winner.ports,),
-    )
+    monkeypatch.setattr(module, "async_start_sip_bridge_media", start)
     try:
-        yield SimpleNamespace(module=module, invite=invite, winner=winner, registry=registry,
-                              session=session, pool=pool, releases=releases, binder=binder,
-                              relays=relays, peers=peers, data=data)
+        yield h
     finally:
-        for peer in peers:
+        for session in list(registry.sessions.values()):
+            await registry.request_termination(session.call_id, module.TerminationIntent("test_done"))
+        for relay in h.relays:
+            await relay.stop()
+        if h.winner.video_relay is not None:
+            await h.winner.video_relay.stop()
+        reservation.release()
+        for peer in (*peers, *h.video_peers):
             peer.close()
+        assert not runtime.rtp_port_pool["used"]
+        assert not registry.client_watchers_snapshot()
 
 
-@pytest.mark.asyncio
+def _pending_watchers():
+    return [task for task in asyncio.all_tasks() if task is not asyncio.current_task()
+        and task.get_name().startswith("voip-bridge-destination-") and not task.done()]
+
+
+async def _wire_exchange(h, relay):
+    """Decode independent L16 samples in both directions, on each leg's port."""
+    loop = asyncio.get_running_loop()
+    for side, port in enumerate((relay.left_port, relay.right_port)):
+        payload = struct.pack("!320h", *([1200 + side * 1000] * 320))
+        for sequence in (1, 2):
+            packet = rtp.build_packet(rtp.RtpPacket(96, sequence, sequence * 320, side + 1, payload))
+            await loop.sock_sendto(h.peers[side], packet, ("127.0.0.1", port))
+        async with asyncio.timeout(2):
+            while True:
+                raw, address = await loop.sock_recvfrom(h.peers[1 - side], 4096)
+                if is_stun_message(raw):
+                    continue
+                received = rtp.parse_packet(raw)
+                if received.payload == payload:
+                    assert address[1] == (relay.right_port if side == 0 else relay.left_port)
+                    assert received.payload_type == 96
+                    break
+
+
+async def _video_exchange(h, video):
+    loop = asyncio.get_running_loop()
+    for side, port in enumerate((video.left_port, video.right_port)):
+        payload = b"\x65\x88\x84" + bytes([side + 1]) * 80
+        for sequence in (1, 2):
+            raw = rtp.build_packet(rtp.RtpPacket(103, sequence, sequence * 9000, 100 + side, payload, True))
+            await loop.sock_sendto(h.video_peers[side], raw, ("127.0.0.1", port))
+        async with asyncio.timeout(2):
+            while True:
+                raw, address = await loop.sock_recvfrom(h.video_peers[1 - side], 4096)
+                if is_stun_message(raw):
+                    continue
+                received = rtp.parse_packet(raw)
+                if received.payload == payload:
+                    assert address[1] == (video.right_port if side == 0 else video.left_port)
+                    assert received.payload_type == 103
+                    break
+
+
+@pytest.mark.parametrize("after_greeting", [False, True])
+async def test_commit_transfers_bridge_and_owns_destination_watcher(owned_bridge, after_greeting):
+    h = owned_bridge
+    pcma = sdp.RtpPcmFormat(8, "PCMA", 8000, 1)
+    h.invite = replace(h.invite, send_format=pcma, recv_format=pcma,
+        send_formats=(pcma,), recv_formats=(pcma,),
+        remote_sdp=sdp.build_offer_directional("127.0.0.1", "127.0.0.1",
+            h.peers[0].getsockname()[1], [pcma.audio_format], [pcma.audio_format],
+            send_rtp_formats=(pcma,), recv_rtp_formats=(pcma,)).encode())
+    previous = None
+    if after_greeting:
+        from custom_components.voip_stack.sip_bridge import acquire_leg_audio
+        sender = rtp.AudioRtpSenderState(7, 1000, 42, 8000)
+        previous = acquire_leg_audio(h.hass, h.invite, h.ports.ports[0], reservation=h.ports, sender=sender)
+        await previous.start()
+        h.registry.attach_media(h.invite.call_id, {"audio_leg": previous,
+            "audio_rtp_source": sender, "local_rtp_port": previous.local_port}, provisional=True)
+    result = await h.commit(session=False)
+    await asyncio.sleep(0)
+    assert result is not None and result.relay.connected
+    assert h.session.state == "in_call" and h.session.answer_committed
+    assert h.registry.resource_for(h.invite.call_id, "relay") is result.relay
+    assert h.registry.get_leg_media(h.invite.call_id, "dest-call").audio is result.relay.right_media
+    if previous is not None:
+        assert result.relay.left_media is previous and previous.sender is sender
+        assert (sender.sequence, sender.timestamp, sender.ssrc) == (7, 1000, 42)
+    assert h.ports.released and h.pool == set(h.ports.ports)
+    h.prepare_strategies.assert_called_once()
+    assert (h.client.on_media_update, h.client.on_info_dtmf,
+        h.client.on_info_video, h.client.on_connected_identity) == h.fixed_callbacks
+    assert h.client.on_media_update is h.session.legs["dest-call"].signaling is h.signaling
+    assert h.projection.call_args.args[1:] == (h.invite.call_id, "ha_transcoding")
+    watchers = h.registry.client_watchers_snapshot()
+    assert len(watchers) == 1 and len(_pending_watchers()) == 1
+    assert watchers["dest-call"] is _pending_watchers()[0]
+    assert h.answer.call_args.kwargs["expected_generation"] == h.session.generation
+    await h.terminate()
+    h.assert_released()
+    assert not _pending_watchers()
+
+
+async def test_commit_reuses_registered_session_without_second_watcher(owned_bridge, monkeypatch):
+    h = owned_bridge
+    watcher = asyncio.create_task(h.client.wait_for_dialog_termination(), name="existing-destination-watcher")
+    h.registry.attach_client_watcher("dest-call", watcher)
+    monkeypatch.setattr(h.registry, "register_bridge", MagicMock(side_effect=AssertionError("duplicate bridge owner")))
+    result = await h.commit()
+    assert result is not None and h.registry.get_session(h.invite.call_id) is h.session
+    assert h.registry.client_watchers_snapshot() == {"dest-call": watcher}
+    assert not _pending_watchers()
+    await h.terminate()
+    assert watcher.done()
+    h.assert_released()
+
+
+async def test_commit_atomically_transfers_provisional_video_owner(owned_bridge, monkeypatch):
+    h = owned_bridge
+    video = h.enable_video()
+    left = video.left_stream
+    descriptor_reservation = RtpPortReservation(h.hass, (left.local_port,))
+    pending = {"video_stream": left, "local_video_rtp_port": left.local_port,
+        "video_rtp_reservation": descriptor_reservation,
+        "video_rtp_socket": left.rtp_socket, "video_rtcp_socket": left.rtcp_socket}
+    h.registry.attach_media(h.invite.call_id, pending, provisional=True)
+    identity = (left, left.rtp_socket, left.rtcp_socket, left.rtp_socket.fileno(),
+        left.rtcp_socket.fileno(), left.lease)
+    activate = AsyncMock(return_value=True)
+    monkeypatch.setattr(module, "sip_endpoint_manager", lambda _: SimpleNamespace(async_activate_video_reinvite=activate))
+    result = await h.commit(response_already_sent=True)
+    assert result.relay.video_relay is video and video.started
+    assert h.registry.resource_for(h.invite.call_id, "preanswered") is None
+    assert not {"video_rtp_reservation", "video_rtp_socket", "video_rtcp_socket"} & pending.keys()
+    assert descriptor_reservation.released and not left.lease.released
+    assert (left, left.rtp_socket, left.rtcp_socket, left.rtp_socket.fileno(),
+        left.rtcp_socket.fileno(), left.lease) == identity
+    assert h.registry.get_leg_media(h.invite.call_id, h.invite.call_id).video is left
+    assert h.runtime.rtp_port_pool["leases"][left.local_port] == 1
+    activate.assert_awaited_once_with(h.invite.call_id, local_video_rtp_port=left.local_port,
+        video_formats=tuple(dict.fromkeys((video.left.recv_format, video.left.send_format))), video_direction="sendrecv")
+    assert result.video_state.projection == {"video_active": True, "video_negotiated": True,
+        "video_status": "active", "video_failure_reason": ""}
+    await _wire_exchange(h, result.relay)
+    await _video_exchange(h, video)
+    await h.terminate()
+    assert left.closed and left.lease.released
+    h.assert_released()
+
+
+async def test_preanswered_video_activation_uses_source_dialog(monkeypatch):
+    from custom_components.voip_stack.sip_endpoint import SipEndpointManager
+    from custom_components.voip_stack import sip_local_media
+    send, receive, candidate, previous = (object() for _ in range(4))
+    endpoint = SimpleNamespace(active_dialogs={"source-call": SimpleNamespace(invite=previous)},
+        async_prepare_video_reinvite=AsyncMock(return_value=candidate))
+    manager = SimpleNamespace(_dialog_endpoints=lambda: [SimpleNamespace(active_dialogs={}), endpoint])
+    async def apply(actual_endpoint, prepare, *, call_id):
+        assert actual_endpoint is endpoint and call_id == "source-call"
+        assert await prepare() is candidate
+        return True
+    settlement = AsyncMock(side_effect=apply)
+    monkeypatch.setattr(sip_local_media, "apply_endpoint_local_offer", settlement)
+    assert await SipEndpointManager.async_activate_video_reinvite(manager, "source-call",
+        local_video_rtp_port=40008, video_formats=(receive, send), video_direction="sendrecv")
+    endpoint.async_prepare_video_reinvite.assert_awaited_once_with("source-call",
+        local_video_rtp_port=40008, video_formats=(receive, send), video_direction="sendrecv")
+    settlement.assert_awaited_once()
+    assert endpoint.active_dialogs["source-call"].invite is previous
+
+
+@pytest.mark.parametrize("failure", ["relay", "answer"])
+async def test_commit_failure_leaves_no_destination_watcher(owned_bridge, monkeypatch, failure):
+    h = owned_bridge
+    if failure == "relay":
+        monkeypatch.setattr(module, "async_start_sip_bridge_media", AsyncMock(side_effect=RuntimeError("media failed")))
+    else:
+        h.answer.return_value = False
+    with pytest.raises(RuntimeError):
+        await h.commit(session=False)
+    h.assert_released()
+    assert not h.registry.sessions and not _pending_watchers()
+
+
 @pytest.mark.parametrize("failure", ["build", "adopt", "bind", "start", "ended", "successor", "cancel"])
 async def test_bridge_failures_release_owned_inventory(owned_bridge, monkeypatch, failure):
     h = owned_bridge
-    module = h.module
+    transports, original_start = [], module.async_start_sip_bridge_media
     successor = None
-    transports = []
-    original_start = module.async_start_sip_bridge_media
-
     async def start(relay):
         nonlocal successor
         await original_start(relay)
-        transports.extend((relay.left_transport, relay.right_transport))
+        transports.extend((relay.left_transport, relay.right_transport,
+            relay.left_media.stream.rtcp_transport, relay.right_media.stream.rtcp_transport))
         if failure in {"ended", "successor"}:
-            await h.registry.terminate_call_wait(h.invite.call_id, reason="remote_hangup")
+            await h.terminate()
             if failure == "successor":
                 successor = h.registry.upsert(h.invite.call_id, state="ringing", owner="router")
         elif failure == "cancel":
@@ -460,100 +432,79 @@ async def test_bridge_failures_release_owned_inventory(owned_bridge, monkeypatch
         elif failure == "start":
             raise RuntimeError("media startup failed")
         return False
-
     monkeypatch.setattr(module, "async_start_sip_bridge_media", start)
     if failure == "build":
         monkeypatch.setattr(module, "build_invite_client_relay", MagicMock(side_effect=RuntimeError("construction failed")))
     elif failure == "adopt":
         monkeypatch.setattr(h.registry, "attach_relay", MagicMock(side_effect=RuntimeError("adoption failed")))
     elif failure == "bind":
-        h.binder.attach.side_effect = RuntimeError("binding failed")
-
-    try:
-        with pytest.raises(asyncio.CancelledError if failure == "cancel" else RuntimeError):
-            await module.async_commit_outbound_bridge(
-                MagicMock(), h.registry, h.data,
-                module.BridgeCommitPolicy(route_kind="direct", caller="a", callee="b", connected_party="b"),
-                session=h.session,
-            )
-        if failure in {"start", "ended", "successor", "cancel"}:
-            assert len(transports) == 2
-        assert not h.pool
-        assert len(h.releases) == 1
-        assert all(t.is_closing() for t in transports)
-        assert all(r.left_transport is None and r.right_transport is None for r in h.relays)
-        assert h.session.terminated.is_set()
-        if successor is not None:
-            assert h.registry.get_session(h.invite.call_id) is successor
-            assert successor.live and successor.state == "ringing"
-        else:
-            assert not h.registry.sessions
-        assert not _pending_watchers()
-    finally:
-        if successor is not None:
-            await successor.terminate(module.TerminationIntent("test_done"))
-        for relay in h.relays:
-            await relay.stop()
+        h.prepare_strategies.side_effect = RuntimeError("binding failed")
+    with pytest.raises(asyncio.CancelledError if failure == "cancel" else RuntimeError):
+        await h.commit()
+    if failure in {"start", "ended", "successor", "cancel"}:
+        assert len(transports) == 4
+    assert all(transport.is_closing() for transport in transports)
+    h.assert_released()
+    assert h.session.terminated.is_set()
+    if successor is not None:
+        assert h.registry.get_session(h.invite.call_id) is successor
+        assert successor.live and successor.state == "ringing"
+    else:
+        assert not h.registry.sessions
+    assert not _pending_watchers()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("local_source,preanswered,video", [(False, False, False), (True, False, False), (False, True, True)])
 async def test_bridge_success_keeps_media_until_session_termination(owned_bridge, monkeypatch, local_source, preanswered, video):
     h = owned_bridge
-    module = h.module
-    video_stop = AsyncMock()
+    active = None
+    if local_source:
+        from custom_components.voip_stack.sip_bridge import acquire_leg_audio
+        audio = acquire_leg_audio(h.hass, h.client.dialog, h.ports.ports[1],
+            call_id=h.invite.call_id, client=h.client, reservation=h.ports)
+        active = BrowserPcmBoundary(audio)
+        h.runtime.media.sessions_for("audio")[(h.invite.call_id, "browser")] = active
     if video:
-        fake_video = SimpleNamespace(
-            start=AsyncMock(), stop=video_stop, transcoding=False,
-            transcodes_from=lambda _: False,
-            left_port=40008,
-            left=SimpleNamespace(send_format="jpeg", recv_format="jpeg"),
-            right=SimpleNamespace(recv_format=SimpleNamespace(encoding="JPEG")),
-        )
-        h.winner.video_relay = fake_video
-        monkeypatch.setattr(module, "configure_answered_invite_video_relay", lambda *_a, **_k: SimpleNamespace(direction="sendrecv", video_format=None))
-        monkeypatch.setattr(module, "async_apply_outbound_video_answer", AsyncMock())
-        monkeypatch.setattr(module, "sip_endpoint_manager", lambda _: SimpleNamespace(async_activate_video_reinvite=AsyncMock(return_value=True)))
-    try:
-        result = await module.async_commit_outbound_bridge(
-            MagicMock(), h.registry, h.data,
-            module.BridgeCommitPolicy(route_kind="direct", caller="a", callee="b", connected_party="b", local_source=local_source, response_already_sent=preanswered),
-            session=h.session,
-        )
-        assert result is not None
-        relay = result.relay
-        assert relay.left_transport is not None and relay.right_transport is not None
-        assert h.pool and not h.releases
-        # Independent wire oracle: both sides receive the exact PCM payload.
-        import struct
+        video_route = h.enable_video()
+        video_stop = AsyncMock(wraps=video_route.stop)
+        monkeypatch.setattr(video_route, "stop", video_stop)
+        monkeypatch.setattr(module, "sip_endpoint_manager", lambda _: SimpleNamespace(
+            async_activate_video_reinvite=AsyncMock(return_value=True)))
+    result = await h.commit(local_source=local_source, response_already_sent=preanswered)
+    assert result is not None and result.relay.connected
+    assert h.ports.released and h.pool
+    if active is None:
+        await _wire_exchange(h, result.relay)
+    else:
+        assert result.relay.audio_leg is active.audio_leg
+        assert h.pool == {active.audio_leg.local_port}
+        assert h.registry.get_leg_media(h.invite.call_id, h.invite.call_id) is None
         loop = asyncio.get_running_loop()
-        for side, transport in enumerate((relay.left_transport, relay.right_transport)):
-            pcm = (1200 + side * 1000).to_bytes(2, "big", signed=True) * 320
-            packet = struct.pack("!BBHII", 0x80, 96, 1, 320, side + 1) + pcm
-            await loop.sock_sendto(h.peers[side], packet, transport.get_extra_info("sockname"))
-            received = await asyncio.wait_for(loop.sock_recv(h.peers[1 - side], 2048), 2)
-            assert received[12:] == pcm
-        await h.registry.terminate_call_wait(h.invite.call_id, reason="remote_hangup")
-        assert not h.pool and len(h.releases) == 1
-        assert relay.left_transport is None and relay.right_transport is None
-        assert not h.registry.sessions
-        if video:
-            video_stop.assert_awaited_once()
-    finally:
-        await h.session.terminate(module.TerminationIntent("test_done"))
-        for relay in h.relays:
-            await relay.stop()
+        for sequence in (1, 2):
+            raw = rtp.build_packet(rtp.RtpPacket(96, sequence, sequence * 320, 77,
+                struct.pack("!320h", *([2200] * 320))))
+            await loop.sock_sendto(h.peers[1], raw, ("127.0.0.1", active.audio_leg.local_port))
+        pcm, fmt = await asyncio.wait_for(active.received.get(), 2)
+        assert struct.unpack(f"<{len(pcm)//2}h", pcm)[-1] == 2200
+        active.audio_leg.send_pcm(struct.pack("<320h", *([1200] * 320)), fmt)
+        async with asyncio.timeout(2):
+            while True:
+                raw = await loop.sock_recv(h.peers[1], 4096)
+                if not is_stun_message(raw) and rtp.parse_packet(raw).payload == struct.pack("!320h", *([1200] * 320)):
+                    break
+    if video:
+        await _video_exchange(h, video_route)
+    await h.terminate()
+    h.assert_released()
+    assert not h.registry.sessions
+    if video:
+        video_stop.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_repeated_cancellation_waits_for_relay_cleanup(owned_bridge, monkeypatch):
     h = owned_bridge
-    module = h.module
-    entered_start = asyncio.Event()
-    entered_stop = asyncio.Event()
-    finish_stop = asyncio.Event()
+    entered_start, entered_stop, finish_stop = (asyncio.Event() for _ in range(3))
     original_start = module.async_start_sip_bridge_media
-
     async def start(relay):
         await original_start(relay)
         stop = relay.stop
@@ -561,54 +512,43 @@ async def test_repeated_cancellation_waits_for_relay_cleanup(owned_bridge, monke
             entered_stop.set()
             await finish_stop.wait()
             await stop()
-        relay.stop = slow_stop
+        monkeypatch.setattr(relay, "stop", slow_stop)
         entered_start.set()
         await asyncio.Event().wait()
-
     monkeypatch.setattr(module, "async_start_sip_bridge_media", start)
-    task = asyncio.create_task(module.async_commit_outbound_bridge(
-        MagicMock(), h.registry, h.data,
-        module.BridgeCommitPolicy(route_kind="direct", caller="a", callee="b", connected_party="b"),
-        session=h.session,
-    ))
+    task = asyncio.create_task(h.commit())
     try:
         await asyncio.wait_for(entered_start.wait(), 2)
         task.cancel()
         await asyncio.wait_for(entered_stop.wait(), 2)
         task.cancel()
         await asyncio.sleep(0)
-        assert not task.done() and h.pool
+        assert not task.done() and h.pool and h.client.closed == 0
         finish_stop.set()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 2)
-        assert not h.pool and len(h.releases) == 1
+        h.assert_released()
         assert not h.registry.sessions
-        assert all(r.left_transport is None and r.right_transport is None for r in h.relays)
     finally:
         finish_stop.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        await h.session.terminate(module.TerminationIntent("test_done"))
 
 
-@pytest.mark.timeout(5, method='thread')
+@pytest.mark.timeout(5, method="thread")
 async def test_external_termination_drains_owned_media_start_without_wait_cycle(owned_bridge, monkeypatch):
-    h=owned_bridge
-    entered=asyncio.Event()
-    original=h.module.async_start_sip_bridge_media
+    h = owned_bridge
+    entered = asyncio.Event()
+    original = module.async_start_sip_bridge_media
     async def start(relay):
         await original(relay)
         entered.set()
         await asyncio.Event().wait()
-    monkeypatch.setattr(h.module,'async_start_sip_bridge_media',start)
-    task=h.session.create_task(h.module.async_commit_outbound_bridge(
-        MagicMock(),h.registry,h.data,
-        h.module.BridgeCommitPolicy(route_kind='direct',caller='a',callee='b',connected_party='b'),
-        session=h.session),name='owned-media-start')
-    await asyncio.wait_for(entered.wait(),2)
-    barrier=h.registry.request_termination(h.session.call_id,h.module.TerminationIntent('remote_hangup'))
-    await asyncio.wait_for(asyncio.shield(barrier),2)
+    monkeypatch.setattr(module, "async_start_sip_bridge_media", start)
+    task = h.session.create_task(h.commit(), name="owned-media-start")
+    await asyncio.wait_for(entered.wait(), 2)
+    barrier = h.registry.request_termination(h.session.call_id, module.TerminationIntent("remote_hangup"))
+    await asyncio.wait_for(asyncio.shield(barrier), 2)
     assert task.done() and task.cancelled()
-    assert not h.pool and h.releases==[(40000,40002)]
+    h.assert_released()
     assert not h.registry.sessions
-    assert all(relay.left_transport is None and relay.right_transport is None for relay in h.relays)

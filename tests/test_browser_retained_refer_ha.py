@@ -52,14 +52,14 @@ async def browser_call(lab, monkeypatch, *, destination="bedroom0"):
     return lab.calls.get_session(call_id)
 
 
-def send_refer(lab, target):
+def send_refer(lab, target, *, sequence=42):
     peer = lab.phones[0]
     invite = peer.last_request
     port = peer.transport.get_extra_info("sockname")[1]
     peer.transport.sendto(sip.build_request("REFER", sip.parse_sip_uri(invite.header("Contact")), [
-        ("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-retained-refer"),
+        ("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-retained-refer-{sequence}"),
         ("From", invite.header("To") + ";tag=bedroom"), ("To", invite.header("From")),
-        ("Call-ID", invite.header("Call-ID")), ("CSeq", "42 REFER"),
+        ("Call-ID", invite.header("Call-ID")), ("CSeq", f"{sequence} REFER"),
         ("Refer-To", f"<{target}>"), ("Contact", f"<sip:bedroom0@127.0.0.1:{port}>"),
     ]), peer.remote)
 
@@ -136,6 +136,130 @@ async def test_blind_refer_keeps_browser_and_waits_for_native_destination_answer
     assert_call_resources_released(lab)
 
 
+@pytest.fixture
+async def retained_browser_worker(trunks, monkeypatch):
+    from types import SimpleNamespace
+    from .test_retained_browser_video_handoff_ha import attach_recipient_audio
+    lab = trunks
+    session = await browser_call(lab, monkeypatch)
+    state = SimpleNamespace(lab=lab, call_id=session.call_id, session=session, tasks=[])
+    try:
+        state.active, state.browser = await attach_recipient_audio(state,
+            lab.runtime.endpoints.require("retained"), client_id="retained-owner")
+        yield state
+    finally:
+        for task in state.tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*state.tasks, return_exceptions=True)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_blind_refer_browser_publication_failure_restores_source_and_local_queue_map(retained_browser_worker, monkeypatch):
+    from custom_components.voip_stack.local_softphone_runtime import local_softphone_bridge
+
+    state = retained_browser_worker
+    lab, session = state.lab, state.session
+    source = lab.calls.sip_client_for(session.call_id)
+    original_dialog = source.dialog
+    original_leg = session.legs[source.dialog_ids.call_id]
+    owner = lab.calls.get_leg_media(session.call_id, source.dialog_ids.call_id)
+    audio = owner.audio
+    identity = (audio, audio.sender, audio.stream.rtp_socket.fileno(),
+        audio.stream.rtcp_socket.fileno(), audio.stream.lease, audio.attachment)
+    descriptor = lab.calls.resource_for(session.call_id, "softphone_media")
+    previous_connection = lab.calls.resource_for(session.call_id, "relay")
+    ports = set(lab.runtime.rtp_port_pool["used"])
+    bridge = local_softphone_bridge(lab.hass)
+    previous_map = bridge._calls
+    receive = lab.phones[0].datagram_received
+
+    def acknowledge(raw, address):
+        message = sip.parse_message(raw)
+        receive(raw, address)
+        if message.method == "NOTIFY":
+            lab.phones[0].respond(message, address, 200)
+
+    monkeypatch.setattr(lab.phones[0], "datagram_received", acknowledge)
+    start = bridge.start_call
+    failed = []
+
+    def fail_after_publication(*args, **kwargs):
+        result = start(*args, **kwargs)
+        assert bridge.get_call(session.call_id) is not None
+        failed.append(result)
+        raise RuntimeError("injected local browser publication failure")
+
+    target = f"sip:destination@127.0.0.1:{lab.runtime.transport_config['sip_port']}"
+    with monkeypatch.context() as fault:
+        fault.setattr(bridge, "start_call", fail_after_publication)
+        send_refer(lab, target)
+        await wait_for(lambda: lab.runtime.endpoints.require("destination").active_call_id == session.call_id)
+        await lab.hass.services.async_call("voip_stack", "answer", {
+            "device_id": "device-destination", "call_id": session.call_id,
+            "media_client_id": "destination-owner",
+        }, blocking=True)
+        await wait_for(lambda: any(message.method == "NOTIFY" and b"SIP/2.0 480" in message.body
+            for message in lab.phones[0].requests) and source._incoming_refer_task is None)
+    assert failed and bridge._calls is previous_map and bridge.get_call(session.call_id) is None
+    assert session.live and session.owner == "ha_softphone" and session.state == "in_call"
+    assert source.dialog is original_dialog and not lab.phones[0].bye.is_set()
+    assert session.legs[source.dialog_ids.call_id] is original_leg and not original_leg.closed
+    assert lab.calls.resource_for(session.call_id, "softphone_media") is descriptor
+    assert lab.calls.resource_for(session.call_id, "relay") is previous_connection
+    assert not lab.runtime.endpoints.require("destination").active_call_id
+    assert lab.runtime.rtp_port_pool["used"] == ports
+    assert (audio, audio.sender, audio.stream.rtp_socket.fileno(),
+        audio.stream.rtcp_socket.fileno(), audio.stream.lease, audio.attachment) == identity
+    assert identity[-1].current and not identity[-2].released
+    assert not state.tasks[-1].done() and not state.browser.closed
+    import struct
+    from types import SimpleNamespace
+    from aiohttp import WSMsgType
+    from custom_components.voip_stack import audio_ws
+    from custom_components.voip_stack.core import rtp
+    from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+    browser_format = parse_audio_format_token(state.browser.json[0]["tx_format"])
+    wire = audio.contract.recv_format
+    samples = wire.audio_format.nominal_frame_samples
+    assert wire.encoding == "L16"
+    for index in range(12):
+        state.browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+            data=audio_ws.encode_audio_frame(struct.pack(f"<{browser_format.nominal_frame_samples}h",
+                *([3911] * browser_format.nominal_frame_samples)))))
+        packet = rtp.build_packet(rtp.RtpPacket(wire.payload_type, 100 + index,
+            index * samples, 517, struct.pack(f">{samples}h", *([7711] * samples))))
+        await lab.hass.loop.sock_sendto(lab.phones[0].rtp_socket, packet,
+            ("127.0.0.1", audio.local_port))
+        await asyncio.sleep(browser_format.frame_ms / 1000)
+    received, sent = [], []
+    while not state.browser.audio.empty():
+        frame = audio_ws.decode_audio_frame(state.browser.audio.get_nowait())
+        received.extend(struct.unpack(f"<{len(frame) // 2}h", frame))
+    while not lab.phones[0].audio.empty():
+        packet = rtp.parse_packet(lab.phones[0].audio.get_nowait()[0])
+        sent.extend(struct.unpack(f">{len(packet.payload) // 2}h", packet.payload))
+    assert any(abs(value - 7711) <= 2 for value in received)
+    assert any(abs(value - 3911) <= 2 for value in sent)
+    send_refer(lab, target, sequence=43)
+    await wait_for(lambda: lab.runtime.endpoints.require("destination").active_call_id == session.call_id)
+    await lab.hass.services.async_call("voip_stack", "answer", {
+        "device_id": "device-destination", "call_id": session.call_id,
+        "media_client_id": "destination-owner",
+    }, blocking=True)
+    await wait_for(lambda: any(message.method == "NOTIFY" and b"SIP/2.0 200" in message.body
+        for message in lab.phones[0].requests) and lab.phones[0].bye.is_set())
+    assert session.live and session.owner == "local_bridge"
+    accepted = bridge.get_call(session.call_id)
+    assert accepted.caller_media_owner_id == "retained-owner"
+    assert accepted.callee_media_owner_id == "destination-owner"
+    await lab.hass.services.async_call("voip_stack", "hangup", {
+        "device_id": "device-retained", "call_id": session.call_id,
+    }, blocking=True)
+    await wait_for(lambda: not lab.calls.sessions)
+    assert_call_resources_released(lab)
+
+
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("origin,target_kind", [("browser", "browser"), ("browser", "sip"), ("sip", "browser")])
 async def test_attended_refer_reuses_answered_consultation(registered_phones, trunks, monkeypatch, origin, target_kind):
@@ -179,6 +303,12 @@ async def test_attended_refer_reuses_answered_consultation(registered_phones, tr
     destination_wire_id = lab.calls.bridge_link_for(consult_id)
     destination_client = lab.calls.sip_client_for(destination_wire_id)
     destination_relay = lab.calls.resource_for(consult_id, "relay")
+    if target_kind == "sip":
+        destination_owner = lab.calls.get_leg_media(consult_id, destination_wire_id)
+        destination_audio = destination_owner.audio
+        destination_identity = (destination_owner, destination_audio, destination_audio.sender,
+            destination_audio.stream.rtp_socket, destination_audio.stream.rtcp_socket,
+            destination_audio.stream.lease)
     if origin == "sip":
         from dataclasses import replace
         from custom_components.voip_stack.call_replaces import prepare_replacement, prepare_replacement_grant
@@ -223,7 +353,15 @@ async def test_attended_refer_reuses_answered_consultation(registered_phones, tr
             assert lab.runtime.endpoints.require("transfer_b").active_call_id == remaining.call_id
         if target_kind == "sip":
             assert lab.calls.sip_client_for(destination_wire_id) is destination_client
-            assert lab.calls.resource_for(remaining.call_id, "relay") is destination_relay
+            current_connection = lab.calls.resource_for(remaining.call_id, "relay")
+            assert current_connection is not destination_relay
+            current_owner = lab.calls.get_leg_media(remaining.call_id, destination_wire_id)
+            current_audio = current_owner.audio
+            assert (current_owner, current_audio, current_audio.sender,
+                current_audio.stream.rtp_socket, current_audio.stream.rtcp_socket,
+                current_audio.stream.lease) == destination_identity
+            assert current_connection.audio_leg is current_audio
+            assert not current_audio.closed and not current_audio.stream.lease.released
             assert registered_phones[2].read().count("Call established") == 1
         else:
             assert not [event for event in events if event.get("endpoint_id") == "destination"
@@ -244,24 +382,29 @@ async def test_attended_refer_reuses_answered_consultation(registered_phones, tr
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_blind_refer_preserves_active_browser_audio_socket_and_duplex_pcm(trunks, monkeypatch):
+async def test_blind_refer_preserves_active_browser_worker_and_destination_duplex_pcm(trunks, monkeypatch):
     import struct
     from types import SimpleNamespace
     from aiohttp import WSMsgType
-    from custom_components.voip_stack import audio_ws, audio_ws_view
+    from custom_components.voip_stack import audio_ws
     from custom_components.voip_stack.core import rtp
-    from .test_browser_paging_ha import Browser
+    from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+    from .test_retained_browser_video_handoff_ha import attach_recipient_audio
 
     lab = trunks
     session = await browser_call(lab, monkeypatch)
     source = lab.calls.sip_client_for(session.call_id)
-    active = audio_ws_view._active_softphone_media_session(lab.hass, "retained")
-    browser = Browser()
+    state = SimpleNamespace(lab=lab, call_id=session.call_id, tasks=[])
+    active, browser = await attach_recipient_audio(state, lab.runtime.endpoints.require("retained"),
+        client_id="retained-owner")
+    worker = state.tasks[-1]
+    original_leg = active.audio_leg
+    original_sockets = (original_leg.stream.rtp_socket, original_leg.stream.rtcp_socket)
+    original_lease = original_leg.stream.lease
+    original_token = active.call_token
     from custom_components.voip_stack.websocket_api import CALL_EVENT
     events = []
     detach = lab.hass.bus.async_listen(CALL_EVENT, lambda event: events.append(dict(event.data)))
-    source.audio_rtp_socket = None  # The HTTP view transfers this exact fd to its worker.
-    worker = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, browser, active, endpoint_id="retained"))
     receive = lab.phones[0].datagram_received
     def acknowledge(raw, address):
         message = sip.parse_message(raw)
@@ -270,33 +413,49 @@ async def test_blind_refer_preserves_active_browser_audio_socket_and_duplex_pcm(
             lab.phones[0].respond(message, address, 200)
     monkeypatch.setattr(lab.phones[0], "datagram_received", acknowledge)
     try:
-        await wait_for(lambda: bool(browser.contracts))
-        original_port = active.local_rtp_port
         send_refer(lab, f"sip:bedroom1@127.0.0.1:{lab.runtime.transport_config['sip_port']}")
         await wait_for(lab.phones[0].bye.is_set)
+        await wait_for(lambda: original_leg.closed)
         assert not worker.done(), [(e.get("endpoint_id"), e.get("state"), e.get("last_sip_event")) for e in events]
         assert lab.runtime.media.sessions_for("audio")[(session.call_id, "retained")] is active
-        assert active.local_rtp_port == original_port and active.media_generation == 1
-        relay = lab.calls.resource_for(session.call_id, "relay")
-        fmt = active.send_format.audio_format
+        assert active.call_token == original_token == session.token
+        connection = lab.calls.resource_for(session.call_id, "relay")
+        destination_leg = connection.audio_leg
+        assert active.audio_leg is destination_leg and destination_leg is not original_leg
+        assert active.prepared_attachment.attachment.current
+        assert active.local_rtp_port == destination_leg.local_port
+        assert all(sock.fileno() == -1 for sock in original_sockets) and original_lease.released
+        destination_client = next(leg.dialog for leg in session.legs.values()
+            if getattr(leg.dialog, "audio_media", None) is destination_leg)
+        assert lab.calls.get_leg_media(session.call_id, destination_client.dialog_ids.call_id).audio is destination_leg
+        target_identity = (destination_leg.stream.rtp_socket, destination_leg.stream.rtcp_socket,
+            destination_leg.stream.lease, destination_leg.receiver, destination_leg.encoder, destination_leg.sender)
+        fmt = parse_audio_format_token(browser.json[0]["tx_format"])
         for index in range(20):
-            browser.incoming.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+            browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
                 data=audio_ws.encode_audio_frame(struct.pack(f"<{fmt.nominal_frame_samples}h",
                     *([3911] * fmt.nominal_frame_samples)))))
-            wire = relay.right.inbound_rtp_format
+            wire = destination_leg.contract.recv_format
             samples = wire.audio_format.nominal_frame_samples
             packet = rtp.build_packet(rtp.RtpPacket(wire.payload_type, 100 + index,
                 index * samples, 517, struct.pack(f">{samples}h", *([7711] * samples))))
-            await lab.hass.loop.sock_sendto(lab.phones[1].rtp_socket, packet, ("127.0.0.1", relay.right_port))
+            await lab.hass.loop.sock_sendto(lab.phones[1].rtp_socket, packet,
+                ("127.0.0.1", destination_leg.local_port))
             await asyncio.sleep(fmt.frame_ms / 1000)
-        await wait_for(lambda: len(browser.frames) >= 2 and lab.phones[1].audio.qsize() >= 2)
-        received = struct.unpack(f"<{len(browser.frames[-1]) // 2}h", browser.frames[-1])
+        await wait_for(lambda: browser.audio.qsize() >= 2 and lab.phones[1].audio.qsize() >= 2)
+        received = []
+        while not browser.audio.empty():
+            frame = audio_ws.decode_audio_frame(browser.audio.get_nowait())
+            received.extend(struct.unpack(f"<{len(frame) // 2}h", frame))
         assert any(abs(value - 7711) <= 2 for value in received), "Actual SIP PCM must reach the retained browser"
         packets = []
         while not lab.phones[1].audio.empty():
             packets.append(rtp.parse_packet(lab.phones[1].audio.get_nowait()[0]))
         decoded = [value for packet in packets for value in struct.unpack(f">{len(packet.payload) // 2}h", packet.payload)]
         assert any(abs(value - 3911) <= 2 for value in decoded), "Actual browser PCM must reach the selected SIP peer"
+        assert (destination_leg.stream.rtp_socket, destination_leg.stream.rtcp_socket,
+            destination_leg.stream.lease, destination_leg.receiver, destination_leg.encoder,
+            destination_leg.sender) == target_identity
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": "device-retained", "call_id": session.call_id,
         }, blocking=True)

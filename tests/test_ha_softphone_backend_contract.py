@@ -64,6 +64,12 @@ def _function_body(source: str, function_name: str) -> str:
     return source[start:end]
 
 
+def _nested_function(source: str, name: str) -> str:
+    node = next(node for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name)
+    return ast.get_source_segment(source, node)
+
+
 class HaSoftphoneBackendContractTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -228,7 +234,8 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertGreaterEqual((receive + rtcp).count(">= self.receive_burst_packets") +
             frames.count(">= _VIDEO_RTP_RECEIVE_BURST_PACKETS"), 4)
         self.assertIn("build_keepalive(", keepalive)
-        self.assertIn("sequence = int(rtp_source.sequence)", keepalive)
+        self.assertIn("source = sender.source", keepalive)
+        self.assertIn("sender.sequence = int(source.sequence)", keepalive)
         self.assertIn("browser video TX drops=%s", frames)
         self.assertIn("video RTP RX drops=%s", receive)
         self.assertIn("video transcode input drops=%s", receive)
@@ -265,24 +272,24 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         audio_ws = (
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
-        refresh = audio_ws.split("    async def refresh_media_state", 1)[1].split(
-            "\n    try:", 1
-        )[0]
-
-        self.assertIn("next_decoder = RtpAudioReceiver(", refresh)
-        self.assertIn("session.recv_format, session.recv_formats, previous=rtp_decoder", refresh)
-        self.assertIn("next_encoder = RtpPayloadEncoder(session.send_format,", refresh)
+        refresh = _nested_function(audio_ws, "refresh")
+        leg = (SOFTPHONE_ORIGINATE.parent / "audio_media_leg.py").read_text()
+        # Codec replacement belongs to the accepted leg revision. The view
+        # consumes that revision and rotates its recording generation.
+        self.assertIn("previous=leg.receiver", leg)
+        self.assertIn("RtpPayloadEncoder(contract.send_format", leg)
+        self.assertIn("leg.observe_revision(session.update_event.set)", audio_ws)
         self.assertNotIn("tx_frame_delay", refresh)
         self.assertNotIn("tx_silence_pcm", refresh)
         self.assertIn(
-            "_schedule_debug_capture_write(hass, debug_capture, counters)", refresh
+            "_schedule_debug_capture_write(hass, capture, counters)", refresh
         )
-        self.assertIn("debug_capture = _DebugAudioCapture(", refresh)
+        self.assertIn("capture = _DebugAudioCapture(", refresh)
 
         outbound = _function_body(
             self.softphone_originate, "_async_prepare_browser_sip_call"
         )
-        self.assertIn("attach_browser_dialog_updates(hass, client, endpoint_id, source_device_id)", outbound)
+        self.assertIn("initial_browser_signaling(hass, client, endpoint_id, source_device_id)", outbound)
         updates = (SOFTPHONE_ORIGINATE.parent / "browser_dialog_updates.py").read_text()
         self.assertIn("commit_audio_session_update(", updates)
         self.assertNotIn("audio_contract_changed", updates)
@@ -290,7 +297,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         inbound = MEDIA_RENEGOTIATION.read_text()
         self.assertIn("commit_audio_session_update(", inbound)
         self.assertNotIn("audio_contract_changed", inbound)
-        self.assertIn("protocol.reconfigure_frame_ms(", audio_ws)
+        self.assertIn("leg.encoder.fmt.frame_ms / 1000", audio_ws)
 
     def test_conference_audio_websocket_tracks_call_lifetime(self) -> None:
         audio_ws = (
@@ -377,17 +384,17 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
             decoder.close()
             encoder.close()
 
-    def test_video_rtp_setup_failure_releases_prebound_rtp_and_rtcp(self) -> None:
+    def test_video_reader_attaches_to_the_owned_rtp_and_rtcp_pair(self) -> None:
         io = VIDEO_WS.with_name("video_ws_io.py").read_text()
-        close = _function_body(io, "close_detached_video_sockets")
+        close = _function_body(io, "detach_video_consumer")
         receiver = _function_body(io, "async_open_video_receiver")
-        self.assertIn('("rtp_socket", "rtcp_socket")', close)
-        self.assertIn("sock.close()", close)
-        self.assertIn("setattr(session, name, None)", close)
-        self.assertIn("except BaseException:", receiver)
-        self.assertIn("close_detached_video_sockets(session)", receiver)
+        self.assertIn("attachment.detach()", close)
+        self.assertNotIn(".close()", close)
+        self.assertIn("protocol.datagram_received, rtcp_protocol.datagram_received", receiver)
+        self.assertLess(receiver.index("await stream.start()"), receiver.index("prepared.commit()"))
+        self.assertNotIn("create_datagram_endpoint", receiver)
         owner = _function_body(VIDEO_WS.read_text(), "_run_video_session")
-        self.assertIn("await async_open_video_receiver(session, protocol)", owner)
+        self.assertIn("await async_open_video_receiver(session, protocol, rtcp_protocol)", owner)
 
     def test_video_rtcp_accepts_separately_advertised_host(self) -> None:
         rtcp = VIDEO_WS.with_name("video_rtcp_worker.py").read_text()
@@ -404,35 +411,33 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         audio_ws = (
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
-        start = audio_ws.index("    def publish_counters(")
-        body = audio_ws[start : audio_ws.index("    def negotiation_payload(", start)]
-        update = body.split("update = {", 1)[1].split("if bool(hass.data.get", 1)[0]
-        self.assertNotIn('"last_sip_event": "rtp_media"', update.split("}", 1)[0])
-        self.assertIn("if current_call_id:", update)
-        self.assertIn('update["last_sip_event"] = "rtp_media"', update)
+        body = _nested_function(audio_ws, "publish_counters")
+        self.assertIn('store.get("last_terminal_call_id")', body)
+        guarded = next(node for node in ast.walk(ast.parse(textwrap.dedent(body)))
+            if isinstance(node, ast.If) and ast.unparse(node.test) == "store.get('call_id')")
+        self.assertIn("store['last_sip_event'] = 'rtp_media'", ast.unparse(guarded))
 
-    def test_audio_negotiation_failure_closes_bound_rtp_transport(self) -> None:
+    def test_audio_negotiation_failure_detaches_without_closing_the_call_leg(self) -> None:
         audio_ws = (
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
         body = _function_body(audio_ws, "_run_audio_session")
-        negotiation = body.split("await ws.send_json(negotiation_payload())", 1)[1]
-        before_attach = negotiation.split('"HA softphone audio websocket attached', 1)[
-            0
-        ]
-        self.assertIn("except asyncio.CancelledError:", before_attach)
-        self.assertGreaterEqual(before_attach.count("transport.close()"), 3)
+        tree = ast.parse(textwrap.dedent(body))
+        self.assertTrue(any(isinstance(node, ast.Try) and node.finalbody
+            and any(isinstance(call, ast.Call) and ast.unparse(call.func) == "ws.send_json"
+                for statement in node.body for call in ast.walk(statement))
+            for node in ast.walk(tree)), "The initial negotiation must be inside the media cleanup boundary")
+        cleanup = body.split("    finally:\n        closed.set()", 1)[1]
+        self.assertIn("attachment.detach()", cleanup)
+        self.assertIn("active_sessions.pop(active_key, None)", cleanup)
+        self.assertIn("remove_revision()", cleanup)
+        self.assertNotIn("transport.close()", body)
 
     def test_audio_media_telemetry_never_reemits_sip_lifecycle_events(self) -> None:
         audio_ws = (
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
-        counters_start = audio_ws.index("    def publish_counters(")
-        counters = audio_ws[
-            counters_start : audio_ws.index(
-                "    def negotiation_payload(", counters_start
-            )
-        ]
+        counters = _nested_function(audio_ws, "publish_counters")
         conference_start = audio_ws.index("async def _run_conference_audio_session(")
         conference = audio_ws[conference_start:]
 
@@ -470,13 +475,14 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         ).read_text()
         frames = (ROOT / "custom_components" / "voip_stack" / "audio_ws_frames.py").read_text()
         self.assertIn("async def browser_to_rtp()", audio_ws)
-        self.assertIn("async def playout()", audio_ws)
+        self.assertIn("async def playout_loop()", audio_ws)
         self.assertIn("_BROWSER_PLAYOUT_TARGET_MS = 60", frames)
         self.assertIn("_BROWSER_PLAYOUT_MAX_MS = 200", frames)
         self.assertIn("_conceal_pcm_frame(", frames)
         self.assertIn('counters["tx_playout_late_discard"]', frames)
-        self.assertIn("payload = encoder.encode(pcm)", audio_ws)
-        self.assertIn("transport.sendto(", audio_ws)
+        self.assertIn("leg.queue_pcm(pcm, fmt)", audio_ws)
+        self.assertIn("leg.send_queued_pcm()", audio_ws)
+        self.assertNotIn("transport.sendto(", _function_body(audio_ws, "_run_audio_session"))
         self.assertNotIn("async def ws_to_rtp()", audio_ws)
         self.assertNotIn("tx_queue: asyncio.Queue[bytes]", audio_ws)
 
@@ -485,7 +491,9 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
         body = _function_body(audio_ws, "_run_audio_session")
-        self.assertIn("rtp_encoder.fmt.rtp_timestamp_step", body)
+        leg = (SOFTPHONE_ORIGINATE.parent / "audio_media_leg.py").read_text()
+        self.assertIn("self.encoder.fmt.rtp_timestamp_step", leg)
+        self.assertIn("leg.send_queued_pcm()", body)
         self.assertNotIn(
             "session.send_format.audio_format.nominal_frame_samples",
             body,
@@ -663,8 +671,10 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
 
     def test_video_hold_resume_keeps_per_call_camera_authorization(self) -> None:
         answer = _function_body(self.softphone_answer, "async_answer_browser_call")
-        self.assertIn('"camera_send_authorized": bool(camera_send_enabled)', answer)
-        authorization = answer.split('"camera_send_authorized":', 1)[1].split(",", 1)[0]
+        self.assertIn("camera_send=camera_send_enabled", answer)
+        factory = (SOFTPHONE_ORIGINATE.parent / "browser_answer_media.py").read_text()
+        self.assertIn('"camera_send_authorized": bool(camera_send)', factory)
+        authorization = factory.split('"camera_send_authorized":', 1)[1].split(",", 1)[0]
         self.assertNotIn("invite.video_format", authorization)
 
         media_update = MEDIA_RENEGOTIATION.read_text()
@@ -823,11 +833,11 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("source_video = (", sip_bridge)
         self.assertIn("video_answer_contract(", sip_bridge)
         self.assertIn(
-            "relay.left.video_format = source_directional.send",
+            "getattr(relay, source_side).video_format = source_directional.send",
             sip_bridge,
         )
         self.assertIn(
-            "relay.left.local_video_format = source_directional.recv",
+            "getattr(relay, source_side).local_video_format = source_directional.recv",
             sip_bridge,
         )
         self.assertIn("video_format=source_video", sip_bridge)
@@ -840,15 +850,18 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         outbound = _function_body(
             self.softphone_originate, "_async_prepare_browser_sip_call"
         )
-        self.assertIn("attach_browser_dialog_updates(hass, client, endpoint_id, source_device_id)", outbound)
+        self.assertIn("initial_browser_signaling(hass, client, endpoint_id, source_device_id)", outbound)
         outbound = (SOFTPHONE_ORIGINATE.parent / "browser_dialog_updates.py").read_text()
         self.assertIn("async def _prepare_softphone_media_update", outbound)
-        self.assertIn(
-            "client.on_media_update = _prepare_softphone_media_update",
-            outbound,
-        )
+        self.assertIn("return MediaStrategy(prepare=_prepare_softphone_media_update", outbound)
+        self.assertNotIn("client.on_media_update =", outbound)
+        dispatch = (SOFTPHONE_ORIGINATE.parent / "media_signaling.py").read_text()
+        self.assertIn("client.on_media_update = binding", dispatch)
+        self.assertIn('if method == "LOCAL_OFFER":', dispatch)
+        self.assertIn("prepare_accepted_leg_update(", dispatch)
         self.assertIn("commit_audio_session_update(", outbound)
-        self.assertIn("commit_video_session_update(", outbound)
+        self.assertIn("await prepare_video_session_update(", outbound)
+        self.assertIn("video_update.commit()", outbound)
         self.assertIn('"video_active": bool(', outbound)
 
     def test_ha_originated_ring_group_exposes_browser_audio_through_existing_relay(
@@ -863,16 +876,12 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
             / "voip_stack"
             / "outbound_bridge_commit.py"
         ).read_text()
-        self.assertIn('"rtp_loopback": True', bridge_commit)
-        self.assertIn('"remote_rtp_port": data.source_relay_port', bridge_commit)
-        self.assertIn('"send_format": invite.recv_format', bridge_commit)
-        self.assertIn('"recv_format": invite.send_format', bridge_commit)
-        self.assertIn('item.get("rtp_loopback")', audio_ws)
-        self.assertIn("local_rtp_port=0", audio_ws)
-        self.assertIn(
-            "rtp.AudioRtpSenderState.create(ssrc=session.local_ssrc)",
-            audio_ws,
-        )
+        self.assertIn("DirectBrowserConnection(hass, audio", bridge_commit)
+        self.assertIn('"audio_leg": relay.audio_leg', bridge_commit)
+        self.assertIn('media = item.get("audio_leg")', audio_ws)
+        self.assertIn("local_rtp_port=media.local_port, audio_leg=media", audio_ws)
+        self.assertNotIn('"rtp_loopback": True', bridge_commit)
+        self.assertNotIn("build_local_client_relay(", bridge_commit)
 
     def test_rtp_sender_identity_survives_browser_media_handoff(self) -> None:
         audio_ws = (
@@ -887,12 +896,13 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
 
         self.assertIn("self.audio_rtp_source = None", sip_client)
         self.assertIn("self.video_rtp_source = None", sip_client)
-        self.assertIn('item["audio_rtp_source"] = rtp_source', audio_ws)
-        self.assertIn("client.audio_rtp_source = rtp_source", audio_ws)
-        self.assertIn("rtp_source.sequence = sequence", audio_ws)
-        self.assertIn("rtp_source.timestamp = timestamp", audio_ws)
+        self.assertIn("rtp_source=media.sender", audio_ws)
+        self.assertNotIn("AudioRtpSenderState.create(", _function_body(audio_ws, "_run_audio_session"))
+        self.assertNotIn("rtp_source.sequence =", audio_ws)
+        self.assertNotIn("rtp_source.timestamp =", audio_ws)
         self.assertIn("client.video_rtp_source = rtp_source", video_ws)
         self.assertIn("rtp_source=rtp_source", video_ws)
+        self.assertIn('session.rtp_source = stream.state["video_sender"]', video_ws)
 
     def test_conference_checks_softphone_busy_and_websocket_does_not_own_call(
         self,

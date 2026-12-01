@@ -94,56 +94,77 @@ async def test_outgoing_browser_forward_preserves_caller_and_closes_old_sip_leg(
             await task
     assert session.live
     assert session.token == token
-    assert any(request.method == "CANCEL" for request in first.requests)
-    if late_answer:
-        assert first.bye.is_set()
-    assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
-    assert lab.runtime.endpoints.require("bedroom0").active_call_id == ""
-    assert lab.calls.sip_client_for(first.invites[0].header("Call-ID")) is None
     if destination == "Wakeup-Caller":
         app = automation_call(lab.hass, session.call_id)
         assert app is not None and app.local_source.outgoing
+        # Selecting application policy keeps the old ringing UAC until the
+        # actual prepared application and its first-packet flush commit.
+        assert not any(request.method in {"CANCEL", "BYE"} for request in first.requests)
         await app.answer()
         assert app.answered
-    elif destination == "kitchen":
+    async with asyncio.timeout(3):
+        while not any(request.method == "CANCEL" for request in first.requests):
+            await asyncio.sleep(.005)
+        if late_answer:
+            await first.bye.wait()
+    assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
+    assert lab.runtime.endpoints.require("bedroom0").active_call_id == ""
+    assert lab.calls.sip_client_for(first.invites[0].header("Call-ID")) is None
+    if destination == "kitchen":
         assert lab.bridge.get_call(session.call_id).callee_endpoint_id == "kitchen"
-    else:
+    elif destination == "bedroom1":
         assert len(lab.phones[1].invites) == 1
         assert session.state == "in_call"
         descriptor = lab.calls.resource_for(session.call_id, "softphone_media")
-        browser_rtp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        browser_rtp.bind(("127.0.0.1", 0))
-        browser_rtp.setblocking(False)
+        from aiohttp import WSMsgType
+        from types import SimpleNamespace
+        from custom_components.voip_stack import audio_ws
+        from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+        from .test_retained_browser_video_handoff_ha import attach_recipient_audio
+        state = SimpleNamespace(lab=lab, call_id=session.call_id, tasks=[])
+        audio, browser = await attach_recipient_audio(state,
+            lab.runtime.endpoints.require("browser"), client_id="browser-owner")
+        connection = lab.calls.resource_for(session.call_id, "relay")
+        assert connection.audio_leg is audio.audio_leg
+        assert descriptor["audio_leg"] is audio.audio_leg
+        destination_client = lab.calls.sip_client_for(lab.calls.bridge_link_for(session.call_id))
+        owner = lab.calls.get_leg_media(session.call_id, destination_client.dialog_ids.call_id)
+        assert owner.audio is audio.audio_leg
         try:
-            # Exercise the same UDP boundary as the browser WebSocket adapter.
-            send = descriptor["send_format"]
-            frames = send.sample_rate * send.frame_ms // 1000
-            for index in range(6):
-                raw = rtp.build_packet(rtp.RtpPacket(
-                    send.payload_type, index, index * frames, 1001,
-                    struct.pack(f"!{frames}h", *([1000] * frames)),
-                ))
-                await lab.hass.loop.sock_sendto(browser_rtp, raw,
-                    (descriptor["remote_rtp_host"], descriptor["remote_rtp_port"]))
+            # Browser microphone PCM crosses the real AudioWS consumer and
+            # reaches the independent phone's UDP receiver.
+            capture = parse_audio_format_token(browser.json[0]["tx_format"])
+            frame = audio_ws.encode_audio_frame(struct.pack("<h", 1000) * (capture.nominal_frame_bytes // 2))
+            peer = lab.phones[1]
+            while not peer.audio.empty():
+                peer.audio.get_nowait()
+            for _ in range(round(120 / capture.frame_ms)):
+                browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=frame))
+                await asyncio.sleep(capture.frame_ms / 1000)
             async with asyncio.timeout(2):
-                raw, _ = await lab.phones[1].audio.get()
-                payload = rtp.parse_packet(raw).payload
-                samples = struct.unpack(f"!{len(payload) // 2}h", payload)
-                assert max(samples) >= 950
-                destination_port = int(re.search(rb"m=audio (\d+)", lab.phones[1].invites[0].body)[1])
-                for index in range(3):
-                    reverse = rtp.build_packet(rtp.RtpPacket(
-                        lab.phones[1].payload_type, index, index * 320, 2002,
-                        struct.pack("!320h", *([5000] * 320)),
-                    ))
-                    await lab.hass.loop.sock_sendto(lab.phones[1].rtp_socket, reverse,
-                                                  ("127.0.0.1", destination_port))
-                returned = rtp.parse_packet(await lab.hass.loop.sock_recv(browser_rtp, 4096))
-                assert returned.payload_type == descriptor["recv_format"].payload_type
-                samples = struct.unpack(f"!{len(returned.payload) // 2}h", returned.payload)
-                assert max(samples) >= 4900
+                while True:
+                    packet = rtp.parse_packet((await peer.audio.get())[0])
+                    assert packet.payload_type == peer.payload_type
+                    samples = struct.unpack(f"!{len(packet.payload) // 2}h", packet.payload)
+                    if samples and min(samples[-64:]) >= 950:
+                        break
+            destination_port = int(re.search(rb"m=audio (\d+)", peer.invites[0].body)[1])
+            assert destination_port == audio.audio_leg.local_port
+            for index in range(8):
+                reverse = rtp.build_packet(rtp.RtpPacket(peer.payload_type, index, index * 320, 2002,
+                    struct.pack("!h", 5000) * 320))
+                await lab.hass.loop.sock_sendto(peer.rtp_socket, reverse, ("127.0.0.1", destination_port))
+                await asyncio.sleep(.02)
+            async with asyncio.timeout(2):
+                while True:
+                    returned = audio_ws.decode_audio_frame(await browser.audio.get())
+                    samples = struct.unpack(f"<{len(returned) // 2}h", returned)
+                    if samples and min(samples[-64:]) >= 4900:
+                        break
+            assert not owner.closed and not audio.audio_leg.stream.lease.released
         finally:
-            browser_rtp.close()
+            browser.force_close()
+            await asyncio.wait_for(asyncio.gather(*state.tasks), 2)
     await lab.runtime.phones.control(
         ServiceCall(lab.hass, "voip_stack", "hangup", {"device_id": "device-browser", "call_id": session.call_id}),
         PhoneOperation.HANGUP, CallControlRequest(call_id=session.call_id),
@@ -187,8 +208,11 @@ async def test_two_no_answer_destinations_then_automation_keep_the_browser_calle
         assert app.session.live
         for phone in lab.phones:
             assert len(phone.invites) == 1
-            assert any(request.method == "CANCEL" for request in phone.requests)
         await app.answer()
+        async with asyncio.timeout(3):
+            while not all(any(request.method == "CANCEL" for request in phone.requests)
+                          for phone in lab.phones):
+                await asyncio.sleep(.005)
         assert app.media is not None
         assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
         await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
@@ -235,42 +259,40 @@ async def test_answer_during_forward_resolution_keeps_original_browser_call(brow
         unsubscribe()
 
 
-async def test_cancel_forward_after_old_sip_leg_closes_releases_caller(browser_lab, monkeypatch):
-    from custom_components.voip_stack.local_softphone_runtime import PendingLocalSource
+async def test_cancel_prepared_browser_forward_preserves_original_uac_and_allows_retry(browser_lab, monkeypatch):
+    from custom_components.voip_stack.media_connections import PreparedBrowserConnection
 
     lab = browser_lab
     lab.phones[0].auto_answer = False
     session = await originate(lab)
-    retired = asyncio.Event()
-    finish = asyncio.Event()
-    retire = PendingLocalSource.retire_destination
+    original = lab.calls.sip_client_for(session.call_id)
+    entered, finish = asyncio.Event(), asyncio.Event()
+    prepare = PreparedBrowserConnection.prepare_outbound.__func__
 
-    async def paused_retire(source):
-        await retire(source)
-        retired.set()
-        await finish.wait()
+    async def paused_prepare(cls, *args, **kwargs):
+        prepared = await prepare(cls, *args, **kwargs)
+        entered.set()
+        try:
+            await finish.wait()
+            return prepared
+        except BaseException:
+            await prepared.rollback()
+            raise
 
-    monkeypatch.setattr(PendingLocalSource, "retire_destination", paused_retire)
-    task = asyncio.create_task(lab.calls.forward_call(
-        call_id=session.call_id, destination="bedroom1", on_failure="terminate",
-    ))
-    try:
-        async with asyncio.timeout(2):
-            await retired.wait()
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
-            assert not session.live and session.termination_intent.reason == "route_failed"
-            barrier = lab.calls.request_termination(session.call_id, session.termination_intent)
-            if barrier is not None:
-                await barrier
-        assert not lab.calls.sessions
-        assert not lab.phones[1].invites
-        assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
-    finally:
-        finish.set()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(PreparedBrowserConnection, "prepare_outbound", classmethod(paused_prepare))
+        task = await lab.calls.forward_call(call_id=session.call_id,
+            destination="bedroom1", on_failure="resume")
+        await asyncio.wait_for(entered.wait(), 3)
         task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        assert (await asyncio.wait_for(task, 3)).status == "failed_resumed"
+    assert session.live and session.owner == "ha_softphone" and session.state == "remote_ringing"
+    assert lab.calls.sip_client_for(session.call_id) is original
+    assert not any(request.method in {"CANCEL", "BYE"} for request in lab.phones[0].requests)
+    retry = await lab.calls.forward_call(call_id=session.call_id,
+        destination="bedroom1", on_failure="resume")
+    assert (await retry).status == "connected"
+    assert session.live and session.state == "in_call"
 
 
 @pytest.mark.parametrize("destination", ["kitchen", "bedroom1"])
@@ -322,10 +344,13 @@ async def test_native_unanswered_action_can_speak_to_outgoing_browser_caller(bro
         call = automation_context.bind_call_action(ServiceCall(lab.hass, "voip_stack", "tts_say", {}))
         app, _ = await automation_call.resolve_application_action(call)
         app.claim(call)
+        assert lab.calls.resource_for(session.call_id, "browser_source") is app.local_source
         await app.answer()
         assert app.answered and session.live
         assert execution.ringing_guard is None
-        assert any(request.method == "CANCEL" for request in lab.phones[0].requests)
+        async with asyncio.timeout(3):
+            while not any(request.method == "CANCEL" for request in lab.phones[0].requests):
+                await asyncio.sleep(.005)
         assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
         assert not lab.runtime.endpoints.require("bedroom0").active_call_id
         await voip_stack._handle_sip_hangup_service(automation_context.bind_call_action(
@@ -336,32 +361,143 @@ async def test_native_unanswered_action_can_speak_to_outgoing_browser_caller(bro
         automation_context.current_execution.reset(binding)
 
 
-async def test_failed_browser_forward_can_resume_original_destination_with_same_call(browser_lab, monkeypatch, caplog):
+@pytest.mark.parametrize("route", ["application", "native_action", "assist", "sip", "group"])
+@pytest.mark.parametrize("failure", ["before_flush", "after_flush"])
+async def test_outgoing_uac_retirement_waits_for_route_flush_and_retry(browser_lab, monkeypatch, route, failure):
+    from custom_components.voip_stack import automation_call, automation_context, peer_snapshot
+    from custom_components.voip_stack.assist_endpoint import AssistEndpoint
+    from custom_components.voip_stack.assist_runtime import AssistConversation
+    from custom_components.voip_stack.local_call_media import LocalCallMedia
+    from custom_components.voip_stack.media_connections import DirectBrowserConnection
+    from custom_components.voip_stack.media_leg import MediaConnection
+    from custom_components.voip_stack.softphone_termination import async_terminate_sip_bridge_session
+    from .test_forwarded_local_redirect_ha import _add_group
+
+    lab = browser_lab
+    first = lab.phones[0]
+    first.auto_answer = False
+    session = await originate(lab)
+    original = lab.calls.sip_client_for(session.call_id)
+    original_leg = session.legs[original.dialog_ids.call_id]
+    original_watcher = lab.calls.task_for(session.call_id, f"client_watcher:{original.dialog_ids.call_id}")
+    sockets = original.audio_rtp_socket, original.audio_rtcp_socket
+    assert all(sock is not None and sock.fileno() >= 0 for sock in sockets)
+    used = set(lab.runtime.rtp_port_pool.get("used", ()))
+    binding = None
+    application = None
+
+    async def consume(_conversation):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(AssistConversation, "_pipeline_loop", consume)
+    lab.runtime.assist_config.update(assist_name="Assistant", assist_pipeline="preferred")
+    lab.roster.append(RosterEntry("Assistant", metadata={"virtual_endpoint": "assist_pipeline"}))
+    from dataclasses import replace
+    lab.forward = replace(lab.forward,
+        start_local_assist_bridge=AssistEndpoint(lab.hass, async_terminate_sip_bridge_session).start)
+    lab.calls.forward_call = partial(call_forwarder.async_forward_existing_call, lab.forward)
+    if route == "group":
+        _add_group(lab, ["bedroom1"])
+    lab.runtime.directory.replace(lab.roster)
+    destination = {"application": "Wakeup-Caller", "native_action": "Wakeup-Caller",
+        "assist": "Assistant", "sip": "bedroom1", "group": "Redirect team"}[route]
+    if route == "native_action":
+        execution = automation_context.CallExecution(session.token, {"automation_control": "ha_anchored"})
+        binding = automation_context.current_execution.set(execution)
+        monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
+        action = ServiceCall(lab.hass, "voip_stack", "tts_say", {"call_id": session.call_id})
+        application, _ = await automation_call.resolve_application_action(action)
+    elif route == "application":
+        task = await lab.calls.forward_call(call_id=session.call_id,
+            destination=destination, on_failure="resume")
+        assert (await task).status in {"ringing", "connected"}
+        application = automation_call.automation_call(lab.hass, session.call_id)
+        assert application is not None
+    initial = session.owner, session.state, dict(session.endpoint_claims)
+    endpoint_claims = {endpoint.endpoint_id: endpoint.active_call_id
+        for endpoint in lab.runtime.endpoints.endpoints}
+    previous_descriptor = lab.calls.resource_for(session.call_id, "softphone_media")
+    previous_connection = lab.calls.resource_for(session.call_id, "relay")
+    assert not any(request.method in {"CANCEL", "BYE"} for request in first.requests)
+    flush = MediaConnection.flush
+    seen = []
+
+    def fail_flush(connection):
+        expected = LocalCallMedia if route in {"application", "native_action", "assist"} else DirectBrowserConnection
+        if not any(isinstance(item.owner, expected) for item in connection.attachments):
+            return flush(connection)
+        seen.append(True)
+        assert original_leg not in session.legs.values()
+        assert not original_leg.closed and not original._closing and not original._closed
+        assert original_watcher is None or not original_watcher.cancelled()
+        assert all(sock.fileno() >= 0 for sock in sockets)
+        assert not any(request.method in {"CANCEL", "BYE"} for request in first.requests)
+        if failure == "after_flush":
+            flush(connection)
+        raise RuntimeError("injected UAC route flush failure")
+
+    async def attempt():
+        if application is not None:
+            await application.answer()
+            return None
+        task = await lab.calls.forward_call(call_id=session.call_id,
+            destination=destination, on_failure="resume")
+        return await task
+
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(MediaConnection, "flush", fail_flush)
+            if application is not None:
+                with pytest.raises(RuntimeError, match="injected UAC route flush failure"):
+                    await attempt()
+            else:
+                result = await attempt()
+                assert result.status == "failed_resumed", result
+                assert result.reason == "injected UAC route flush failure", result
+        assert seen == [True]
+        assert session.live and (session.owner, session.state, dict(session.endpoint_claims)) == initial
+        assert {endpoint.endpoint_id: endpoint.active_call_id
+            for endpoint in lab.runtime.endpoints.endpoints} == endpoint_claims
+        assert session.legs[original.dialog_ids.call_id] is original_leg
+        assert lab.calls.sip_client_for(original.dialog_ids.call_id) is original
+        assert lab.calls.task_for(session.call_id, f"client_watcher:{original.dialog_ids.call_id}") is original_watcher
+        assert lab.calls.resource_for(session.call_id, "softphone_media") is previous_descriptor
+        assert lab.calls.resource_for(session.call_id, "relay") is previous_connection
+        assert all(sock.fileno() >= 0 for sock in sockets)
+        assert set(lab.runtime.rtp_port_pool.get("used", ())) == used
+        assert not any(request.method in {"CANCEL", "BYE"} for request in first.requests)
+        result = await attempt()
+        if result is not None:
+            assert result.status == "connected", result
+        async with asyncio.timeout(3):
+            while not any(request.method == "CANCEL" for request in first.requests):
+                await asyncio.sleep(.005)
+        assert session.live and session.state == "in_call"
+        assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
+    finally:
+        if binding is not None:
+            automation_context.current_execution.reset(binding)
+        await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+
+
+async def test_failed_browser_forward_preserves_exact_original_destination_with_same_call(browser_lab, caplog):
     caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.call_forwarder")
     lab = browser_lab
     first, second = lab.phones
     first.auto_answer = False
     second.final_status = 486
-    retried = asyncio.Event()
-    receive = first.datagram_received
-
-    def observe_retry(raw, address):
-        receive(raw, address)
-        if len(first.invites) == 2:
-            retried.set()
-
-    monkeypatch.setattr(first, "datagram_received", observe_retry)
     session = await originate(lab)
     token = session.token
+    original = lab.calls.sip_client_for(session.call_id)
     forward = await lab.calls.forward_call(call_id=session.call_id, destination="bedroom1", on_failure="resume")
-    if forward is not None:
-        await forward
-    async with asyncio.timeout(3):
-        await retried.wait()
+    assert (await forward).status == "failed_resumed"
     assert session.live and session.token == token
-    assert len(second.invites) == 1
-    assert first.invites[0].header("Call-ID") != first.invites[1].header("Call-ID")
+    assert session.owner == "ha_softphone" and session.state == "remote_ringing"
+    assert len(second.invites) == len(first.invites) == 1
+    assert lab.calls.sip_client_for(session.call_id) is original
+    assert not any(request.method in {"CANCEL", "BYE"} for request in first.requests)
     assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
+    assert lab.runtime.endpoints.require("bedroom0").active_call_id == session.call_id
     decisions = [record for record in caplog.records
                  if record.name == "custom_components.voip_stack.call_forwarder" and "Forward to bedroom1 failed" in record.getMessage()]
     assert len(decisions) == 1

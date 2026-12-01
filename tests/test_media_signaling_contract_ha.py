@@ -7,14 +7,38 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from .test_source_video_updates_ha import source_uac as source_uac
 
 pytestmark = pytest.mark.ha
 
 
+@pytest.fixture
+async def media_runtime(hass, socket_enabled):
+    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        base_port = probe.getsockname()[1]
+    runtime = VoipStackRuntime(transport_config=initialize_duration_config({"rtp_port": base_port}),
+        assist_config={}, trunk_config={}, endpoints=EndpointRegistry(), phones=None)
+    entry = MockConfigEntry(domain="voip_stack", data={})
+    entry.add_to_hass(hass)
+    entry.runtime_data = runtime
+    runtime.sip = SipEndpointRuntime(allow_dark_sessions=True)
+    try:
+        yield runtime
+    finally:
+        await runtime.sip.shutdown()
+        assert not runtime.rtp_port_pool.get("used")
+        assert not runtime.rtp_port_pool.get("streams")
+
+
 async def test_browser_and_application_adapters_keep_selected_signaling_address(
-    hass, monkeypatch, source_uac,
+    hass, monkeypatch, source_uac, media_runtime,
 ):
     from custom_components.voip_stack import audio_ws_view, video_ws_view
     from custom_components.voip_stack.local_call_media import ApplicationCallSource, LocalAudioContract
@@ -26,10 +50,13 @@ async def test_browser_and_application_adapters_keep_selected_signaling_address(
         remote_rtp_host="127.0.0.2", remote_video_rtp_host="127.0.0.2")
     assert client.dialog.signaling_host == "127.0.0.1"
     call_id = client.dialog.call_id
-    session = SimpleNamespace(token=None, live=True, metadata={})
-    registry = SimpleNamespace(resolve_session_id=lambda value: value,
-        get_session=lambda _id: session, resource_for=lambda *_args: None,
-        sip_client_for=lambda _id: client)
+    from custom_components.voip_stack.media_ports import RtpPortReservation
+    registry = media_runtime.sip
+    session = registry.upsert(call_id, state="in_call", owner="ha_softphone", endpoint_id="browser")
+    registry.attach_sip_client(call_id, call_id, client, role="callee", state="in_call")
+    allocation = client.media_reservation = RtpPortReservation.allocate(hass)
+    allocation.bind_audio_sockets(ports=(allocation.ports[0],))
+    client.dialog = replace(client.dialog, local_rtp_port=allocation.ports[0])
     active = SimpleNamespace(call_id=call_id, registry=registry, store={})
     monkeypatch.setattr(audio_ws_view, "active_media_call", lambda *_args: active)
     monkeypatch.setattr(video_ws_view, "active_media_call", lambda *_args: active)
@@ -38,6 +65,7 @@ async def test_browser_and_application_adapters_keep_selected_signaling_address(
     monkeypatch.setattr(video_ws_view, "sip_endpoint_manager", lambda _hass: None)
 
     audio = audio_ws_view._active_softphone_media_session(hass, "browser")
+    allocation.release()
     video = video_ws_view._active_video_session(hass, "browser")
     local = LocalAudioContract.from_dialog(client.dialog)
     retained = ApplicationCallSource.from_peer_dialog(client.dialog, call_id=call_id,
@@ -48,7 +76,7 @@ async def test_browser_and_application_adapters_keep_selected_signaling_address(
 
 
 async def test_conference_accepts_symmetric_rtp_only_from_selected_signaling_address(
-    hass, monkeypatch, source_uac, socket_enabled,
+    hass, monkeypatch, source_uac, socket_enabled, media_runtime,
 ):
     from custom_components.voip_stack import conference
     from custom_components.voip_stack.core import rtp
@@ -56,20 +84,22 @@ async def test_conference_accepts_symmetric_rtp_only_from_selected_signaling_add
     client, _peer = source_uac
     loop = asyncio.get_running_loop()
     sockets = []
-    for host in ("127.0.0.1", "127.0.0.1", "127.0.0.3"):
+    for host in ("127.0.0.1", "127.0.0.3"):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind((host, 0))
         sock.setblocking(False)
         sockets.append(sock)
-    bound, source, stranger = sockets
-    port = bound.getsockname()[1]
+    source, stranger = sockets
+    from custom_components.voip_stack.media_ports import RtpPortReservation
+    reservation = RtpPortReservation.allocate(hass)
+    reservation.bind_audio_sockets(ports=(reservation.ports[0],))
+    port = reservation.ports[0]
     client.dialog = replace(client.dialog, remote_host="peer.fixture.invalid",
         remote_rtp_host="127.0.0.2", local_rtp_port=port)
     room = conference.ConferenceRoom(hass, name="Symmetric RTP", local_ip="127.0.0.1")
     monkeypatch.setattr(room, "_fire", Mock())
     monkeypatch.setattr(room, "_set_softphone_idle", Mock())
     monkeypatch.setattr(conference, "conference_component", lambda _hass: None)
-    reservation = SimpleNamespace(ports=(port, port + 2), take_audio_socket=lambda _port: bound, release=Mock())
     try:
         assert await room.add_client_leg(call_id=client.dialog.call_id, caller="Peer",
             client=client, port_reservation=reservation)
@@ -89,4 +119,5 @@ async def test_conference_accepts_symmetric_rtp_only_from_selected_signaling_add
         await room.close()
         for sock in sockets:
             sock.close()
-    reservation.release.assert_called_once()
+    assert reservation.released
+    assert not media_runtime.rtp_port_pool.get("used")

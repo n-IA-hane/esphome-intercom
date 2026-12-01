@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from .voip_phase1_support import _load_intercom_module
+from .permanent_media_support import make_audio_leg
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,17 +49,13 @@ class _WireFormat:
         return self.token
 
 
-class _Dialog:
-    def __init__(self) -> None:
-        self.send_format = _WireFormat("L16/16000/1;ptime=20")
-        self.recv_format = _WireFormat("L16/16000/1;ptime=20")
-        self.local_audio_direction = "sendrecv"
-        self.remote_audio_connection_held = False
-        self.video_format = None
-        self.send_video_format = None
-        self.recv_video_format = None
-        self.local_video_direction = "inactive"
-        self.audio_rtcp_min_interval = 0
+class _Dialog(_load_intercom_module("sip_client").SipDialog):
+    def __init__(self, call_id) -> None:
+        fmt = _load_intercom_module("sdp").RtpPcmFormat(96, "L16", 16000, 1, 20)
+        super().__init__(target="Kitchen", remote_host="127.0.0.1", remote_sip_port=5060,
+            remote_rtp_host="127.0.0.1", remote_rtp_port=42000, local_rtp_port=41000,
+            call_id=call_id, local_uri="sip:ha@127.0.0.1", remote_uri="sip:kitchen@127.0.0.1",
+            send_format=fmt, recv_format=fmt)
 
 
 class _Client:
@@ -70,7 +67,7 @@ class _Client:
         terminal: str = "remote_hangup",
     ) -> None:
         self.dialog_ids = types.SimpleNamespace(call_id=call_id)
-        self.dialog = _Dialog() if final == "in_call" else None
+        self.dialog = _Dialog(call_id) if final == "in_call" else None
         self.final = final
         self.terminal = terminal
         self.connected_party = "Kitchen P4"
@@ -107,6 +104,9 @@ class _Registry:
     def sip_client_for(self, call_id: str):
         return self.sip_clients.get(call_id)
 
+    def client_leg_for(self, client, **kwargs):
+        return self.owner.client_leg_for(client, **kwargs)
+
     def sip_client_items(self):
         return iter(self.sip_clients.items())
 
@@ -117,15 +117,20 @@ class _Registry:
     async def terminate_call_wait(self, call_id: str, **kwargs) -> None:
         self.calls.append(("finish", call_id, kwargs))
         client = self.sip_clients.pop(call_id, None)
+        session = self.owner.get_session(call_id)
+        client_owned = session is not None and any(leg.dialog is client for leg in session.legs.values())
         intent = kwargs.get("intent")
         await self.owner.terminate_call_wait(call_id, reason=intent.reason if intent is not None else "removed")
         self.watchers.pop(call_id, None)
-        if client is not None and hasattr(client, "close"):
+        if client is not None and not client_owned and hasattr(client, "close"):
             await client.close()
 
     def upsert(self, call_id: str, **kwargs):
         self.calls.append(("upsert", call_id, kwargs))
-        return self.owner.upsert(call_id, **kwargs)
+        session = self.owner.upsert(call_id, **kwargs)
+        if endpoint_id := kwargs.get("endpoint_id"):
+            self.owner.claim_endpoint(call_id, endpoint_id, role="source")
+        return session
 
     def add_leg(self, call_id: str, leg_id: str, **kwargs) -> None:
         self.calls.append(("leg", call_id, leg_id, kwargs))
@@ -139,6 +144,7 @@ class _Registry:
     ) -> None:
         self.calls.append(("attach", call_id, leg_id, kwargs))
         self.sip_clients[call_id] = client
+        self.owner.attach_sip_client(call_id, leg_id, client, **kwargs)
 
     def attach_client_watcher(self, call_id: str, task: asyncio.Task) -> None:
         self.calls.append(("watcher", call_id))
@@ -148,9 +154,16 @@ class _Registry:
 class _Hass:
     def __init__(self, owner) -> None:
         self.data: dict = {}
+        self.loop = asyncio.get_event_loop()
+        self.bus = types.SimpleNamespace(async_fire=lambda *_args, **_kwargs: None)
         self.config = types.SimpleNamespace(location_name="Casa")
         self.artifacts = types.SimpleNamespace(softphone_start_locks={})
         endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
+        phones = _load_intercom_module("phone_endpoint")
+        for endpoint_id in ("default", "phone", "office"):
+            endpoints.register(phones.PhoneEndpoint(endpoint_id=endpoint_id, name=endpoint_id,
+                kind=phones.EndpointKind.BROWSER))
+        owner.bind_endpoint_registry(endpoints)
         self.runtime = _load_intercom_module("runtime_data").VoipStackRuntime(
             transport_config=_load_intercom_module("duration_config").initialize_duration_config({}),
             assist_config={}, trunk_config={}, endpoints=endpoints,
@@ -362,6 +375,9 @@ class OutboundLifecycleRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_ringing_call_reaches_media_then_remote_bye_cleanup(self) -> None:
         client = _Client("call-1")
+        client.audio_media = make_audio_leg(
+            _load_intercom_module("sip_bridge").dialog_rtp_peer(client.dialog))
+        client.dialog.local_rtp_port = client.audio_media.local_port
 
         await self.module.async_track_outbound_sip_client(
             self.hass,
@@ -381,7 +397,8 @@ class OutboundLifecycleRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("call-1", self.registry.sip_clients)
         self.assertEqual([state for state, _data in self.states], ["in_call", "idle"])
         in_call = self.states[0][1]
-        self.assertEqual(in_call["selected_tx_format"], "L16/16000/1;ptime=20")
+        self.assertEqual(in_call["selected_tx_format"], "16000:s16le:1:20")
+        self.assertEqual(in_call["selected_tx_rtp_format"], "pt=96:L16/16000/1/20ms")
         self.assertEqual(in_call["video_status"], "inactive")
         ended = self.states[1][1]
         self.assertEqual(ended["terminal_reason"], "remote_hangup")

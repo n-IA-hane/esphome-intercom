@@ -402,9 +402,24 @@ async def test_browser_disconnect_keeps_sip_receiving_the_complete_source(accoun
             await asyncio.gather(worker, return_exceptions=True)
 
 
-async def test_sip_disconnect_keeps_browser_receiving_the_complete_source(account_lab, native_speech):
+async def test_sip_disconnect_keeps_browser_receiving_the_complete_source(account_lab, native_speech, monkeypatch):
+    from custom_components.voip_stack.local_call_media import LocalCallMedia
+
     account, speech = account_lab, native_speech
     lab = account.lab
+    draining = asyncio.Event()
+    stopped_outputs = []
+    original_drain = LocalCallMedia.drain_output
+
+    async def drain(media):
+        # Send BYE specifically after synthesis has filled the SIP queue and
+        # playback has entered its drain, while the browser is still playing.
+        assert media.tx_queue.qsize() > 0
+        stopped_outputs.append(media)
+        draining.set()
+        await original_drain(media)
+
+    monkeypatch.setattr(LocalCallMedia, "drain_output", drain)
     lab.phones[0].auto_answer = False
     result = await paging.async_announce(announce(lab, targets=["bedroom0"],
         tts_entity_id="tts.paging_native", wait=False, answer_timeout=2))
@@ -417,12 +432,15 @@ async def test_sip_disconnect_keeps_browser_receiving_the_complete_source(accoun
         async with asyncio.timeout(1):
             while not browser.frames:
                 await asyncio.sleep(.001)
+        await asyncio.wait_for(draining.wait(), 1)
         lab.phones[0].remote_hangup()
         report = await _finished(account, result)
         await asyncio.wait_for(worker, 2)
         assert b"".join(browser.frames) == speech.pcm
         _one_synthesis(speech)
         _partial_delivery(report, transport="sip", status="failed")
+        assert len(stopped_outputs) == 1 and stopped_outputs[0].closed.is_set()
+        assert stopped_outputs[0].tx_queue.empty()
         assert_call_resources_released(lab)
     finally:
         await account.owner.close()

@@ -12,7 +12,7 @@ from .session_cleanup import async_wait_for_cleanup
 from .core import sdp, sip
 from .core.sip_auth import DigestChallengeTracker
 from .core.sip_transport import SIP_UDP_SAFE_REQUEST_BYTES, SipResponseMailbox, udp_fallback_allowed_before_send
-from .core.sip_dialog import DialogKey, apply_remote_offer_media, notify_media_commit, build_dialog_request, uas_request_matches_dialog
+from .core.sip_dialog import DialogKey, apply_remote_offer_media, notify_media_commit, prepared_media_is_current, build_dialog_request, uas_request_matches_dialog
 from .core.sip_transaction import SIP_TIMER_B as _INVITE_2XX_TIMEOUT, async_run_dialog_request_transaction, matches_invite_error_ack
 import logging
 
@@ -206,10 +206,12 @@ class SipServerDialogs:
         timeout: float = _INVITE_2XX_TIMEOUT,
         is_current: Callable[[], bool] | None = None,
         on_sent: Callable[[], None] | None = None,
+        on_provisional=None,
     ) -> sip.SipMessage | None:
         """Send one serialized non-INVITE request on an owned dialog."""
 
-        async with dialog.update_lock:
+        async def transmit():
+            nonlocal local_uri
             def active() -> bool:
                 return (self._dialog_request_current(call_id, dialog, method)
                         and (is_current is None or is_current()))
@@ -269,6 +271,7 @@ class SipServerDialogs:
                 active=active,
                 timeout=timeout,
                 on_sent=on_sent,
+                on_provisional=on_provisional,
             )
             if method == "INVITE" and response is not None:
                 self._send_dialog_invite_ack(
@@ -280,6 +283,13 @@ class SipServerDialogs:
                     remote_uri=remote_uri,
                 )
             return response
+
+        # PRACK completes the INVITE that currently owns update_lock. Waiting
+        # for that same lock would deadlock an advertised 100rel exchange.
+        if method == "PRACK":
+            return await transmit()
+        async with dialog.update_lock:
+            return await transmit()
 
 
     async def _run_client_transaction(
@@ -295,6 +305,7 @@ class SipServerDialogs:
         creating_dialog: bool = False,
         response_addr: tuple[str, int] | None = None,
         on_sent: Callable[[], None] | None = None,
+        on_provisional=None,
     ) -> sip.SipMessage | None:
         """Run the shared non-INVITE transaction for this listener transport."""
 
@@ -339,6 +350,7 @@ class SipServerDialogs:
                 transport=transport,
                 timeout=timeout,
                 on_sent=sent,
+                on_provisional=on_provisional,
             )
         finally:
             self._client_transaction_responses.pop(ids.branch, None)
@@ -969,6 +981,7 @@ class SipServerDialogs:
         status = int(result.status)
         reason = str(result.reason)
         answer_sdp = str(result.answer_sdp or "")
+        rollback = result.rollback
         updated_invite = result.media_contract or updated_invite
         if 200 <= status < 300 and answer_sdp:
             from .core.media.negotiator import validate_answer_contract
@@ -1001,6 +1014,11 @@ class SipServerDialogs:
         if 200 <= status < 300 and not answer_sdp:
             status = 500
             reason = "Server Internal Error"
+        if 200 <= status < 300 and not prepared_media_is_current(result.validate):
+            status, reason = 488, "Not Acceptable Here"
+        if not 200 <= status < 300 and rollback is not None:
+            await async_wait_for_cleanup(asyncio.create_task(rollback(), name="voip-rejected-media-rollback"))
+            rollback = None
         body = answer_sdp.encode("utf-8") if 200 <= status < 300 else b""
         sent = self._send_response(
             request,
@@ -1011,8 +1029,8 @@ class SipServerDialogs:
             to_tag=dialog.to_tag,
             decline_reason=result.decline_reason,
         )
-        if not sent and result.rollback is not None:
-            await result.rollback()
+        if not sent and rollback is not None:
+            await rollback()
         if sent:
             dialog.last_request = request
             dialog.last_status = status

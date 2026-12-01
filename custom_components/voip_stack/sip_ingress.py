@@ -37,7 +37,7 @@ def owned_local_call_source(
             or session.metadata.get("inbound_trunk_id")):
         return None
     identity = str(session.metadata.get("source_endpoint_id") or "")
-    leg = session.legs.get(invite.call_id)
+    leg = calls.client_leg_for(client, call_id=session.call_id)
     source = endpoints.get(identity) if identity else None
     if (source is not None and source.supports_ha_client and source.active_call_id == session.call_id
             and session.endpoint_claims.get(identity) == "source"

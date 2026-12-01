@@ -11,6 +11,7 @@ from tests.voip_phase1_support import audio_format, rtp, sdp, sip, sip_bridge, s
 from custom_components.voip_stack.media_address import (
     MediaAddressError, async_normalize_media_contract,
 )
+from .permanent_media_support import close_relay, make_audio_leg
 
 
 @dataclass(frozen=True)
@@ -362,10 +363,9 @@ async def test_hostname_uac_accepts_symmetric_rtp_from_selected_signaling_peer_o
         assert not video_peer.accepts_rtcp_source_host("127.0.0.3")
         fmt = client.dialog.recv_format
         relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_rtp_bridge.RtpPeer("127.0.0.1", destination.getsockname()[1],
-                fmt.payload_type, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt),
-            right=peer, left_port=bound_left.getsockname()[1], right_port=bound_right.getsockname()[1])
-        relay.adopt_audio_sockets((bound_left, bound_right))
+            left_media=make_audio_leg(sip_rtp_bridge.RtpPeer("127.0.0.1", destination.getsockname()[1],
+                fmt.payload_type, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt), rtp_socket=bound_left),
+            right_media=make_audio_leg(peer, rtp_socket=bound_right))
         await relay.start()
         packet = rtp.build_packet(rtp.RtpPacket(8, 100, 16000, 0x12345678, bytes([0x55]) * 160))
         await loop.sock_sendto(source, packet, ("127.0.0.1", relay.right_port))
@@ -377,11 +377,11 @@ async def test_hostname_uac_accepts_symmetric_rtp_from_selected_signaling_peer_o
         with pytest.raises(TimeoutError):
             async with asyncio.timeout(0.05):
                 await loop.sock_recvfrom(destination, 4096)
-        assert relay.right_rx_packets == 1 and relay.dropped == 1
+        assert relay.right_rx_packets == 1 and relay.right_media.counters["drop_addr"] == 1
         assert not failures
     finally:
         if relay is not None:
-            await relay.stop()
+            await close_relay(relay)
         await client.close()
         if trunk is not None:
             assert trunk.transport is not None and not trunk.transport.is_closing()
@@ -411,12 +411,10 @@ async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_sour
         assert invite.remote_sdp == body
         fmt = invite.recv_format
         relay = sip_rtp_bridge.SipRtpRelay(
-            left=sip_bridge.invite_rtp_peer(invite),
-            right=sip_rtp_bridge.RtpPeer("127.0.0.1", destination.getsockname()[1],
-                fmt.payload_type, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt),
-            left_port=local_port, right_port=remote_port,
+            left_media=make_audio_leg(sip_bridge.invite_rtp_peer(invite), rtp_socket=bound_left),
+            right_media=make_audio_leg(sip_rtp_bridge.RtpPeer("127.0.0.1", destination.getsockname()[1],
+                fmt.payload_type, fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt), rtp_socket=bound_right),
         )
-        relay.adopt_audio_sockets((bound_left, bound_right))
         await relay.start()
         answer = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", local_port,
             invite.send_format, invite.recv_format, remote_sdp=body)
@@ -473,7 +471,7 @@ async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_sour
             async with asyncio.timeout(0.05):
                 await loop.sock_recvfrom(destination, 4096)
         assert relay.left_rx_packets == 5
-        assert relay.dropped == 5
+        assert relay.left_media.counters["drop_addr"] == 5
         assert owner.active_dialogs["fqdn-media-wire"].invite.remote_rtp_host == "127.0.0.1"
         bye_headers = [(name, value) for name, value in ack_headers if name != "CSeq"]
         bye_headers.append(("CSeq", "2 BYE"))
@@ -490,7 +488,7 @@ async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_sour
         assert not owner.pending_invites
     finally:
         if relay is not None:
-            await relay.stop()
+            await close_relay(relay)
         transport.close()
         await owner.wait_closed()
         for sock in (source, destination, bound_left, bound_right, signaling, stranger):

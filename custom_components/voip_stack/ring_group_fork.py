@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -115,6 +116,7 @@ def build_ring_group_fork(
     preflight_failures: list[PreflightFailure],
     on_ringing: Callable[[], None] | None = None,
     on_leg_state: Callable[[OutboundLeg, str], None] | None = None,
+    on_leg_close: Callable[[OutboundLeg, LegCloseMode], Awaitable[None]] | None = None,
     ring_timeout: float | None = None,
     follow_redirect: Callable[..., Awaitable[DialOutcome]] | None = None,
 ) -> tuple[
@@ -226,10 +228,12 @@ def build_ring_group_fork(
         if mode is LegCloseMode.ANSWERED_ELSEWHERE:
             outbound.client.cancel_reason = "answered_elsewhere"
         try:
-            await async_close_outbound_leg(
-                outbound, bye_or_cancel=mode in {LegCloseMode.CANCEL_OR_BYE, LegCloseMode.BYE,
-                                               LegCloseMode.ANSWERED_ELSEWHERE},
-            )
+            if on_leg_close is not None:
+                await on_leg_close(outbound, mode)
+            else:
+                await async_close_outbound_leg(
+                    outbound, bye_or_cancel=mode is not LegCloseMode.CLOSE,
+                )
         finally:
             if on_leg_state is not None:
                 on_leg_state(outbound, "closed")
@@ -296,8 +300,20 @@ def group_leg_observer(hass, registry, session):
             return
         identity = outbound.client.dialog_ids.call_id
         if state == "closed":
-            registry.remove_leg(token.call_id, identity)
+            leg = session.legs.get(identity)
+            if leg is not None:
+                if not leg.closed:
+                    raise RuntimeError("A fork CallLeg must finish closing before removal")
+                registry.remove_leg(token.call_id, identity)
             return
+        # A redirect may later reuse the OutboundLeg container for a different
+        # physical candidate. This closer owns this exact client and streams.
+        owned_attempt = replace(outbound)
+
+        async def close(reason):
+            await async_close_outbound_leg(owned_attempt,
+                bye_or_cancel=reason != LegCloseMode.CLOSE.value)
+
         registry.add_leg(
             token.call_id,
             identity,
@@ -312,11 +328,44 @@ def group_leg_observer(hass, registry, session):
             state=state,
             endpoint_id=outbound.endpoint_id,
             dialog=outbound.client,
+            closer=close,
             generation=token.generation,
         )
         publish_bridge_projection(hass, session, event_type="state_changed")
 
     return observe
+
+
+def group_leg_closer(registry, session):
+    """Drain the exact signaling owner before withdrawing a fork projection."""
+    token = session.token
+
+    async def close(outbound, mode):
+        identity = outbound.client.dialog_ids.call_id
+        leg = session.legs.get(identity)
+        if leg is not None and leg.dialog is outbound.client:
+            await leg.close(mode.value)
+            if (registry.get_session(token.call_id, generation=token.generation) is session
+                    and session.legs.get(identity) is leg):
+                registry.remove_leg(token.call_id, identity)
+            return
+        # A later tier may have prepared transports but never have sent an
+        # INVITE or published a CallLeg. Its pending owner is still explicit.
+        pending = registry.get_leg_media(token.call_id, identity)
+        relay = outbound.video_relay
+        owns_pending = (registry.get_session(token.call_id, generation=token.generation) is session
+            and identity not in session.legs and pending is not None
+            and (pending.audio is not None and pending.audio is outbound.client.audio_media
+                 or pending.video is not None and relay is not None
+                 and pending.video is relay.right_stream))
+        try:
+            await async_close_outbound_leg(outbound, bye_or_cancel=mode is not LegCloseMode.CLOSE)
+        finally:
+            if owns_pending and registry.get_leg_media(token.call_id, identity) is pending:
+                registry.release_resource(token.call_id, f"media_leg:{pending.identity}", value=pending)
+                await pending.close(mode.value)
+
+    return close
 
 
 async def run_owned_ring_group_fork(

@@ -29,13 +29,11 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
     new = None
     committed = False
     descriptor = None
-    staged_rtcp = None
+    audio = None
 
     async def rollback():
         if committed:
             return
-        if staged_rtcp is not None:
-            await staged_rtcp.close()
         release_media_reservation(descriptor)
         grant.pending_call_id = ""
         grant.release()
@@ -73,6 +71,9 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
             video_port=video_port,
             video_format=invite.answer_video_format if video_port else None,
             video_direction=video_direction)
+        from .sip_server_state import answered_media_contract
+        accepted = answered_media_contract(invite, answer)
+        descriptor["invite"] = accepted
         policies = tuple(sorted(set((*old.endpoint_claims, *grant.original.endpoint_claims,
             *(old.metadata.get("policy_endpoint_ids") or ()),
             *(grant.original.metadata.get("policy_endpoint_ids") or ())))))
@@ -83,18 +84,21 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
                 dest_endpoint_id=endpoint_id, target_endpoint_id=endpoint_id, endpoint_id=endpoint_id,
                 inbound_trunk_id=invite.trunk_id, policy_endpoint_ids=policies)
         grant.pending_call_id = new.call_id
-        if invite.audio_rtcp_allowed and invite.audio_rtcp_min_interval > 0:
-            from .audio_rtcp import AudioRtcpSession
-            from .core.rtp import AudioRtpSenderState
-            source = AudioRtpSenderState.create()
-            source.use_clock_rate(invite.send_format.rtp_clock_rate)
-            descriptor["audio_rtp_source"] = source
-            staged_rtcp = AudioRtcpSession(local_port=local_port + 1,
-                remote_host=invite.remote_audio_rtcp_host or invite.remote_rtp_host,
-                remote_port=invite.remote_audio_rtcp_port or invite.remote_rtp_port + 1,
-                local_ssrc=source.ssrc, clock_rate=invite.send_format.rtp_clock_rate,
-                minimum_interval=invite.audio_rtcp_min_interval)
-            await staged_rtcp.start(start_reports=False)
+        from .sip_bridge import acquire_leg_audio
+        audio = acquire_leg_audio(hass, invite, local_port,
+            reservation=descriptor.get("rtp_reservation"))
+        descriptor["audio_leg"], descriptor["audio_rtp_source"] = audio, audio.sender
+        if video_port:
+            from .media_ports import acquire_media_stream, attach_leg_media
+            from .sip_bridge import invite_video_rtp_peer
+            from .video_media_leg import video_leg
+            stream = acquire_media_stream(hass, video_port,
+                reservation=descriptor.get("rtp_reservation"),
+                rtp_socket=descriptor["video_rtp_socket"], rtcp_socket=descriptor["video_rtcp_socket"])
+            attach_leg_media(hass, new.call_id, invite.call_id, "video", stream)
+            descriptor.update(video_stream=stream, video_leg_id=invite.call_id)
+            video_leg(stream, invite_video_rtp_peer(accepted))
+        await audio.start(reporting=False)
     except BaseException:
         await rollback()
         raise
@@ -112,11 +116,6 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
         nonlocal committed
         validate()
         with SessionHandoff(calls, old, new):
-            if staged_rtcp is not None:
-                async def close_rtcp(_reason):
-                    await staged_rtcp.close()
-                new.add_resource(f"audio_rtcp:{local_port}", staged_rtcp, close_rtcp,
-                    stage=CleanupStage.MEDIA)
             calls.claim_endpoint(new.call_id, grant.endpoint_id, role="source")
             calls.transfer_endpoint_claim(old.call_id, new.call_id, endpoint_id)
             # The predecessor's terminal projection must not end the browser
@@ -139,9 +138,7 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
             calls.transition(new.call_id, state="in_call", owner="ha_softphone",
                 media_client_id=descriptor["media_client_id"], session_device_id=endpoint.device_id)
         committed = True
-        if staged_rtcp is not None:
-            staged_rtcp.close_with_media = False
-            staged_rtcp.enable_reports()
+        audio.enable_reports()
         grant.release()
         from .core.media.bridge import plan_browser_audio
         browser_audio = plan_browser_audio(invite.send_format, invite.recv_format)

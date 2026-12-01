@@ -164,9 +164,13 @@ class PcmFrameConverter:
     def has_pending_pcm(self) -> bool:
         return bool(self._pending.shape[1])
 
-    def convert(self, data: bytes, *, final_fragment=False) -> list[bytes]:
+    @property
+    def pending_samples(self) -> int:
+        return self._pending.shape[1]
+
+    def convert(self, data: bytes, *, final_fragment=False, variable_input=False) -> list[bytes]:
         """Convert a quantum; retirement may supply one aligned final fragment."""
-        variable_packet = not self.requires_fixed_input or final_fragment
+        variable_packet = not self.requires_fixed_input or final_fragment or variable_input
         if variable_packet:
             stride = self.src.container_bytes_per_sample * self.src.channels
             valid_length = bool(data) and len(data) % stride == 0

@@ -8,6 +8,8 @@ import time
 
 import pytest
 
+from .permanent_media_support import make_relay, close_relay, make_audio_leg
+
 from .voip_phase1_support import sip_rtp_bridge, audio_format, sdp
 from custom_components.voip_stack.audio_rtcp import AudioRtcpSession, ReceptionReport, report_interval, audio_rtcp_target
 
@@ -183,31 +185,15 @@ async def test_relay_reports_actual_admitted_and_forwarded_audio_on_both_owned_p
         sock.setblocking(False)
         sockets.append(sock)
         return sock
-    def pair():
-        for _attempt in range(100):
-            audio = datagram()
-            control = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            try:
-                control.bind(("127.0.0.1", audio.getsockname()[1] + 1))
-            except (OSError, OverflowError):
-                audio.close()
-                control.close()
-                continue
-            control.setblocking(False)
-            sockets.append(control)
-            return audio, control
-        raise AssertionError("No adjacent audio RTP/RTCP ports")
     left_rtp, left_rtcp, right_rtp, right_rtcp = [datagram() for _ in range(4)]
-    left_pair, right_pair = pair(), pair()
     fmt = audio_format.AudioFormat(8000, frame_ms=20)
     wire = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
-    relay = sip_rtp_bridge.SipRtpRelay(
+    relay = make_relay(
         left=sip_rtp_bridge.RtpPeer("127.0.0.1", left_rtp.getsockname()[1], 8, fmt,
             rtcp_host="127.0.0.1", rtcp_port=left_rtcp.getsockname()[1], rtcp_minimum_interval=5, rtp_format=wire, send_rtp_format=wire),
         right=sip_rtp_bridge.RtpPeer("127.0.0.1", right_rtp.getsockname()[1], 8, fmt,
             rtcp_host="127.0.0.1", rtcp_port=right_rtcp.getsockname()[1], rtcp_minimum_interval=5, rtp_format=wire, send_rtp_format=wire),
-        left_port=left_pair[0].getsockname()[1], right_port=right_pair[0].getsockname()[1])
-    relay.adopt_audio_sockets((*left_pair, *right_pair))
+        )
     try:
         await relay.start()
         for sequence in (100, 102):
@@ -234,12 +220,15 @@ async def test_relay_reports_actual_admitted_and_forwarded_audio_on_both_owned_p
             assert source == received_ssrc and loss & 0xFFFFFF == expected_loss
         owners = tuple(relay.audio_rtcp.values())
         await relay.stop()
+        assert all(not owner.closed for owner in owners)
+        await close_relay(relay)
         for control in (left_rtcp, right_rtcp):
             raw, _ = await asyncio.wait_for(loop.sock_recvfrom(control, 4096), 2)
             assert [kind for kind, _, _ in packets(raw)] == [200, 202, 203]
-        assert not relay.audio_rtcp and all(owner.closed and owner.task is None for owner in owners)
+        assert all(owner.closed and owner.task is None for owner in owners)
+        assert relay.left_media.closed and relay.right_media.closed
     finally:
-        await relay.stop()
+        await close_relay(relay)
         for sock in sockets:
             sock.close()
 
@@ -301,28 +290,28 @@ async def test_failed_bind_closes_the_provided_descriptor():
         await owner.close()
 
 
-async def test_concurrent_factory_retains_the_same_descriptor_and_closes_only_unused_fd():
-    from custom_components.voip_stack.audio_rtcp import async_get_or_create
-    from custom_components.voip_stack.endpoint_session import EndpointCallSession, TerminationIntent
-    sockets = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2)]
-    for sock in sockets:
-        sock.bind(("127.0.0.1", 0))
-    session = EndpointCallSession("rtcp-factory", 1)
-    arguments = dict(remote_host="127.0.0.1", remote_port=59999, local_ssrc=123,
-                     clock_rate=16000, minimum_interval=5)
-    rtp_port = sockets[0].getsockname()[1] - 1
+async def test_concurrent_leg_start_retains_both_descriptors_and_single_rtcp_owner():
+    fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+    leg = make_audio_leg(sip_rtp_bridge.RtpPeer("127.0.0.1", 59998, 8, fmt.audio_format,
+        rtp_format=fmt, send_rtp_format=fmt, rtcp_host="127.0.0.1", rtcp_port=59999,
+        rtcp_minimum_interval=5))
+    sockets = leg.stream.rtp_socket, leg.stream.rtcp_socket
+    descriptors = tuple(sock.fileno() for sock in sockets)
     try:
-        first, second = await asyncio.gather(*(
-            async_get_or_create(None, session, None, rtp_port, rtcp_socket=sock, **arguments)
-            for sock in sockets))
-        assert first is second and first.bound_socket is sockets[0]
-        assert sockets[0].fileno() >= 0 and sockets[1].fileno() == -1
-        reused = await async_get_or_create(None, session, None, rtp_port, rtcp_socket=sockets[0], **arguments)
-        assert reused is first and sockets[0].fileno() >= 0
+        await asyncio.gather(leg.start(), leg.start())
+        owner = leg.rtcp
+        assert owner.bound_socket is sockets[1]
+        assert tuple(sock.fileno() for sock in sockets) == descriptors
+        transports = leg.stream.rtp_transport, leg.stream.rtcp_transport
+        await leg.start()
+        assert leg.rtcp is owner and owner.transport is transports[1]
+        assert (leg.stream.rtp_transport, leg.stream.rtcp_transport) == transports
+        assert tuple(sock.fileno() for sock in sockets) == descriptors
     finally:
-        await session.terminate(TerminationIntent("test_complete"))
-        for sock in sockets:
-            sock.close()
+        await leg.close()
+    assert all(sock.fileno() == -1 for sock in sockets)
+    assert owner.closed and owner.task is None
+
 
 @pytest.mark.asyncio
 async def test_negotiated_quiet_owner_keeps_fd_counters_and_reenables_without_rebind():

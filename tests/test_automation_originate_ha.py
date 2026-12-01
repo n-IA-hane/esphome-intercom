@@ -322,7 +322,9 @@ async def lab(hass, monkeypatch, socket_enabled):
         await runtime.phonebook.async_close()
     from custom_components.voip_stack.endpoint_session import TerminationIntent
     for session in list(calls.sessions.values()):
-        await calls.request_termination(session.call_id, TerminationIntent("test_done"))
+        task = calls.request_termination(session.call_id, TerminationIntent("test_done"))
+        if task is not None:
+            await task
     if runtime.sip is calls:
         await endpoint_runtime.async_stop_sip_endpoint(hass)
     else:

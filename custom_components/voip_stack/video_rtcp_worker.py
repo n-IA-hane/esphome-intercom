@@ -72,7 +72,8 @@ class VideoRtcpWorkers:
 
     def request_key_frame(self, now: float) -> None:
         if (
-            self.session.remote_connection_held
+            not self.session.media_current
+            or self.session.remote_connection_held
             or self.state.route.latched_ssrc is None
             or now - self.state.last_keyframe_feedback < self.keyframe_feedback_interval
         ):
@@ -154,6 +155,7 @@ class VideoRtcpWorkers:
                 pass
             if (
                 self.closed.is_set()
+                or not self.session.media_current
                 or self.session.remote_connection_held
                 or self.transport is None
             ):

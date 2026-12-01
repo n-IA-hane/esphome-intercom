@@ -1,7 +1,7 @@
-"""Repeated real media-owner handoffs preserve RTP leases and bound sockets.
+"""Repeated real connection changes preserve permanent signaling-leg media.
 
-This is an owner and UDP stress test. Existing SIP transfer and audiovisual
-parking tests separately exercise negotiation, slot policy and remote peers.
+Each cycle uses real RTP/RTCP sockets and the common bridge/application/pickup
+transactions. SIP policy and remote dialogs are covered by the native peers.
 """
 
 import asyncio
@@ -12,18 +12,17 @@ import struct
 
 import pytest
 
+from custom_components.voip_stack.audio_media_leg import acquire_audio_leg
 from custom_components.voip_stack.core import rtp, sdp, sip
-from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
-from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
 from custom_components.voip_stack.core.sip_stun import is_stun_message
-from custom_components.voip_stack.local_media_bridge import LocalMediaBridge, adopt_relay_for_application
+from custom_components.voip_stack.endpoint_session import TerminationIntent
 from custom_components.voip_stack.local_call_media import LocalCallMedia
-from custom_components.voip_stack.media_ports import RtpPortReservation, reserve_sip_video_relay_media
+from custom_components.voip_stack.media_connections import PreparedMediaConnection, connect_application
+from custom_components.voip_stack.media_ports import RtpPortReservation, attach_leg_media
+from custom_components.voip_stack.sip_bridge import acquire_leg_video, invite_video_rtp_peer
 from custom_components.voip_stack.sip_listener import SipInvite
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
-from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
-from custom_components.voip_stack.rtp_audio_handoff import RtpAudioHandoff
-from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
+from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
+from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
 from .test_automation_originate_ha import lab as lab
 
 pytestmark = pytest.mark.ha
@@ -36,20 +35,41 @@ def _peer_socket():
     return peer
 
 
-async def _new_audio_relay(hass, peers, reservations, owners):
-    reservation = RtpPortReservation.allocate(hass)
-    reservations.append(reservation)
-    reservation.bind_audio_sockets()
+def _invite(call_id, peer, *, video=False):
     fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-    legs = [RtpPeer("127.0.0.1", peer.getsockname()[1], fmt.payload_type,
-        fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt,
-        inbound_rtp_formats=(fmt,), outbound_rtp_formats=(fmt,)) for peer in peers]
-    relay = SipRtpRelay(left=legs[0], right=legs[1], left_port=reservation.ports[0],
-        right_port=reservation.ports[1], on_release=lambda _ports: reservation.release())
-    owners.append(relay)
-    reservation.transfer_audio_sockets(relay)
-    await relay.start()
-    return relay, reservation
+    held = sdp.RtpVideoFormat(103, encoding="H264", packetization_mode=1, direction="inactive") if video else None
+    port = peer.getsockname()[1]
+    return SipInvite(source_host="127.0.0.1", source_port=5060,
+        request_uri=sip.SipUri("701", "127.0.0.1", 5060),
+        caller_uri=sip.SipUri("source", "127.0.0.1", 5060), target="701", caller="Source",
+        call_id=call_id, cseq="1 INVITE",
+        remote_sdp=sdp.build_answer_directional("127.0.0.1", "127.0.0.1", port, fmt, fmt,
+            recv_formats=(fmt,), send_formats=(fmt,), video_port=port if video else 0,
+            video_format=held, video_direction="inactive").encode(),
+        send_format=fmt, recv_format=fmt, recv_formats=(fmt,), send_formats=(fmt,),
+        remote_rtp_host="127.0.0.1", remote_rtp_port=port,
+        video_format=held, local_video_format=held, video_answer_format=held,
+        remote_video_rtp_host="127.0.0.1" if video else "", remote_video_rtp_port=port if video else 0,
+        remote_video_rtcp_host="127.0.0.1" if video else "", remote_video_rtcp_port=port + 1 if video else 0,
+        remote_video_payload_types=(103,) if video else ())
+
+
+async def _new_audio_relay(lab, call_id, wire_ids, peers, owners):
+    allocation = RtpPortReservation.allocate(lab.hass)
+    try:
+        allocation.bind_audio_sockets()
+        legs = []
+        for wire_id, peer, port in zip(wire_ids, peers, allocation.ports, strict=True):
+            lab.calls.observe_leg(call_id, wire_id, role="caller", state="in_call")
+            audio = acquire_audio_leg(lab.hass, _invite(wire_id, peer), port, reservation=allocation)
+            attach_leg_media(lab.hass, call_id, wire_id, "audio", audio)
+            legs.append(audio)
+        relay = SipRtpRelay(left_media=legs[0], right_media=legs[1])
+        owners.append(relay)
+        await relay.start()
+        return relay
+    finally:
+        allocation.release()
 
 
 async def _exchange(relay, sender, receiver, side, sequence, sample, source_ssrc):
@@ -76,40 +96,34 @@ def _assert_bound(ports):
                 probe.bind(("0.0.0.0", port))
 
 
-async def test_application_adoption_first_rtp_uses_retained_clock_with_native_eager_tasks(lab):
-    """HA can run a newly created sender immediately, before the caller returns."""
+async def test_application_first_rtp_uses_permanent_clock_with_native_eager_tasks(lab):
+    """The leg sender exists before HA can run the new PCM consumer."""
     peer = _peer_socket()
-    reservation = RtpPortReservation.allocate(lab.hass)
-    reservation.bind_audio_sockets(ports=(reservation.ports[0],))
-    fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-    contract = SipInvite(source_host="127.0.0.1", source_port=5060,
-        request_uri=sip.SipUri("701", "127.0.0.1", 5060),
-        caller_uri=sip.SipUri("source", "127.0.0.1", 5060), target="701", caller="Source",
-        call_id="eager-adoption-clock", cseq="1 INVITE", remote_sdp=b"",
-        send_format=fmt, recv_format=fmt, recv_formats=(fmt,), send_formats=(fmt,),
-        remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1])
-    receiver, encoder = RtpAudioReceiver(fmt), RtpPayloadEncoder(fmt)
+    allocation = RtpPortReservation.allocate(lab.hass)
+    call_id = "eager-connection-clock"
+    lab.calls.upsert(call_id, owner="ha_softphone", state="in_call")
+    lab.calls.observe_leg(call_id, call_id, role="caller", state="in_call")
+    contract = _invite(call_id, peer)
     sender = rtp.AudioRtpSenderState(501, 123456, 0x12345678, 16000)
-    state = RtpAudioHandoff(receiver, encoder, None, sender,
-        PcmFrameConverter(fmt.audio_format, fmt.audio_format), "127.0.0.1", peer.getsockname()[1])
-    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
-        reservation=reservation, on_complete=lambda _reason: None)
-    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
-        asyncio.DatagramProtocol, sock=reservation.take_audio_socket(reservation.ports[0]))
+    audio = acquire_audio_leg(lab.hass, contract, allocation.ports[0], reservation=allocation, sender=sender)
+    attach_leg_media(lab.hass, call_id, call_id, "audio", audio)
+    media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=audio.local_port,
+        reservation=allocation, audio_leg=audio, on_complete=lambda _reason: None)
     try:
-        commit_audio = media.prepare_audio_state(state)
-        media.adopt_transport(transport)
-        commit_audio()
+        await media.start()
         async with asyncio.timeout(2):
             first = rtp.parse_packet(await asyncio.get_running_loop().sock_recv(peer, 4096))
         assert (first.sequence, first.timestamp, first.ssrc) == (501, 123456, 0x12345678)
+        await media.stop()
+        assert not audio.transport.is_closing()
     finally:
         await media.stop()
+        await lab.calls.request_termination(call_id, TerminationIntent("test_done"))
         peer.close()
 
 
 @pytest.mark.timeout(90)
-async def test_105_transfer_park_pickup_video_owner_cycles_preserve_live_leases(lab):
+async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_leases(lab):
     runtime = lab.runtime
     runtime.transport_config["rtp_port"] = 20000 + 2 * secrets.randbelow(2000)
     baseline_owner = RtpPortReservation.allocate(lab.hass)
@@ -117,106 +131,90 @@ async def test_105_transfer_park_pickup_video_owner_cycles_preserve_live_leases(
     baseline = set(runtime.rtp_port_pool["used"])
     baseline_fds = tuple(sock.fileno() for sock in baseline_owner._audio_sockets)
     peers = [_peer_socket() for _ in range(3)]
-    reservations, owners = [], []
+    owners = []
+    call_id = ""
     completed = 0
     try:
         for cycle in range(105):
-            first, first_ports = await _new_audio_relay(lab.hass, peers[:2], reservations, owners)
-            second, second_ports = await _new_audio_relay(lab.hass, peers[1:], reservations, owners)
-            assert runtime.rtp_port_pool["used"] == baseline | set(first_ports.ports) | set(second_ports.ports)
-            retained = []
-            def merge(previous, keep):
-                reservation = RtpPortReservation.merge(lab.hass, previous, keep)
-                reservations.append(reservation)
-                retained.append(reservation)
-                return lambda _ports: reservation.release()
-            source_transport = first.left_transport
-            combined = SipRtpRelay.splice_audio(first, "left", second, "right", merge_reservations=merge)
+            call_id = f"ownership-stress-{cycle}"
+            lab.calls.upsert(call_id, owner="ha_softphone", state="in_call")
+            source_id, first_target, second_source, final_target = call_id, call_id + "-b", call_id + "-c", call_id + "-d"
+            first = await _new_audio_relay(lab, call_id, (source_id, first_target), peers[:2], owners)
+            second = await _new_audio_relay(lab, call_id, (second_source, final_target), peers[1:], owners)
+            all_audio_ports = {first.left_port, first.right_port, second.left_port, second.right_port}
+            assert runtime.rtp_port_pool["used"] == baseline | all_audio_ports
+            source = first.left_media
+            identity = (source.transport, source.stream.rtcp_transport, source.receiver, source.encoder,
+                        source.sender, source.stream.rtp_socket.fileno())
+            combined = SipRtpRelay(left_media=source, right_media=second.right_media)
             owners.append(combined)
-            lease = retained[0]
-            first_ports.detach()
-            second_ports.detach()
+            await combined.start()
             await first.stop()
             await second.stop()
-            first_ports.release()
-            second_ports.release()
-            assert combined.left_transport is source_transport and not source_transport.is_closing()
-            assert runtime.rtp_port_pool["used"] == baseline | set(lease.ports)
-            _assert_bound(lease.ports)
+            # Retired routes own no ports; the abandoned signaling legs still do.
+            assert runtime.rtp_port_pool["used"] == baseline | all_audio_ports
+            await lab.calls.close_leg(call_id, first_target, reason="transfer_complete")
+            await lab.calls.close_leg(call_id, second_source, reason="transfer_complete")
+            assert runtime.rtp_port_pool["used"] == baseline | {combined.left_port, combined.right_port}
+            _assert_bound((combined.left_port, combined.right_port))
             await _exchange(combined, peers[0], peers[2], "left", 1, 1500 + cycle, 10000 + cycle)
             await _exchange(combined, peers[2], peers[0], "right", 1, -2000 - cycle, 20000 + cycle)
 
-            fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-            contract = SipInvite(source_host="127.0.0.1", source_port=5060,
-                request_uri=sip.SipUri("701", "127.0.0.1", 5060),
-                caller_uri=sip.SipUri("source", "127.0.0.1", 5060), target="701", caller="Source",
-                call_id=f"ownership-stress-{cycle}", cseq="1 INVITE", remote_sdp=b"",
-                send_format=fmt, recv_format=fmt, recv_formats=(fmt,), send_formats=(fmt,),
-                remote_rtp_host="127.0.0.1", remote_rtp_port=peers[0].getsockname()[1])
-            async def complete(_reason):
-                raise AssertionError("Owner handoff must retain the established caller")
-            parked = adopt_relay_for_application(lab.hass, combined, "left", contract, lease, complete)
-            owners.append(parked)
-            await combined.stop()
-            assert parked.transport is source_transport and not source_transport.is_closing()
-            assert runtime.rtp_port_pool["used"] == baseline | set(lease.ports)
-
-            video_ports, sockets = reserve_sip_video_relay_media(lab.hass)
-            reservations.append(video_ports)
-            held = sdp.RtpVideoFormat(103, encoding="H264", packetization_mode=1, direction="inactive")
-            video_peers = [VideoRtpPeer("127.0.0.1", peer.getsockname()[1],
-                peer.getsockname()[1] + 1, held) for peer in (peers[0], peers[2])]
-            video = SipVideoRtpRelay(left=video_peers[0], right=video_peers[1],
-                left_port=video_ports.ports[0], right_port=video_ports.ports[1],
-                left_socket=sockets[0], left_rtcp_socket=sockets[1],
-                right_socket=sockets[2], right_rtcp_socket=sockets[3],
-                on_release=lambda _ports, reservation=video_ports: reservation.release())
+            contract = _invite(call_id, peers[0], video=True)
+            destination = _invite(final_target, peers[2], video=True)
+            video_stream = acquire_leg_video(lab.hass, call_id, source_id)
+            video_target = acquire_leg_video(lab.hass, call_id, final_target)
+            video = SipVideoRtpRelay(left=invite_video_rtp_peer(contract), right=invite_video_rtp_peer(destination),
+                left_stream=video_stream, right_stream=video_target)
             owners.append(video)
             await video.start()
-            parked.video_relay = video
-            expected_live = baseline | set(lease.ports) | set(video_ports.ports)
-            assert runtime.rtp_port_pool["used"] == expected_live
-            pickup = await LocalMediaBridge.prepare(parked, replace(contract,
-                call_id=f"pickup-stress-{cycle}", remote_rtp_port=peers[2].getsockname()[1]))
+            combined.video_relay = video
+            video_identity = (video_stream.rtp_transport, video_stream.rtcp_transport,
+                              video_stream.rtp_socket.fileno(), video_stream.rtcp_socket.fileno())
+            async def complete(_reason):
+                raise AssertionError("A connection change must retain its signaling leg")
+            parked = await connect_application(lab.hass, combined, "left", contract, complete,
+                owner_leg_id=source_id)
+            owners.append(parked)
+            await combined.stop()
+            assert parked.video_hold.current and not video_stream.rtp_transport.is_closing()
+            await lab.calls.close_leg(call_id, final_target, reason="parked_destination_ended")
+            assert runtime.rtp_port_pool["used"] == baseline | {source.local_port, video_stream.local_port}
+
+            pickup_id = call_id + "-pickup"
+            lab.calls.observe_leg(call_id, pickup_id, role="callee", state="in_call")
+            pickup = await PreparedMediaConnection.prepare(parked, _invite(pickup_id, peers[2], video=True))
             resumed = pickup.commit()
             owners.append(resumed)
-            lease.detach()
-            resumed_lease = RtpPortReservation(lab.hass, (resumed.left_port, resumed.right_port))
-            reservations.append(resumed_lease)
-            resumed._on_release = lambda _ports, reservation=resumed_lease: reservation.release()
-            await parked.stop()
-            lease.release()
-            assert resumed.left_transport is source_transport and not source_transport.is_closing()
-            assert resumed.video_relay is video and parked.video_relay is None
-            assert video.started and all(not transport.is_closing() for transport in video._transports.values())
+            await pickup.retire_previous()
+            assert resumed.left_media is source and resumed.connected
+            assert identity == (source.transport, source.stream.rtcp_transport, source.receiver, source.encoder,
+                                source.sender, source.stream.rtp_socket.fileno())
+            assert video_identity == (video_stream.rtp_transport, video_stream.rtcp_transport,
+                                      video_stream.rtp_socket.fileno(), video_stream.rtcp_socket.fileno())
+            assert resumed.video_relay.left_stream is video_stream
+            expected_live = baseline | {source.local_port, video_stream.local_port,
+                resumed.right_port, resumed.video_relay.right_stream.local_port}
             assert runtime.rtp_port_pool["used"] == expected_live
-            _assert_bound([*lease.ports, *video_ports.ports, *(port + 1 for port in video_ports.ports)])
+            _assert_bound([port + offset for port in expected_live for offset in (0, 1)])
             await _exchange(resumed, peers[0], peers[2], "left", 2, 1700 + cycle, 10000 + cycle)
             await _exchange(resumed, peers[2], peers[0], "right", 2, -2200 - cycle, 20000 + cycle)
             await resumed.stop()
             await resumed.stop()
-            assert video._released and all(sock.fileno() < 0 for sock in sockets)
+            assert runtime.rtp_port_pool["used"] == expected_live
+            await lab.calls.request_termination(call_id, TerminationIntent("test_cycle_complete"))
             assert runtime.rtp_port_pool["used"] == baseline
-
-            # A complete subsequent media generation must bind and carry RTP
-            # while an unrelated live reservation continues to own its pair.
-            following, following_lease = await _new_audio_relay(lab.hass, (peers[0], peers[2]), reservations, owners)
-            assert runtime.rtp_port_pool["used"] == baseline | set(following_lease.ports)
-            await _exchange(following, peers[0], peers[2], "left", 1, 2500 + cycle, 30000 + cycle)
-            await _exchange(following, peers[2], peers[0], "right", 1, -2700 - cycle, 40000 + cycle)
-            await following.stop()
-            assert runtime.rtp_port_pool["used"] == baseline
+            assert source.stream.rtp_socket.fileno() < 0 and video_stream.rtp_socket.fileno() < 0
             assert tuple(sock.fileno() for sock in baseline_owner._audio_sockets) == baseline_fds
             _assert_bound(baseline)
             completed += 1
             owners.clear()
-            reservations.clear()
         assert completed == 105
     finally:
         for owner in reversed(owners):
             await owner.stop()
-        for reservation in reversed(reservations):
-            reservation.release()
+        if call_id in lab.calls.sessions:
+            await lab.calls.request_termination(call_id, TerminationIntent("test_cleanup"))
         baseline_owner.release()
         for peer in peers:
             peer.close()

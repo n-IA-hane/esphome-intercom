@@ -132,6 +132,30 @@ path_mode=$(
 
 pytest_args=(tests -q --tb=short)
 ha_tests=(
+  tests/test_local_call_media_shutdown_ha.py
+  tests/test_browser_parking_atomic_ha.py
+  tests/test_local_browser_retirement_ha.py
+  tests/test_local_route_retirement_ha.py
+  tests/test_retained_source_video_intent_ha.py
+  tests/test_bridge_source_video_contract_wire_ha.py
+  tests/test_browser_video_generation_admission_ha.py
+  tests/test_conference_media_transition_ha.py
+  tests/test_parked_codec_change_ha.py
+  tests/test_sip_media_finalization_ha.py
+  tests/test_video_hold_activation_ha.py
+  tests/test_direct_camera_witness_ha.py
+  tests/test_preanswered_media_owner_ha.py
+  tests/test_prepared_video_transcoder_ha.py
+  tests/test_video_answer_contract_ha.py
+  tests/test_browser_media_descriptors_ha.py
+  tests/test_queue_join_waiting_caller_ha.py
+  tests/test_prepared_endpoint_compensation_ha.py
+  tests/test_uas_local_refresh_media_ha.py
+  tests/test_uas_gateway_refresh_ha.py
+  tests/test_local_transfer_atomic_ha.py
+  tests/test_parking_atomic_owner_ha.py
+  tests/test_permanent_audio_leg_ha.py
+  tests/test_video_leg_connections_ha.py
   tests/test_uas_video_rejected_audio_ha.py
   tests/test_debug_capture_media_ha.py
   tests/test_forward_default_local_call_ha.py

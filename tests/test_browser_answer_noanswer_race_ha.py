@@ -1,7 +1,6 @@
 """Public two-browser Answer arbitration at the phone's voicemail deadline."""
 
 import asyncio
-import socket
 import struct
 
 import pytest
@@ -10,7 +9,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.voip_stack.call_scope import call_belongs_to_endpoint
-from custom_components.voip_stack.core import rtp
+from custom_components.voip_stack import audio_ws
 from custom_components.voip_stack.endpoint_session import TerminationIntent
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.phone_policy import PhonePolicy
@@ -20,6 +19,9 @@ from custom_components.voip_stack.websocket_api import CALL_EVENT, _ha_softphone
 
 from .test_automation_originate_ha import lab as lab
 from .test_browser_phone_policy_ha import browser_lab as browser_lab
+from .test_retained_browser_video_handoff_ha import attach_recipient_audio
+from types import SimpleNamespace
+from aiohttp import WSMsgType
 
 pytestmark = pytest.mark.ha
 
@@ -49,6 +51,7 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
     ))
     ringing = asyncio.Event()
     recording = asyncio.Event()
+    application_answered = asyncio.Event()
     projections = []
 
     @callback
@@ -59,14 +62,14 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
         if event.data.get("event_type") == "answered":
             application = current.calls.resource_for(event.data["call_id"], "voicemail")
             if application is not None and application.playback is not None:
-                application.playback.attach(recording)
-                application.playback.ready(recording)
+                application_answered.set()
         if event.data.get("event_type") == "voicemail_recording":
             recording.set()
 
     unsubscribe = current.hass.bus.async_listen(CALL_EVENT, observe)
     call_id = ""
-    source_socket = None
+    audio_state = SimpleNamespace(lab=current, call_id="", tasks=[])
+    browser = None
     try:
         await current.hass.services.async_call("voip_stack", "call", {
             "device_id": "device-browser", "destination": "kitchen",
@@ -110,6 +113,10 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
                 assert current.bridge.receive_audio_nowait(call_id, receiver, peer.token) == pcm
         else:
             deadline._expired()  # Commit the actual fallback before delivering Answer.
+            await asyncio.wait_for(application_answered.wait(), 3)
+            audio_state.call_id = call_id
+            browser_audio, browser = await attach_recipient_audio(audio_state,
+                current.runtime.endpoints.require("browser"), client_id="caller-browser-A")
             await asyncio.wait_for(recording.wait(), 3)
             application = current.calls.resource_for(call_id, "voicemail")
             media = current.calls.resource_for(call_id, "relay")
@@ -139,28 +146,30 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
             assert _ha_softphone_store(current.hass, "browser")["state"] == "in_call"
             assert _ha_softphone_store(current.hass, "kitchen")["state"] == "idle"
             assert current.bridge.get_call(call_id) is None
-            assert not current.runtime.media.owners_for("audio")
+            owner_key = f"browser|{call_id}"
+            assert current.runtime.media.owners_for("audio")[owner_key].websocket is browser
             assert not current.runtime.media.owners_for("video")
+            assert browser_audio.audio_leg is current.calls.get_leg_media(call_id, "browser:browser").audio
+            assert media.audio_leg is current.calls.get_leg_media(call_id, "local:browser").audio
 
             # Independently decode caller PCM after both rejections; the fallback lives.
             received = asyncio.Event()
             decoded = []
-            detach = media.decoder.add_pcm_observer(
-                lambda pcm, *_args: (decoded.append(pcm), received.set())
-            )
+            def observed(pcm, *_args):
+                if any(pcm):
+                    decoded.append(pcm)
+                    received.set()
+            detach = media.decoder.add_pcm_observer(observed)
             try:
-                source_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                source_socket.setblocking(False)
-                source_socket.bind(("127.0.0.1", application.invite.remote_rtp_port))
-                fmt = application.invite.recv_format
-                samples = fmt.sample_rate * fmt.frame_ms // 1000 * fmt.channels
-                payload = struct.pack(f"!{samples}h", *([1800] * samples))
-                packet = rtp.build_packet(rtp.RtpPacket(fmt.payload_type, 0, 0, 567, payload))
-                await current.hass.loop.sock_sendto(
-                    source_socket, packet, ("127.0.0.1", media.local_rtp_port),
-                )
+                from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+                capture = parse_audio_format_token(browser.json[0]["tx_format"])
+                frame = struct.pack("<h", 1800) * (capture.nominal_frame_bytes // 2)
+                browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY,
+                    data=audio_ws.encode_audio_frame(frame)))
                 await asyncio.wait_for(received.wait(), 2)
-                assert decoded == [struct.pack(f"<{samples}h", *([1800] * samples))]
+                fmt = application.invite.recv_format
+                samples = round(fmt.sample_rate * fmt.frame_ms / 1000) * fmt.channels
+                assert decoded == [struct.pack("<h", 1800) * samples]
             finally:
                 detach()
         assert not any(peer.invites for peer in current.phones)
@@ -168,8 +177,6 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
         record_property("winner", winner)
         record_property("same_call_id", call_id)
     finally:
-        if source_socket is not None:
-            source_socket.close()
         if call_id and current.calls.get_session(call_id) is not None:
             await current.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": "device-browser", "call_id": call_id,
@@ -177,6 +184,12 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
             barrier = current.calls.request_termination(call_id, TerminationIntent("test_done"))
             if barrier is not None:
                 await barrier
+        if browser is not None:
+            browser.force_close()
+        for task in audio_state.tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*audio_state.tasks, return_exceptions=True)
         unsubscribe()
     resources = runtime_resource_snapshot(
         current.calls, detailed=True, rtp_port_pool=current.runtime.rtp_port_pool,

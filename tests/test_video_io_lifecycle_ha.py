@@ -47,23 +47,29 @@ async def test_partial_receive_transcoder_setup_releases_port_and_codec(socket_e
         probe.bind(("127.0.0.1", instances[0].port))
 
 
-async def test_failed_rtp_acquisition_closes_both_detached_sockets(socket_enabled):
+async def test_failed_initial_leg_acquisition_closes_both_owned_sockets(socket_enabled):
     from custom_components.voip_stack.video_ws_io import async_open_video_receiver
 
     rtp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rtcp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     rtp.bind(("127.0.0.1", 0))
     rtcp.bind(("127.0.0.1", 0))
+    from custom_components.voip_stack.media_leg import MediaStream
+    port = rtp.getsockname()[1]
+    stream = MediaStream(port, rtp_socket=rtp, rtcp_socket=rtcp)
     rtp.close()
-    session = SimpleNamespace(rtp_socket=rtp, rtcp_socket=rtcp, local_rtp_port=0)
-    with pytest.raises((OSError, ValueError)):
-        await async_open_video_receiver(session, asyncio.DatagramProtocol())
-    assert rtp.fileno() == rtcp.fileno() == -1
-    assert session.rtp_socket is session.rtcp_socket is None
+    session = SimpleNamespace(media_stream=stream, media_attachment=None, local_rtp_port=port)
+    try:
+        with pytest.raises((OSError, ValueError)):
+            await async_open_video_receiver(session, asyncio.DatagramProtocol(), asyncio.DatagramProtocol())
+        assert rtp.fileno() == rtcp.fileno() == -1
+        assert session.media_attachment is None
+    finally:
+        await stream.close()
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_session_closes_all_io_before_waiting_for_failed_codec_cleanup(monkeypatch, cancel):
+async def test_failed_consumer_closes_only_worker_io_before_codec_cleanup(monkeypatch, cancel):
     from custom_components.voip_stack import video_ws_view as view
 
     class TransportBoundary:
@@ -71,6 +77,9 @@ async def test_session_closes_all_io_before_waiting_for_failed_codec_cleanup(mon
 
         def close(self):
             self.closed = True
+
+        def is_closing(self):
+            return self.closed
 
         def get_extra_info(self, name):
             assert name == "sockname"
@@ -97,7 +106,7 @@ async def test_session_closes_all_io_before_waiting_for_failed_codec_cleanup(mon
 
     async def open_transport(factory, **kwargs):
         protocol = factory()
-        transport = rtp if not acquired else transcode
+        transport = transcode
         acquired.append(transport)
         return transport, protocol
 
@@ -108,6 +117,11 @@ async def test_session_closes_all_io_before_waiting_for_failed_codec_cleanup(mon
         signaling_host="192.0.2.1", rtp_socket=None, rtcp_socket=rtcp, local_rtp_port=41000,
         browser_receive_format=object(), requires_receive_transcoding=True,
         call_id="cleanup-order", recv_video_format=object())
+    from custom_components.voip_stack.media_leg import MediaStream
+    stream = MediaStream(session.local_rtp_port)
+    stream.rtp_transport, stream.rtcp_transport = rtp, rtcp
+    stream.start = AsyncMock()
+    session.media_stream, session.media_attachment = stream, None
     websocket = SimpleNamespace(send_json=AsyncMock(), close=AsyncMock())
     task = asyncio.create_task(view._run_video_session(object(), websocket, session, endpoint_id="desk"))
     try:
@@ -115,7 +129,8 @@ async def test_session_closes_all_io_before_waiting_for_failed_codec_cleanup(mon
         if cancel:
             task.cancel()
         await asyncio.wait_for(cleanup.wait(), 1)
-        assert rtp.closed and rtcp.closed and transcode.closed
+        assert transcode.closed and not rtp.closed and not rtcp.closed
+        assert session.media_attachment is None
         assert not task.done()
     finally:
         release.set()
@@ -124,3 +139,5 @@ async def test_session_closes_all_io_before_waiting_for_failed_codec_cleanup(mon
                 await task
         else:
             await task
+        await stream.close()
+        assert rtp.closed and rtcp.closed

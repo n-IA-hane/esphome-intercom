@@ -50,10 +50,9 @@ def attach_assist_application(hass, session, invite, media, contact_name, local_
     registry.set_pending_invite(session.call_id, invite)
     if registry.resource_for(session.call_id, "preanswered") is None:
         registry.attach_media(session.call_id, {
-            "rtp_reservation": media.reservation,
+            "audio_leg": media.audio_leg,
             "local_rtp_port": media.local_rtp_port,
             "final_response_sent": True,
             "audio_rtp_source": media.rtp_source,
         }, provisional=True)
-        media.release_reservation_on_stop = False
     return application

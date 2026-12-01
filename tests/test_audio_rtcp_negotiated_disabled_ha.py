@@ -51,7 +51,8 @@ async def wait_for(predicate):
 async def test_negotiated_disabled_initially_keeps_pcm_and_no_control_packets(lab, owner_kind):
     from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia
     from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from .permanent_media_support import make_reserved_relay, close_relay
     wire = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
     incoming, control, destination, destination_control = (datagram() for _ in range(4))
     reservation = RtpPortReservation.allocate(lab.hass)
@@ -60,6 +61,7 @@ async def test_negotiated_disabled_initially_keeps_pcm_and_no_control_packets(la
         contract = LocalAudioContract("duplicate-local", "127.0.0.1", incoming.getsockname()[1], wire, wire,
             local_audio_direction="sendrecv", source_host="127.0.0.1", audio_rtcp_min_interval=5, audio_rtcp_allowed=False,
             remote_audio_rtcp_host="127.0.0.1", remote_audio_rtcp_port=control.getsockname()[1])
+        lab.calls.upsert(contract.call_id, state="in_call", owner="automation")
         media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
                               reservation=reservation, on_complete=AsyncMock())
         media.decoder.add_pcm_observer(lambda frame, _format: pcm.append(frame))
@@ -68,19 +70,21 @@ async def test_negotiated_disabled_initially_keeps_pcm_and_no_control_packets(la
             return RtpPeer("127.0.0.1", sock.getsockname()[1], 96, AudioFormat(16000),
             rtp_format=wire, send_rtp_format=wire, rtcp_host="127.0.0.1", rtcp_port=rtcp.getsockname()[1],
             rtcp_minimum_interval=5, audio_rtcp_allowed=False)
-        media = SipRtpRelay(left=peer(incoming, control), right=peer(destination, destination_control),
-            left_port=reservation.ports[0], right_port=reservation.ports[1], on_release=lambda _ports: reservation.release())
+        media = make_reserved_relay(lab.hass, reservation,
+            peer(incoming, control), peer(destination, destination_control))
+        reservation.release()
         media.observe_audio(lambda side, frame, _format: pcm.append(frame) if side == "left" else None)
     try:
         await media.start()
         port = media.local_rtp_port if owner_kind == "local" else media.left_port
         for sequence, value in [(10, 1000), (11, 2000), (11, 2000)]:
             await lab.hass.loop.sock_sendto(incoming, packet(sequence, value), ("127.0.0.1", port))
-        await wait_for(lambda: len(pcm) == 2 and (media.counters["drop_sequence"] if owner_kind == "local" else media.dropped))
+        await wait_for(lambda: len(pcm) == 2 and (media.counters["drop_sequence"] if owner_kind == "local" else media.left_media.counters["drop_sequence"]))
         assert b"".join(pcm) == struct.pack("<640h", *([1000] * 320 + [2000] * 320))
-        assert media.rtcp is None if owner_kind == "local" else not media.audio_rtcp
+        reporters = (media.rtcp,) if owner_kind == "local" else tuple(media.audio_rtcp.values())
+        assert reporters and all(not owner.reporting_allowed and owner.task is None for owner in reporters)
         if owner_kind == "local":
-            media.tx_queue.put_nowait(struct.pack("<320h", *([3000] * 320)))
+            media.tx_queue.put_nowait((struct.pack("<320h", *([3000] * 320)), AudioFormat(16000)))
         else:
             await lab.hass.loop.sock_sendto(destination, packet(20, 3000), ("127.0.0.1", media.right_port))
         async with asyncio.timeout(2):
@@ -123,7 +127,12 @@ async def test_negotiated_disabled_initially_keeps_pcm_and_no_control_packets(la
         await media.stop()
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(lab.hass.loop.sock_recvfrom(control, 4096), .05)
+        if owner_kind == "local":
+            await lab.calls.terminate_call_wait(contract.call_id, reason="test_done")
+        else:
+            await close_relay(media)
         reservation.release()
+        assert not lab.runtime.rtp_port_pool.get("used")
         for sock in (incoming, control, destination, destination_control):
             sock.close()
 
@@ -171,7 +180,7 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
         phone.transport.sendto(sip.build_response(200, "OK", headers, body), phone.remote)
         await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
         assert client.dialog.audio_rtcp_allowed is False
-        prebound = client.audio_rtcp_socket
+        prebound = client.audio_media.stream.rtcp_socket
         assert prebound is not None and prebound.fileno() >= 0
         prebound_fd = prebound.fileno()
         ws = await http.ws_connect("/api/voip_stack/ws?endpoint_id=" + endpoint.endpoint_id
@@ -179,9 +188,9 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
         await ws.send_json({"type": "audio_ready"})
         await wait_for(lambda: (call_id, endpoint.endpoint_id) in lab.runtime.media.sessions_for("audio"))
         media = lab.runtime.media.sessions_for("audio")[(call_id, endpoint.endpoint_id)]
-        await wait_for(lambda: media.audio_state is not None)
+        await wait_for(lambda: media.audio_leg is not None)
         pcm = []
-        media.audio_state.receiver.add_pcm_observer(lambda frame, _format: pcm.append(frame))
+        media.audio_leg.receiver.add_pcm_observer(lambda frame, _format: pcm.append(frame))
         for sequence, value in [(10, 1000), (11, 2000)]:
             await lab.hass.loop.sock_sendto(phone.rtp_socket, packet(sequence, value, client.dialog.recv_format.payload_type), ("127.0.0.1", client.local_rtp_port))
         delivered = []
@@ -190,13 +199,13 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
             if message.type == WSMsgType.BINARY:
                 delivered.append(decode_audio_frame(message.data))
         await lab.hass.loop.sock_sendto(phone.rtp_socket, packet(11, 2000, client.dialog.recv_format.payload_type), ("127.0.0.1", client.local_rtp_port))
-        await wait_for(lambda: not media.audio_state.receiver.last_packet_accepted)
+        await wait_for(lambda: media.audio_leg.counters["drop_sequence"] == 1)
         assert b"".join(pcm) == struct.pack("<640h", *([1000] * 320 + [2000] * 320))
         with suppress(asyncio.TimeoutError):
             message = await ws.receive(timeout=.05)
             assert message.type != WSMsgType.BINARY
-        assert media.audio_rtcp is None
-        assert client.audio_rtcp_socket is prebound and prebound.fileno() == prebound_fd
+        assert media.audio_leg.rtcp is not None and not media.audio_leg.rtcp.reporting_allowed
+        assert client.audio_media.stream.rtcp_socket is prebound and prebound.fileno() == prebound_fd
         # Browser microphone still reaches the SIP peer while reports are off.
         await ws.send_bytes(encode_audio_frame(struct.pack("<960h", *([3000] * 960))))
         outbound, _address = await asyncio.wait_for(lab.hass.loop.sock_recvfrom(phone.rtp_socket, 4096), 2)
@@ -237,8 +246,8 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
             phone.transport.sendto(sip.build_request("ACK", target, ack_headers), phone.remote)
             await wait_for(lambda: client.dialog.audio_rtcp_allowed is allowed and media.audio_rtcp_allowed is allowed)
         await commit(True)
-        await wait_for(lambda: media.audio_rtcp is not None and media.audio_rtcp.transport is not None)
-        owner = media.audio_rtcp
+        await wait_for(lambda: media.audio_leg.rtcp is not None and media.audio_leg.rtcp.transport is not None)
+        owner = media.audio_leg.rtcp
         assert owner.bound_socket is prebound and client.audio_rtcp_socket is None
         transport = owner.transport
         await commit(False)
@@ -248,7 +257,7 @@ async def test_browser_b0_preserves_prebound_fd_and_duplex_pcm_without_rtcp(
             await asyncio.wait_for(lab.hass.loop.sock_recvfrom(control, 4096), .05)
         await commit(True)
         await wait_for(lambda: owner.reporting_allowed)
-        assert media.audio_rtcp is owner and owner.transport is transport
+        assert media.audio_leg.rtcp is owner and owner.transport is transport
         assert prebound.fileno() == prebound_fd
         owner.send_report()
         raw, _address = await asyncio.wait_for(lab.hass.loop.sock_recvfrom(control, 4096), 2)
@@ -309,8 +318,8 @@ async def test_incoming_uas_reinvite_bandwidth_updates_existing_browser_owner(
         await ws.send_json({"type": "audio_ready"})
         await wait_for(lambda: (call_id, card.endpoint_id) in runtime.runtime.media.sessions_for("audio"))
         media = runtime.runtime.media.sessions_for("audio")[(call_id, card.endpoint_id)]
-        await wait_for(lambda: media.audio_rtcp is not None and media.audio_rtcp.transport is not None)
-        owner = media.audio_rtcp
+        await wait_for(lambda: media.audio_leg.rtcp is not None and media.audio_leg.rtcp.transport is not None)
+        owner = media.audio_leg.rtcp
         transport = owner.transport
         fd = transport.get_extra_info("socket").fileno()
         dialog = caller.dialog
@@ -347,7 +356,7 @@ async def test_incoming_uas_reinvite_bandwidth_updates_existing_browser_owner(
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(runtime.hass.loop.sock_recvfrom(control, 4096), .05)
         await reoffer(True)
-        assert media.audio_rtcp is owner and owner.transport is transport
+        assert media.audio_leg.rtcp is owner and owner.transport is transport
         assert transport.get_extra_info("socket").fileno() == fd
         owner.send_report()
         raw, _address = await asyncio.wait_for(runtime.hass.loop.sock_recvfrom(control, 4096), 2)

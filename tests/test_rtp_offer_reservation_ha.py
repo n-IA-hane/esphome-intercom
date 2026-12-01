@@ -24,11 +24,11 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
     lab.runtime.endpoints.update("bedroom0", availability="available")
     commit_entered, release_commit, first_sent = asyncio.Event(), asyncio.Event(), asyncio.Event()
     observed = {}
-    from custom_components.voip_stack import sip_rtp_bridge
+    from custom_components.voip_stack import media_leg
     from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
     decoded, received = [], []
     original_decoder = RtpAudioReceiver.__init__
-    original_packet = sip_rtp_bridge._RelayProtocol.datagram_received
+    original_packet = media_leg._MediaProtocol.datagram_received
 
     def initialize(decoder, *args, **kwargs):
         decoded.append(decoder)
@@ -40,7 +40,7 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
         original_packet(protocol, raw, address)
 
     monkeypatch.setattr(RtpAudioReceiver, "__init__", initialize)
-    monkeypatch.setattr(sip_rtp_bridge._RelayProtocol, "datagram_received", packet_received)
+    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", packet_received)
     original_commit = route.async_commit_outbound_bridge
 
     async def delayed_commit(*args, **kwargs):
@@ -108,14 +108,16 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
         except BlockingIOError:
             error = None
         assert error is None, "Current offered RTP port generated ICMP before bridge media commit"
-        assert not decoded, "No relay decoder may start before the final media answer is committed"
+        # The accepted dialog may already own its decoder; the graph is not
+        # published until this delayed commit, and the first packet must survive.
         assert lab.calls.resource_for(caller.dialog_ids.call_id, "relay") is None
         assert observed["port_reserved_on_offer"], "Offered RTP port was not bound when INVITE arrived"
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             with pytest.raises(OSError, match="Address already in use"):
                 probe.bind(("0.0.0.0", observed["offered_port"]))
         reservation = observed["reservation"]
-        reserved_fds = tuple(reservation.audio_socket(port).fileno() for port in reservation.ports)
+        reserved_fds = tuple((reservation.audio_socket(port) or
+            lab.runtime.rtp_port_pool["streams"][port].rtp_socket).fileno() for port in reservation.ports)
         release_commit.set()
         assert await asyncio.wait_for(task, 3) == "in_call"
         session = lab.calls.get_session(caller.dialog_ids.call_id)
@@ -153,67 +155,70 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("failure", ["validation", "start-left", "start-right", "stop-before-start"])
 async def test_prebound_relay_keeps_one_owner_on_adoption_and_start_failure(trunks, monkeypatch, failure):
-    from custom_components.voip_stack.media_ports import RtpPortReservation, release_sip_rtp_port_pair
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+    from custom_components.voip_stack.media_ports import RtpPortReservation
+    from custom_components.voip_stack.audio_media_leg import acquire_audio_leg
+    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, peer_audio_contract
+    from .permanent_media_support import make_reserved_relay, close_relay
 
     lab = trunks
     reservation = RtpPortReservation.allocate(lab.hass)
     reservation.bind_audio_sockets()
     sockets = reservation._audio_sockets
-    transferred = False
-    released = []
-
-    def release(ports):
-        if transferred:
-            released.append(ports)
-            release_sip_rtp_port_pair(lab.hass, ports)
-
     fmt = AudioFormat(16000, frame_ms=10)
-    relay = SipRtpRelay(left=RtpPeer("127.0.0.2", 9, 96, fmt),
-        right=RtpPeer("127.0.0.1", 9, 96, fmt),
-        left_port=reservation.ports[0], right_port=reservation.ports[1], on_release=release)
+    left, right = RtpPeer("127.0.0.2", 9, 96, fmt), RtpPeer("127.0.0.1", 9, 96, fmt)
+    relay = None
     try:
         if failure == "validation":
-            relay.right_port += 2
-            with pytest.raises(ValueError, match="do not match"):
-                reservation.transfer_audio_sockets(relay)
+            with pytest.raises(RuntimeError, match="reservation no longer owns"):
+                acquire_audio_leg(lab.hass, peer_audio_contract(left),
+                    reservation.ports[-1] + 4, reservation=reservation)
             assert reservation._audio_sockets is sockets
             assert all(sock.fileno() >= 0 for sock in sockets)
-            assert relay._audio_sockets is None
+            assert not lab.runtime.rtp_port_pool.get("streams")
             reservation.release()
         else:
-            reservation.transfer_audio_sockets(relay)
-            assert relay._audio_sockets is sockets and reservation._audio_sockets is None
-            reservation.detach()
-            transferred = True
+            relay = make_reserved_relay(lab.hass, reservation, left, right)
+            assert reservation._audio_sockets is None
+            legs = (relay.left_media, relay.right_media)
+            assert tuple(leg.stream.rtp_socket for leg in legs) == (sockets[0], sockets[2])
+            assert tuple(leg.stream.rtcp_socket for leg in legs) == (sockets[1], sockets[3])
+            reservation.release()
+            assert set(lab.runtime.rtp_port_pool["used"]) == set(reservation.ports)
+            leases = tuple(leg.stream.lease for leg in legs)
             if failure != "stop-before-start":
                 original_create = lab.hass.loop.create_datagram_endpoint
-                calls = 0
+                rejected = sockets[0 if failure == "start-left" else 2]
 
                 async def create(*args, **kwargs):
-                    nonlocal calls
-                    if kwargs.get("sock") in sockets:
-                        calls += 1
-                        if calls == (1 if failure == "start-left" else 2):
-                            raise OSError("controlled endpoint start failure")
+                    if kwargs.get("sock") is rejected:
+                        raise OSError("controlled endpoint start failure")
                     return await original_create(*args, **kwargs)
 
                 with monkeypatch.context() as patch:
                     patch.setattr(lab.hass.loop, "create_datagram_endpoint", create)
                     with pytest.raises(OSError, match="controlled endpoint"):
                         await relay.start()
-        await relay.stop()
+            await relay.stop()
+            # Ending an uncommitted connection never takes ownership of a
+            # signaling leg's sockets or releases its permanent lease.
+            assert all(not lease.released for lease in leases)
+            if failure == "stop-before-start":
+                assert all(sock.fileno() >= 0 for sock in sockets)
+            await close_relay(relay)
+            assert all(lease.released for lease in leases)
         async with asyncio.timeout(2):
             while any(sock.fileno() >= 0 for sock in sockets):
                 await asyncio.sleep(0)
-        assert released == ([reservation.ports] if transferred else [])
-        for port in reservation.ports:
+        for port in tuple(value for port in reservation.ports for value in (port, port + 1)):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
                 probe.bind(("0.0.0.0", port))
         assert not lab.runtime.rtp_port_pool.get("used")
+        assert not lab.runtime.rtp_port_pool.get("streams")
     finally:
-        await relay.stop()
+        if relay is not None:
+            await close_relay(relay)
         reservation.release()
+
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("failure", ["decline", "cancel", "timeout", "session-adoption"])
@@ -272,7 +277,10 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
         if failure == "cancel":
             assert caller.cancel()
         assert await asyncio.wait_for(task, 12 if failure == "timeout" else 3) != "in_call"
-        async with asyncio.timeout(3):
+        # A completely silent SIP destination has not admitted CANCEL. Its
+        # transaction owns the initial allocation until Timer B retires it;
+        # the caller's shorter API deadline cannot release that wire owner.
+        async with asyncio.timeout(35 if failure == "timeout" else 3):
             while (lab.calls.sessions or lab.runtime.rtp_port_pool.get("used")
                    or any(sock.fileno() >= 0 for _owner, sockets in owners for sock in sockets)):
                 await asyncio.sleep(0)

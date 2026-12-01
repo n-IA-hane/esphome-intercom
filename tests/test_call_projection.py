@@ -146,13 +146,14 @@ async def test_media_route_cannot_outlive_its_call_generation(monkeypatch):
 async def test_media_route_queued_notification_cannot_outlive_relay_owner(monkeypatch):
     from custom_components.voip_stack import esphome_actions
     from custom_components.voip_stack.core.sdp import RtpPcmFormat
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from .permanent_media_support import make_memory_relay, close_relay
 
     runtime = _runtime(monkeypatch)
     sink = AsyncMock()
     monkeypatch.setattr(esphome_actions, "async_call_action", sink)
     fmt = RtpPcmFormat(8, "PCMA", 8000, 1, 20)
-    relay = SipRtpRelay(
+    relay = make_memory_relay(
         left=RtpPeer("192.0.2.10", 40000, fmt.payload_type, fmt.audio_format,
                      rtp_format=fmt, send_rtp_format=fmt),
         right=RtpPeer("192.0.2.20", 41000, fmt.payload_type, fmt.audio_format,
@@ -181,14 +182,15 @@ async def test_media_route_queued_notification_cannot_outlive_relay_owner(monkey
     finally:
         await previous.terminate(TerminationIntent("test_done"))
         await current.terminate(TerminationIntent("test_done"))
-        await relay.stop()
+        await close_relay(relay)
 
 
 @pytest.mark.asyncio
 async def test_media_route_binding_follows_relay_handoff_and_disposes_old_owner(monkeypatch):
     from custom_components.voip_stack import device_resolver, esphome_actions
     from custom_components.voip_stack.core.sdp import RtpPcmFormat
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from .permanent_media_support import make_memory_relay, close_relay
 
     runtime = _runtime(monkeypatch)
     monkeypatch.setattr(device_resolver, "get_resolver", lambda _hass: SimpleNamespace(
@@ -197,7 +199,7 @@ async def test_media_route_binding_follows_relay_handoff_and_disposes_old_owner(
     monkeypatch.setattr(esphome_actions, "async_call_action", sink)
     monkeypatch.setattr(esphome_actions, "has_action", lambda *_args: True)
     fmt = RtpPcmFormat(8, "PCMA", 8000, 1, 20)
-    relay = SipRtpRelay(
+    relay = make_memory_relay(
         left=RtpPeer("192.0.2.10", 40000, fmt.payload_type, fmt.audio_format,
                      rtp_format=fmt, send_rtp_format=fmt),
         right=RtpPeer("192.0.2.20", 41000, fmt.payload_type, fmt.audio_format,
@@ -282,7 +284,7 @@ async def test_media_route_binding_follows_relay_handoff_and_disposes_old_owner(
         assert relay.on_media_processing_changed is current_processing_callback
         assert sink.await_count == 0
 
-        await relay.stop()
+        await close_relay(relay)
         assert relay.on_media_route_changed is None
         assert relay.on_media_processing_changed is None
         current_callback(relay.media_route)
@@ -293,7 +295,7 @@ async def test_media_route_binding_follows_relay_handoff_and_disposes_old_owner(
     finally:
         await previous.terminate(TerminationIntent("test_done"))
         await current.terminate(TerminationIntent("test_done"))
-        await relay.stop()
+        await close_relay(relay)
 
 
 def test_phone_projection_derives_authoritative_identity(monkeypatch) -> None:

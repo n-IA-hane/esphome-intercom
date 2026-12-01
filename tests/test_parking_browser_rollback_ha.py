@@ -6,90 +6,55 @@ import struct
 from types import SimpleNamespace
 
 from aiohttp import WSMsgType
-from homeassistant.exceptions import ServiceValidationError
 import pytest
 
 from custom_components.voip_stack import audio_ws, audio_ws_view
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.endpoint_session import TerminationIntent
 from custom_components.voip_stack.parking import get_parking_lot
+from custom_components.voip_stack.parking_lot import ParkingError
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.roster import RosterEntry
 from .test_browser_logical_availability_ha import resources
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
+from .test_retained_browser_video_handoff_ha import attach_recipient_audio
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
 pytestmark = pytest.mark.ha
 
 
-class Browser:
-    def __init__(self):
-        self.ready, self.frames, self.messages = asyncio.Event(), asyncio.Queue(), asyncio.Queue()
-        self.closed = False
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        return await self.messages.get()
-
-    async def send_json(self, value):
-        self.negotiation = value
-        self.ready.set()
-
-    async def send_bytes(self, value):
-        self.frames.put_nowait(value)
-
-    def force_close(self):
-        self.closed = True
-        self.messages.put_nowait(SimpleNamespace(type=WSMsgType.CLOSE, data=None))
-
-    async def close(self, **_kwargs):
-        self.force_close()
-
-
-async def measured_browser_duplex(runtime, endpoint_id):
-    """Decode each direction at its receiver, over the real audio WS adapter."""
+async def measured_browser_duplex(runtime, media, browser):
+    """Decode each direction using the same real WS that admitted pickup."""
     peer = runtime.phones[0]
-    media = audio_ws_view._active_softphone_media_session(runtime.hass, endpoint_id)
-    assert media is not None
-    browser = Browser()
-    task = asyncio.create_task(audio_ws_view._run_audio_session(
-        runtime.hass, browser, media, endpoint_id=endpoint_id))
-    try:
-        await asyncio.wait_for(browser.ready.wait(), 2)
-        while not peer.audio.empty():
-            peer.audio.get_nowait()
-        rate, width, channels, frame_ms = browser.negotiation["tx_format"].split(":")
-        assert width == "s16le"
-        samples = round(int(rate) * float(frame_ms) / 1000 * int(channels))
-        browser_pcm = audio_ws.encode_audio_frame(struct.pack("<h", -2345) * samples)
-        for index in range(10):
-            await runtime.hass.loop.sock_sendto(peer.rtp_socket,
-                rtp.build_packet(rtp.RtpPacket(peer.payload_type, 1000 + index,
-                    320000 + 320 * index, 0x9878, struct.pack("!h", 1234) * 320)),
-                ("127.0.0.1", media.local_rtp_port))
-            for _ in range(round(20 / float(frame_ms))):
-                browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=browser_pcm))
-            await asyncio.sleep(.02)
-        async with asyncio.timeout(2):
-            while True:
-                pcm = audio_ws.decode_audio_frame(await browser.frames.get())
-                values = struct.unpack(f"<{len(pcm) // 2}h", pcm)
-                if values and abs(sum(values) / len(values) - 1234) < 20:
-                    break
-        received_at_browser = list(values[-16:])
-        async with asyncio.timeout(2):
-            while True:
-                packet = rtp.parse_packet((await peer.audio.get())[0])
-                assert packet.payload_type == peer.payload_type
-                values = struct.unpack(f"!{len(packet.payload) // 2}h", packet.payload)
-                if values and abs(sum(values) / len(values) + 2345) < 20:
-                    break
-        return {"browser_decoded_tail": received_at_browser, "SIP_decoded_tail": list(values[-16:])}
-    finally:
-        browser.force_close()
-        await asyncio.wait_for(task, 2)
+    while not peer.audio.empty():
+        peer.audio.get_nowait()
+    rate, width, channels, frame_ms = browser.json[0]["tx_format"].split(":")
+    assert width == "s16le"
+    samples = round(int(rate) * float(frame_ms) / 1000 * int(channels))
+    browser_pcm = audio_ws.encode_audio_frame(struct.pack("<h", -2345) * samples)
+    for index in range(10):
+        await runtime.hass.loop.sock_sendto(peer.rtp_socket,
+            rtp.build_packet(rtp.RtpPacket(peer.payload_type, 1000 + index,
+                320000 + 320 * index, 0x9878, struct.pack("!h", 1234) * 320)),
+            ("127.0.0.1", media.local_rtp_port))
+        for _ in range(round(20 / float(frame_ms))):
+            browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=browser_pcm))
+        await asyncio.sleep(.02)
+    async with asyncio.timeout(2):
+        while True:
+            pcm = audio_ws.decode_audio_frame(await browser.audio.get())
+            values = struct.unpack(f"<{len(pcm) // 2}h", pcm)
+            if values and abs(sum(values) / len(values) - 1234) < 20:
+                break
+    received_at_browser = list(values[-16:])
+    async with asyncio.timeout(2):
+        while True:
+            packet = rtp.parse_packet((await peer.audio.get())[0])
+            assert packet.payload_type == peer.payload_type
+            values = struct.unpack(f"!{len(packet.payload) // 2}h", packet.payload)
+            if values and abs(sum(values) / len(values) + 2345) < 20:
+                break
+    return {"browser_decoded_tail": received_at_browser, "SIP_decoded_tail": list(values[-16:])}
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -112,13 +77,36 @@ async def test_failed_browser_answer_preserves_audio_parking_and_allows_second_p
     def save():
         (tmp_path / "failed-browser-pickup-retry.json").write_text(json.dumps(evidence, indent=2) + "\n")
 
+    state = SimpleNamespace(lab=runtime, tasks=[])
+    boundaries = []
+
     async def pickup(method, slot):
         data = {"device_id": operator.device_id, "media_client_id": "rollback-browser"}
         if method == "dial":
-            return await runtime.hass.services.async_call("voip_stack", "call",
+            request = runtime.hass.services.async_call("voip_stack", "call",
                 {**data, "destination": slot}, blocking=True)
-        return await runtime.hass.services.async_call("voip_stack", "pickup",
-            {**data, "slot": slot}, blocking=True, return_response=True)
+        else:
+            request = runtime.hass.services.async_call("voip_stack", "pickup",
+                {**data, "slot": slot}, blocking=True, return_response=True)
+        pending = asyncio.create_task(request)
+        state.tasks.append(pending)
+        await wait_until(lambda: pending.done() or (
+            audio_ws_view._active_softphone_media_session(runtime.hass, operator.endpoint_id) is not None
+            and runtime.calls.resource_for(state.call_id, "browser_playback") is not None))
+        if pending.done():
+            await pending
+            pytest.fail("Pickup completed before the selected browser acknowledged audio readiness")
+        audio, boundary = await attach_recipient_audio(state, operator, ready=False,
+            client_id="rollback-browser")
+        boundaries.append(boundary)
+        assert not pending.done(), "Welcome alone must not admit the pickup"
+        boundary.messages.put_nowait(SimpleNamespace(type=WSMsgType.TEXT, data='{"type":"audio_ready"}'))
+        try:
+            await asyncio.wait_for(pending, 3)
+        except BaseException:
+            boundary.force_close()
+            raise
+        return audio, boundary
 
     try:
         await runtime.hass.services.async_call("voip_stack", "call", {
@@ -127,6 +115,7 @@ async def test_failed_browser_answer_preserves_audio_parking_and_allows_second_p
         }, blocking=True)
         call_id = runtime.runtime.endpoints.require(operator.endpoint_id).active_call_id
         await wait_until(lambda: runtime.calls.get_session(call_id).state == "in_call")
+        state.call_id = call_id
         session = runtime.calls.get_session(call_id)
         generation = session.generation
         source_client = runtime.calls.sip_client_for(call_id)
@@ -138,7 +127,13 @@ async def test_failed_browser_answer_preserves_audio_parking_and_allows_second_p
         application = runtime.calls.resource_for(call_id, "parking")
         media = application.media
         assert media.video_relay is None
-        transport, reservation, rtcp_owner = media.transport, media.reservation, media.rtcp
+        audio = media.audio_leg
+        transport, lease, rtcp_owner = media.transport, audio.stream.lease, media.rtcp
+        owner = runtime.calls.get_leg_media(call_id, source_ids.call_id)
+        assert owner.audio is audio
+        identities = (audio, audio.receiver, audio.encoder, audio.sender,
+            audio.stream.rtp_transport, audio.stream.rtcp_transport, lease)
+        source_fd = transport.get_extra_info("socket").fileno()
         preanswered = runtime.calls.resource_for(call_id, "preanswered")
         rtcp_transport = rtcp_owner.transport
         ports = set(runtime.runtime.rtp_port_pool["used"])
@@ -161,8 +156,14 @@ async def test_failed_browser_answer_preserves_audio_parking_and_allows_second_p
 
         with monkeypatch.context() as fault:
             fault.setattr(runtime.calls, "transition", reject_first_browser_answer)
-            with pytest.raises(ServiceValidationError):
-                await pickup(pickup_method, result["slot"])
+            if failure == "caller_hangup":
+                # The actual caller BYE retires the session's owned pickup
+                # task; it is not a still-live parking refusal.
+                with pytest.raises(asyncio.CancelledError):
+                    await pickup(pickup_method, result["slot"])
+            else:
+                with pytest.raises(ParkingError, match="selected browser could not accept"):
+                    await pickup(pickup_method, result["slot"])
         evidence["after_failed_answer"] = {"fault_reached": failure_injected,
             "live": session.live, "owner": session.owner, "state": session.state,
             "slot_present": result["slot"] in lot.calls,
@@ -185,16 +186,20 @@ async def test_failed_browser_answer_preserves_audio_parking_and_allows_second_p
         assert runtime.calls.resource_for(call_id, "preanswered") is preanswered
         assert application.media is media and runtime.calls.resource_for(call_id, "relay") is media
         assert media.transport is transport and not transport.is_closing()
-        assert media.reservation is reservation and runtime.runtime.rtp_port_pool["used"] == ports
+        assert media.audio_leg is audio and runtime.calls.get_leg_media(call_id, source_ids.call_id) is owner
+        assert (audio, audio.receiver, audio.encoder, audio.sender,
+            audio.stream.rtp_transport, audio.stream.rtcp_transport, audio.stream.lease) == identities
+        assert not lease.released and transport.get_extra_info("socket").fileno() == source_fd
+        assert runtime.runtime.rtp_port_pool["used"] == ports
         assert media.rtcp is rtcp_owner and rtcp_owner.transport is rtcp_transport
         assert not rtcp_owner.closed and not rtcp_transport.is_closing()
         assert not runtime.phones[0].bye.is_set() and source_client.dialog_ids == source_ids
         assert not runtime.runtime.endpoints.require(operator.endpoint_id).active_call_id
-        await pickup("service" if pickup_method == "dial" else "dial", result["slot"])
+        resumed, boundary = await pickup("service" if pickup_method == "dial" else "dial", result["slot"])
         assert session.live and session.owner == "ha_softphone" and not lot.calls
         assert source_client.dialog_ids == source_ids
         assert session.generation == generation and session.call_id == call_id
-        evidence["second_pickup"] = await measured_browser_duplex(runtime, operator.endpoint_id)
+        evidence["second_pickup"] = await measured_browser_duplex(runtime, resumed, boundary)
         runtime.phones[0].remote_hangup()
         await wait_until(lambda: not runtime.calls.sessions)
         assert resources(runtime)["call_scoped_quiescent"]
@@ -202,6 +207,12 @@ async def test_failed_browser_answer_preserves_audio_parking_and_allows_second_p
         evidence["cleanup"] = resources(runtime)
         save()
     finally:
+        for boundary in boundaries:
+            boundary.force_close()
+        for task in state.tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*state.tasks, return_exceptions=True)
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
                 await runtime.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))

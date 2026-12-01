@@ -72,7 +72,14 @@ class MediaWebSocketSession:
     publish_state: Callable[[], None]
     local_bridge: Any | None = None
     local_lease: Any | None = None
+    _generation_release: Callable[[], None] | None = field(default=None, repr=False)
     _close_task: asyncio.Task[None] | None = field(default=None, init=False)
+
+    def media_ready(self) -> None:
+        """Release admission only after the new receive worker is ready."""
+        release, self._generation_release = self._generation_release, None
+        if release is not None:
+            release()
 
     def own_local_lease(self, bridge: Any, lease: Any) -> None:
         if self.local_lease is not None:
@@ -81,6 +88,7 @@ class MediaWebSocketSession:
         self.local_lease = lease
 
     async def _run_close(self) -> None:
+        self.media_ready()
         try:
             await async_release_media_owner(
                 self.owners,
@@ -288,7 +296,23 @@ async def async_claimed_media_websocket(
 
     validate()
     detach_access = phone_state_observer(context.hass).subscribe(access_changed, kind="projection")
+    generation_lock = call.video_intent_lock if channel == "video" else None
+    generation_acquired = False
+
+    def release_generation():
+        nonlocal generation_acquired
+        if generation_acquired:
+            generation_acquired = False
+            generation_lock.release()
+
     try:
+        if generation_lock is not None:
+            # Admission precedes revocation: a pending accepted generation is
+            # allowed to finish using its current receive worker. Claiming its
+            # replacement may not close the very worker acknowledging it.
+            await generation_lock.acquire()
+            generation_acquired = True
+            validate()
         async with async_media_websocket_session(
             media,
             registry,
@@ -304,9 +328,11 @@ async def async_claimed_media_websocket(
             ),
             publish_state=publish_state,
         ) as media_session:
+            media_session._generation_release = release_generation
             validate()
             yield ClaimedMediaWebSocket(ws, owner, media_session, validate)
     finally:
+        release_generation()
         detach_access()
 
 

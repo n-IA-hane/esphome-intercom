@@ -43,7 +43,8 @@ BOOTSTRAP = """async () => {
             for(const item of [...streams])if(item.active&&item.request.type==='voip_stack/subscribe_ha_softphone_state')item.callback(current);
           };
           class HA extends HTMLElement {
-            constructor(){super();this.attachShadow({mode:'open'});this.consumers=[];this.updateComplete=Promise.resolve();}
+            constructor(){super();this.attachShadow({mode:'open'});this.consumers=[];this.updateComplete=Promise.resolve();
+              this.renderStart=document.createComment('HA root render part');this.shadowRoot.append(this.renderStart);}
             provideHass(element){this.consumers.push(element);element.hass=hass;}
           }
           customElements.define('home-assistant',HA);
@@ -104,6 +105,29 @@ def incoming(page, call_id="incoming-A"):
     page.evaluate("call=>push({state:'ringing',call_id:call,direction:'incoming',caller:'Front door'})", call_id)
     page.wait_for_function("!!__voipStackPopup.dialog?._dialog.open")
     page.wait_for_function("!!__voipStackPopup.dialog?._phone?._softphoneSnapshot?.call_id")
+
+
+@pytest.mark.parametrize("return_from_modal", [False, True])
+def test_popup_subscription_survives_ha_loading_render(popup_page, return_from_modal):
+    """Issue #153: HA replaces its loading view after initial updateComplete."""
+    page = popup_page
+    enable(page)
+    page.evaluate("""modal=>{
+      window.presenterBefore=__voipStackPopup;
+      if(modal){
+        const host=document.createElement('dialog');document.body.append(host);
+        host.append(__voipStackPopup);__voipStackPopup.restoreMiniHost();host.remove();
+      }
+      for(let view=0;view<5;view++){
+        while(root.renderStart.nextSibling)root.renderStart.nextSibling.remove();
+        root.shadowRoot.append(document.createElement('main'));
+      }
+    }""", return_from_modal)
+    page.wait_for_function("__voipStackPopup.isConnected")
+    assert page.evaluate("presenterBefore===__voipStackPopup")
+    assert page.evaluate("streams.filter(s=>s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    assert page.evaluate("streams.filter(s=>s.active&&s.request.type==='voip_stack/subscribe_ha_softphone_state').length") == 1
+    incoming(page, "first-call-after-loading")
 
 
 @pytest.mark.parametrize("audio_direction", ["sendrecv", "recvonly"])

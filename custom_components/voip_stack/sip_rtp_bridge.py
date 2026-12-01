@@ -1,4 +1,4 @@
-"""Session-owned RTP relay/resampler for SIP PCM calls."""
+"""Connections between permanent SIP audio legs."""
 
 from __future__ import annotations
 
@@ -36,12 +36,8 @@ from .dtmf import (
     telephone_event_code,
     telephone_event_segments,
 )
-from .media_ports import bind_sip_audio_socket
 from .core.sdp import RtpDtmfFormat, RtpPcmFormat, audio_format_to_rtp
 from .session_cleanup import async_wait_for_cleanup
-from .core.rtp_payload import RtpPayloadEncoder
-from .rtp_audio_receiver import RtpAudioReceiver
-from .audio_rtcp import AudioRtcpSession
 
 _LOGGER = logging.getLogger(__name__)
 _DEBUG_CAPTURE_SECONDS = 8
@@ -54,15 +50,36 @@ class PreparedRtpPeerUpdate:
 
     apply: Callable[[], None]
     release: Callable[[], None]
+    check: Callable[[], None]
     settled: bool = False
+    apply_deferred: Callable[[], None] | None = None
+    notify: Callable[[], None] | None = None
 
-    def __call__(self) -> None:
+    def validate(self) -> None:
         if self.settled:
             raise RuntimeError("RTP relay preparation has already settled")
+        self.check()
+
+    def __call__(self) -> None:
         try:
+            self.validate()
             self.apply()
         finally:
             self.discard()
+
+    def publish(self) -> None:
+        """Publish the contract inside a larger AV transaction, without callbacks."""
+        try:
+            self.validate()
+            if self.apply_deferred is None:
+                raise RuntimeError("The prepared RTP update has no deferred publication")
+            self.apply_deferred()
+        finally:
+            self.discard()
+
+    def finish(self) -> None:
+        if self.notify is not None:
+            self.notify()
 
     def discard(self) -> None:
         if not self.settled:
@@ -245,58 +262,79 @@ class RtpPeer:
         )
 
 
-class _RelayProtocol(asyncio.DatagramProtocol):
-    def __init__(self, relay: "SipRtpRelay", side: str, *, paused: bool = False) -> None:
-        self.relay = relay
-        self.side = side
-        self.paused = paused
-        self.transport: asyncio.DatagramTransport | None = None
+from .media_leg import MediaConnection, StaleMediaConnection
 
-    def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        self.transport = transport  # type: ignore[assignment]
-        if self.paused:
-            transport.pause_reading()
+def peer_audio_contract(peer, previous=None, *, call_id=""):
+    """Project a negotiated peer onto the complete per-leg audio contract."""
+    from .local_call_media import LocalAudioContract
+    from .core.sdp_types import RtpDtmfDirection
+    incoming = tuple(peer.inbound_dtmf_formats)
+    outgoing = tuple(peer.outbound_dtmf_formats)
+    if not incoming and peer.dtmf_payload_type is not None:
+        incoming = (RtpDtmfFormat(peer.dtmf_payload_type, peer.dtmf_clock_rate, peer.dtmf_events),)
+    if not outgoing and peer.outbound_dtmf_payload_type is not None:
+        outgoing = (RtpDtmfFormat(peer.outbound_dtmf_payload_type, peer.outbound_dtmf_clock_rate,
+            peer.outbound_dtmf_events),)
+    direction = ("sendrecv" if peer.can_send and peer.can_receive else
+        "recvonly" if peer.can_send else "sendonly" if peer.can_receive else "inactive")
+    fields = dict(remote_rtp_host=peer.advertised_host or peer.host, remote_rtp_port=int(peer.port),
+        source_host=peer.signaling_host, recv_format=peer.inbound_rtp_format,
+        send_format=peer.outbound_rtp_format, recv_formats=peer.inbound_rtp_formats,
+        send_formats=peer.outbound_rtp_formats, match_received_codec=peer.match_received_codec,
+        local_audio_direction=direction, remote_audio_connection_held=peer.connection_held,
+        recv_dtmf_formats=incoming, send_dtmf_formats=outgoing,
+        dtmf_payload_type=peer.dtmf_payload_type, dtmf_clock_rate=peer.dtmf_clock_rate,
+        dtmf_events=peer.dtmf_events, dtmf_direction=RtpDtmfDirection(
+            recv=incoming[0] if incoming else None, send=outgoing[0] if outgoing else None),
+        remote_audio_rtcp_host=peer.rtcp_host, remote_audio_rtcp_port=peer.rtcp_port,
+        audio_rtcp_min_interval=peer.rtcp_minimum_interval, audio_rtcp_allowed=peer.audio_rtcp_allowed)
+    return replace(previous, **fields) if previous is not None else LocalAudioContract(call_id=call_id, **fields)
 
-    def datagram_received(self, data: bytes, addr) -> None:
-        self.relay.handle_packet(self.side, data, addr)
+
+def audio_media_peer(media):
+    contract = media.contract
+    received = tuple(getattr(contract, "recv_dtmf_formats", ()))
+    sent = tuple(getattr(contract, "send_dtmf_formats", ()))
+    direction = getattr(contract, "dtmf_direction", None)
+    receive = direction.recv if direction is not None else (received[0] if received else None)
+    send = direction.send if direction is not None else (sent[0] if sent else None)
+    return RtpPeer(host=media.remote_host, port=media.remote_port,
+        advertised_host=contract.remote_rtp_host, signaling_host=contract.source_host,
+        payload_type=contract.recv_format.payload_type, audio_format=contract.recv_format.audio_format,
+        rtp_format=contract.recv_format, inbound_rtp_formats=tuple(contract.recv_formats),
+        send_payload_type=contract.send_format.payload_type, send_audio_format=contract.send_format.audio_format,
+        send_rtp_format=contract.send_format, outbound_rtp_formats=tuple(contract.send_formats),
+        match_received_codec=bool(getattr(contract, "match_received_codec", False)),
+        inbound_dtmf_formats=received, outbound_dtmf_formats=sent,
+        dtmf_payload_type=receive.payload_type if receive else None,
+        dtmf_clock_rate=receive.sample_rate if receive else 8000,
+        dtmf_events=receive.events if receive else frozenset(),
+        send_dtmf_payload_type=send.payload_type if send else None,
+        send_dtmf_clock_rate=send.sample_rate if send else 8000,
+        send_dtmf_events=send.events if send else frozenset(),
+        can_send=media.can_receive, can_receive=media.can_send,
+        connection_held=contract.remote_audio_connection_held,
+        rtcp_host=contract.remote_audio_rtcp_host, rtcp_port=contract.remote_audio_rtcp_port,
+        rtcp_minimum_interval=contract.audio_rtcp_min_interval,
+        audio_rtcp_allowed=contract.audio_rtcp_allowed)
 
 
 @asynccontextmanager
-async def audio_reconfiguration_guard(*owners, deadline: float | None = None):
-    """Finish current digits before a media owner commits or splices a leg.
-
-    Ordering is global relay identity, then left/right. Cancellation and an
-    optional absolute deadline belong to the caller; this guard never renews
-    a SIP deadline. A relay's existing stop owner wakes pending acquisitions.
-    """
+async def audio_reconfiguration_guard(*owners, deadline=None):
+    """Serialize accepted revisions with the actual leg's in-flight event."""
+    legs = {}
+    for owner in owners:
+        for leg in ((owner.left_media, owner.right_media) if isinstance(owner, SipRtpRelay) else (owner,)):
+            if hasattr(leg, "_dtmf_lock"):
+                legs[id(leg)] = leg
     acquired = []
-    relays = sorted({id(owner): owner for owner in owners if isinstance(owner, SipRtpRelay)}.values(), key=id)
     try:
         async with asyncio.timeout_at(deadline):
-            for relay in relays:
-                if relay._stop_requested or relay._released:
-                    raise RuntimeError("RTP relay closed before media commit")
-                for side in ("left", "right"):
-                    lock = relay._dtmf_locks[side]
-                    taking = asyncio.create_task(lock.acquire(), name="voip-media-dtmf-barrier")
-                    stopping = asyncio.create_task(relay._stop_signal.wait(), name="voip-media-relay-stop")
-                    retained = False
-                    try:
-                        await asyncio.wait((taking, stopping), return_when=asyncio.FIRST_COMPLETED)
-                        if relay._stop_requested or relay._released or stopping.done():
-                            raise RuntimeError("RTP relay closed while waiting for media commit")
-                        await taking
-                        acquired.append(lock)
-                        retained = True
-                    finally:
-                        for task in (taking, stopping):
-                            if not task.done():
-                                task.cancel()
-                        try:
-                            await async_wait_for_cleanup(asyncio.gather(taking, stopping, return_exceptions=True))
-                        finally:
-                            if not retained and taking.done() and not taking.cancelled() and taking.result():
-                                lock.release()
+            for leg in sorted(legs.values(), key=id):
+                await leg._dtmf_lock.acquire()
+                acquired.append(leg._dtmf_lock)
+                if leg.closed or leg.stream.quiesced:
+                    raise RuntimeError("The signaling leg ended during media preparation")
             yield
     finally:
         for lock in reversed(acquired):
@@ -304,251 +342,425 @@ async def audio_reconfiguration_guard(*owners, deadline: float | None = None):
 
 
 class SipRtpRelay:
-    """Bidirectional RTP relay with explicit peer ownership.
+    """An encoded/PCM connection; UDP, codecs and clocks remain on the legs."""
 
-    Each SIP leg keeps its negotiated PCM shape. HA converts between the two
-    negotiated RTP formats when needed, including sample-rate and frame-size
-    changes that are exact for the supported PCM profile.
-    """
-
-    @classmethod
-    def splice_audio(cls, source, source_side: str, destination, destination_side: str, *, merge_reservations=None, commit_owner=None):
-        """Move two established audio legs into one relay without rebinding UDP.
-
-        Call ownership must be committed by the caller in the same event-loop
-        turn. The old relays retain only the transferrer's sockets. Their port
-        reservations move together and are released when this relay stops.
-        A pool-backed caller may merge its reservations after transport
-        preparation, returning the release callback for the retained pair.
-        An optional synchronous owner commit runs before reservation transfer;
-        callers must protect registry mutations with their session handoff.
-        """
-        if source is destination or source_side not in {"left", "right"} or destination_side not in {"left", "right"}:
-            raise ValueError("splice requires two distinct relay legs")
-        for relay in (source, destination):
-            if relay._stop_requested or relay._start_task is not None or relay.video_relay is not None:
-                raise ValueError("splice requires established audio-only relays")
-        left = getattr(source, f"{source_side}_transport")
-        right = getattr(destination, f"{destination_side}_transport")
-        if left is None or right is None or left.is_closing() or right.is_closing():
-            raise ValueError("splice transport is unavailable")
-        previous_left, previous_right = left.get_protocol(), right.get_protocol()
-        result = cls(
-            left=replace(getattr(source, source_side)), right=replace(getattr(destination, destination_side)),
-            left_port=getattr(source, f"{source_side}_port"),
-            right_port=getattr(destination, f"{destination_side}_port"),
-            debug=source.debug or destination.debug,
-            debug_capture=source.debug_capture or destination.debug_capture,
-            capture_directory=source.capture_directory if source.debug_capture else destination.capture_directory,
-            capture_name=f"splice-{source.left_port}-{destination.right_port}",
-        )
-        for previous, previous_side, next_side in ((source, source_side, "left"), (destination, destination_side, "right")):
-            old_encoder = getattr(previous, f"{previous_side}_encoder")
-            new_encoder = getattr(result, f"{next_side}_encoder")
-            if old_encoder is not None and new_encoder is not None:
-                new_encoder.follow_received(old_encoder.fmt)
-        result.left_transport, result.right_transport = left, right
-        try:
-            left_protocol, right_protocol = _RelayProtocol(result, "left"), _RelayProtocol(result, "right")
-            left_protocol.connection_made(left)
-            right_protocol.connection_made(right)
-            left.set_protocol(left_protocol)
-            right.set_protocol(right_protocol)
-            if commit_owner is not None:
-                commit_owner(result)
-            merged_release = merge_reservations(
-                ((source.left_port, source.right_port), (destination.left_port, destination.right_port)),
-                (result.left_port, result.right_port),
-            ) if merge_reservations is not None else None
-        except BaseException:
-            left.set_protocol(previous_left)
-            right.set_protocol(previous_right)
-            result.left_transport = result.right_transport = None
-            raise
-        source_release, destination_release = source._on_release, destination._on_release
-        source_ports = (source.left_port, source.right_port)
-        destination_ports = (destination.left_port, destination.right_port)
-        def release(_ports):
-            try:
-                if source_release is not None:
-                    source_release(source_ports)
-            finally:
-                if destination_release is not None:
-                    destination_release(destination_ports)
-        result._on_release = merged_release if merge_reservations is not None else release
-        for previous, old_side, next_side in ((source, source_side, "left"), (destination, destination_side, "right")):
-            rtcp_owner = previous.audio_rtcp.pop(old_side, None)
-            if rtcp_owner is not None:
-                result.audio_rtcp[next_side] = rtcp_owner
-                rtcp_owner.set_reporting_allowed(getattr(result, next_side).audio_rtcp_allowed)
-        source._on_release = destination._on_release = None
-        setattr(source, f"{source_side}_transport", None)
-        setattr(destination, f"{destination_side}_transport", None)
-        source._request_stop()
-        destination._request_stop()
-        for relay in (source, destination):
-            for side in ("left", "right"):
-                relay._cancel_comfort_noise(side)
-        return result
-
-    def __init__(
-        self,
-        *,
-        left: RtpPeer,
-        right: RtpPeer,
-        left_port: int,
-        right_port: int,
-        debug: bool = False,
-        debug_capture: bool = False,
-        capture_directory: Path | None = None,
-        capture_name: str = "",
-        on_release: Callable[[tuple[int, int]], None] | None = None,
-        on_dtmf: Callable[[str, str, str], None] | None = None,
-        on_dtmf_fallback: Callable[[str, str, int], Awaitable[bool]] | None = None,
-        on_info_dtmf: Callable[[str, str, int], None] | None = None,
-        on_media_route_changed: Callable[[str], None] | None = None,
-        on_media_processing_changed: Callable[[], None] | None = None,
-    ) -> None:
-        self.left = left
-        self.right = right
-        self.left_port = int(left_port)
-        self.right_port = int(right_port)
-        self.debug = bool(debug)
-        self.capture_directory = capture_directory
+    def __init__(self, *, left_media, right_media, debug=False, debug_capture=False,
+                 capture_directory=None, capture_name="", on_dtmf=None,
+                 on_dtmf_fallback=None, on_info_dtmf=None,
+                 on_media_route_changed=None, on_media_processing_changed=None):
+        if left_media is right_media:
+            raise ValueError("An audio connection needs two different legs")
+        self.left_media, self.right_media = left_media, right_media
+        self._peers = {"left": audio_media_peer(left_media), "right": audio_media_peer(right_media)}
+        self._contracts = {"left": left_media.contract, "right": right_media.contract}
+        self.debug, self.capture_directory = bool(debug), capture_directory
         self.debug_capture = bool(debug_capture and capture_directory is not None)
         if debug_capture and capture_directory is None:
-            _LOGGER.warning("SIP RTP debug capture unavailable: no Home Assistant media directory configured")
-        self.left_transport: asyncio.DatagramTransport | None = None
-        self.right_transport: asyncio.DatagramTransport | None = None
-        self._audio_sockets: tuple[socket.socket, ...] | None = None
-        self.audio_rtcp: dict[str, AudioRtcpSession] = {}
-        self._audio_rtcp_start_tasks = set()
-        self._pending_audio_rtcp_socket = None
-        self._on_release = on_release
-        self.on_dtmf = on_dtmf
-        self.on_dtmf_fallback = on_dtmf_fallback
+            _LOGGER.warning("SIP audio capture disabled: no Home Assistant media directory")
+        self.on_dtmf, self.on_dtmf_fallback = on_dtmf, on_dtmf_fallback
         self.on_info_dtmf = on_info_dtmf
-        self.on_media_route_changed = on_media_route_changed
-        self.on_media_processing_changed = on_media_processing_changed
-        self._released = False
+        self.on_media_route_changed, self.on_media_processing_changed = on_media_route_changed, on_media_processing_changed
+        self._stop_requested = self._released = False
+        self._connection = None
+        self._signaling_context = None
         self._lifecycle_lock = asyncio.Lock()
-        self._start_task: asyncio.Task[None] | None = None
-        self._stop_task: asyncio.Task[None] | None = None
-        self._stop_requested = False
-        self._cn_timers: dict[str, asyncio.TimerHandle] = {}
-        self._cn_generations = {"left": 0, "right": 0}
+        self._stop_task = None
         self._stop_signal = asyncio.Event()
-        self._dtmf_tasks: set[asyncio.Task[None]] = set()
-        self._dtmf_locks = {"left": asyncio.Lock(), "right": asyncio.Lock()}
-        self._receive_states = {"left": rtp.RtpReceiveState(), "right": rtp.RtpReceiveState()}
-        self._dtmf_report_maps = {}
-        self._dtmf_fallback_presses = {}
-        self._audio_observer_roles = []
-        self.video_relay: Any | None = None
-        self.forwarded = 0
-        self.dropped = 0
-        self.drop_connection_hold = 0
-        self.debug_capture_dropped_writes = 0
-        self.left_rx_packets = 0
-        self.left_rx_bytes = 0
-        self.left_tx_packets = 0
-        self.left_tx_bytes = 0
-        self.right_rx_packets = 0
-        self.right_rx_bytes = 0
-        self.right_tx_packets = 0
-        self.right_tx_bytes = 0
-        self.left_dtmf_tx_events = 0
-        self.right_dtmf_tx_events = 0
-        self._configure_media(left, right)
-        self._capture_buffers: dict[str, bytearray] = {}
-        self._capture_paths: dict[str, Path] = {}
-        self._capture_formats: dict[str, AudioFormat] = {}
-        self._capture_frames: dict[str, int] = {"left": 0, "right": 0}
-        self._capture_snapshot: dict[str, tuple[bytes, AudioFormat, Path]] = {}
+        self._dtmf_tasks, self._dtmf_report_maps, self._dtmf_fallback_presses = set(), {}, {}
+        self._cn_timers = {}
+        self._cn_generations = {"left": 0, "right": 0}
+        self._audio_observers = {}
+        self.video_relay = None
+        self.video_holds = ()
+        self.left_to_right_clock, self.right_to_left_clock = _PayloadRelayClock(), _PayloadRelayClock()
+        self.left_to_right_passthrough = (not self.debug_capture and payload_relay_compatible(
+            left_media.receiver.selected_format, right_media.encoder.fmt))
+        self.right_to_left_passthrough = (not self.debug_capture and payload_relay_compatible(
+            right_media.receiver.selected_format, left_media.encoder.fmt))
+        self.forwarded = self.dropped = self.drop_connection_hold = self.debug_capture_dropped_writes = 0
+        for side in ("left", "right"):
+            for suffix in ("rx_packets", "rx_bytes", "tx_packets", "tx_bytes", "dtmf_tx_events"):
+                setattr(self, f"{side}_{suffix}", 0)
+        self._capture_buffers, self._capture_paths, self._capture_formats = {}, {}, {}
+        self._capture_frames, self._capture_snapshot = {"left": 0, "right": 0}, {}
         if self.debug_capture:
             self._prepare_debug_capture(capture_name)
 
+    def _peer(self, side):
+        media = getattr(self, side + "_media")
+        if self._contracts[side] is not media.contract:
+            self._peers[side], self._contracts[side] = audio_media_peer(media), media.contract
+        peer = self._peers[side]
+        peer.host, peer.port, peer.rx_ssrc = media.remote_host, media.remote_port, media.receiver.source_ssrc
+        peer.sequence, peer.timestamp, peer.ssrc = media.sender.sequence, media.sender.timestamp, media.sender.ssrc
+        return peer
+
+    @property
+    def left(self):
+        return self._peer("left")
+
+    @property
+    def right(self):
+        return self._peer("right")
+
+    @property
+    def left_port(self):
+        return self.left_media.local_port
+
+    @property
+    def right_port(self):
+        return self.right_media.local_port
+
+    @property
+    def left_transport(self):
+        return self.left_media.transport
+
+    @property
+    def right_transport(self):
+        return self.right_media.transport
+
+    @property
+    def left_decoder(self):
+        return self.left_media.receiver
+
+    @property
+    def right_decoder(self):
+        return self.right_media.receiver
+
+    @property
+    def left_encoder(self):
+        return self.left_media.encoder
+
+    @property
+    def right_encoder(self):
+        return self.right_media.encoder
+
+    @property
+    def audio_rtcp(self):
+        return {side: leg.rtcp for side, leg in (("left", self.left_media), ("right", self.right_media)) if leg.rtcp}
+
+    def _prepare_connections(self, *, left_update=None, right_update=None):
+        updates = {"left": left_update, "right": right_update}
+        return MediaConnection(*(getattr(self, side + "_media").prepare_consumer(self,
+            on_packet=lambda leg, packet, fmt, changed, side=side: self._packet(side, leg, packet, fmt, changed),
+            on_pcm=lambda pcm, fmt, side=side: self._pcm(side, pcm, fmt),
+            native_pcm=True,
+            media_update=updates[side],
+            on_dtmf=lambda report, side=side: self._dtmf(side, report),
+            on_discontinuity=lambda side=side: self._discontinuity(side)) for side in ("left", "right")))
+
+    async def prepare(self, *, left_update=None, right_update=None):
+        if self._stop_requested:
+            raise RuntimeError("The audio connection has ended")
+        await asyncio.gather(self.left_media.start(), self.right_media.start())
+        if self._stop_requested:
+            raise RuntimeError("The audio connection ended while preparing")
+        self._connection = self._prepare_connections(left_update=left_update, right_update=right_update)
+        if self._signaling_context is not None:
+            from .media_signaling import prepare_bridge_audio_strategies
+            hass, call_id, source_id, destination_id = self._signaling_context
+            prepare_bridge_audio_strategies(hass, call_id, self, source_id, destination_id)
+        return self
+
+    def prepare_signaling(self, hass, call_id, source_leg_id, destination_leg_id):
+        if self._connection is not None:
+            raise RuntimeError("The signaling strategy must precede connection preparation")
+        self._signaling_context = hass, call_id, source_leg_id, destination_leg_id
+
+    def validate(self):
+        if self._stop_requested or self._connection is None:
+            raise RuntimeError("The audio connection is not prepared")
+        self._connection.validate()
+
+    @property
+    def prepared_attachments(self):
+        return self._connection.prepared if self._connection is not None else ()
+
+    def activate(self):
+        prepared = self.prepared_attachments
+        if not prepared or not all(item.attachment.current for item in prepared):
+            raise StaleMediaConnection("The prepared audio connection was not committed")
+        self._connection.attachments = tuple(item.attachment for item in prepared)
+
+    def commit(self):
+        self.validate()
+        self._connection.commit()
+        from .media_signaling import publish_connection_identity
+        publish_connection_identity(self.prepared_attachments)
+
+    async def start(self):
+        async with self._lifecycle_lock:
+            if self.connected:
+                return
+            await self.prepare()
+            self.commit()
+            if self.video_relay is not None:
+                await self.video_relay.start()
+
+    @property
+    def connected(self):
+        return bool(self._connection and self._connection.attachments
+                    and all(item.current for item in self._connection.attachments))
+
+    async def stop(self):
+        if self._stop_task is None:
+            self._stop_requested = self._released = True
+            self._stop_signal.set()
+            if self._connection is not None:
+                self._connection.detach()
+            for remove, on_end in tuple(self._audio_observers.items()):
+                remove()
+                if on_end is not None:
+                    on_end("media_ended")
+            for side in ("left", "right"):
+                self._cancel_comfort_noise(side)
+            for task in tuple(self._dtmf_tasks):
+                task.cancel()
+            self._stop_task = asyncio.create_task(self._finish_stop(), name="voip-audio-connection-stop")
+        await async_wait_for_cleanup(self._stop_task)
+
+    async def _finish_stop(self):
+        self.on_media_route_changed = None
+        self.on_media_processing_changed = None
+        await asyncio.gather(*tuple(self._dtmf_tasks), return_exceptions=True)
+        children = (*((self.video_relay,) if self.video_relay is not None else ()), *self.video_holds)
+        self.video_relay = None
+        self.video_holds = ()
+        results = await asyncio.gather(*(child.stop() for child in children), return_exceptions=True)
+        for error in results:
+            if isinstance(error, BaseException):
+                _LOGGER.warning("Media consumer cleanup failed: %s", type(error).__name__)
+        reserved = False
+        try:
+            self._detach_debug_capture_snapshot()
+            if self._capture_snapshot:
+                reserved = try_reserve_debug_capture_write()
+                if reserved:
+                    await asyncio.to_thread(self._write_debug_capture_files)
+                else:
+                    self.debug_capture_dropped_writes += 1
+        except (Exception, asyncio.CancelledError):
+            _LOGGER.warning("Audio debug capture write failed", exc_info=True)
+        finally:
+            if reserved:
+                release_debug_capture_write()
+            self._capture_snapshot.clear()
+
+    def prepare_peer_reconfiguration(self, side, peer):
+        leg = getattr(self, side + "_media")
+        prepared = leg.prepare_media_update(peer_audio_contract(peer, leg.contract))
+        def apply(*, notify=True):
+            if self._stop_requested:
+                raise StaleMediaConnection("The audio connection ended")
+            prepared.commit(notify=notify)
+            self._peers[side], self._contracts[side] = peer, leg.contract
+        return PreparedRtpPeerUpdate(apply, prepared.discard, prepared.validate,
+            apply_deferred=lambda: apply(notify=False), notify=prepared.finish)
+
+    def reconfigure_peer(self, side, peer):
+        self.prepare_peer_reconfiguration(side, peer)()
+
+    def media_reconfiguration_guard(self, *, deadline=None):
+        return audio_reconfiguration_guard(self, deadline=deadline)
+
     def observe_audio(self, callback, on_error=None):
-        """Tap native decoded samples while preserving RTP passthrough."""
-        detach = []
-        roles = {"left": "left", "right": "right"}
-        self._audio_observer_roles.append(roles)
-        for side in ("left", "right"):
-            decoder = getattr(self, f"{side}_decoder")
-            if decoder is None:
-                peer = getattr(self, side)
-                decoder = RtpAudioReceiver(peer.inbound_rtp_format, peer.inbound_rtp_formats,
-                    receive_state=self._receive_states[side])
-                setattr(self, f"{side}_decoder", decoder)
-            detach.append(decoder.add_pcm_observer(
-                lambda pcm, fmt, side=side: callback(roles[side], pcm, fmt)))
-        self._recording_error = on_error
-        self._bind_receive_callbacks()
+        def receive(side, pcm, fmt):
+            if self.connected and not self._stop_requested:
+                callback(side, pcm, fmt)
+        def failed(reason):
+            if remove in self._audio_observers:
+                remove()
+                if on_error is not None:
+                    on_error(reason)
+        removes = [getattr(self, side + "_media").observe_pcm(
+            lambda pcm, fmt, side=side: receive(side, pcm, fmt), failed) for side in ("left", "right")]
         def remove():
-            self._audio_observer_roles[:] = [item for item in self._audio_observer_roles if item is not roles]
-            for unsubscribe in detach:
+            self._audio_observers.pop(remove, None)
+            for unsubscribe in removes:
                 unsubscribe()
-            if getattr(self, "_recording_error", None) is on_error:
-                self._recording_error = None
+        self._audio_observers[remove] = on_error
         return remove
 
-    def reverse_held_sides(self):
-        """Retain the opposite caller leg without replacing its media owners.
+    def _discontinuity(self, side):
+        self._cancel_comfort_noise(side)
+        clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
+        clock.reset()
+        source = getattr(self, side + "_media")
+        target = self.right_media if side == "left" else self.left_media
+        target.reset_pcm_input()
+        if source.receiver.last_gap_ms:
+            rtp.use_audio_clock(target.sender, target.encoder.fmt.rtp_clock_rate)
+            target.sender.timestamp = rtp.next_timestamp(target.sender.timestamp,
+                round(source.receiver.last_gap_ms * target.encoder.fmt.rtp_clock_rate / 1000))
 
-        The caller holds media_reconfiguration_guard and commits session roles
-        in the same event-loop turn. Attached video retains its active workers.
-        """
-        if (self._stop_requested or self._released or self._start_task is not None
-                or not all(lock.locked() for lock in self._dtmf_locks.values())
-                or any(not task.done() for task in self._dtmf_tasks)):
-            raise RuntimeError("Audio relay cannot change orientation during an active media operation")
-        for side in ("left", "right"):
-            transport = getattr(self, f"{side}_transport")
-            if (transport is None or transport.is_closing()
-                    or not isinstance(transport.get_protocol(), _RelayProtocol)
-                    or transport.get_protocol().relay is not self
-                    or transport.get_protocol().side != side):
-                raise RuntimeError("The audio transport owner changed before handoff")
-        if self.video_relay is not None:
-            self.video_relay.reverse_held_sides()
-        for handle in self._cn_timers.values():
+    def _packet(self, side, source, packet, fmt, changed):
+        if not self.connected or self._stop_requested:
+            return True
+        if fmt.encoding != "CN":
+            self._cancel_comfort_noise(side)
+        target = self.right_media if side == "left" else self.left_media
+        outgoing = target.encoder.fmt
+        clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
+        previous_route, previous_formats = self.media_route, self._audio_diagnostic_formats()
+        setattr(self, side + "_rx_packets", getattr(self, side + "_rx_packets") + 1)
+        setattr(self, side + "_rx_bytes", getattr(self, side + "_rx_bytes") + len(packet.payload) + 12)
+        pending = source.receiver.has_pending_pcm or source.receiver.has_pending_media or target.encoder.has_pending_pcm
+        consumer = source.attachment
+        pending = pending or (consumer is not None and consumer.converter is not None
+            and consumer.converter.has_pending_pcm)
+        pending = pending or target.has_pending_pcm
+        passthrough = not pending and not self.debug_capture and payload_relay_compatible(fmt, outgoing, payload_size=len(packet.payload))
+        previous = self.left_to_right_passthrough if side == "left" else self.right_to_left_passthrough
+        if changed or rtp.use_audio_clock(target.sender, outgoing.rtp_clock_rate):
+            clock.reset()
+        clock.observe_format(fmt)
+        if passthrough:
+            if not previous:
+                target.sender.timestamp = rtp.next_timestamp(target.sender.timestamp,
+                    round(source.receiver.unrendered_gap_ms(packet) * outgoing.rtp_clock_rate / 1000))
+                clock.reset()
+            sequence = clock.map_sequence(packet, target.sender.sequence)
+            stamp = clock.map(packet.timestamp, target.sender.timestamp)
+            sent = target.send_payload(packet.payload, outgoing, timestamp=stamp, sequence=sequence, marker=packet.marker)
+            self._sent("right" if side == "left" else "left", sent, len(packet.payload))
+        elif previous:
+            source.receiver.resume_pcm()
+        setattr(self, "left_to_right_passthrough" if side == "left" else "right_to_left_passthrough", passthrough)
+        if self.on_media_route_changed is not None and previous_route != self.media_route:
+            self.on_media_route_changed(self.media_route)
+        if self.on_media_processing_changed is not None and previous_formats != self._audio_diagnostic_formats():
+            self.on_media_processing_changed()
+        return passthrough
+
+    def _sent(self, side, sent, size=0):
+        if sent:
+            self.forwarded += int(sent)
+            setattr(self, side + "_tx_packets", getattr(self, side + "_tx_packets") + int(sent))
+            setattr(self, side + "_tx_bytes", getattr(self, side + "_tx_bytes") + size + 12)
+        else:
+            self.dropped += 1
+
+    def _pcm(self, side, pcm, fmt):
+        if not self.connected or self._stop_requested:
+            return
+        self._capture_pcm(side, pcm)
+        target = self.right_media if side == "left" else self.left_media
+        failures = target.counters["tx_suppressed"] + target.counters["tx_error"]
+        sent = target.send_pcm(pcm, fmt)
+        if sent or target.counters["tx_suppressed"] + target.counters["tx_error"] > failures:
+            self._sent("right" if side == "left" else "left", sent)
+        self._arm_comfort_noise(side)
+
+    def _arm_comfort_noise(self, side):
+        source = getattr(self, side + "_media")
+        if side in self._cn_timers or not source.receiver.comfort_noise_active or not self.connected:
+            return
+        self._cn_generations[side] += 1
+        self._cn_timers[side] = asyncio.get_running_loop().call_later(
+            source.receiver.comfort_noise_packet_ms / 1000, self._comfort_noise_tick,
+            side, source.receiver, self._cn_generations[side])
+
+    def _cancel_comfort_noise(self, side):
+        handle = self._cn_timers.pop(side, None)
+        if handle is not None:
             handle.cancel()
-        self._cn_timers.clear()
-        for side in ("left", "right"):
-            self._cn_generations[side] += 1
-        self.left, self.right = self.right, self.left
-        for suffix in ("port", "transport", "decoder", "encoder", "rx_packets", "rx_bytes",
-                       "tx_packets", "tx_bytes", "dtmf_tx_events"):
-            left, right = f"left_{suffix}", f"right_{suffix}"
-            previous = getattr(self, left)
-            setattr(self, left, getattr(self, right))
-            setattr(self, right, previous)
-        for suffix in ("", "_passthrough", "_clock"):
-            left, right = f"left_to_right{suffix}", f"right_to_left{suffix}"
-            previous = getattr(self, left)
-            setattr(self, left, getattr(self, right))
-            setattr(self, right, previous)
-        for mapping in (self.audio_rtcp, self._receive_states, self._dtmf_decoders, self._dtmf_locks,
-                        self._cn_generations, self._capture_buffers, self._capture_paths,
-                        self._capture_formats, self._capture_frames, self._capture_snapshot):
-            has_left, has_right = "left" in mapping, "right" in mapping
-            left, right = mapping.pop("left", None), mapping.pop("right", None)
-            if has_right:
-                mapping["left"] = right
-            if has_left:
-                mapping["right"] = left
-        self._dtmf_report_maps = {
-            ("right" if key[0] == "left" else "left", *key[1:]): value
-            for key, value in self._dtmf_report_maps.items()}
-        self._dtmf_fallback_presses = {
-            ("right" if key[0] == "left" else "left", *key[1:]): value
-            for key, value in self._dtmf_fallback_presses.items()}
-        for roles in self._audio_observer_roles:
-            roles["left"], roles["right"] = roles["right"], roles["left"]
-        self._bind_receive_callbacks()
-        for side in ("left", "right"):
-            getattr(self, f"{side}_transport").get_protocol().side = side
+        self._cn_generations[side] += 1
+
+    def _comfort_noise_tick(self, side, receiver, generation):
+        source = getattr(self, side + "_media")
+        if self._cn_generations[side] != generation or source.receiver is not receiver:
+            return
+        self._cn_timers.pop(side, None)
+        if self.connected and not self._stop_requested:
+            source.tick_pcm()
             self._arm_comfort_noise(side)
+
+    def prime_silence(self, side):
+        leg = getattr(self, side + "_media")
+        # A one-shot NAT probe is not an elapsed playout tick. A disabled or
+        # superseded consumer must leave the permanent sender clock intact.
+        if self._stop_requested or not self.connected or not leg.can_send:
+            return False
+        fmt = leg.encoder.input_format
+        return bool(leg.send_pcm(bytes(fmt.nominal_frame_bytes), fmt))
+
+    def _dtmf(self, side, report):
+        if not self.connected or self._stop_requested:
+            return
+        if report.first and self.on_dtmf is not None:
+            self.on_dtmf(side, report.digit, "rtp_event")
+        source, target = getattr(self, side), self.right if side == "left" else self.left
+        self._relay_dtmf_report(side, source, target, report)
+
+    def _relay_dtmf_report(self, side, source, destination, report):
+        destination_side = "right" if side == "left" else "left"
+        leg = getattr(self, destination_side + "_media")
+        fmt = leg.outgoing_dtmf_format()
+        if fmt is None or telephone_event_code(report.digit) not in fmt.events:
+            self._collect_dtmf_fallback(side, source, destination, report)
+            return
+        shared = fmt.sample_rate == leg.encoder.fmt.rtp_clock_rate
+        sender = leg.event_sender(fmt.sample_rate)
+        key = (side, report.ssrc, report.timestamp, report.digit)
+        mapping = self._dtmf_report_maps.get(key)
+        if mapping is None:
+            mapping = (leg.contract, sender.timestamp, 0, sender.ssrc)
+            self._dtmf_report_maps[key] = mapping
+            if len(self._dtmf_report_maps) > 256:
+                del self._dtmf_report_maps[next(iter(self._dtmf_report_maps))]
+        contract, timestamp, previous_segment, ssrc = mapping
+        if contract is not leg.contract:
+            return
+        duration = max(1, round(report.duration * fmt.sample_rate / report.sample_rate))
+        sent = 0
+        for offset, segment_duration, ended in telephone_event_segments(duration,
+                previous_segment=previous_segment, end=report.end):
+            packet = rtp.RtpPacket(fmt.payload_type, sender.sequence,
+                rtp.next_timestamp(timestamp, offset), ssrc,
+                build_telephone_event_payload(report.digit, duration=segment_duration, end=ended, volume=report.volume),
+                marker=report.marker and offset == 0)
+            if not leg.send_event_packet(packet, fmt.sample_rate):
+                return
+            sender.sequence = rtp.next_sequence(sender.sequence)
+            sent += 1
+        self._dtmf_report_maps[key] = (contract, timestamp, (duration - 1) // 65535, ssrc)
+        if shared:
+            highest = getattr(self, side + "_media").receiver.receive_state.highest
+            if highest is not None:
+                clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
+                clock.inserted_after(highest, sent - int(report.shared_audio))
+        if report.end and ((sender.timestamp - timestamp) & 0xFFFFFFFF) < duration:
+            sender.timestamp = rtp.next_timestamp(timestamp, duration + (0 if shared else fmt.sample_rate // 20))
+        if report.first:
+            setattr(self, destination_side + "_dtmf_tx_events", getattr(self, destination_side + "_dtmf_tx_events") + 1)
+
+    def relay_dtmf(self, source_side, digit, *, duration_ms=160):
+        if source_side not in {"left", "right"}:
+            return False
+        side = "right" if source_side == "left" else "left"
+        selected = getattr(self, side + "_media").outgoing_dtmf_format()
+        rtp_event = selected is not None and telephone_event_code(digit) in selected.events
+        return self.schedule_dtmf(side, digit, duration_ms=duration_ms) is not None and rtp_event
+
+    def schedule_dtmf(self, destination_side, digit, *, duration_ms=160):
+        if not self.connected or destination_side not in {"left", "right"}:
+            return None
+        leg = getattr(self, destination_side + "_media")
+        async def fallback(digit, *, duration_ms):
+            return await self._send_dtmf_fallback("right" if destination_side == "left" else "left", digit, duration_ms)
+        selected = leg.outgoing_dtmf_format()
+        rtp_event = selected is not None and telephone_event_code(digit) in selected.events
+        task = leg.schedule_dtmf(digit, duration_ms=duration_ms, connection=leg.attachment,
+            fallback=fallback if self.on_dtmf_fallback is not None else None, maximum_duration_ms=None)
+        if task is not None:
+            self._dtmf_tasks.add(task)
+            def completed(task):
+                self._dtmf_tasks.discard(task)
+                if rtp_event and not task.cancelled() and task.exception() is None and task.result():
+                    key = destination_side + "_dtmf_tx_events"
+                    setattr(self, key, getattr(self, key) + 1)
+            task.add_done_callback(completed)
+        return task
 
     @property
     def media_route(self) -> str:
@@ -591,330 +803,6 @@ class SipRtpRelay:
                 )
         return tuple(result)
 
-    def _build_media_state(self, left: RtpPeer, right: RtpPeer) -> dict[str, Any]:
-        """Prepare converters without changing the live relay."""
-
-        def receiver(side, peer, target):
-            previous = getattr(self, f"{side}_decoder", None)
-            if previous is None and hasattr(self, "left_decoder"):
-                old_peer = getattr(self, side)
-                previous = RtpAudioReceiver(old_peer.inbound_rtp_format, old_peer.inbound_rtp_formats)
-            return RtpAudioReceiver(peer.inbound_rtp_format, peer.inbound_rtp_formats,
-                previous=previous, receive_state=self._receive_states[side],
-                output_pcm=target.outbound_rtp_format.audio_format)
-
-        with contextlib.ExitStack() as cleanup:
-            def owned(resource):
-                cleanup.callback(resource.close)
-                return resource
-
-            left_receiver = owned(receiver("left", left, right))
-            right_receiver = owned(receiver("right", right, left))
-            left_to_right_passthrough = bool(
-                not self.debug_capture
-                and not right.match_received_codec
-                and len(left_receiver.accepted_formats) == 1
-                and plan_audio_flow(
-                    left.inbound_rtp_format,
-                    right.outbound_rtp_format,
-                ).payload_relay
-            )
-            right_to_left_passthrough = bool(
-                not self.debug_capture
-                and not left.match_received_codec
-                and len(right_receiver.accepted_formats) == 1
-                and plan_audio_flow(
-                    right.inbound_rtp_format,
-                    left.outbound_rtp_format,
-                ).payload_relay
-            )
-            state = {
-                "left_to_right_passthrough": left_to_right_passthrough,
-                "right_to_left_passthrough": right_to_left_passthrough,
-                "left_to_right_clock": _PayloadRelayClock(),
-                "right_to_left_clock": _PayloadRelayClock(),
-                "left_to_right": None
-                if left_to_right_passthrough
-                else PcmFrameConverter(left_receiver.output_pcm, right.outbound_rtp_format.audio_format),
-                "right_to_left": None
-                if right_to_left_passthrough
-                else PcmFrameConverter(right_receiver.output_pcm, left.outbound_rtp_format.audio_format),
-                "left_decoder": None
-                if left_to_right_passthrough and not left_receiver.has_pcm_observers
-                else left_receiver,
-                "right_decoder": None
-                if right_to_left_passthrough and not right_receiver.has_pcm_observers
-                else right_receiver,
-                "left_encoder": None
-                if right_to_left_passthrough
-                else owned(RtpPayloadEncoder(left.outbound_rtp_format, send_formats=left.outbound_rtp_formats, match_received_codec=left.match_received_codec)),
-                "right_encoder": None
-                if left_to_right_passthrough
-                else owned(RtpPayloadEncoder(right.outbound_rtp_format, send_formats=right.outbound_rtp_formats, match_received_codec=right.match_received_codec)),
-                "dtmf_decoders": {
-                    "left": RtpDtmfDecoder(left.inbound_dtmf_formats or
-                        (RtpDtmfFormat(left.dtmf_payload_type, left.dtmf_clock_rate, left.dtmf_events),),
-                        audio_receiver=left_receiver)
-                        if left.inbound_dtmf_formats or left.dtmf_payload_type is not None else None,
-                    "right": RtpDtmfDecoder(right.inbound_dtmf_formats or
-                        (RtpDtmfFormat(right.dtmf_payload_type, right.dtmf_clock_rate, right.dtmf_events),),
-                        audio_receiver=right_receiver)
-                        if right.inbound_dtmf_formats or right.dtmf_payload_type is not None else None,
-                },
-            }
-            state["cleanup"] = cleanup.pop_all()
-            return state
-
-    @staticmethod
-    def _media_codec_contract(left: RtpPeer, right: RtpPeer) -> tuple[Any, ...]:
-        return tuple(
-            (
-                peer.inbound_rtp_format,
-                peer.inbound_rtp_formats,
-                peer.outbound_rtp_formats,
-                peer.match_received_codec,
-                peer.outbound_rtp_format,
-                peer.inbound_dtmf_formats, peer.outbound_dtmf_formats,
-                peer.dtmf_payload_type,
-                peer.dtmf_clock_rate,
-                peer.dtmf_events,
-                peer.outbound_dtmf_payload_type,
-                peer.outbound_dtmf_clock_rate,
-                peer.outbound_dtmf_events,
-            )
-            for peer in (left, right)
-        )
-
-    def _apply_media_state(
-        self,
-        left: RtpPeer,
-        right: RtpPeer,
-        state: dict[str, Any],
-    ) -> None:
-        """Publish one fully prepared media state."""
-        for side in ("left", "right"):
-            self._cancel_comfort_noise(side)
-            for suffix in ("decoder", "encoder"):
-                previous = getattr(self, f"{side}_{suffix}", None)
-                close = getattr(previous, "close", None)
-                if close is not None:
-                    close()
-        self.left = left
-        self.right = right
-        self.left_to_right_passthrough = state["left_to_right_passthrough"]
-        self.right_to_left_passthrough = state["right_to_left_passthrough"]
-        self.left_to_right_clock = state["left_to_right_clock"]
-        self.right_to_left_clock = state["right_to_left_clock"]
-        self.left_to_right = state["left_to_right"]
-        self.right_to_left = state["right_to_left"]
-        self.left_decoder = state["left_decoder"]
-        self.right_decoder = state["right_decoder"]
-        self.left_encoder = state["left_encoder"]
-        self.right_encoder = state["right_encoder"]
-        self._dtmf_decoders = state["dtmf_decoders"]
-        self._bind_receive_callbacks()
-        # Ownership moved to the live relay attributes and their usual stop
-        # path. A retained preparation must no longer own their close hooks.
-        state["cleanup"].pop_all()
-
-    def _bind_receive_callbacks(self):
-        for side in ("left", "right"):
-            receiver = getattr(self, f"{side}_decoder")
-            if receiver is not None:
-                receiver.set_reorder_callback(
-                    lambda frames, side=side, receiver=receiver: self._receive_deferred_pcm(side, receiver, frames),
-                    lambda error, side=side, receiver=receiver: self._receive_deferred_error(side, receiver, error))
-
-    def adopt_audio_state(self, side, state):
-        """Move one live source's codecs, admission and clocks into this relay."""
-        pending_rx, commit = self.prepare_audio_state(side, state)
-        commit()
-        return pending_rx
-
-    def prepare_audio_state(self, side, state):
-        """Prepare all PCM conversion before acquiring the retained live source."""
-        if side not in {"left", "right"} or self._stop_requested:
-            raise RuntimeError("The RTP source cannot be adopted by this relay")
-        retained_rtcp = getattr(state, "rtcp", None)
-        if retained_rtcp is not None and (current_rtcp := self.audio_rtcp.get(side)) is not None and current_rtcp is not retained_rtcp:
-            raise RuntimeError("The retained RTP leg has a different RTCP owner")
-        opposite = "right" if side == "left" else "left"
-        peer = getattr(self, side)
-        other_receiver = getattr(self, f"{opposite}_decoder")
-        if other_receiver is None:
-            other_peer = getattr(self, opposite)
-            other_receiver = RtpAudioReceiver(other_peer.inbound_rtp_format,
-                other_peer.inbound_rtp_formats, receive_state=self._receive_states[opposite])
-            setattr(self, f"{opposite}_decoder", other_receiver)
-        other_encoder = getattr(self, f"{opposite}_encoder")
-        if other_encoder is None:
-            other_peer = getattr(self, opposite)
-            other_encoder = RtpPayloadEncoder(other_peer.outbound_rtp_format,
-                send_formats=other_peer.outbound_rtp_formats,
-                match_received_codec=other_peer.match_received_codec)
-            setattr(self, f"{opposite}_encoder", other_encoder)
-        pending_rx, commit_rx = state.prepare_receiver(other_encoder.input_format)
-        incoming = PcmFrameConverter(other_encoder.input_format, other_encoder.input_format)
-        output_pcm = state.encoder.fmt.audio_format
-        pending_return, commit_return = other_receiver.prepare_retarget_output(output_pcm)
-        outgoing, ready_tx, commit_tx = state.prepare_converter_for(output_pcm)
-        def commit():
-            commit_rx()
-            commit_return()
-            commit_tx()
-            for suffix, replacement in (("decoder", state.receiver), ("encoder", state.encoder)):
-                old = getattr(self, f"{side}_{suffix}")
-                setattr(self, f"{side}_{suffix}", replacement)
-                if old is not None:
-                    old.close()
-            self._receive_states[side] = state.receiver.receive_state
-            self._dtmf_decoders[side] = state.dtmf_decoder
-            setattr(self, "left_to_right" if side == "left" else "right_to_left", incoming)
-            setattr(self, "right_to_left" if side == "left" else "left_to_right", outgoing)
-            self.left_to_right_passthrough = self.right_to_left_passthrough = False
-            peer.sequence, peer.timestamp, peer.ssrc = (state.sender.sequence,
-                state.sender.timestamp, state.sender.ssrc)
-            peer.clock_rate = state.sender.clock_rate or state.encoder.fmt.rtp_clock_rate
-            peer.host, peer.port, peer.rx_ssrc = state.remote_host, state.remote_port, state.receiver.source_ssrc
-            if retained_rtcp is not None:
-                self.audio_rtcp[side] = retained_rtcp
-                retained_rtcp.set_reporting_allowed(peer.audio_rtcp_allowed)
-            self._bind_receive_callbacks()
-            for frame in ready_tx:
-                fmt = state.encoder.fmt
-                rtp.use_audio_clock(peer, fmt.rtp_clock_rate)
-                self._send_audio_packet(side, rtp.build_packet(rtp.RtpPacket(payload_type=fmt.payload_type,
-                    sequence=peer.sequence, timestamp=peer.timestamp, ssrc=peer.ssrc,
-                    payload=state.encoder.encode(frame))))
-                peer.sequence = rtp.next_sequence(peer.sequence)
-                peer.timestamp = rtp.next_timestamp(peer.timestamp, fmt.rtp_timestamp_step)
-            state.sender.sequence, state.sender.timestamp, state.sender.ssrc, state.sender.clock_rate = (
-                peer.sequence, peer.timestamp, peer.ssrc, peer.clock_rate)
-            if pending_return:
-                self._receive_deferred_pcm(opposite, other_receiver, pending_return)
-        return pending_rx, commit
-
-    def _receive_deferred_error(self, side, receiver, error):
-        if getattr(self, f"{side}_decoder") is receiver and not self._stop_requested:
-            self.dropped += 1
-            _LOGGER.debug("Deferred RTP relay audio drop side=%s: %s", side, error)
-            recording_error = getattr(self, "_recording_error", None)
-            if recording_error is not None:
-                recording_error("decode_error")
-
-    def _receive_deferred_pcm(self, side, receiver, frames):
-        """Finish one expired receive gap in this relay's existing media generation."""
-        if self._stop_requested or getattr(self, f"{side}_decoder") is not receiver:
-            return
-        converter = self.left_to_right if side == "left" else self.right_to_left
-        source = self.left if side == "left" else self.right
-        dest = self.right if side == "left" else self.left
-        encoder = self.right_encoder if side == "left" else self.left_encoder
-        if (converter is None or encoder is None or not source.can_send
-                or not dest.can_receive or dest.connection_held):
-            return
-        if rtp.use_audio_clock(dest, encoder.fmt.rtp_clock_rate):
-            (self.left_to_right_clock if side == "left" else self.right_to_left_clock).reset()
-        if receiver.last_gap_ms:
-            converter = PcmFrameConverter(converter.src, converter.dst)
-            setattr(self, "left_to_right" if side == "left" else "right_to_left", converter)
-            dest.timestamp = rtp.next_timestamp(dest.timestamp,
-                round(receiver.last_gap_ms * encoder.fmt.rtp_clock_rate / 1000))
-        packets, sequence, timestamp = self._encode_received_pcm(side, frames)
-        for packet in packets:
-            self._send_audio_packet("right" if side == "left" else "left", packet)
-        dest.sequence, dest.timestamp = sequence, timestamp
-
-    def _configure_media(self, left: RtpPeer, right: RtpPeer) -> None:
-        """Build all codec state first, then publish one coherent peer pair."""
-
-        self._apply_media_state(left, right, self._build_media_state(left, right))
-
-    def prepare_peer_reconfiguration(
-        self,
-        side: str,
-        peer: RtpPeer,
-    ) -> PreparedRtpPeerUpdate:
-        """Prepare a negotiated peer update whose commit checks the current owner."""
-
-        if side not in {"left", "right"}:
-            raise ValueError(f"unknown RTP relay side: {side}")
-        previous = self.left if side == "left" else self.right
-        left = peer if side == "left" else self.left
-        right = peer if side == "right" else self.right
-        prepared_contract = self._media_codec_contract(left, right)
-        state = (
-            self._build_media_state(left, right)
-            if prepared_contract != self._media_codec_contract(self.left, self.right)
-            else None
-        )
-
-        def _commit() -> None:
-            nonlocal state
-            current = self.left if side == "left" else self.right
-            if self._stop_requested or current is not previous:
-                raise RuntimeError("stale RTP relay reconfiguration")
-            commit_left = peer if side == "left" else self.left
-            commit_right = peer if side == "right" else self.right
-            # Preserve the sender identity at commit time so packets forwarded
-            # while the SIP response was in flight cannot rewind the RTP clock.
-            peer.sequence = current.sequence
-            peer.timestamp = current.timestamp
-            peer.ssrc = current.ssrc
-            peer.clock_rate = current.clock_rate
-            peer.rx_ssrc = None
-            peer.dtmf_sequence = current.dtmf_sequence
-            peer.dtmf_timestamp = current.dtmf_timestamp
-            peer.dtmf_ssrc = current.dtmf_ssrc
-            if (rtcp_owner := self.audio_rtcp.get(side)) is not None:
-                rtcp_owner.remote_host = peer.rtcp_host or peer.host
-                rtcp_owner.remote_port = peer.rtcp_port or peer.port + 1
-                rtcp_owner.minimum_interval = peer.rtcp_minimum_interval
-                rtcp_owner.set_reporting_allowed(peer.audio_rtcp_allowed)
-            elif peer.audio_rtcp_allowed and self.left_transport is not None and self.right_transport is not None:
-                task = asyncio.create_task(self.async_start_audio_rtcp(side), name="voip-relay-enable-rtcp")
-                self._audio_rtcp_start_tasks.add(task)
-                task.add_done_callback(self._audio_rtcp_start_tasks.discard)
-            if prepared_contract == self._media_codec_contract(self.left, self.right):
-                receiver = getattr(self, f"{side}_decoder")
-                if receiver is not None:
-                    receiver.reset_source()
-                self.left = commit_left
-                self.right = commit_right
-            else:
-                commit_state = (
-                    state
-                    if state is not None
-                    and commit_left is left
-                    and commit_right is right
-                    else self._build_media_state(commit_left, commit_right)
-                )
-                self._apply_media_state(commit_left, commit_right, commit_state)
-                if commit_state is state:
-                    # The live relay now owns these codecs. Discard may only
-                    # release the unused alternative, never this adopted one.
-                    state = None
-            if side in self._capture_buffers and peer.audio_format != previous.audio_format:
-                self._capture_buffers[side].clear()
-                self._capture_frames[side] = 0
-                self._capture_formats[side] = peer.audio_format
-
-        def _discard() -> None:
-            nonlocal state
-            if state is not None:
-                state["cleanup"].close()
-                state = None
-
-        return PreparedRtpPeerUpdate(_commit, _discard)
-
-    def media_reconfiguration_guard(self, *, deadline: float | None = None):
-        """Serialize a negotiated commit with this owner's active digits."""
-        return audio_reconfiguration_guard(self, deadline=deadline)
-
-    def reconfigure_peer(self, side: str, peer: RtpPeer) -> None:
-        """Atomically apply a negotiated RTP peer update to one dialog leg."""
-
-        self.prepare_peer_reconfiguration(side, peer)()
 
     def _prepare_debug_capture(self, capture_name: str) -> None:
         safe_name = capture_session_name(capture_name or f"relay_{self.left_port}_{self.right_port}")
@@ -993,349 +881,6 @@ class SipRtpRelay:
                         destination.unlink()
                 raise
 
-    def adopt_audio_sockets(self, sockets: tuple[socket.socket, ...]) -> None:
-        """Accept an existing reservation without opening a second media owner."""
-        if (self._released or self._stop_requested or self._start_task is not None
-                or self.left_transport is not None or self.right_transport is not None):
-            raise RuntimeError("SIP RTP relay cannot adopt sockets after startup")
-        combined = sockets if self._audio_sockets is None else self._audio_sockets + sockets
-        if any(sock.fileno() < 0 for sock in combined):
-            raise ValueError("RTP sockets do not match the relay reservation")
-        ports = [int(sock.getsockname()[1]) for sock in combined]
-        if (not sockets or len(combined) > 4 or len(set(ports)) != len(ports)
-                or len({sock.fileno() for sock in combined}) != len(combined)
-                or any(sock.fileno() < 0 or port not in (self.left_port, self.left_port + 1, self.right_port, self.right_port + 1)
-                       or sock.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_DGRAM
-                       for sock, port in zip(combined, ports, strict=True))):
-            raise ValueError("RTP sockets do not match the relay reservation")
-        self._audio_sockets = combined
-
-    async def start(self) -> None:
-        async with self._lifecycle_lock:
-            if self.left_transport is not None and self.right_transport is not None:
-                return
-            if self._released or self._stop_requested:
-                raise RuntimeError("SIP RTP relay has already been stopped")
-            task = self._start_task
-            if task is None:
-                task = asyncio.create_task(
-                    self._start_impl(),
-                    name=f"voip-rtp-relay-start-{self.left_port}-{self.right_port}",
-                )
-                self._start_task = task
-        try:
-            await task
-        finally:
-            async with self._lifecycle_lock:
-                if self._start_task is task and task.done():
-                    self._start_task = None
-
-    async def _start_impl(self) -> None:
-        loop = asyncio.get_running_loop()
-        left_sock: socket.socket | None = None
-        right_sock: socket.socket | None = None
-        by_port = {}
-        try:
-            sockets, self._audio_sockets = self._audio_sockets or (), None
-            by_port = {int(sock.getsockname()[1]): sock for sock in sockets}
-            left_sock = by_port.get(self.left_port)
-            right_sock = by_port.get(self.right_port)
-            if left_sock is None:
-                left_sock = self._rtp_socket(self.left_port)
-            if right_sock is None:
-                right_sock = self._rtp_socket(self.right_port)
-            left_transport, _ = await loop.create_datagram_endpoint(
-                lambda: _RelayProtocol(self, "left", paused=True),
-                sock=left_sock,
-            )
-            if self._stop_requested:
-                left_transport.close()
-                raise asyncio.CancelledError
-            self.left_transport = left_transport
-            left_sock = None
-            right_transport, _ = await loop.create_datagram_endpoint(
-                lambda: _RelayProtocol(self, "right", paused=True),
-                sock=right_sock,
-            )
-            if self._stop_requested:
-                right_transport.close()
-                raise asyncio.CancelledError
-            self.right_transport = right_transport
-            right_sock = None
-            for side in ("left", "right"):
-                await self.async_start_audio_rtcp(side,
-                    sock=by_port.get(getattr(self, f"{side}_port") + 1))
-            # Both destinations exist before either queued RTP packet is read.
-            self.left_transport.resume_reading()
-            self.right_transport.resume_reading()
-            if self.video_relay is not None:
-                await self.video_relay.start()
-            if self._stop_requested:
-                raise asyncio.CancelledError
-        except BaseException:
-            owners, self.audio_rtcp = self.audio_rtcp, {}
-            rtcp_tasks = [task for owner in owners.values() if owner.close_with_media and (task := owner.begin_close()) is not None]
-            self._close_audio_resources()
-            for port, unused_socket in by_port.items():
-                if port in (self.left_port + 1, self.right_port + 1):
-                    unused_socket.close()
-            if rtcp_tasks:
-                await asyncio.gather(*rtcp_tasks, return_exceptions=True)
-            if left_sock is not None:
-                left_sock.close()
-            if right_sock is not None:
-                right_sock.close()
-            video_relay = self.video_relay
-            self.video_relay = None
-            if video_relay is not None:
-                try:
-                    await video_relay.stop()
-                except BaseException:
-                    _LOGGER.debug(
-                        "SIP video relay cleanup failed during audio relay start",
-                        exc_info=True,
-                    )
-            self._release_ports()
-            raise
-        _LOGGER.info(
-            "SIP RTP relay listening left=%s right=%s left=%s->%s right=%s->%s",
-            self.left_port,
-            self.right_port,
-            self.left.audio_format.wire_token(),
-            self.right.outbound_audio_format.wire_token(),
-            self.right.audio_format.wire_token(),
-            self.left.outbound_audio_format.wire_token(),
-        )
-
-    async def async_start_audio_rtcp(self, side: str, *, sock=None) -> None:
-        """Bind the paired control port with this exact retained or new RTP leg."""
-        if self._stop_requested:
-            if sock is not None:
-                sock.close()
-            return
-        if side not in {"left", "right"}:
-            raise ValueError("Invalid RTP leg")
-        if side in self.audio_rtcp:
-            if sock is not None:
-                sock.close()
-            return
-        peer = getattr(self, side)
-        if not peer.audio_rtcp_allowed or peer.rtcp_minimum_interval <= 0 or peer.port <= 0:
-            if sock is not None:
-                sock.close()
-            return
-        owner = AudioRtcpSession(local_port=getattr(self, f"{side}_port") + 1,
-            remote_host=peer.rtcp_host or peer.host,
-            remote_port=peer.rtcp_port or peer.port + 1,
-            local_ssrc=peer.ssrc, clock_rate=peer.outbound_rtp_format.rtp_clock_rate,
-            minimum_interval=peer.rtcp_minimum_interval)
-        self.audio_rtcp[side] = owner
-        await owner.start(sock=sock)
-        owner.set_reporting_allowed(getattr(self, side).audio_rtcp_allowed)
-
-    @staticmethod
-    def _rtp_socket(port: int) -> socket.socket:
-        return bind_sip_audio_socket(port)
-
-    def _request_stop(self) -> None:
-        self._stop_requested = True
-        self._dtmf_fallback_presses.clear()
-        for side in ("left", "right"):
-            receiver = getattr(self, f"{side}_decoder", None)
-            if receiver is not None:
-                receiver.close()
-        self.on_media_route_changed = None
-        self.on_media_processing_changed = None
-        self._stop_signal.set()
-
-    async def stop(self) -> None:
-        async with self._lifecycle_lock:
-            self._request_stop()
-            task = self._stop_task
-            if task is None:
-                task = asyncio.create_task(
-                    self._stop_impl(),
-                    name=f"voip-rtp-relay-stop-{self.left_port}-{self.right_port}",
-                )
-                self._stop_task = task
-        await async_wait_for_cleanup(task)
-
-    async def _stop_impl(self) -> None:
-        enabling = tuple(self._audio_rtcp_start_tasks)
-        for task in enabling:
-            task.cancel()
-        if enabling:
-            await asyncio.gather(*enabling, return_exceptions=True)
-        on_end = getattr(self, "_recording_error", None)
-        self._recording_error = None
-        if on_end is not None:
-            on_end("media_ended")
-        async with self._lifecycle_lock:
-            start_task = self._start_task
-            if start_task is not None and not start_task.done():
-                start_task.cancel()
-        if start_task is not None and start_task is not asyncio.current_task():
-            await asyncio.gather(start_task, return_exceptions=True)
-        _LOGGER.info(
-            "SIP RTP relay stopped left=%s right=%s forwarded=%s dropped=%s left_rx=%s right_rx=%s left_tx=%s right_tx=%s",
-            self.left_port,
-            self.right_port,
-            self.forwarded,
-            self.dropped,
-            self.left_rx_packets,
-            self.right_rx_packets,
-            self.left_tx_packets,
-            self.right_tx_packets,
-        )
-        video_relay = self.video_relay
-        self.video_relay = None
-        dtmf_tasks = tuple(self._dtmf_tasks)
-        for task in dtmf_tasks:
-            task.cancel()
-        pending_rtcp, self._pending_audio_rtcp_socket = self._pending_audio_rtcp_socket, None
-        if pending_rtcp is not None:
-            pending_rtcp.close()
-        owners, self.audio_rtcp = self.audio_rtcp, {}
-        rtcp_tasks = [task for owner in owners.values() if owner.close_with_media and (task := owner.begin_close()) is not None]
-        self._close_audio_resources()
-        for side in ("left", "right"):
-            for suffix in ("decoder", "encoder"):
-                resource = getattr(self, f"{side}_{suffix}", None)
-                close = getattr(resource, "close", None)
-                if close is not None:
-                    close()
-        self._detach_debug_capture_snapshot()
-        # Port ownership is independent from optional diagnostics and video
-        # cleanup. Release it before the first await so a slow filesystem or a
-        # broken video relay cannot starve subsequent calls.
-        self._release_ports()
-        if rtcp_tasks:
-            await asyncio.gather(*rtcp_tasks, return_exceptions=True)
-        if dtmf_tasks:
-            await asyncio.gather(
-                *dtmf_tasks,
-                return_exceptions=True,
-            )
-        if video_relay is not None:
-            try:
-                await video_relay.stop()
-            except asyncio.CancelledError:
-                # This task is shielded from caller cancellation. A child
-                # relay returning CancelledError is therefore a child cleanup
-                # failure, not a request to abandon audio/debug teardown.
-                _LOGGER.warning(
-                    "SIP video relay cleanup was cancelled; audio teardown continues left=%s right=%s",
-                    self.left_port,
-                    self.right_port,
-                )
-            except Exception:
-                _LOGGER.exception(
-                    "SIP video relay cleanup failed; audio teardown continues left=%s right=%s",
-                    self.left_port,
-                    self.right_port,
-                )
-        if self._capture_snapshot:
-            if not try_reserve_debug_capture_write():
-                self.debug_capture_dropped_writes += 1
-                _LOGGER.warning(
-                    "VoIP debug capture writer pool full; dropping RTP relay capture left=%s right=%s",
-                    self.left_port,
-                    self.right_port,
-                )
-            else:
-                try:
-                    await asyncio.to_thread(self._write_debug_capture_files)
-                except Exception:
-                    _LOGGER.exception(
-                        "SIP RTP debug capture write failed; relay teardown continues left=%s right=%s",
-                        self.left_port,
-                        self.right_port,
-                    )
-                finally:
-                    release_debug_capture_write()
-        self._capture_snapshot.clear()
-
-    def _close_audio_resources(self) -> None:
-        """Synchronously revoke both RTP transports."""
-        for side in ("left", "right"):
-            self._cancel_comfort_noise(side)
-        sockets, self._audio_sockets = self._audio_sockets, None
-        for sock in sockets or ():
-            with contextlib.suppress(OSError):
-                sock.close()
-        if self.left_transport is not None:
-            self.left_transport.close()
-            self.left_transport = None
-        if self.right_transport is not None:
-            self.right_transport.close()
-            self.right_transport = None
-
-    def _send_audio_packet(self, destination_side: str, packet: bytes) -> bool:
-        destination = self.left if destination_side == "left" else self.right
-        transport = (
-            self.left_transport
-            if destination_side == "left"
-            else self.right_transport
-        )
-        if (
-            transport is None
-            or self._stop_requested
-            or not destination.can_receive
-            or destination.connection_held
-        ):
-            self.dropped += 1
-            return False
-        try:
-            transport.sendto(packet, (destination.host, destination.port))
-        except (OSError, RuntimeError) as err:
-            self.dropped += 1
-            _LOGGER.debug("RTP relay send drop: %s", err)
-            return False
-        if (rtcp_owner := self.audio_rtcp.get(destination_side)) is not None:
-            sent = rtp.parse_packet(packet)
-            if sent.ssrc == destination.dtmf_ssrc and sent.ssrc != destination.ssrc:
-                rtcp_owner.observe_auxiliary_send(sent, clock_rate=destination.outbound_dtmf_clock_rate)
-            else:
-                rtcp_owner.update_sender(destination.ssrc, destination.outbound_rtp_format.rtp_clock_rate)
-                rtcp_owner.observe_send(sent, clock_rate=destination.outbound_rtp_format.rtp_clock_rate)
-        if destination_side == "left":
-            self.left_tx_packets += 1
-            self.left_tx_bytes += len(packet)
-        else:
-            self.right_tx_packets += 1
-            self.right_tx_bytes += len(packet)
-        self.forwarded += 1
-        return True
-
-    def prime_silence(self, side: str) -> bool:
-        """Open the negotiated RTP path once, using its own encoder and clock."""
-        if side not in {"left", "right"}:
-            raise ValueError("invalid RTP relay side")
-        peer = self.left if side == "left" else self.right
-        encoder = self.left_encoder if side == "left" else self.right_encoder
-        if not peer.can_receive or peer.connection_held:
-            return False
-        if encoder is None:
-            encoder = RtpPayloadEncoder(peer.outbound_rtp_format,
-                send_formats=peer.outbound_rtp_formats, match_received_codec=peer.match_received_codec)
-            setattr(self, f"{side}_encoder", encoder)
-        payload = encoder.encode(bytes(encoder.input_format.nominal_frame_bytes))
-        fmt = encoder.fmt
-        rtp.use_audio_clock(peer, fmt.rtp_clock_rate)
-        packet = rtp.build_packet(rtp.RtpPacket(fmt.payload_type, peer.sequence, peer.timestamp, peer.ssrc, payload))
-        if not self._send_audio_packet(side, packet):
-            return False
-        peer.sequence = rtp.next_sequence(peer.sequence)
-        peer.timestamp = rtp.next_timestamp(peer.timestamp, fmt.rtp_timestamp_step)
-        return True
-
-    def _release_ports(self) -> None:
-        """Return the reserved RTP pair exactly once."""
-
-        if self._on_release is not None and not self._released:
-            self._released = True
-            self._stop_signal.set()
-            self._on_release((self.left_port, self.right_port))
 
     def attach_video_relay(self, relay: Any) -> None:
         """Attach one call-owned video relay to the audio relay lifecycle."""
@@ -1364,117 +909,6 @@ class SipRtpRelay:
 
         video.on_media_processing_changed = changed
 
-    def _relay_dtmf_report(self, side, source, destination, report):
-        """Translate progress and long-event segments without shortening a press."""
-        destination_side = "right" if side == "left" else "left"
-        event = telephone_event_code(report.digit)
-        key = (side, report.ssrc, report.timestamp, report.digit)
-        mapping = self._dtmf_report_maps.get(key)
-        if mapping is None and (destination.outbound_dtmf_payload_type is None
-                or event not in destination.outbound_dtmf_events):
-            self._collect_dtmf_fallback(side, source, destination, report)
-            return
-        rate = max(1, destination.outbound_dtmf_clock_rate)
-        encoder = self.right_encoder if destination_side == "right" else self.left_encoder
-        audio_rate = (encoder.fmt if encoder is not None else destination.outbound_rtp_format).rtp_clock_rate
-        shared = rate == audio_rate
-        if mapping is None:
-            mapping = (destination, destination.timestamp if shared else destination.dtmf_timestamp,
-                0, rate, destination.outbound_dtmf_payload_type, shared,
-                destination.ssrc if shared else destination.dtmf_ssrc)
-            self._dtmf_report_maps[key] = mapping
-            if len(self._dtmf_report_maps) > 256:
-                del self._dtmf_report_maps[next(iter(self._dtmf_report_maps))]
-        if mapping[0] is not destination:
-            return
-        timestamp, previous_segment, rate, payload_type, shared, ssrc = mapping[1:]
-        duration = max(1, round(report.duration * rate / max(1, report.sample_rate)))
-        sent = 0
-        for offset, segment_duration, ended in telephone_event_segments(duration,
-                previous_segment=previous_segment, end=report.end):
-            sequence = destination.sequence if shared else destination.dtmf_sequence
-            packet = rtp.build_packet(rtp.RtpPacket(
-                payload_type=payload_type,
-                sequence=sequence, timestamp=rtp.next_timestamp(timestamp, offset),
-                ssrc=ssrc,
-                payload=build_telephone_event_payload(report.digit, duration=segment_duration,
-                    end=ended, volume=report.volume), marker=report.marker and offset == 0))
-            if not self._send_audio_packet(destination_side, packet):
-                return
-            sent += 1
-            if shared:
-                destination.sequence = rtp.next_sequence(sequence)
-            else:
-                destination.dtmf_sequence = rtp.next_sequence(sequence)
-        if not sent:
-            return
-        self._dtmf_report_maps[key] = (destination, timestamp, (duration - 1) // 65535,
-            rate, payload_type, shared, ssrc)
-        if shared:
-            highest = self._receive_states[side].highest
-            if highest is not None:
-                clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
-                source_shared = report.shared_audio
-                clock.inserted_after(highest, sent - int(source_shared))
-            if report.end and ((destination.timestamp - timestamp) & 0xFFFFFFFF) < duration:
-                destination.timestamp = rtp.next_timestamp(timestamp, duration)
-        elif report.end:
-            destination.dtmf_timestamp = rtp.next_timestamp(timestamp, duration + rate // 20)
-        if report.first:
-            if destination_side == "left":
-                self.left_dtmf_tx_events += 1
-            else:
-                self.right_dtmf_tx_events += 1
-
-    def relay_dtmf(self, source_side: str, digit: str, *, duration_ms: int = 160) -> bool:
-        """Translate an ingress digit, retaining the legacy RTP-accepted result."""
-        if source_side not in {"left", "right"}:
-            return False
-        destination_side = "right" if source_side == "left" else "left"
-        destination = getattr(self, destination_side)
-        rtp_event = (destination.outbound_dtmf_payload_type is not None
-                     and telephone_event_code(digit) in destination.outbound_dtmf_events)
-        task = self.schedule_dtmf(destination_side, digit, duration_ms=duration_ms)
-        return task is not None and rtp_event
-
-    def schedule_dtmf(self, destination_side: str, digit: str, *, duration_ms: int = 160):
-        """Queue one command on the existing negotiated media owner.
-
-        The returned task reports actual completion, including SIP INFO failure,
-        and is retired with the relay. Reconfiguration waits for the same task.
-        """
-        if destination_side not in {"left", "right"} or self._stop_requested:
-            return None
-        destination = getattr(self, destination_side)
-        event = telephone_event_code(digit)
-        if event is None or not destination.can_receive or destination.connection_held:
-            return None
-        rtp_event = (destination.outbound_dtmf_payload_type is not None
-                     and event in destination.outbound_dtmf_events)
-        if not rtp_event and self.on_dtmf_fallback is None:
-            return None
-
-        async def send() -> bool:
-            try:
-                if rtp_event:
-                    return await self._send_dtmf_event(destination_side, destination,
-                        str(digit).upper(), duration_ms=max(40, int(duration_ms)))
-                async with self._dtmf_locks[destination_side]:
-                    if (getattr(self, destination_side) is not destination or self._stop_requested
-                            or not destination.can_receive or destination.connection_held):
-                        return False
-                    source_side = "right" if destination_side == "left" else "left"
-                    return await self._send_dtmf_fallback(source_side, digit, duration_ms)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                _LOGGER.exception("DTMF command failed destination=%s digit=%s", destination_side, digit)
-                return False
-
-        task = asyncio.create_task(send(), name=f"voip-dtmf-{destination_side}-{digit}")
-        self._dtmf_tasks.add(task)
-        task.add_done_callback(self._dtmf_tasks.discard)
-        return task
 
     def _collect_dtmf_fallback(self, side, source, destination, report) -> None:
         """Complete one decoded press, including segments and a missing final."""
@@ -1531,385 +965,6 @@ class SipRtpRelay:
             _LOGGER.exception("SIP INFO DTMF fallback failed source=%s digit=%s", source_side, digit)
             return False
 
-    async def _send_dtmf_event(
-        self,
-        destination_side: str,
-        destination: RtpPeer,
-        digit: str,
-        *,
-        duration_ms: int,
-    ) -> bool:
-        """Originate one RFC 4733 event with three final reports."""
-
-        async with self._dtmf_locks[destination_side]:
-            if self._stop_requested:
-                return False
-            event_payload_type = destination.outbound_dtmf_payload_type
-            event_set = frozenset(destination.outbound_dtmf_events)
-            if event_payload_type is None or telephone_event_code(digit) not in event_set:
-                return False
-            event_rate = max(1, destination.outbound_dtmf_clock_rate)
-            encoder = self.right_encoder if destination_side == "right" else self.left_encoder
-            wire_format = encoder.fmt if encoder is not None else destination.outbound_rtp_format
-            audio_rate = max(1, int(wire_format.rtp_clock_rate))
-            # A codec switch can be selected by RX before the next audio send.
-            # Commit that source clock before taking this event's RTP identity.
-            if rtp.use_audio_clock(destination, audio_rate):
-                clock = self.left_to_right_clock if destination_side == "right" else self.right_to_left_clock
-                clock.reset()
-            shared_clock = event_rate == audio_rate
-            event_timestamp = (
-                destination.timestamp
-                if shared_clock
-                else destination.dtmf_timestamp
-            )
-            event_ssrc = destination.ssrc if shared_clock else destination.dtmf_ssrc
-            audio_timestamp_at_start = destination.timestamp
-
-            async def emit(duration, marker, end, offset):
-                current = self.right if destination_side == "right" else self.left
-                if (current is not destination or self._stop_requested
-                        or not destination.can_receive or destination.connection_held):
-                    return False
-                sequence = destination.sequence if shared_clock else destination.dtmf_sequence
-                packet = rtp.build_packet(rtp.RtpPacket(
-                    payload_type=int(event_payload_type), sequence=sequence,
-                    timestamp=rtp.next_timestamp(event_timestamp, offset), ssrc=event_ssrc,
-                    payload=build_telephone_event_payload(digit, duration=duration, end=end), marker=marker))
-                if not self._send_audio_packet(destination_side, packet):
-                    return False
-                if shared_clock:
-                    destination.sequence = rtp.next_sequence(sequence)
-                    source_side = "left" if destination_side == "right" else "right"
-                    highest = self._receive_states[source_side].highest
-                    if highest is not None:
-                        clock = self.left_to_right_clock if source_side == "left" else self.right_to_left_clock
-                        clock.inserted_after(highest)
-                else:
-                    destination.dtmf_sequence = rtp.next_sequence(sequence)
-                return True
-
-            if not await send_rtp_dtmf_event(digit, clock_rate=event_rate,
-                    duration_ms=duration_ms, emit=emit, maximum_duration_ms=None,
-                    initial_duration_ticks=max(1, round(event_rate / 1000))):
-                return False
-
-            if shared_clock:
-                expected_audio_delta = round(duration_ms * audio_rate / 1000)
-                actual_audio_delta = (
-                    destination.timestamp - audio_timestamp_at_start
-                ) & 0xFFFFFFFF
-                if actual_audio_delta < expected_audio_delta:
-                    destination.timestamp = rtp.next_timestamp(
-                        audio_timestamp_at_start,
-                        expected_audio_delta,
-                    )
-            else:
-                destination.dtmf_timestamp = rtp.next_timestamp(
-                    event_timestamp,
-                    round((duration_ms + 50) * event_rate / 1000),
-                )
-            if destination_side == "left":
-                self.left_dtmf_tx_events += 1
-            else:
-                self.right_dtmf_tx_events += 1
-            _LOGGER.info(
-                "RTP DTMF relayed destination=%s digit=%s payload=%s rate=%s",
-                destination_side,
-                digit,
-                event_payload_type,
-                event_rate,
-            )
-            return True
-
-    def handle_packet(self, side: str, data: bytes, addr) -> None:
-        if self._stop_requested or is_stun_message(data):
-            return
-        source = self.left if side == "left" else self.right
-        dest = self.right if side == "left" else self.left
-        transport = self.right_transport if side == "left" else self.left_transport
-        if transport is None:
-            self.dropped += 1
-            return
-        if not source.accepts_source_host(str(addr[0])):
-            self.dropped += 1
-            _LOGGER.debug("RTP relay rejected packet from unexpected %s:%s", addr[0], addr[1])
-            return
-        if dest.connection_held:
-            self.dropped += 1
-            self.drop_connection_hold += 1
-            _LOGGER.debug("RTP relay suppressed packet toward held connection")
-            return
-        if not source.can_send or not dest.can_receive:
-            self.dropped += 1
-            _LOGGER.debug("RTP relay rejected packet: media direction is not negotiated")
-            return
-        dtmf_decoder = self._dtmf_decoders[side]
-        report = (dtmf_decoder.decode_report(data)
-            if dtmf_decoder is not None else None)
-        if dtmf_decoder is not None:
-            from .audio_rtcp import observe_validated_event
-            observe_validated_event(self.audio_rtcp.get(side), dtmf_decoder)
-        if report is not None:
-            if report.shared_audio:
-                audio_receiver = self.left_decoder if side == "left" else self.right_decoder
-                if audio_receiver is not None:
-                    if report.source_changed:
-                        audio_receiver.reset_source()
-                    audio_receiver.observe_non_audio_sequence(rtp.parse_packet(data).sequence)
-                source.rx_ssrc = report.ssrc
-                source.host, source.port = str(addr[0]), int(addr[1])
-                if report.source_changed:
-                    (self.left_to_right_clock if side == "left" else self.right_to_left_clock).reset()
-            if report.first and self.on_dtmf is not None:
-                try:
-                    self.on_dtmf(side, report.digit, "rtp_event")
-                except Exception as err:
-                    _LOGGER.warning("RTP relay DTMF callback failed: %s", err)
-            self._relay_dtmf_report(side, source, dest, report)
-            return
-        previous_route = self.media_route if self.on_media_route_changed is not None else None
-        previous_formats = (self._audio_diagnostic_formats()
-                            if self.on_media_processing_changed is not None else None)
-        try:
-            packet = rtp.parse_packet(data)
-            decoder = self.left_decoder if side == "left" else self.right_decoder
-            received_format = (
-                decoder.format_for(packet.payload_type) if decoder is not None
-                else source.inbound_rtp_format if packet.payload_type == source.payload_type else None
-            )
-            if received_format is None:
-                raise ValueError(f"payload type {packet.payload_type} != expected {source.payload_type}")
-            rtp.validate_audio_payload_size(packet.payload, received_format)
-            receive_state = self._receive_states[side]
-            if receive_state.ssrc is None and source.rx_ssrc is not None:
-                receive_state.ssrc = source.rx_ssrc
-            admitted_packet = receive_state.admit(packet, clock_rate=received_format.rtp_clock_rate)
-            if receive_state.last_packet_valid and (rtcp_owner := self.audio_rtcp.get(side)) is not None:
-                rtcp_owner.observe_receive(packet, clock_rate=received_format.rtp_clock_rate, source=addr)
-            if not admitted_packet:
-                self.dropped += 1
-                return
-            # RX measures admitted wire audio, including a short packet held
-            # until a resampler or reorder buffer can yield a complete frame.
-            if side == "left":
-                self.left_rx_packets += 1
-                self.left_rx_bytes += len(data)
-            else:
-                self.right_rx_packets += 1
-                self.right_rx_bytes += len(data)
-            if receive_state.changed:
-                if decoder is not None:
-                    decoder.reset_source()
-                clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
-                clock.source_base = clock.source_sequence = None
-            source.rx_ssrc = packet.ssrc
-            output_encoder = self.right_encoder if side == "left" else self.left_encoder
-            wire_format = output_encoder.fmt if output_encoder is not None else dest.outbound_rtp_format
-            if rtp.use_audio_clock(dest, wire_format.rtp_clock_rate):
-                (self.left_to_right_clock if side == "left" else self.right_to_left_clock).reset()
-            converter = self.left_to_right if side == "left" else self.right_to_left
-            pending_pcm = ((decoder is not None and decoder.has_pending_pcm)
-                           or (converter is not None and converter.has_pending_pcm)
-                           or (output_encoder is not None and output_encoder.has_pending_pcm))
-            packet_size = len(packet.payload) if not pending_pcm else None
-            passthrough = not self.debug_capture and payload_relay_compatible(
-                received_format, wire_format, payload_size=packet_size
-            )
-            if pending_pcm or (decoder is not None and decoder.has_pending_media):
-                passthrough = False
-            clock = self.left_to_right_clock if side == "left" else self.right_to_left_clock
-            clock.observe_format(received_format)
-            if passthrough:
-                previous_passthrough = self.left_to_right_passthrough if side == "left" else self.right_to_left_passthrough
-                if not previous_passthrough:
-                    if decoder is not None:
-                        dest.timestamp = rtp.next_timestamp(dest.timestamp,
-                            round(decoder.unrendered_gap_ms(packet) * wire_format.rtp_clock_rate / 1000))
-                    clock.reset()
-                rtp.validate_audio_payload_size(
-                    packet.payload,
-                    received_format,
-                )
-                rtp.validate_audio_payload_size(packet.payload, wire_format)
-                if decoder is not None:
-                    if decoder.has_pcm_observers:
-                        try:
-                            decoder.decode_rtp(packet, admitted=True, deliver_frames=False)
-                        except Exception:
-                            error = getattr(self, "_recording_error", None)
-                            if error is not None:
-                                error("decode_error")
-                    else:
-                        decoder.observe_rtp(packet)
-                if source.rx_ssrc is None:
-                    source.rx_ssrc = packet.ssrc
-                    source.host = str(addr[0])
-                    source.port = int(addr[1])
-                elif (str(addr[0]), int(addr[1])) != (
-                    source.host,
-                    int(source.port),
-                ):
-                    source.host = str(addr[0])
-                    source.port = int(addr[1])
-                mapped_sequence = clock.map_sequence(packet, dest.sequence)
-                outgoing_timestamp = clock.map(packet.timestamp, dest.timestamp)
-                outgoing = [
-                    rtp.build_packet(
-                        rtp.RtpPacket(
-                            payload_type=wire_format.payload_type,
-                            sequence=mapped_sequence,
-                            timestamp=outgoing_timestamp,
-                            ssrc=dest.ssrc,
-                            payload=packet.payload,
-                            marker=packet.marker,
-                        )
-                    )
-                ]
-                advanced = (mapped_sequence - dest.sequence) & 65535
-                sequence = rtp.next_sequence(mapped_sequence) if advanced < 32768 else dest.sequence
-                timestamp = rtp.next_timestamp(
-                    outgoing_timestamp,
-                    round(rtp.audio_payload_duration_ms(packet.payload, received_format)
-                          * wire_format.rtp_clock_rate / 1000),
-                ) if advanced < 32768 else dest.timestamp
-            else:
-                decoder = self.left_decoder if side == "left" else self.right_decoder
-                if decoder is None:
-                    raise RuntimeError("RTP decoder missing for transcoding path")
-                converter = self.left_to_right if side == "left" else self.right_to_left
-                if converter is None:
-                    raise RuntimeError("PCM converter missing for transcoding path")
-                previous_passthrough = self.left_to_right_passthrough if side == "left" else self.right_to_left_passthrough
-                if previous_passthrough:
-                    decoder.resume_pcm()
-                # Same-geometry reframers accept arbitrary sample-aligned input.
-                # Resamplers require nominal input quanta from this receiver.
-                pcm_frames = decoder.decode_rtp(packet, admitted=True,
-                    normalize_frames=converter.requires_fixed_input)
-                self._arm_comfort_noise(side)
-                if not pcm_frames:
-                    return
-                if decoder.last_gap_ms:
-                    converter = PcmFrameConverter(converter.src, converter.dst)
-                    if side == "left":
-                        self.left_to_right = converter
-                    else:
-                        self.right_to_left = converter
-                    dest.timestamp = rtp.next_timestamp(dest.timestamp,
-                        round(decoder.last_gap_ms * wire_format.rtp_clock_rate / 1000))
-                if source.rx_ssrc is None:
-                    source.rx_ssrc = packet.ssrc
-                    source.host = str(addr[0])
-                    source.port = int(addr[1])
-                elif (str(addr[0]), int(addr[1])) != (source.host, int(source.port)):
-                    # Symmetric RTP: follow a valid same-SSRC NAT tuple rebind.
-                    source.host = str(addr[0])
-                    source.port = int(addr[1])
-                outgoing, sequence, timestamp = self._encode_received_pcm(side, pcm_frames)
-        except Exception as err:
-            self.dropped += 1
-            _LOGGER.debug("RTP relay drop: %s", err)
-            return
-        return_encoder = self.left_encoder if side == "left" else self.right_encoder
-        if source.match_received_codec and return_encoder is not None and not self._dtmf_locks[side].locked():
-            return_encoder.follow_received(received_format)
-        if side == "left":
-            self.left_to_right_passthrough = passthrough
-        else:
-            self.right_to_left_passthrough = passthrough
-        destination_side = "right" if side == "left" else "left"
-        for out in outgoing:
-            self._send_audio_packet(destination_side, out)
-        dest.sequence = sequence
-        dest.timestamp = timestamp
-        self._arm_comfort_noise(side)
-        callback = self.on_media_route_changed
-        if callback is not None and not self._stop_requested:
-            route = self.media_route
-            if route != previous_route:
-                try:
-                    callback(route)
-                except Exception:
-                    _LOGGER.debug("RTP media route observer failed", exc_info=True)
-        processing_callback = self.on_media_processing_changed
-        if (processing_callback is not None and not self._stop_requested
-                and self._audio_diagnostic_formats() != previous_formats):
-            try:
-                processing_callback()
-            except Exception:
-                _LOGGER.debug("RTP media processing observer failed", exc_info=True)
-
-    def _encode_received_pcm(self, side, pcm_frames):
-        """Use the same converter, encoder and RTP source for packets and CN."""
-        dest = self.right if side == "left" else self.left
-        converter = self.left_to_right if side == "left" else self.right_to_left
-        encoder = self.right_encoder if side == "left" else self.left_encoder
-        if converter is None or encoder is None:
-            raise RuntimeError("RTP media conversion resources are unavailable")
-        wire_format = encoder.fmt
-        outgoing = []
-        sequence, timestamp = dest.sequence, dest.timestamp
-        for pcm in pcm_frames:
-            self._capture_pcm(side, pcm)
-            for frame in converter.convert(pcm):
-                outgoing.append(rtp.build_packet(rtp.RtpPacket(
-                    payload_type=wire_format.payload_type, sequence=sequence,
-                    timestamp=timestamp, ssrc=dest.ssrc, payload=encoder.encode(frame))))
-                sequence = rtp.next_sequence(sequence)
-                timestamp = rtp.next_timestamp(timestamp, wire_format.rtp_timestamp_step)
-        return outgoing, sequence, timestamp
-
-    def _cancel_comfort_noise(self, side):
-        handle = self._cn_timers.pop(side, None)
-        if handle is not None:
-            handle.cancel()
-        self._cn_generations[side] += 1
-        receiver = getattr(self, f"{side}_decoder", None)
-        end = getattr(receiver, "end_comfort_noise", None)
-        if end is not None:
-            end()
-
-    def _arm_comfort_noise(self, side):
-        receiver = getattr(self, f"{side}_decoder", None)
-        if receiver is None or not receiver.comfort_noise_active or self._stop_requested:
-            if side in self._cn_timers:
-                self._cancel_comfort_noise(side)
-            return
-        if side in self._cn_timers:
-            return
-        generation = self._cn_generations[side]
-        delay = receiver.comfort_noise_packet_ms / 1000
-        self._cn_timers[side] = asyncio.get_running_loop().call_later(
-            delay, self._comfort_noise_tick, side, receiver, generation)
-
-    def _comfort_noise_tick(self, side, receiver, generation):
-        if (generation != self._cn_generations[side]
-                or getattr(self, f"{side}_decoder", None) is not receiver):
-            return
-        self._cn_timers.pop(side, None)
-        source = self.left if side == "left" else self.right
-        dest = self.right if side == "left" else self.left
-        if (self._stop_requested or generation != self._cn_generations[side]
-                or getattr(self, f"{side}_decoder", None) is not receiver
-                or not receiver.comfort_noise_active or not source.can_send
-                or not dest.can_receive or dest.connection_held):
-            return
-        converter = self.left_to_right if side == "left" else self.right_to_left
-        try:
-            frames = receiver.take_comfort_noise(normalize_frames=converter.requires_fixed_input)
-            packets, sequence, timestamp = self._encode_received_pcm(side, frames)
-            destination_side = "right" if side == "left" else "left"
-            for packet in packets:
-                if not self._send_audio_packet(destination_side, packet):
-                    self._cancel_comfort_noise(side)
-                    return
-            dest.sequence, dest.timestamp = sequence, timestamp
-        except Exception as error:
-            self._cancel_comfort_noise(side)
-            _LOGGER.debug("Comfort-noise RTP period ended (%s)", type(error).__name__)
-            return
-        self._arm_comfort_noise(side)
 
     def snapshot(self) -> dict[str, Any]:
         snapshot = {

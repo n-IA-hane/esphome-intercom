@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from importlib import import_module
 
+from .permanent_media_support import make_memory_relay, close_relay
+
 from .voip_phase1_support import (
     _load_sip_transport_with_homeassistant_stubs,
     asyncio,
@@ -262,13 +264,14 @@ class SipProfileTest(unittest.TestCase):
 
             def __init__(self, fmt, **_kwargs) -> None:
                 self.fmt = fmt
+                self.input_format = fmt.audio_format
                 self.close_calls = 0
                 encoders.append(self)
 
             def close(self) -> None:
                 self.close_calls += 1
 
-            def follow_received(self, _received):
+            def follow_received(self, _received, **_kwargs):
                 return False
 
             def decode(self, payload: bytes) -> bytes:
@@ -288,13 +291,18 @@ class SipProfileTest(unittest.TestCase):
             def close(self) -> None:
                 self.closed = True
 
+            def is_closing(self) -> bool:
+                return self.closed
+
         pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
         l16 = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
         g722 = sdp.RtpPcmFormat(9, "G722", 8000, 1, 20)
         with (
-            patch.object(sip_rtp_bridge, "RtpPayloadEncoder", PassthroughCodec),
+            patch.object(import_module("custom_components.voip_stack.audio_media_leg"),
+                         "RtpPayloadEncoder", PassthroughCodec),
         ):
-            relay = sip_rtp_bridge.SipRtpRelay(
+            transport = Transport()
+            relay = make_memory_relay(
                 left=sip_rtp_bridge.RtpPeer(
                     "127.0.0.1",
                     40000,
@@ -314,9 +322,8 @@ class SipProfileTest(unittest.TestCase):
                 ),
                 left_port=41000,
                 right_port=41002,
+                transports=(Transport(), transport),
             )
-        transport = Transport()
-        relay.right_transport = transport
         packet = rtp.build_packet(
             rtp.RtpPacket(
                 payload_type=96,
@@ -327,13 +334,16 @@ class SipProfileTest(unittest.TestCase):
             )
         )
 
-        relay.handle_packet("left", packet, ("127.0.0.1", 40000))
+        relay.left_media.stream.receive(packet, ("127.0.0.1", 40000))
 
         self.assertEqual(len(transport.sent), 1)
         self.assertEqual(rtp.parse_packet(transport.sent[0]).timestamp, 1000)
-        self.assertEqual(relay.right.timestamp, 1160)
+        self.assertEqual(relay.right_media.sender.timestamp, 1160)
         self.assertEqual([encoder.close_calls for encoder in encoders], [0, 0])
         asyncio.run(relay.stop())
+        self.assertEqual([encoder.close_calls for encoder in encoders], [0, 0])
+        self.assertFalse(transport.closed)
+        asyncio.run(close_relay(relay))
         self.assertEqual([encoder.close_calls for encoder in encoders], [1, 1])
         self.assertTrue(transport.closed)
 

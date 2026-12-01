@@ -74,6 +74,9 @@ class SipDialog(DialogSignalingState):
     # local-RX contract retained from our offer (RFC 6184 level asymmetry and
     # VP8 receiver limits).
     local_video_format: sdp.RtpVideoFormat | None = None
+    # The answer to a remote offer retains both imageattr directions. The
+    # independent TX/RX projections cannot reconstruct that wire contract.
+    video_answer_format: sdp.RtpVideoFormat | None = field(default=None, kw_only=True)
     imageattr_fallback_needed: bool = False
     remote_video_rtp_host: str = ""
     remote_video_rtp_port: int = 0
@@ -136,6 +139,10 @@ class SipDialog(DialogSignalingState):
     def recv_video_format(self) -> sdp.RtpVideoFormat | None:
         return self.local_video_format or self.video_format
 
+    @property
+    def answer_video_format(self) -> sdp.RtpVideoFormat | None:
+        return self.video_answer_format or self.recv_video_format
+
 
 def _payload_numbers(formats) -> dict[int, RtpMapping]:
     result = {}
@@ -191,6 +198,9 @@ class PreparedDialogMediaUpdate:
     answer_video_rtp_port: int | None = None
     on_committed: Callable[[SipDialog], None] | None = None
     answer_media_endpoints: Mapping[str, MediaEndpoint] | None = None
+    validate: Callable[[], None] | None = None
+    media_contract: SipDialog | None = None
+    finalize: DialogMediaCommit | None = None
 
 
 DialogMediaUpdateHandler = Callable[

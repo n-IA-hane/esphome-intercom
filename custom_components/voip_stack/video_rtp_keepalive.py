@@ -34,6 +34,8 @@ async def run_symmetric_video_keepalive(
     generation_rx_packets = 0
     generation_tx_packets = 0
     while not closed.is_set():
+        if not session.media_current:
+            return
         keepalive_updated.clear()
         generation = int(session.media_generation)
         if generation != observed_generation:
@@ -99,14 +101,17 @@ async def run_symmetric_video_keepalive(
                 continue
         try:
             async with rtp_send_lock:
-                keepalive = rtp_source.build_keepalive(
+                if not session.media_current:
+                    return
+                source = sender.source
+                keepalive = source.build_keepalive(
                     keepalive_payload_type,
                     now=loop.time(),
                 )
                 # build_keepalive advances the shared source even if the
                 # datagram send fails; keep the browser sender aligned.
-                sender.sequence = int(rtp_source.sequence)
-                transport.sendto(keepalive, destination())
+                sender.sequence = int(source.sequence)
+                sender.transport.sendto(keepalive, destination())
         except (OSError, RuntimeError, ValueError) as err:
             counters["video_keepalive_task_errors"] += 1
             attempt += 1

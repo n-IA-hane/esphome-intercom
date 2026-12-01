@@ -136,6 +136,10 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
         old_destination = registry.bridge_link_for(original.call_id)
         original_relay = registry.resource_for(original.call_id, "relay")
         assert original_relay is not None
+        retained_media = (original_relay.right_media if transferor == "source" else original_relay.left_media)
+        retained_identity = (retained_media, retained_media.stream.lease,
+            retained_media.transport, retained_media.stream.rtp_socket.fileno(),
+            retained_media.stream.rtcp_socket.fileno(), retained_media.sender)
         # These targets and PTs come from each peer's actual accepted SIP SDP,
         # independently of the registry's later ownership or side reversal.
         if transferor == "source":
@@ -179,7 +183,12 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
                 registry.bridge_link_for(session.call_id) not in {"", old_destination} for session in registry.sessions.values()))
             current = next(session for session in registry.sessions.values() if session.live and
                 registry.bridge_link_for(session.call_id) not in {"", old_destination})
-            assert registry.resource_for(current.call_id, "relay") is original_relay
+            replacement = registry.resource_for(current.call_id, "relay")
+            assert retained_media in (replacement.left_media, replacement.right_media)
+            assert (retained_media, retained_media.stream.lease,
+                retained_media.transport, retained_media.stream.rtp_socket.fileno(),
+                retained_media.stream.rtcp_socket.fileno(), retained_media.sender) == retained_identity
+            assert original_relay._stop_requested
         if transfer is not None:
             assert (await asyncio.wait_for(transfer, 4)).accepted
         assert (current.call_id != original.call_id) is (transferor == "source")

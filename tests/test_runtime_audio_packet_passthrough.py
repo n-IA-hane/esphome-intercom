@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 from .voip_phase1_support import _load_intercom_module, _reserved_udp_ports, audio_format, rtp, sdp
 from custom_components.voip_stack.core.media.bridge import payload_relay_compatible
+from .permanent_media_support import close_relay, make_relay
 
 relay_module = _load_intercom_module('sip_rtp_bridge')
 PcmFrameConverter = _load_intercom_module('core.audio_pcm').PcmFrameConverter
@@ -26,12 +27,12 @@ async def wire_relay(incoming_ms=10):
     outgoing = sdp.RtpPcmFormat(97, 'L16', 16000, 1, 10, max_frame_ms=10)
     left = relay_module.RtpPeer('127.0.0.2', source_port, 96, incoming.audio_format, rtp_format=incoming)
     right = relay_module.RtpPeer('127.0.0.3', sink_port, 97, outgoing.audio_format, rtp_format=outgoing)
-    relay = relay_module.SipRtpRelay(left=left, right=right, left_port=left_port, right_port=right_port)
+    relay = make_relay(left, right, left_port=left_port, right_port=right_port)
     try:
         await relay.start()
         yield source, sink, relay
     finally:
-        await relay.stop()
+        await close_relay(relay)
         source.close()
         sink.close()
 
@@ -41,11 +42,11 @@ async def wire_relay(incoming_ms=10):
 async def test_real_short_packet_never_depends_on_decode_or_conversion(monkeypatch,incoming_ms):
     async with wire_relay(incoming_ms) as (source, sink, relay):
         assert not relay.left_to_right_passthrough
-        assert relay.left_decoder is not None and relay.left_to_right is not None
+        assert relay.left_decoder is not None
         def forbidden(*args):
             raise AssertionError('Compatible10ms payload must cross without PCM processing')
         monkeypatch.setattr(relay.left_decoder, 'decode_packet', forbidden)
-        monkeypatch.setattr(relay.left_to_right, 'convert', forbidden)
+        monkeypatch.setattr(PcmFrameConverter, 'convert', forbidden)
         payload = struct.pack('!160h', *range(160))
         await asyncio.get_running_loop().sock_sendto(source, rtp.build_packet(rtp.RtpPacket(96, 1, 0, 55, payload)), ('127.0.0.1', relay.left_port))
         packet = rtp.parse_packet(await asyncio.wait_for(asyncio.get_running_loop().sock_recv(sink, 4096), 1))

@@ -17,9 +17,11 @@ MODULE_PATH = (
     / "voip_stack"
     / "websocket_owner.py"
 )
-SPEC = importlib.util.spec_from_file_location(
-    "voip_stack_websocket_owner_test", MODULE_PATH
-)
+PACKAGE_NAME = "voip_stack_websocket_owner_test"
+PACKAGE = types.ModuleType(PACKAGE_NAME)
+PACKAGE.__path__ = [str(MODULE_PATH.parent)]
+sys.modules[PACKAGE_NAME] = PACKAGE
+SPEC = importlib.util.spec_from_file_location(f"{PACKAGE_NAME}.websocket_owner", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None
 OWNER_MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = OWNER_MODULE
@@ -75,22 +77,27 @@ class _CallRegistry:
     def __init__(self, client_id: str = "") -> None:
         self.sessions = {
             "call-1": types.SimpleNamespace(
-                metadata={"media_client_id": client_id},
+                metadata={"endpoint_id": "kitchen", "media_client_id": client_id},
                 revision=1,
             )
         }
         self.softphone_media = {"call-1": {"media_client_id": client_id}}
+        self.scoped_media = {}
 
     @staticmethod
     def resolve_session_id(call_id: str) -> str:
         return call_id
 
-    def resource_for(self, call_id: str, _kind: str):
-        return self.softphone_media.get(call_id)
+    def get_session(self, call_id: str):
+        return self.sessions.get(call_id)
+
+    def resource_for(self, call_id: str, kind: str):
+        return (self.softphone_media.get(call_id) if kind == "softphone_media"
+                else self.scoped_media.get((call_id, kind)))
 
     def add_call(self, call_id: str, client_id: str = "") -> None:
         self.sessions[call_id] = types.SimpleNamespace(
-            metadata={"media_client_id": client_id},
+            metadata={"endpoint_id": "kitchen", "media_client_id": client_id},
             revision=1,
         )
         self.softphone_media[call_id] = {"media_client_id": client_id}
@@ -245,6 +252,28 @@ class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registry.sessions["call-1"].metadata["media_client_id"], "receiver-document")
         self.assertEqual(registry.softphone_media["call-1"]["media_client_id"], "receiver-document")
         self.assertEqual(registry.sessions["call-1"].metadata["source_media_client_id"], "new-source")
+
+    def test_two_browser_descriptors_keep_client_pinning_and_rebinding_separate(self):
+        registry = _CallRegistry("source-document")
+        registry.sessions["call-1"].metadata.update(endpoint_id="target", source_endpoint_id="source",
+            media_client_id="target-document", source_media_client_id="source-document")
+        source = registry.softphone_media["call-1"]
+        source["endpoint_id"] = "source"
+        target = {"endpoint_id": "target", "media_client_id": "target-document"}
+        registry.scoped_media[("call-1", "softphone_media_endpoint:target")] = target
+        for endpoint, own_id, other_id in (("source", "source-document", "target-document"),
+                                           ("target", "target-document", "source-document")):
+            self.assertEqual(media_websocket_owner_status(_MediaRuntime(), registry,
+                "call-1", endpoint, own_id), "available")
+            self.assertEqual(media_websocket_owner_status(_MediaRuntime(), registry,
+                "call-1", endpoint, other_id), "other")
+        OWNER_MODULE._set_call_media_client_id(registry, "call-1", "new-target", "target")
+        self.assertEqual(target["media_client_id"], "new-target")
+        self.assertEqual(source["media_client_id"], "source-document")
+        OWNER_MODULE._set_call_media_client_id(registry, "call-1", "new-source", "source")
+        self.assertEqual(source["media_client_id"], "new-source")
+        self.assertEqual(target["media_client_id"], "new-target")
+        self.assertEqual(registry.sessions["call-1"].metadata["media_client_id"], "new-target")
 
     def test_local_bridge_media_status_is_scoped_to_each_endpoint(self) -> None:
         bucket = _MediaRuntime()

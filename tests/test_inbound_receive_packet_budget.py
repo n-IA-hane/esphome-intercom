@@ -4,6 +4,7 @@ import struct
 
 import pytest
 
+from .permanent_media_support import make_relay, close_relay
 from .voip_phase1_support import _load_intercom_module, audio_format, rtp, sdp
 from custom_components.voip_stack.core.media import leg, negotiator
 
@@ -107,7 +108,7 @@ async def test_real_udp48k20_becomes_two48k10_with_exact_pcm_and_clock():
     right = relay_module.RtpPeer('127.0.0.3', destination_port, s3_send.payload_type,
         s3_send.audio_format, rtp_format=s3_send, send_rtp_format=out_format,
         send_payload_type=out_format.payload_type, send_audio_format=out_format.audio_format)
-    relay = relay_module.SipRtpRelay(left=left, right=right, left_port=left_port, right_port=right_port)
+    relay = make_relay(left=left, right=right, left_port=left_port, right_port=right_port)
     try:
         await relay.start()
         values = tuple(range(-480, 480))
@@ -128,6 +129,6 @@ async def test_real_udp48k20_becomes_two48k10_with_exact_pcm_and_clock():
         assert first.payload + second.payload == payload
         assert relay.dropped == 0
     finally:
-        await relay.stop()
+        await close_relay(relay)
         source.close()
         sink.close()

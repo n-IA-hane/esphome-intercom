@@ -1,5 +1,7 @@
 """Native account diagnostics read real relay operations and keep call ownership."""
 
+from custom_components.voip_stack.media_leg import MediaStream
+
 import logging
 from datetime import timedelta
 from dataclasses import replace
@@ -14,7 +16,8 @@ from custom_components.voip_stack import call_projection
 from custom_components.voip_stack import pbx_media_diagnostics as diagnostics
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+from .permanent_media_support import make_memory_relay, close_relay
 from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 from tests.test_managed_phones_ha import custom_integration_path as custom_integration_path
 from tests.test_phone_state_ha import phones as phones
@@ -30,10 +33,22 @@ def peer(wire, host, port, **kwargs):
                    rtp_format=wire, send_rtp_format=wire, **kwargs)
 
 
+_prepared_relays = []
+
+
+@pytest.fixture(autouse=True)
+async def fixture_media_lifetime():
+    """The diagnostic fixture owns permanent legs outside its policy sessions."""
+    yield
+    while _prepared_relays:
+        await close_relay(_prepared_relays.pop())
+
+
 def relay(left=None, right=None, **kwargs):
-    return SipRtpRelay(left=left or peer(fmt(), "192.0.2.1", 40000),
-                       right=right or peer(fmt(pt=110), "192.0.2.2", 41000),
-                       left_port=42000, right_port=42002, **kwargs)
+    value = make_memory_relay(left or peer(fmt(), "192.0.2.1", 40000),
+        right or peer(fmt(pt=110), "192.0.2.2", 41000), **kwargs)
+    _prepared_relays.append(value)
+    return value
 
 
 @pytest.mark.parametrize("source,target,operation", [
@@ -50,10 +65,10 @@ async def test_operations_come_from_observed_wire_and_current_encoder(source, ta
         assert media.audio_operations == ("unknown", "unknown")
         media.left_to_right_clock.observe_format(source)
         assert media.audio_operations == (operation, "unknown")
-        media.right.can_receive = False
+        media.prepare_peer_reconfiguration("right", replace(media.right, can_receive=False))()
         assert media.audio_operations[0] == "inactive"
-        media.right.can_receive = True
-        media.right.connection_held = True
+        media.prepare_peer_reconfiguration("right", replace(media.right, can_receive=True))()
+        media.prepare_peer_reconfiguration("right", replace(media.right, connection_held=True))()
         assert media.audio_operations[0] == "inactive"
     finally:
         await media.stop()
@@ -74,7 +89,7 @@ async def test_video_uses_committed_transcoder_direction_and_hold(monkeypatch):
     video_fmt = sdp.RtpVideoFormat(payload_type=98, encoding="JPEG")
     video = SipVideoRtpRelay(left=VideoRtpPeer("192.0.2.1", 40004, 40005, video_fmt),
                              right=VideoRtpPeer("192.0.2.2", 41004, 41005, video_fmt),
-                             left_port=42004, right_port=42006)
+                             left_stream=MediaStream(42004), right_stream=MediaStream(42006))
     media.video_relay = video
     try:
         # This is the active generation, including same-codec JPEG geometry work.
@@ -118,7 +133,6 @@ async def add_sensor(hass, phones, endpoint_id):
 async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, phones):
     source, target = fmt(16000, ms=10), fmt(48000, ms=10, pt=110)
     media = relay(left=peer(source, "192.0.2.1", 40000), right=peer(target, "192.0.2.2", 41000))
-    media.left_transport, media.right_transport = Mock(), Mock()
     from custom_components.voip_stack.phone_state import PHONE_STATE_CHANGED
 
     events = []
@@ -132,7 +146,7 @@ async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, ph
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id).state == "unknown"
         events.clear()
-        media.handle_packet("left", rtp.build_packet(rtp.RtpPacket(source.payload_type,
+        media.left_media.receive_rtp(rtp.build_packet(rtp.RtpPacket(source.payload_type,
                             1, 0, 123, b"\0" * 320)), ("192.0.2.1", 40000))
         await hass.async_block_till_done()
         left = hass.states.get(first.entity_id).attributes["calls"][0]
@@ -141,12 +155,12 @@ async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, ph
         assert (right["audio_tx"], right["audio_rx"]) == ("unknown", "resampled")
         assert left["leg_id"] == "one-source" and left["generation"] == session.generation
         assert not events, "A media-only update must not emit call-state/BLF activity"
-        media.handle_packet("right", rtp.build_packet(rtp.RtpPacket(target.payload_type,
+        media.right_media.receive_rtp(rtp.build_packet(rtp.RtpPacket(target.payload_type,
                             1, 0, 456, b"\0" * 960)), ("192.0.2.2", 41000))
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id).state == "processed"
         before = hass.states.get(first.entity_id)
-        media.handle_packet("left", rtp.build_packet(rtp.RtpPacket(source.payload_type,
+        media.left_media.receive_rtp(rtp.build_packet(rtp.RtpPacket(source.payload_type,
                             2, 160, 123, b"\0" * 320)), ("192.0.2.1", 40000))
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id) is before
@@ -157,7 +171,7 @@ async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, ph
         assert first.unique_id == unique
         assert phones.endpoints.by_entity_id(first.entity_id).endpoint_id == "office"
         assert phones.endpoints.by_entity_id(old_id) is None
-        media.right.can_receive = False
+        media.prepare_peer_reconfiguration("right", replace(media.right, can_receive=False))()
         diagnostics.publish_media_processing(hass, phones.runtime, session)
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id).attributes["calls"][0]["audio_tx"] == "inactive"

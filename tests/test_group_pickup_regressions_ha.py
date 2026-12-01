@@ -604,7 +604,7 @@ async def test_browser_answer_ready_before_confirmation_deadline_is_not_discarde
 async def test_ready_route_control_precedes_answer_after_failed_pickup(
     trunks, strategy, composition, ordinary_answers, action, failure, monkeypatch
 ):
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import AsyncMock
     from custom_components.voip_stack.core.sip import parse_sip_uri
 
     runtime = trunks
@@ -621,9 +621,20 @@ async def test_ready_route_control_precedes_answer_after_failed_pickup(
         last_sip_status_code=200, dialog_ids=SimpleNamespace(call_id="ordinary"),
         terminate=AsyncMock(), close=AsyncMock())
     from custom_components.voip_stack import media_ports
-    release_pair = Mock(wraps=media_ports.release_sip_rtp_port_pair)
-    monkeypatch.setattr(media_ports, "release_sip_rtp_port_pair", release_pair)
+    released_leases = []
+    release_lease = media_ports.RtpPortLease.release
+    def observe_release(lease):
+        was_released = lease.released
+        release_lease(lease)
+        if not was_released:
+            released_leases.append(lease)
+    monkeypatch.setattr(media_ports.RtpPortLease, "release", observe_release)
     ports = media_ports.RtpPortReservation.allocate(runtime.hass) if composition == "mixed" else None
+    if ports is not None:
+        ports.bind_audio_sockets()
+        sockets = tuple(ports._audio_sockets)
+        leases = tuple(ports._leases)
+        assert all(sock.fileno() >= 0 for sock in sockets)
     attempts = [OutboundLeg("ordinary", parse_sip_uri("sip:ordinary@127.0.0.1:5090"), client, ports,
                             candidate_id="sip:ordinary", endpoint_id="ordinary")] if composition == "mixed" else []
     candidates, payloads, decision = build_ring_group_fork(
@@ -665,8 +676,11 @@ async def test_ready_route_control_precedes_answer_after_failed_pickup(
                 client.terminate.assert_awaited_once()
                 client.close.assert_awaited_once()
             assert ports.released
-            release_pair.assert_called_once()
+            assert released_leases == list(leases)
+            assert all(lease.released for lease in leases)
+            assert all(sock.fileno() == -1 for sock in sockets)
             assert not runtime.runtime.rtp_port_pool.get("used")
+            assert not runtime.runtime.rtp_port_pool.get("leases")
         assert runtime.calls.resource_for(session.call_id, "fork_answer") is None
         assert not any(
             pending.get_name().startswith(("voip-dial-fork", "voip-fork-confirm"))

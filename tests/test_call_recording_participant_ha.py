@@ -15,6 +15,7 @@ from homeassistant.exceptions import ServiceValidationError
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_browser_logical_availability_ha import logical_browser as logical_browser
+from .test_retained_browser_video_handoff_ha import attach_recipient_audio
 
 pytestmark = pytest.mark.ha
 
@@ -41,28 +42,6 @@ async def test_registered_caller_records_ha_owned_call_before_and_after_media(
             while not predicate():
                 await asyncio.sleep(.01)
 
-    class Browser:
-        def __init__(self):
-            self.messages = asyncio.Queue()
-            self.ready = asyncio.Event()
-
-        def force_close(self):
-            pass
-
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            return await self.messages.get()
-
-        async def send_json(self, value):
-            if "tx_format" in value:
-                self.contract = value
-            self.ready.set()
-
-        async def send_bytes(self, value):
-            pass
-
     await asyncio.to_thread(registered_phones[0].command,
         f'/dial sip:221@127.0.0.1:{runtime.runtime.transport_config["sip_port"]}')
     await wait_for(lambda: runtime.runtime.endpoints.get(endpoint.endpoint_id).active_call_id)
@@ -74,17 +53,20 @@ async def test_registered_caller_records_ha_owned_call_before_and_after_media(
     session = runtime.calls.get_session(runtime.calls.resolve_session_id(call_id))
     media = audio_ws_view._active_softphone_media_session(runtime.hass, endpoint.endpoint_id)
     assert media.call_token == session.token
-    browser = Browser()
+    browser = None
     worker = None
+    state = SimpleNamespace(lab=runtime, call_id=call_id, tasks=[])
+    audio_leg = media.audio_leg
+    identity = (audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
+        audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender)
     selector = {"device_id": "caller-phone", "call_id": call_id,
                 "expected_generation": session.generation}
 
     async def attach():
-        task = asyncio.create_task(audio_ws_view._run_audio_session(
-            runtime.hass, browser, media, endpoint_id=endpoint.endpoint_id))
-        await asyncio.wait_for(browser.ready.wait(), 2)
+        nonlocal media, browser
+        media, browser = await attach_recipient_audio(state, endpoint, client_id="test-media-owner")
         await wait_for(lambda: media.observe_audio is not None)
-        return task
+        return state.tasks[-1]
 
     try:
         if attach_first:
@@ -119,7 +101,7 @@ async def test_registered_caller_records_ha_owned_call_before_and_after_media(
             await runtime.hass.services.async_call("voip_stack", "start_recording",
                 {"device_id": "transfer_c", "call_id": call_id,
                  "expected_generation": session.generation}, blocking=True)
-        fmt = parse_audio_format_token(browser.contract["tx_format"])
+        fmt = parse_audio_format_token(browser.json[0]["tx_format"])
         for index in range(round(800 / fmt.frame_ms)):
             frame = struct.pack(f"<{fmt.nominal_frame_samples}h", *(
                 int(5000 * math.sin(2 * math.pi * 650 *
@@ -148,8 +130,12 @@ async def test_registered_caller_records_ha_owned_call_before_and_after_media(
                 {"device_id": endpoint.device_id, "recording_id": response["recording_id"]},
                 blocking=True, return_response=True)
         assert session.live
+        assert (media.audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
+            audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender) == identity
+        assert not audio_leg.closed and not audio_leg.stream.lease.released
         await asyncio.to_thread(registered_phones[0].hangup)
         await asyncio.wait_for(worker, 2)
+        await wait_for(lambda: not runtime.calls.sessions)
         assert not runtime.calls.sessions and not runtime.runtime.rtp_port_pool.get("used", set())
     finally:
         if session.live:
@@ -169,17 +155,24 @@ async def test_browser_descriptor_retains_generation_across_prepare_await(lab, m
 
     session = lab.calls.upsert("reused-recording-id", state="in_call", owner="ha_softphone",
         endpoint_id="test-browser", source_endpoint_id="bedroom0")
-    fmt = RtpPcmFormat(96, "L16", 16000, 1, 20)
-    lab.calls.own_resource(session.call_id, f"softphone_media:{session.call_id}", {
-        "endpoint_id": "test-browser", "rtp_loopback": True,
-        "remote_rtp_host": "127.0.0.1", "remote_rtp_port": 25000,
-        "send_format": fmt, "recv_format": fmt,
-    }, None, generation=session.generation)
+    from custom_components.voip_stack.audio_media_leg import acquire_audio_leg
+    from custom_components.voip_stack.media_ports import RtpPortReservation, attach_leg_media
+    from .test_rtp_ownership_stress_ha import _invite
+    allocation = RtpPortReservation.allocate(lab.hass)
+    lab.calls.observe_leg(session.call_id, session.call_id, role="caller", state="in_call")
+    audio = acquire_audio_leg(lab.hass, _invite(session.call_id, lab.phones[0].rtp_socket),
+        allocation.ports[0], reservation=allocation)
+    attach_leg_media(lab.hass, session.call_id, session.call_id, "audio", audio)
+    allocation.release()
+    await audio.start()
+    rtp_socket, rtcp_socket = audio.stream.rtp_socket, audio.stream.rtcp_socket
+    lab.calls.attach_media(session.call_id, {"endpoint_id": "test-browser", "audio_leg": audio})
     monkeypatch.setattr(audio_ws_view, "active_media_call",
         lambda *_args: ActiveMediaCall(session.call_id, {}, lab.calls))
     media = audio_ws_view._active_softphone_media_session(lab.hass, "test-browser")
     assert media.call_token == session.token
     await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+    assert audio.closed and rtp_socket.fileno() == rtcp_socket.fileno() == -1
     replacement = lab.calls.upsert(session.call_id, state="in_call", owner="ha_softphone",
         endpoint_id="test-browser", source_endpoint_id="bedroom0")
     assert replacement.token != media.call_token

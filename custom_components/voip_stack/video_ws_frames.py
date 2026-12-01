@@ -265,9 +265,12 @@ async def _video_access_units_to_ws(
     closed: asyncio.Event,
     access_units: asyncio.Queue[VideoAccessUnit],
     ws_send_lock: asyncio.Lock,
+    *, media_current=lambda: True,
 ) -> None:
     while not closed.is_set():
         access_unit = await access_units.get()
+        if not media_current():
+            continue
         if access_unit.encoding == "JPEG":
             # Socket backpressure and the bounded queue already limit work.
             # Keep the newest independent image without imposing a global FPS.
@@ -278,6 +281,8 @@ async def _video_access_units_to_ws(
                     break
         flags = 1 if access_unit.key_frame else 0
         async with ws_send_lock:
+            if not media_current():
+                continue
             await ws.send_bytes(
                 _VIDEO_HEADER.pack(_VIDEO_ACCESS_UNIT, flags, access_unit.timestamp)
                 + access_unit.data
@@ -437,6 +442,7 @@ class BrowserVideoSender:
                         return bool(
                             not closed.is_set()
                             and not call_ended.is_set()
+                            and session.media_current
                             and not session.removed
                             and generation == session.media_generation
                             and session.can_send

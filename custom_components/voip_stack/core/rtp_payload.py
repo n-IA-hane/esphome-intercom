@@ -225,12 +225,14 @@ class RtpPayloadEncoder:
             self._converter = converter if input_format != self.fmt.audio_format or pending else None
         return commit
 
-    def follow_received(self, received: RtpPcmFormat) -> bool:
+    def follow_received(self, received: RtpPcmFormat, *, native_input: bool = False) -> bool:
         """Follow a valid received codec only through the negotiated TX mapping.
 
         Like Asterisk's symmetric-codec policy, this never assumes that a
         received payload number is also the peer's receive payload number.
-        Keep the input PCM contract and packet cadence stable for consumers.
+        A fixed PCM consumer keeps its input contract. A permanent leg can
+        select native input and convert each current consumer directly to the
+        admitted encoder rate, without an intermediate former codec rate.
         """
         if not self.match_received_codec:
             return False
@@ -247,8 +249,10 @@ class RtpPayloadEncoder:
             return False
         from .audio_pcm import PcmFrameConverter
 
-        converter = PcmFrameConverter(self.input_format, selected.audio_format)
+        input_format = selected.audio_format if native_input else self.input_format
+        converter = PcmFrameConverter(input_format, selected.audio_format)
         self._set_format(selected)
+        self.input_format = input_format
         self._converter = converter if self.input_format != selected.audio_format else None
         return True
 

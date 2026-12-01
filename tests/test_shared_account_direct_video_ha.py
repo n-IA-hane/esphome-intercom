@@ -1,6 +1,7 @@
 """Direct trunk video retains its explicit media contract when the HA fork wins."""
 import asyncio
 import secrets
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,21 @@ from tests.test_shared_account_fork_ha import (
 from tests.test_browser_logical_availability_ha import open_browser_ws, browser_snapshot, resources
 
 pytestmark = pytest.mark.ha
+
+
+def owned_media_snapshot(runtime):
+    pool = runtime.runtime.rtp_port_pool
+    return {"counts": resources(runtime), "ports": sorted(pool.get("used", ())),
+        "leases": pool.get("leases", {}),
+        "streams": {port: {"closed": stream.closed,
+            "rtp_fd": stream.rtp_socket.fileno() if stream.rtp_socket is not None else None,
+            "rtcp_fd": stream.rtcp_socket.fileno() if stream.rtcp_socket is not None else None,
+            "consumer": type(stream.attachment.owner).__name__ if stream.attachment is not None else None}
+            for port, stream in pool.get("streams", {}).items()},
+        "owners": {str(key): {"closed": owner.closed,
+            "audio": owner.audio.local_port if owner.audio is not None else None,
+            "video": owner.video.local_port if owner.video is not None else None}
+            for key, owner in runtime.calls.media_legs.items()}}
 
 
 class Provider(asyncio.DatagramProtocol):
@@ -58,14 +74,14 @@ async def test_direct_trunk_browser_fork_answer_video(shared_account,hass_ws_cli
     port=runtime.runtime.transport_config['sip_port']
     trunk=SipTrunkClient(config=trunk_client_config(cfg),local_ip='127.0.0.1',local_sip_port=port,trunk_id='provider-video')
     runtime.calls.adopt_component('trunk:provider-video',trunk,closer=trunk.stop)
-    from custom_components.voip_stack import media_ports
     prepared = []
-    original_reserve = media_ports.reserve_sip_video_media
-    def reserve(*args, **kwargs):
-        owned = original_reserve(*args, **kwargs)
-        prepared.append(owned)
+    original_attach = runtime.calls.attach_leg_media
+    def attach_media(call_id, leg_id, kind, stream):
+        owned = original_attach(call_id, leg_id, kind, stream)
+        if kind == "video" and stream not in prepared:
+            prepared.append(stream)
         return owned
-    monkeypatch.setattr(media_ports, 'reserve_sip_video_media', reserve)
+    monkeypatch.setattr(runtime.calls, "attach_leg_media", attach_media)
     observer=await open_browser_ws(runtime,hass_ws_client)
     transport,provider=await runtime.hass.loop.create_datagram_endpoint(Provider,local_addr=('127.0.0.2',0))
     provider_port=transport.get_extra_info('sockname')[1]
@@ -78,20 +94,26 @@ async def test_direct_trunk_browser_fork_answer_video(shared_account,hass_ws_cli
         'm=audio 24000 RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n'
         'm=video 24002 RTP/AVP 103\r\na=rtpmap:103 H264/90000\r\na=fmtp:103 profile-level-id=42801f;packetization-mode=1\r\na=sendrecv\r\n').encode()
     transport.sendto(sip.build_request('INVITE',target,headers,body),('127.0.0.1',port))
+    browser_tasks = []
     try:
         async with asyncio.timeout(4):
             while (await browser_snapshot(observer))['state']!='ringing':
                 await asyncio.sleep(.01)
         for peer in peers:
             await asyncio.to_thread(peer.wait_for,'Incoming call',3)
+        source_owner = runtime.calls.get_leg_media(identity, identity)
+        assert source_owner is not None and source_owner.video is not None
+        source_video = source_owner.video
+        source_video_identity = (source_video.rtp_socket, source_video.rtcp_socket,
+            source_video.rtp_socket.fileno(), source_video.rtcp_socket.fileno(), source_video.lease)
         if failure:
             def rejected(*_args, **_kwargs):
                 raise ValueError('injected answer preparation failure')
-            from custom_components.voip_stack import ring_group_orchestrator, sip_server_state
-            monkeypatch.setattr(ring_group_orchestrator if failure == 'build' else sip_server_state,
+            from custom_components.voip_stack import browser_answer_media
+            monkeypatch.setattr(browser_answer_media,
                 'build_answer_directional' if failure == 'build' else 'answered_media_contract', rejected)
         await runtime.hass.services.async_call('voip_stack','answer',{'device_id':'browser-casa',
-            'call_id':identity,'media_client_id':'video-card','send_video':send_video},blocking=True)
+            'call_id':identity,'media_client_id':'transfer-video-owner','send_video':send_video},blocking=True)
         async with asyncio.timeout(4):
             while True:
                 response=await provider.responses.get()
@@ -99,14 +121,18 @@ async def test_direct_trunk_browser_fork_answer_video(shared_account,hass_ws_cli
                     break
         if failure:
             assert response.status_code >= 300, response
-            async with asyncio.timeout(3):
-                while not resources(runtime)['call_scoped_quiescent']:
-                    await asyncio.sleep(.01)
+            try:
+                async with asyncio.timeout(3):
+                    while not resources(runtime)['call_scoped_quiescent']:
+                        await asyncio.sleep(.01)
+            except TimeoutError:
+                pytest.fail(f"Answer failure retained resources: {owned_media_snapshot(runtime)!r}")
             await assert_no_active_calls(peers)
             assert prepared, 'Failure injection must occur after real media reservation'
-            for reservation, video_socket, rtcp_socket in prepared:
-                assert video_socket.fileno() == rtcp_socket.fileno() == -1
-                assert not set(reservation.ports) & set(runtime.runtime.rtp_port_pool.get('used', ()))
+            for stream in prepared:
+                assert stream.closed and stream.lease.released
+                assert stream.rtp_socket.fileno() == stream.rtcp_socket.fileno() == -1
+                assert stream.local_port not in runtime.runtime.rtp_port_pool.get("used", ())
             return
         assert response.status_code==200, response
         _connection,_direction,sections=sdp.parse_media_sections(response.body)
@@ -123,11 +149,29 @@ async def test_direct_trunk_browser_fork_answer_video(shared_account,hass_ws_cli
         media=runtime.calls.resource_for(identity,'softphone_media')
         assert media['local_video_rtp_port']==video['port']
         assert media['camera_send_authorized'] is send_video
+        assert runtime.calls.get_leg_media(identity, identity) is source_owner
+        assert source_owner.video is source_video is media['video_stream']
+        assert (source_video.rtp_socket, source_video.rtcp_socket,
+            source_video.rtp_socket.fileno(), source_video.rtcp_socket.fileno(),
+            source_video.lease) == source_video_identity
+        assert video['port'] == source_video.local_port
+        assert not source_video.lease.released
+        audio = source_owner.audio
+        assert audio is media['audio_leg']
+        assert runtime.calls.resource_for(identity, 'relay').audio_leg is audio
+        assert audio.attachment.current and audio.attachment.signaling.kind == 'browser'
         from custom_components.voip_stack.video_ws_view import _active_video_session
         resolved = _active_video_session(runtime.hass, endpoint_id)
         assert resolved is not None and resolved.can_receive
         assert resolved.can_send is send_video
-        assert resolved.rtp_socket is media['video_rtp_socket']
+        from .test_retained_browser_video_handoff_ha import attach_recipient_audio, attach_recipient_video
+        state = SimpleNamespace(lab=runtime, call_id=identity, tasks=browser_tasks)
+        recipient = runtime.runtime.endpoints.require(endpoint_id)
+        browser_audio, _audio_boundary = await attach_recipient_audio(state, recipient)
+        await attach_recipient_video(state, recipient, resolved)
+        assert browser_audio.audio_leg is audio
+        assert resolved.media_stream is media['video_stream']
+        assert resolved.media_stream.rtp_socket is media['video_rtp_socket']
         assert resolved.recv_video_format.encoding == 'H264'
         await assert_no_active_calls(peers)
     finally:
@@ -137,4 +181,7 @@ async def test_direct_trunk_browser_fork_answer_video(shared_account,hass_ws_cli
                 'device_id':'browser-casa','call_id':identity},blocking=True)
         await observer.close()
         transport.close()
-    assert resources(runtime)['call_scoped_quiescent']
+        for task in browser_tasks:
+            task.cancel()
+        await asyncio.gather(*browser_tasks, return_exceptions=True)
+    assert resources(runtime)['call_scoped_quiescent'], owned_media_snapshot(runtime)

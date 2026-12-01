@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from .voip_phase1_support import sdp, sip_rtp_bridge
+from .permanent_media_support import close_relay, make_relay
 
 
 @pytest.mark.asyncio
@@ -25,28 +26,35 @@ async def test_relay_freezes_mapping_and_source_until_terminal_repeats(side, ini
     loop = asyncio.get_running_loop()
     inbox, _ = await loop.create_datagram_endpoint(Inbox, local_addr=("127.0.0.1", 0))
     target = inbox.get_extra_info("sockname")
-    output, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0))
     pcm = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
     peers = {name: sip_rtp_bridge.RtpPeer(*target, 96, pcm.audio_format,
         rtp_format=pcm, send_rtp_format=pcm, clock_rate=16000, ssrc=111, dtmf_ssrc=222,
         dtmf_payload_type=101, dtmf_clock_rate=initial_clock,
         send_dtmf_payload_type=101, send_dtmf_clock_rate=initial_clock,
         send_dtmf_events=frozenset({5})) for name in ("left", "right")}
-    relay = sip_rtp_bridge.SipRtpRelay(left=peers["left"], right=peers["right"], left_port=0, right_port=0)
-    if side == "left":
-        relay.left_transport = output
-    else:
-        relay.right_transport = output
-    task = None
+    relay = make_relay(peers["left"], peers["right"])
+    task = update_task = None
     try:
+        await relay.start()
         peer = peers[side]
-        task = asyncio.create_task(relay._send_dtmf_event(side, peer, "5", duration_ms=40))
+        leg = getattr(relay, f"{side}_media")
+        event_source = leg._dtmf_source
+        task = relay.schedule_dtmf(side, "5", duration_ms=40)
         packets = [await asyncio.wait_for(queue.get(), 1)]
         peer.send_dtmf_payload_type = 110
         peer.send_dtmf_clock_rate = next_clock
         peer.send_dtmf_events = frozenset({6})
         peer.dtmf_ssrc = 444
+        async def accept_revision():
+            async with sip_rtp_bridge.audio_reconfiguration_guard(leg):
+                revision = leg.prepare_media_update(
+                    sip_rtp_bridge.peer_audio_contract(peer, leg.contract))
+                revision()
+        update_task = asyncio.create_task(accept_revision())
+        await asyncio.sleep(0)
+        assert not update_task.done(), "An accepted revision must wait for the in-flight digit"
         await asyncio.wait_for(task, 1)
+        await asyncio.wait_for(update_task, 1)
         async with asyncio.timeout(1):
             while sum(bool(packet[5]) for packet in packets) < 3:
                 packets.append(await queue.get())
@@ -56,20 +64,25 @@ async def test_relay_freezes_mapping_and_source_until_terminal_repeats(side, ini
         assert {packet[4] for packet in packets} == {5}
         assert [packet[6] for packet in packets if packet[5]] == [initial_clock * 40 // 1000] * 3
         assert all((after[1]-before[1]) % 65536 == 1 for before, after in zip(packets, packets[1:]))
-        task = asyncio.create_task(relay._send_dtmf_event(side, peer, "6", duration_ms=40))
+        task = relay.schedule_dtmf(side, "6", duration_ms=40)
         next_packets = [await asyncio.wait_for(queue.get(), 1)]
         await asyncio.wait_for(task, 1)
         async with asyncio.timeout(1):
             while sum(bool(packet[5]) for packet in next_packets) < 3:
                 next_packets.append(await queue.get())
         assert {packet[0] for packet in next_packets} == {110}
-        assert {packet[3] for packet in next_packets} == {444}
+        # The same leg owns the event sender across the revision. A different
+        # RTP clock starts a new SSRC only after the previous press has ended.
+        assert leg._dtmf_source is event_source
+        assert {packet[3] for packet in next_packets} == {event_source.ssrc}
+        assert event_source.ssrc != 222
         assert [packet[6] for packet in next_packets if packet[5]] == [next_clock * 40 // 1000] * 3
     finally:
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        output.close()
+        for pending in (task, update_task):
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+        await close_relay(relay)
         inbox.close()
 
 
@@ -84,24 +97,24 @@ async def test_relay_retirement_interrupts_an_active_digit_without_late_packets(
 
     loop = asyncio.get_running_loop()
     inbox, _ = await loop.create_datagram_endpoint(Inbox, local_addr=("127.0.0.1", 0))
-    output, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, local_addr=("127.0.0.1", 0))
     pcm = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
     peer = sip_rtp_bridge.RtpPeer(*inbox.get_extra_info("sockname"), 96, pcm.audio_format,
         rtp_format=pcm, send_rtp_format=pcm, dtmf_payload_type=101, dtmf_clock_rate=8000)
-    relay = sip_rtp_bridge.SipRtpRelay(left=peer, right=replace(peer), left_port=0, right_port=0)
-    relay.left_transport = output
-    task = asyncio.create_task(relay._send_dtmf_event("left", peer, "5", duration_ms=160))
+    relay = make_relay(peer, replace(peer))
+    await relay.start()
+    task = relay.schedule_dtmf("left", "5", duration_ms=160)
     try:
         assert (await asyncio.wait_for(queue.get(), 1))[1] & 127 == 101
         if retirement == "stop":
             await relay.stop()
         else:
-            relay.left = replace(peer)
-        await asyncio.wait_for(task, 1)
+            replacement = relay.left_media.prepare_consumer(object(), on_packet=lambda *_: True)
+            replacement.commit()
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 1)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(queue.get(), .04)
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        output.close()
+        await close_relay(relay)
         inbox.close()

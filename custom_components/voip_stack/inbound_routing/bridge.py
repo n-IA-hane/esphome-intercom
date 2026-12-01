@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 
@@ -42,7 +41,6 @@ from ..inbound_identity import inbound_from_uri
 from ..media_ports import (
     RtpPortReservation,
     release_sip_rtp_port_pair,
-    reserve_sip_video_relay_media,
     take_delayed_offer_ports,
 )
 from ..outbound_attempts import OutboundLeg, async_close_client_and_release
@@ -55,16 +53,15 @@ from ..pending_sip_destination import RetainedSourceMedia
 from ..peer import sip_uri_for_peer
 from ..runtime_data import call_runtime_artifacts, sip_trunk
 from ..trunk_signaling import reuse_registered_trunk_flow
-from ..core.sip import SipUri, parse_sip_uri, sip_default_port, sip_endpoints_equal, sip_uri_targets_listener
+from ..core.sip import SipUri, make_call_id, parse_sip_uri, sip_default_port, sip_endpoints_equal, sip_uri_targets_listener
 from ..sip_bridge import (
     bridge_source_audio,
-    build_pending_invite_video_relay,
+    prepare_pending_video_connection,
     video_bridge_offer_formats,
     invite_rtp_peer,
     dialog_rtp_peer,
 )
 from ..sip_client import SIP_TIMER_B, SipCallClient, PreparedDialogMediaUpdate
-from ..sip_rtp_bridge import SipRtpRelay, discard_peer_reconfiguration
 from ..sip_listener import SipInviteResult
 
 if TYPE_CHECKING:
@@ -209,7 +206,7 @@ async def route_sip_bridge(
     sip_send_formats = list(rtp_audio_profile.send_formats)
     sip_recv_formats = list(rtp_audio_profile.recv_formats)
 
-    video_bridge_ports = None
+    destination_wire_id = make_call_id("ha")
     video_relay = None
     video_failure_reason = ""
     video_transcoding_enabled = bool(
@@ -223,27 +220,14 @@ async def route_sip_bridge(
         and invite.video_format is not None
         and target_video_codec != ""
     ):
-        sockets = ()
         try:
-            (
-                video_bridge_ports,
-                sockets,
-            ) = reserve_sip_video_relay_media(hass)
-            source_video_port, dest_video_port = video_bridge_ports.ports
-            video_relay = build_pending_invite_video_relay(
+            video_relay = prepare_pending_video_connection(
+                hass,
                 invite,
                 remote_host=str(decision_uri.host),
-                left_port=source_video_port,
-                right_port=dest_video_port,
-                sockets=sockets,
-                on_release=lambda ports: release_sip_rtp_port_pair(hass, ports),
+                destination_leg_id=destination_wire_id,
             )
         except (OSError, RuntimeError) as err:
-            for sock in sockets:
-                sock.close()
-            if video_bridge_ports is not None:
-                video_bridge_ports.release()
-            video_bridge_ports = None
             video_relay = None
             video_failure_reason = "local_video_resources_unavailable"
             _LOGGER.warning(
@@ -273,6 +257,7 @@ async def route_sip_bridge(
         hass, trunk_config, invite=invite, caller_name=runtime.ha_peer_name(hass),
     ) if bridge_to_trunk else None
     client = SipCallClient(
+        call_id=destination_wire_id,
         audio_rtcp_min_interval=invite.audio_rtcp_min_interval,
         max_forwards=max(0, invite.max_forwards - 1) if invite.max_forwards is not None else 70,
         codec_policy=codec_policy,
@@ -312,7 +297,7 @@ async def route_sip_bridge(
             if bridge_to_softphone and decision.entry is not None
             else ""
         ),
-        local_video_rtp_port=(video_bridge_ports.ports[1] if video_bridge_ports else 0),
+        local_video_rtp_port=(video_relay.right_port if video_relay is not None else 0),
         video_formats=(
             video_bridge_offer_formats(
                 invite.video_format,
@@ -320,13 +305,13 @@ async def route_sip_bridge(
                 enable_transcoding=video_transcoding_enabled,
                 target_codec=target_video_codec,
             )
-            if video_bridge_ports and invite.video_format is not None
+            if video_relay is not None and invite.video_format is not None
             else ()
         ),
         video_direction=(
-            invite.video_format.direction if video_bridge_ports else "inactive"
+            invite.video_format.direction if video_relay is not None else "inactive"
         ),
-        generic_video_relay=bool(video_bridge_ports),
+        generic_video_relay=video_relay is not None,
         allow_video_transcoding=video_transcoding_enabled,
     )
     from ..sip_runtime import configure_local_contact
@@ -423,6 +408,11 @@ async def route_sip_bridge(
         return bool(session is not None and session.live and leg is not None and leg.dialog is client)
 
     async def prepare_provisional_media(candidate):
+        from ..endpoint_session import SessionHandoff
+        from ..media_connections import LocalMediaEndpoint, PreparedMediaConnection
+        from ..media_leg_updates import prepare_accepted_leg_update
+        from ..sip_local_media import admit_local_offer
+
         current = registry.get_session(invite.call_id, generation=call_generation)
         if not owns_provisional_media(current):
             return None
@@ -430,63 +420,90 @@ async def route_sip_bridge(
         # prepares only the audio contract already offered by the caller.
         if invite.video_format is not None or candidate.video_format is not None:
             return None
+        admission = await admit_local_offer(hass, current.call_id)
         previous = early_relay
-        relay = previous or SipRtpRelay(left=invite_rtp_peer(invite), right=dialog_rtp_peer(candidate),
-            left_port=source_relay_port, right_port=dest_relay_port,
-            debug=bool(cfg.get("debug_mode", False)))
-        prior_peer = relay.right
-        update = relay.prepare_peer_reconfiguration("right", dialog_rtp_peer(candidate)) if previous is not None else None
+        connection = application = None
+        relay = previous
 
         def require_current():
+            admission.validate()
             session = registry.get_session(invite.call_id, generation=call_generation)
-            if not owns_provisional_media(session) or client.dialog is not None:
+            if (not owns_provisional_media(session) or client.dialog is not None
+                    or client.early_dialogs.get(candidate.remote_tag) is not candidate):
                 raise RuntimeError("provisional media call owner changed")
             if previous is not None and registry.resource_for(invite.call_id, "relay") is not relay:
                 raise RuntimeError("provisional relay owner changed")
 
-        async def commit():
-            nonlocal early_relay, early_answer_sdp
+        try:
             require_current()
             if previous is None:
+                from ..sip_bridge import acquire_leg_audio
                 bridge_ports.bind_audio_sockets()
-                bridge_ports.transfer_audio_sockets(relay)
-                registry.attach_relay(invite.call_id, relay)
-                early_relay = relay
-                await relay.start()
+                source_audio = acquire_leg_audio(hass, invite, source_relay_port,
+                    reservation=bridge_ports)
+                acquire_leg_audio(hass, candidate, dest_relay_port,
+                    call_id=invite.call_id, client=client, reservation=bridge_ports)
+                source = LocalMediaEndpoint(hass, invite.call_id, invite.call_id,
+                    source_audio, invite, initial_offer=True)
+                connection = await PreparedMediaConnection.prepare(source, candidate,
+                    reservation=bridge_ports, right_port=dest_relay_port,
+                    destination_leg_id=client.dialog_ids.call_id)
+                relay = connection.relay
+            else:
+                application = await prepare_accepted_leg_update(hass, invite.call_id,
+                    candidate, candidate, validate_owner=require_current)
+            require_current()
+        except BaseException:
+            try:
+                if connection is not None:
+                    await connection.rollback()
+                if application is not None:
+                    await application.rollback()
+            finally:
+                admission.release()
+            raise
+
+        async def commit():
+            nonlocal early_relay, early_answer_sdp
+            try:
                 require_current()
-            elif update is not None:
-                async with getattr(relay, "media_reconfiguration_guard", nullcontext)():
-                    require_current()
-                    update()
-            answer = build_answer_directional(local_ip, local_ip, source_relay_port,
-                invite.send_format, invite.recv_format, recv_formats=invite.recv_formats, send_formats=invite.send_formats, audio_rtcp=invite.audio_rtcp_min_interval > 0, remote_sdp=invite.remote_sdp, dtmf_direction=getattr(invite, "dtmf_direction", None))
-            if not runtime.send_final_response(hass, invite.call_id, 183, "Session Progress", answer_sdp=answer):
-                raise RuntimeError("source no longer accepts provisional media")
-            early_answer_sdp = answer
-            relay.prime_silence("right")
+                if connection is not None:
+                    with SessionHandoff(registry, current):
+                        connection.commit(commit_owner=lambda value: registry.attach_relay(invite.call_id, value))
+                    early_relay = relay
+                else:
+                    await application.commit()
+                answer = build_answer_directional(local_ip, local_ip, relay.left_port,
+                    invite.send_format, invite.recv_format, recv_formats=invite.recv_formats,
+                    send_formats=invite.send_formats, audio_rtcp=invite.audio_rtcp_min_interval > 0,
+                    remote_sdp=invite.remote_sdp, dtmf_direction=getattr(invite, "dtmf_direction", None))
+                if not runtime.send_final_response(hass, invite.call_id, 183, "Session Progress", answer_sdp=answer):
+                    raise RuntimeError("source no longer accepts provisional media")
+                early_answer_sdp = answer
+                relay.prime_silence("right")
+            finally:
+                admission.release()
 
         async def rollback():
             nonlocal early_relay
-            discard_peer_reconfiguration(update)
-            if previous is None:
-                if (registry.resource_for(invite.call_id, "relay") is relay
-                        and not owns_provisional_media(registry.get_session(invite.call_id, generation=call_generation))):
-                    return
-                await relay.stop()
-                session = registry.get_session(invite.call_id, generation=call_generation)
-                if session is not None and session.live and registry.resource_for(invite.call_id, "relay") is relay:
-                    registry.release_resource(invite.call_id, f"relay:{invite.call_id}", value=relay)
-                if early_relay is relay:
-                    early_relay = None
-            elif (registry.is_generation_current(invite.call_id, call_generation)
-                    and registry.resource_for(invite.call_id, "relay") is relay
-                    and owns_provisional_media(registry.get_session(invite.call_id, generation=call_generation))
-                    and relay.right is not prior_peer):
-                async with getattr(relay, "media_reconfiguration_guard", nullcontext)():
-                    require_current()
-                    relay.prepare_peer_reconfiguration("right", prior_peer)()
+            try:
+                if application is not None:
+                    await application.rollback()
+                if connection is not None:
+                    await connection.rollback()
+                    if (connection.committed
+                            and registry.resource_for(invite.call_id, "relay") is relay
+                            and owns_provisional_media(registry.get_session(invite.call_id, generation=call_generation))):
+                        await relay.stop()
+                        registry.release_resource(invite.call_id, f"relay:{invite.call_id}", value=relay)
+                    if early_relay is relay:
+                        early_relay = None
+                # The initial INVITE is cancelled on application failure. A
+                # previous local snapshot is not a new SDP accepted by its peer.
+            finally:
+                admission.release()
 
-        return PreparedDialogMediaUpdate(commit, rollback)
+        return PreparedDialogMediaUpdate(commit, rollback, validate=require_current)
 
     client.on_provisional_media = prepare_provisional_media
     registry.attach_sip_client(invite.call_id, client.dialog_ids.call_id, client,
@@ -669,9 +686,6 @@ async def route_sip_bridge(
             video_relay=video_relay,
             video_failure_reason=video_failure_reason,
         )
-        reservations = tuple(
-            item for item in (bridge_ports, video_bridge_ports) if item is not None
-        )
         try:
             committed = await async_commit_outbound_bridge(
                 hass,
@@ -679,12 +693,8 @@ async def route_sip_bridge(
                 BridgeCommitData(
                     invite=invite,
                     winner=winner,
-                    source_relay_port=source_relay_port,
-                    dest_relay_port=dest_relay_port,
                     local_ip=local_ip,
-                    release_port_pairs=(bridge_ports.ports,),
-                    detach_reservations=reservations,
-                    enable_video_transcoding=video_transcoding_enabled,
+                    source_allocation=bridge_ports,
                     retained_media=(RetainedSourceMedia(session.token, early_relay, bridge_ports,
                         invite, invite.initial_response_sent, client.dialog_ids.call_id)
                         if early_relay is not None else None),
@@ -712,17 +722,15 @@ async def route_sip_bridge(
             return
         if committed is None:
             return
-        # The committed relay now owns these reservations and any video sockets.
+        # Published signaling legs own their permanent media leases.
         registry.release_resource(
             invite.call_id, pending_media_name, value=bridge_ports
         )
-        relay = committed.relay
         selected_video = (
             committed.video_answer.video_format
             if committed.video_answer is not None
             else None
         )
-        video_failure_reason = committed.video_failure_reason
         publish_bridge_projection(
             hass,
             session,
@@ -736,20 +744,9 @@ async def route_sip_bridge(
             last_sip_event="SIP_RESPONSE",
             route_kind=decision.action.value,
             sip_uri=str(decision_uri),
-            video_active=bool(relay.video_relay is not None),
             video_requested=bool(invite.video_format is not None),
-            video_negotiated=bool(relay.video_relay is not None),
-            video_status=(
-                "degraded"
-                if video_failure_reason == "local_video_resources_unavailable"
-                else "rejected"
-                if video_failure_reason
-                else "active"
-                if relay.video_relay is not None
-                else "inactive"
-            ),
-            video_failure_reason=video_failure_reason,
             video_format=selected_video.wire_token() if selected_video else "",
+            **committed.video_state.projection,
         )
         await async_watch_sip_bridge_destination(
             hass,

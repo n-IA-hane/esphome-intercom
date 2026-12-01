@@ -228,12 +228,12 @@ async def test_cancelling_forwarded_redirect_acknowledges_and_closes_late_answer
 
 
 async def test_failed_redirect_releases_target_while_an_original_group_offer_continues(lab, monkeypatch):
-    from custom_components.voip_stack import local_redirect
+    from custom_components.voip_stack import local_redirect, ring_group_fork
     from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.sip_client import SipCallClient
     from .test_automation_originate_ha import PHONE_PASSWORD
 
-    close = local_redirect.async_close_outbound_leg
+    close = ring_group_fork.async_close_outbound_leg
     follow = local_redirect.LocalAccountRedirect.follow
     cleanup_started = asyncio.Event()
     allow_cleanup = asyncio.Event()
@@ -251,7 +251,7 @@ async def test_failed_redirect_releases_target_while_an_original_group_offer_con
         finally:
             finished.set()
 
-    monkeypatch.setattr(local_redirect, "async_close_outbound_leg", observed_close)
+    monkeypatch.setattr(ring_group_fork, "async_close_outbound_leg", observed_close)
     monkeypatch.setattr(local_redirect.LocalAccountRedirect, "follow", observed_follow)
     initial = await initial_ha_account(lab)
     port = lab.runtime.transport_config["sip_port"]
@@ -313,7 +313,7 @@ async def test_failed_redirect_releases_target_while_an_original_group_offer_con
     ("bedroom1", True), ("bedroom0", False)],
     ids=["close-error", "cancelled-cleanup", "redirector-close-error"])
 async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypatch, failed_endpoint, cancel_cleanup):
-    from custom_components.voip_stack import local_redirect
+    from custom_components.voip_stack import local_redirect, ring_group_fork
 
     initial = await initial_ha_account(lab)
     port = lab.runtime.transport_config["sip_port"]
@@ -326,7 +326,8 @@ async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypa
     finished = asyncio.Event()
     follow_tasks = []
     follow_errors = []
-    close = local_redirect.async_close_outbound_leg
+    close = ring_group_fork.async_close_outbound_leg
+    close_candidate = local_redirect.LocalAccountRedirect.close_candidate
     follow = local_redirect.LocalAccountRedirect.follow
 
     class BrokenRelay:
@@ -337,11 +338,17 @@ async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypa
     async def observed_close(attempt, **kwargs):
         if attempt.endpoint_id == failed_endpoint:
             attempt.video_relay = BrokenRelay()
-        if attempt.endpoint_id == "bedroom1" and kwargs.get("bye_or_cancel"):
+        await close(attempt, **kwargs)
+
+    async def observed_retirement(self, attempt, mode):
+        # A CallLeg owns one memoized close operation, including its error.
+        # Cancellation must target the redirect's final retirement barrier,
+        # rather than require a second physical close of the same SIP leg.
+        if attempt.endpoint_id == "bedroom1" and mode is local_redirect.LegCloseMode.CANCEL_OR_BYE:
             final_cleanup.set()
             if cancel_cleanup:
                 await allow_cleanup.wait()
-        await close(attempt, **kwargs)
+        await close_candidate(self, attempt, mode)
 
     async def observed_follow(self, *args):
         follow_tasks.append(asyncio.current_task())
@@ -353,7 +360,8 @@ async def test_redirect_cleanup_error_releases_only_retired_claims(lab, monkeypa
         finally:
             finished.set()
 
-    monkeypatch.setattr(local_redirect, "async_close_outbound_leg", observed_close)
+    monkeypatch.setattr(ring_group_fork, "async_close_outbound_leg", observed_close)
+    monkeypatch.setattr(local_redirect.LocalAccountRedirect, "close_candidate", observed_retirement)
     monkeypatch.setattr(local_redirect.LocalAccountRedirect, "follow", observed_follow)
     caller, audio = await _source(lab)
     try:

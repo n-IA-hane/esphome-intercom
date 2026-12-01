@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import dataclass, field, fields, replace
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -85,7 +85,14 @@ class LocalAccountRedirect:
     publish_browser: Callable[[list[BrowserLeg]], None]
     on_leg_state: Callable[[OutboundLeg, str], None] | None
     overall_timeout: float
+    on_leg_close: Callable[[OutboundLeg, LegCloseMode], Awaitable[None]] | None = None
     redirected_attempts: list[OutboundLeg] = field(default_factory=list)
+
+    async def close_candidate(self, attempt, mode):
+        if self.on_leg_close is not None:
+            await self.on_leg_close(attempt, mode)
+        else:
+            await async_close_outbound_leg(attempt, bye_or_cancel=mode is not LegCloseMode.CLOSE)
 
     def release_closed_account(self, endpoint_id):
         """Retire a claim only after the account's final physical offer closes."""
@@ -171,7 +178,7 @@ class LocalAccountRedirect:
 
         self.session.ensure_live(self.session.token)
         try:
-            await async_close_outbound_leg(outbound)
+            await self.close_candidate(outbound, LegCloseMode.CLOSE)
         finally:
             try:
                 if self.on_leg_state is not None:
@@ -207,8 +214,7 @@ class LocalAccountRedirect:
             browser_tiers = {identity: ranked[priority] for identity, priority in browser_tiers.items()}
 
             async def close(attempt, mode):
-                await async_close_outbound_leg(attempt,
-                    bye_or_cancel=mode is not LegCloseMode.CLOSE)
+                await self.close_candidate(attempt, mode)
                 if self.on_leg_state is not None:
                     self.on_leg_state(attempt, "closed")
 
@@ -250,7 +256,7 @@ class LocalAccountRedirect:
             retired = [attempt for attempt in prepared.attempts if attempt is not transferred]
 
             async def cleanup():
-                results = await asyncio.gather(*(async_close_outbound_leg(attempt, bye_or_cancel=True)
+                results = await asyncio.gather(*(self.close_candidate(attempt, LegCloseMode.CANCEL_OR_BYE)
                     for attempt in retired), return_exceptions=True)
                 try:
                     for attempt, result in zip(retired, results, strict=True):

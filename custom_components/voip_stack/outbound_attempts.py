@@ -115,6 +115,13 @@ async def async_close_outbound_leg(
     await async_wait_for_cleanup(task)
 
 
+async def async_discard_outbound_media(attempt: OutboundLeg) -> None:
+    """Discard an unadopted connection while CallLeg retains its transport."""
+    if attempt.video_relay is not None:
+        await attempt.video_relay.stop()
+        attempt.video_relay = None
+
+
 async def async_cancel_and_join_tasks(tasks: list[asyncio.Task]) -> None:
     """Cancel a dial fork's tasks and join every terminal callback."""
 

@@ -76,19 +76,21 @@ async def _media_identity_guard(media: BrowserMediaRuntime, owner_key: str):
 
 def _call_media_client_id(registry: Any, call_id: str, endpoint_id: str = "") -> str:
     """Return the browser identity currently pinned to one logical call."""
+    from .browser_media_descriptor import browser_media_descriptor
+
     session_id = registry.resolve_session_id(str(call_id or "").strip())
     session = registry.sessions.get(session_id)
     metadata = session.metadata if session is not None else {}
+    descriptor = browser_media_descriptor(registry, call_id, endpoint_id)
+    if isinstance(descriptor, dict) and descriptor.get("media_client_id"):
+        return str(descriptor["media_client_id"])
     if endpoint_id and endpoint_id == metadata.get("source_endpoint_id"):
         source_id = str(metadata.get("source_media_client_id") or "")
         if source_id:
             return source_id
-    session_id_value = str(
-        (session.metadata if session is not None else {}).get("media_client_id")
-        or ""
-    )
-    media = registry.resource_for(call_id, "softphone_media") or {}
-    return session_id_value or str(media.get("media_client_id") or "")
+    return str(metadata.get("media_client_id") or "") if (
+        not endpoint_id or endpoint_id == metadata.get("endpoint_id")
+    ) else ""
 
 
 def media_websocket_owner_status(
@@ -137,6 +139,8 @@ def media_websocket_owner_status(
 
 def _set_call_media_client_id(registry: Any, call_id: str, client_id: str, endpoint_id: str = "") -> None:
     """Atomically rebind a disconnected call to a new browser document."""
+    from .browser_media_descriptor import browser_media_descriptor
+
     session_id = registry.resolve_session_id(str(call_id or "").strip())
     session = registry.sessions.get(session_id)
     if session is None:
@@ -145,13 +149,12 @@ def _set_call_media_client_id(registry: Any, call_id: str, client_id: str, endpo
         if session.metadata.get("source_media_client_id") != client_id:
             session.metadata["source_media_client_id"] = client_id
             session.revision += 1
-        if endpoint_id != session.metadata.get("endpoint_id"):
-            return
-    if session.metadata.get("media_client_id") != client_id:
+    if ((not endpoint_id or endpoint_id == session.metadata.get("endpoint_id"))
+            and session.metadata.get("media_client_id") != client_id):
         session.metadata["media_client_id"] = client_id
         session.revision += 1
     for media_call_id in {call_id, session_id}:
-        media = registry.resource_for(media_call_id, "softphone_media")
+        media = browser_media_descriptor(registry, media_call_id, endpoint_id)
         if isinstance(media, dict):
             media["media_client_id"] = client_id
 

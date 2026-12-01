@@ -330,14 +330,18 @@ async def test_retained_live_RTP_audio_socket_returns_to_local_backend(
             lambda: (call_id, "local-b") in lab.runtime.media.sessions_for("audio")
         )
         old_session = lab.runtime.media.sessions_for("audio")[(call_id, "local-b")]
+        from custom_components.voip_stack.core.media.bridge import plan_browser_audio
+        plan = plan_browser_audio(old_session.audio_leg.contract.send_format,
+            old_session.audio_leg.contract.recv_format)
         assert (
             retained_hello["tx_format"]
-            == old_session.audio_state.encoder.input_format.wire_token()
+            == plan.microphone.wire_token()
         )
         assert (
             retained_hello["rx_format"]
-            == old_session.audio_state.receiver.output_pcm.wire_token()
+            == old_session.audio_leg.attachment.pcm_format.wire_token()
         )
+        assert old_session.audio_leg.attachment.pcm_format == plan.speaker
         assert not old_owner.released.is_set() and not retained_ws.closed
         capture_started = asyncio.Event()
         record["retained_microphone_frames"] = 0
@@ -540,6 +544,7 @@ async def test_legacy_public_endpoint_keeps_canonical_media_lifetime(hass, phone
             Context(),
         )
         await asyncio.wait_for(ended.wait(), 1)
+        await hass.async_block_till_done()
         assert observed[-1]["endpoint_id"] == "browser:office"
         assert observed[-1]["account_username"] == "office"
     finally:

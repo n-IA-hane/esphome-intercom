@@ -21,6 +21,8 @@ from .core.sdp import (
     video_formats_passthrough_compatible,
 )
 from .session_cleanup import async_wait_for_cleanup
+from .media_leg import MediaConnection, MediaStream
+from .video_media_leg import video_leg
 from .video_transcoder import (
     FfmpegVideoTranscoder,
     _register_transcoder,
@@ -38,7 +40,6 @@ from .core.video_rtcp import (
 
 
 _LOGGER = logging.getLogger(__name__)
-_RTP_IP_TOS = 0x88
 _TRANSCODE_STARTUP_MAX_PACKETS = 64
 _TRANSCODE_STARTUP_MAX_BYTES = 256 * 1024
 _REOFFER_STAGE_MAX_PACKETS = 256
@@ -60,6 +61,9 @@ class VideoRtpPeer:
     rtcp_host: str = ""
     signaling_host: str = ""
     advertised_host: str = ""
+    advertised_port: int = 0
+    advertised_rtcp_host: str = ""
+    advertised_rtcp_port: int = 0
     rx_ssrc: int | None = None
     rtcp_source_port: int | None = None
     connection_held: bool = False
@@ -79,6 +83,12 @@ class VideoRtpPeer:
             self.advertised_host = self.host
         if not self.rtcp_host:
             self.rtcp_host = self.host
+        if not self.advertised_rtcp_host:
+            self.advertised_rtcp_host = self.rtcp_host
+        if not self.advertised_port:
+            self.advertised_port = self.port
+        if not self.advertised_rtcp_port:
+            self.advertised_rtcp_port = self.rtcp_port
 
     @property
     def send_format(self) -> RtpVideoFormat:
@@ -189,25 +199,20 @@ class SipVideoRtpRelay:
         *,
         left: VideoRtpPeer,
         right: VideoRtpPeer,
-        left_port: int,
-        right_port: int,
-        left_socket: socket.socket | None = None,
-        right_socket: socket.socket | None = None,
-        left_rtcp_socket: socket.socket | None = None,
-        right_rtcp_socket: socket.socket | None = None,
-        on_release: Callable[[tuple[int, int]], None] | None = None,
+        left_stream: MediaStream,
+        right_stream: MediaStream,
         on_media_processing_changed: Callable[[], None] | None = None,
     ) -> None:
-        self.left = left
-        self.right = right
-        self.left_port = int(left_port)
-        self.right_port = int(right_port)
-        self._sockets = {
-            ("left", False): left_socket,
-            ("right", False): right_socket,
-            ("left", True): left_rtcp_socket,
-            ("right", True): right_rtcp_socket,
-        }
+        self.left = video_leg(left_stream).retained_peer(left)
+        self.right = video_leg(right_stream).retained_peer(right)
+        if left_stream is right_stream:
+            raise ValueError("A video connection needs two distinct media streams")
+        self._streams = {"left": left_stream, "right": right_stream}
+        self._attachments = {}
+        self._activation = {}
+        self._prepared_consumers = {}
+        self._connection = None
+        self._protocols = {}
         self._transports: dict[tuple[str, bool], asyncio.DatagramTransport] = {}
         self._transcode = _TranscodeGeneration(set(), {}, {}, {})
         self._transcode_hass: Any | None = None
@@ -224,16 +229,12 @@ class SipVideoRtpRelay:
         self._keyframe_attempts: dict[str, tuple[int, int, float]] = {}
         self._transcoded_ssrc: dict[str, int] = {}
         self._staged_peers: dict[str, _StagedVideoPeer] = {}
-        self._rtcp_ssrc = secrets.randbelow(0xFFFFFFFF) + 1
-        self._fir_sequence = 0
-        self._on_release = on_release
         self.on_media_processing_changed = on_media_processing_changed
         self._processing_snapshot = None
         self._jpeg_geometry_task: asyncio.Task | None = None
         self._jpeg_pending_directions: set[str] = set()
         self._jpeg_failed_key = None
         self._jpeg_failed_directions: set[str] = set()
-        self._released = False
         self._lifecycle_lock = asyncio.Lock()
         self._start_task: asyncio.Task[None] | None = None
         self._stop_task: asyncio.Task[None] | None = None
@@ -265,95 +266,43 @@ class SipVideoRtpRelay:
         reason = str(error) or type(error).__name__
         self.rtp_drop_reasons[reason] = self.rtp_drop_reasons.get(reason, 0) + 1
 
+    @property
+    def left_stream(self) -> MediaStream:
+        return self._streams["left"]
+
+    @property
+    def right_stream(self) -> MediaStream:
+        return self._streams["right"]
+
+    @property
+    def left_port(self) -> int:
+        return self._streams["left"].local_port
+
+    @property
+    def right_port(self) -> int:
+        return self._streams["right"].local_port
+
+    def media_stream(self, side: str) -> MediaStream:
+        """Return the leg-owned transport; stopping this connection cannot close it."""
+        return self._streams[side]
+
+    def _accept_leg_contracts(self) -> None:
+        video_leg(self._streams["left"]).accept(self.left)
+        video_leg(self._streams["right"]).accept(self.right)
+
+    def _output(self, side: str, *, control: bool = False):
+        """A retired consumer cannot send through a successor's live socket."""
+        attachment = self._streams[side].attachment
+        if attachment is None or attachment.owner is not self or not attachment.current:
+            return None
+        return self._transports.get((side, control))
+
     def pending_media_sockets(self, side: str) -> dict:
         """Borrow pre-bound descriptors for discovery before media starts."""
         if self.started or self._start_task is not None or self._stop_requested:
             raise RuntimeError("Media discovery must precede relay startup")
-        return {name: self._sockets[(side, rtcp)] for name, rtcp in (
-            ("video", False), ("video_rtcp", True)
-        )}
-
-    @staticmethod
-    def _socket(port: int) -> socket.socket:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.setblocking(False)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, _RTP_IP_TOS)
-            sock.bind(("0.0.0.0", int(port)))
-            return sock
-        except BaseException:
-            sock.close()
-            raise
-
-    def reverse_held_sides(self) -> None:
-        """Reverse a settled handoff atomically, retaining active stream owners.
-
-        The audio owner's media guard protects the synchronous session cutover.
-        Repeating this operation restores the prior orientation for rollback.
-        """
-        if (not self.started or self._start_task is not None or self._stop_requested
-                or self._staged_peers
-                or (self._jpeg_geometry_task is not None and not self._jpeg_geometry_task.done())):
-            raise RuntimeError("Only a settled video relay can change orientation")
-        keys = {(side, rtcp) for side in ("left", "right") for rtcp in (False, True)}
-        if keys != set(self._transports) or keys != set(self._sockets) or any(
-                not isinstance(transport.get_protocol(), _VideoRelayProtocol)
-                or transport.get_protocol().relay is not self
-                or transport.get_protocol().side != side
-                or transport.get_protocol().rtcp != rtcp
-                or transport.is_closing() for (side, rtcp), transport in self._transports.items()):
-            raise RuntimeError("The video transport owner changed before handoff")
-        generation = self._transcode
-        output_keys = {(side, rtcp) for side in generation.directions for rtcp in (False, True)}
-        if (not generation.directions <= {"left", "right"}
-                or (generation.directions and not self._transcode_registered)
-                or set(generation.transcoders) != generation.directions
-                or set(generation.transports) != output_keys or set(generation.sockets) != output_keys
-                or any(not getattr(worker, "ready", True) or getattr(worker, "stopping", False)
-                       for worker in generation.transcoders.values())
-                or any(not isinstance(transport.get_protocol(), _TranscodedOutputProtocol)
-                       or transport.get_protocol().relay is not self
-                       or transport.get_protocol().source_side != side
-                       or transport.get_protocol().rtcp != rtcp or transport.is_closing()
-                       for (side, rtcp), transport in generation.transports.items())):
-            raise RuntimeError("The video conversion generation changed before handoff")
-
-        def opposite(side):
-            return "right" if side == "left" else "left"
-
-        self.left, self.right = self.right, self.left
-        self.left_port, self.right_port = self.right_port, self.left_port
-        for mapping in (self._sockets, self._transports):
-            for rtcp in (False, True):
-                mapping[("left", rtcp)], mapping[("right", rtcp)] = (
-                    mapping[("right", rtcp)], mapping[("left", rtcp)])
-        for (side, _rtcp), transport in self._transports.items():
-            transport.get_protocol().side = side
-        generation.directions = {opposite(side) for side in generation.directions}
-        generation.transcoders = {opposite(side): worker for side, worker in generation.transcoders.items()}
-        generation.sockets = {(opposite(side), rtcp): sock for (side, rtcp), sock in generation.sockets.items()}
-        generation.transports = {(opposite(side), rtcp): transport
-            for (side, rtcp), transport in generation.transports.items()}
-        for (side, _rtcp), transport in generation.transports.items():
-            transport.get_protocol().source_side = side
-        for suffix in ("rx_packets", "rx_bytes", "tx_packets", "tx_bytes"):
-            left, right = f"left_{suffix}", f"right_{suffix}"
-            old_left = getattr(self, left)
-            setattr(self, left, getattr(self, right))
-            setattr(self, right, old_left)
-        for mapping in (self._transcode_startup_rtp, self._transcode_startup_bytes):
-            mapping["left"], mapping["right"] = mapping["right"], mapping["left"]
-        self._keyframe_requests = {
-            "right" if side == "left" else "left": value for side, value in self._keyframe_requests.items()
-        }
-        self._keyframe_attempts = {
-            "right" if side == "left" else "left": value for side, value in self._keyframe_attempts.items()
-        }
-        self._transcoded_ssrc = {
-            "right" if side == "left" else "left": value for side, value in self._transcoded_ssrc.items()
-        }
+        stream = self._streams[side]
+        return {"video": stream.rtp_socket, "video_rtcp": stream.rtcp_socket}
 
     @staticmethod
     def _loopback_socket_pair() -> tuple[socket.socket, socket.socket]:
@@ -693,6 +642,27 @@ class SipVideoRtpRelay:
         self._send_armed_keyframe_request(side, source)
         return True
 
+    def request_connection_keyframes(self) -> None:
+        """Recover a newly connected decoder from the retained RTP source.
+
+        A passthrough destination has a fresh decoder even though its source
+        keeps the same socket, SSRC and receive state.  The connection commit
+        owns that recovery request; retiring a PBX application cannot issue it
+        against a successor's media generation.
+        """
+        if not self.started or self._stop_requested or any(
+            stream.attachment is None or stream.attachment.owner is not self
+            or not stream.attachment.current for stream in self._streams.values()
+        ):
+            return
+        for side in ("left", "right"):
+            source, destination = self._peers(side)
+            if (source.recv_format.encoding in {"H264", "VP8"}
+                    and remote_can_send(source.video_format)
+                    and remote_can_receive(destination.video_format,
+                        connection_held=destination.connection_held)):
+                self.request_keyframe(side)
+
     def _send_armed_keyframe_request(self, side: str, source: VideoRtpPeer) -> None:
         if (
             side not in self._keyframe_requests
@@ -708,16 +678,17 @@ class SipVideoRtpRelay:
             count, previous = 0, 0.0
         if count >= 3 or now - previous < 0.5:
             return
+        leg = video_leg(self._streams[side])
         if "ccm fir" in feedback:
-            self._fir_sequence = (self._fir_sequence + 1) & 0xFF
-            packet = build_fir(self._rtcp_ssrc, source.rx_ssrc, self._fir_sequence)
+            leg.fir_sequence = (leg.fir_sequence + 1) & 0xFF
+            packet = build_fir(leg.receiver_ssrc, source.rx_ssrc, leg.fir_sequence)
         else:
-            packet = build_pli(self._rtcp_ssrc, source.rx_ssrc)
-        output = self._transports.get((side, True))
+            packet = build_pli(leg.receiver_ssrc, source.rx_ssrc)
+        output = self._output(side, control=True)
         if output is None or source.rtcp_port <= 0:
             return
         raw = build_receiver_compound(
-            self._rtcp_ssrc,
+            leg.receiver_ssrc,
             source.rx_ssrc,
             feedback=packet,
         )
@@ -735,7 +706,7 @@ class SipVideoRtpRelay:
     def stopping(self) -> bool:
         """Return whether a subsequent call may await this relay's release."""
 
-        return self._stop_requested or self._released
+        return self._stop_requested
 
     def configure_transcoding(self, hass: Any, call_id: str) -> None:
         """Configure every incompatible negotiated direction for FFmpeg.
@@ -752,18 +723,21 @@ class SipVideoRtpRelay:
         self._transcode_call_id = str(call_id or "sip-video")
         self._transcode.directions = self.transcode_directions_for(self.left, self.right)
 
-    async def start(self) -> None:
+    @property
+    def prepared_attachments(self):
+        return tuple(self._prepared_consumers.values())
+
+    async def prepare(self):
+        """Prepare transports and codecs while the preceding consumers run."""
         async with self._lifecycle_lock:
-            if self.started:
-                return
-            if self._released or self._stop_requested or self._stop_task is not None:
+            if self.started or self._connection is not None:
+                return self
+            if self._stop_requested or self._stop_task is not None:
                 raise RuntimeError("SIP video relay has already been stopped")
             task = self._start_task
             if task is None:
-                task = asyncio.create_task(
-                    self._start(),
-                    name=f"voip-video-relay-start-{self.left_port}-{self.right_port}",
-                )
+                task = asyncio.create_task(self._start(),
+                    name=f"voip-video-relay-prepare-{self.left_port}-{self.right_port}")
                 self._start_task = task
         try:
             await task
@@ -771,45 +745,96 @@ class SipVideoRtpRelay:
             async with self._lifecycle_lock:
                 if self._start_task is task and task.done():
                     self._start_task = None
+        return self
+
+    def validate(self) -> None:
+        if self._stop_requested or self._connection is None:
+            raise RuntimeError("The video connection is not prepared")
+        self._connection.validate()
+
+    def activate(self) -> None:
+        """Finish the connection after a common audio/video token swap."""
+        attachments = tuple(item.committed for item in self.prepared_attachments)
+        if (self._stop_requested or len(attachments) != 2
+                or any(item is None or not item.current for item in attachments)):
+            raise RuntimeError("The video connection was not committed")
+        self._attachments = dict(zip(self._prepared_consumers, attachments, strict=True))
+        self._connection.attachments = attachments
+        self._activation = {}
+        for side, stream in self._streams.items():
+            leg = video_leg(stream)
+            previous = leg.peer
+            leg.accept(getattr(self, side))
+            self._activation[side] = (previous, leg.peer, stream.media_generation)
+        for side in ("left", "right"):
+            self.arm_keyframe_request(side)
+        self.started = True
+        self._maintain_nat()
+        # A newly joined receiver needs a fresh reference picture from a
+        # retained source. An initial passthrough call has no displaced
+        # consumer and leaves recovery feedback to its actual receiver.
+        if any(item.previous is not None for item in self.prepared_attachments):
+            self.request_connection_keyframes()
+
+    def rollback_activation(self) -> bool:
+        """Restore peers only after this connection's exact token rollback."""
+        restored = False
+        for side, (previous, accepted, generation) in tuple(self._activation.items()):
+            stream = self._streams[side]
+            prepared = self._prepared_consumers[side]
+            leg = video_leg(stream)
+            if (self._attachments.get(side) is prepared.committed
+                    and stream.attachment is prepared.previous
+                    and stream.media_generation == generation and leg.peer is accepted):
+                leg.accept(previous)
+                del self._activation[side]
+                restored = True
+        self.started = False
+        if self._nat_timer is not None:
+            self._nat_timer.cancel()
+            self._nat_timer = None
+        return restored
+
+    def commit(self) -> None:
+        self.validate()
+        self._connection.commit()
+        self.activate()
+
+    async def start(self) -> None:
+        await self.prepare()
+        if not self.started:
+            self.commit()
 
     async def _start(self) -> None:
         loop = asyncio.get_running_loop()
         try:
-            for side, port in (("left", self.left_port), ("right", self.right_port)):
-                for rtcp in (False, True):
-                    key = (side, rtcp)
-                    sock = self._sockets.get(key)
-                    if sock is None:
-                        sock = self._socket(port + (1 if rtcp else 0))
-                        # Keep ownership visible before the first cancellation
-                        # point.  create_datagram_endpoint() only takes over
-                        # the socket when it succeeds; a failed or cancelled
-                        # await must leave stop() able to close it.
-                        self._sockets[key] = sock
-                    transport, _ = await loop.create_datagram_endpoint(
-                        lambda side=side, rtcp=rtcp: _VideoRelayProtocol(
-                            self, side, rtcp=rtcp
-                        ),
-                        sock=sock,
-                    )
-                    if self._stop_requested:
-                        transport.close()
-                        raise asyncio.CancelledError
-                    # Ownership moves to the transport only after endpoint
-                    # creation succeeds. On failure stop() must still see and
-                    # close the pre-bound socket supplied by the port owner.
-                    self._sockets[key] = None
-                    self._transports[key] = transport
+            prepared = {}
+            for side, stream in self._streams.items():
+                rtp_protocol = _VideoRelayProtocol(self, side)
+                rtcp_protocol = _VideoRelayProtocol(self, side, rtcp=True)
+                self._protocols[(side, False)] = rtp_protocol
+                self._protocols[(side, True)] = rtcp_protocol
+                prepared[side] = stream.prepare_consumer(
+                    self, rtp_protocol.datagram_received, rtcp_protocol.datagram_received
+                )
+            for side, stream in self._streams.items():
+                await stream.start()
+                if self._stop_requested:
+                    raise asyncio.CancelledError
+                self._transports[(side, False)] = stream.rtp_transport
+                self._transports[(side, True)] = stream.rtcp_transport
             if self._transcode.directions:
                 await self._start_transcoding(loop)
-            for side in ("left", "right"):
-                self.arm_keyframe_request(side)
-            self.started = True
-            self._maintain_nat()
+            if self._stop_requested:
+                raise asyncio.CancelledError
+            self._prepared_consumers = prepared
+            self._connection = MediaConnection(*prepared.values())
+            self._connection.validate()
+            for stream in self._streams.values():
+                stream.add_resource(f"video_connection:{id(self)}", self, self.stop)
         except BaseException:
             await self._stop_transcoding()
             self._close_resources()
-            self._release_ports()
             raise
         _LOGGER.info(
             "SIP video relay ready left=%s/%s right=%s/%s codec=%s",
@@ -855,7 +880,7 @@ class SipVideoRtpRelay:
                 continue
             for rtcp, host, port in ((False, peer.host, peer.port),
                                      (True, peer.rtcp_host, peer.rtcp_port)):
-                transport = self._transports.get((side, rtcp))
+                transport = self._output(side, control=rtcp)
                 if transport is None or port <= 0:
                     continue
                 indication = struct.pack("!HHI", 0x0011, 0, 0x2112A442) + secrets.token_bytes(12)
@@ -1032,25 +1057,24 @@ class SipVideoRtpRelay:
                     self._provisional_transcodes.pop(id(generation), None)
                 await self._stop_transcoding()
             finally:
-                try:
-                    self._close_resources()
-                finally:
-                    self._release_ports()
+                self._close_resources()
 
     def _close_resources(self) -> None:
-        """Synchronously detach every socket/transport from the relay."""
+        """Detach this connection; the SIP legs retain RTP/RTCP and their leases."""
 
         if self._nat_timer is not None:
             self._nat_timer.cancel()
             self._nat_timer = None
         self._staged_peers.clear()
-        for transport in self._transports.values():
-            transport.close()
+        for stream in self._streams.values():
+            stream.resources.pop(f"video_connection:{id(self)}", None)
+        for attachment in self._attachments.values():
+            attachment.detach()
+        self._attachments.clear()
+        self._prepared_consumers.clear()
+        self._connection = None
         self._transports.clear()
-        for sock in self._sockets.values():
-            if sock is not None:
-                sock.close()
-        self._sockets.clear()
+        self._protocols.clear()
         was_started = self.started
         self.started = False
         if was_started:
@@ -1064,15 +1088,20 @@ class SipVideoRtpRelay:
                 self.transcoded_output_packets,
             )
 
-    def _release_ports(self) -> None:
-        """Return the reserved RTP pairs exactly once."""
-
-        if self._on_release is not None and not self._released:
-            self._released = True
-            self._on_release((self.left_port, self.right_port))
-
     def _peers(self, side: str) -> tuple[VideoRtpPeer, VideoRtpPeer]:
         return (self.left, self.right) if side == "left" else (self.right, self.left)
+
+    def _retain_receive_identity(self, side, previous, candidate):
+        retained = video_leg(self._streams[side]).retained_peer(candidate)
+        if retained is not candidate:
+            for name in ("host", "port", "rtcp_host", "rtcp_port", "rx_ssrc",
+                         "rtcp_source_port", "receive_state"):
+                setattr(candidate, name, getattr(retained, name))
+        elif candidate is not previous:
+            candidate.rx_ssrc = None
+            candidate.receive_state = rtp.RtpReceiveState()
+            candidate.rtcp_source_port = None
+        self._retain_jpeg_observation(previous, candidate)
 
     def prepare_peer_reconfiguration(
         self, side: str, peer: VideoRtpPeer
@@ -1087,14 +1116,12 @@ class SipVideoRtpRelay:
             current = self.left if side == "left" else self.right
             if current is not previous:
                 raise RuntimeError(f"video relay peer changed before {side} commit")
-            peer.rx_ssrc = None
-            peer.receive_state = rtp.RtpReceiveState()
-            peer.rtcp_source_port = None
-            self._retain_jpeg_observation(previous, peer)
+            self._retain_receive_identity(side, previous, peer)
             if side == "left":
                 self.left = peer
             else:
                 self.right = peer
+            video_leg(self._streams[side]).accept(peer)
             for source_side in ("left", "right"):
                 self._keyframe_requests.pop(source_side, None)
                 self._keyframe_attempts.pop(source_side, None)
@@ -1156,6 +1183,8 @@ class SipVideoRtpRelay:
         *,
         left: VideoRtpPeer,
         right: VideoRtpPeer,
+        before_commit: Callable[[], None] | None = None,
+        after_commit: Callable[[], None] | None = None,
     ) -> tuple[Callable[[], Awaitable[None]], Callable[[], Awaitable[None]]]:
         """Join preparation through a child owned by this relay, not its SIP caller."""
 
@@ -1166,7 +1195,8 @@ class SipVideoRtpRelay:
             geometry_task.cancel()
             await asyncio.gather(geometry_task, return_exceptions=True)
         task = asyncio.create_task(
-            self._prepare_peer_generation(left=left, right=right),
+            self._prepare_peer_generation(left=left, right=right, before_commit=before_commit,
+                after_commit=after_commit),
             name=f"voip-video-generation-prepare-{self.left_port}-{self.right_port}",
         )
         self._preparation_tasks.add(task)
@@ -1194,6 +1224,8 @@ class SipVideoRtpRelay:
         *,
         left: VideoRtpPeer,
         right: VideoRtpPeer,
+        before_commit: Callable[[], None] | None = None,
+        after_commit: Callable[[], None] | None = None,
         processing_directions: set[str] | None = None,
         processing_key: tuple | None = None,
     ) -> tuple[Callable[[], Awaitable[None]], Callable[[], Awaitable[None]]]:
@@ -1263,6 +1295,8 @@ class SipVideoRtpRelay:
                     raise RuntimeError(
                         "video relay peer changed before generation commit"
                     )
+                if before_commit is not None:
+                    before_commit()
                 settled = True
                 if processing_only:
                     self._flush_jpeg_processing()
@@ -1270,14 +1304,13 @@ class SipVideoRtpRelay:
                 if staged_left is not None:
                     self._staged_peers.pop("left", None)
                 self._staged_peers.pop("right", None)
-                left.rx_ssrc = None
-                left.rtcp_source_port = None
-                right.rx_ssrc = None
-                right.rtcp_source_port = None
-                self._retain_jpeg_observation(previous_left, left)
-                self._retain_jpeg_observation(previous_right, right)
+                self._retain_receive_identity("left", previous_left, left)
+                self._retain_receive_identity("right", previous_right, right)
                 self.left = left
                 self.right = right
+                self._accept_leg_contracts()
+                if after_commit is not None:
+                    after_commit()
                 self._maintain_nat()
                 for staged_side, staged_peer in (
                     ("left", staged_left),
@@ -1397,18 +1430,19 @@ class SipVideoRtpRelay:
             if not current():
                 await recover()
                 raise RuntimeError("video relay owner changed before commit settlement")
-            for candidate, previous in ((left, previous_left), (right, previous_right)):
-                if candidate is not previous:
-                    candidate.rx_ssrc = None
-                    candidate.receive_state = rtp.RtpReceiveState()
-                    candidate.rtcp_source_port = None
-                    self._retain_jpeg_observation(previous, candidate)
+            if before_commit is not None:
+                before_commit()
+            for side, candidate, previous in (("left", left, previous_left), ("right", right, previous_right)):
+                self._retain_receive_identity(side, previous, candidate)
             retired = self._take_transcode_resources(old, removed)
             self._adopt_transcode_resources(old, generation)
             self._provisional_transcodes.pop(id(generation), None)
             old.directions = directions
             self.left = left
             self.right = right
+            self._accept_leg_contracts()
+            if after_commit is not None:
+                after_commit()
             for side in removed:
                 source, destination = self._peers(side)
                 if source.recv_format.encoding == destination.send_format.encoding == "JPEG":
@@ -1578,7 +1612,7 @@ class SipVideoRtpRelay:
                 self._account_received(side, len(data))
             self.transcoded_input_packets += 1
             return
-        output = self._transports.get((destination_side, False))
+        output = self._output(destination_side)
         if output is None or destination.port <= 0 or destination.connection_held:
             raise ValueError("destination RTP leg is not ready")
         payload_type = int(destination.send_format.payload_type)
@@ -1619,7 +1653,7 @@ class SipVideoRtpRelay:
     def handle_transcoded_rtp(self, source_side: str, data: bytes) -> None:
         _source, destination = self._peers(source_side)
         destination_side = "right" if source_side == "left" else "left"
-        output = self._transports.get((destination_side, False))
+        output = self._output(destination_side)
         try:
             if destination.connection_held or destination.port <= 0:
                 raise ValueError("transcoded destination RTP leg is not ready")
@@ -1650,7 +1684,7 @@ class SipVideoRtpRelay:
     def handle_transcoded_rtcp(self, source_side: str, data: bytes) -> None:
         _source, destination = self._peers(source_side)
         destination_side = "right" if source_side == "left" else "left"
-        output = self._transports.get((destination_side, True))
+        output = self._output(destination_side, control=True)
         try:
             parse_compound(data)
             if output is None or destination.rtcp_port <= 0:
@@ -1672,7 +1706,7 @@ class SipVideoRtpRelay:
             return
         source, destination = self._peers(side)
         destination_side = "right" if side == "left" else "left"
-        output = self._transports.get((destination_side, True))
+        output = self._output(destination_side, control=True)
         try:
             if destination.connection_held:
                 self.drop_connection_hold += 1

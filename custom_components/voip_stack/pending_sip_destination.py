@@ -2,7 +2,6 @@
 
 import asyncio
 from dataclasses import dataclass
-from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from homeassistant.exceptions import ServiceValidationError
@@ -17,57 +16,99 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class RetainedSourceMedia:
-    """One session-owned caller contract, including provisional bridge media."""
+    """A routing reference to a caller's permanent signaling/media leg."""
 
     token: CallToken
     relay: "SipRtpRelay"
-    reservation: "RtpPortReservation"
+    reservation: "RtpPortReservation | None"
     caller_invite: "SipInvite"
     final_response_sent: bool
     destination_id: str
     source_client: object = None
     video_relay: object = None
+    hass: object = None
+    side: str = "left"
+    wire_id: str = ""
+    client_leg: object = None
+
+    def __post_init__(self):
+        if self.side not in {"left", "right"}:
+            raise ValueError("A retained source must select one existing leg")
+        if self.hass is None and self.reservation is not None:
+            object.__setattr__(self, "hass", self.reservation.hass)
+
+    @property
+    def session_call_id(self):
+        return self.token.call_id
+
+    @property
+    def invite(self):
+        return self.caller_invite
+
+    @property
+    def audio_leg(self):
+        return getattr(self.relay, self.side + "_media")
+
+    @property
+    def owner_leg_id(self):
+        if self.source_client is not None:
+            if self.client_leg is None:
+                raise RuntimeError("The retained client has no exact signaling capability")
+            return self.client_leg.leg_id
+        if self.wire_id:
+            return self.wire_id
+        return self.audio_leg.contract.call_id or self.caller_invite.call_id
+
+    @property
+    def local_port(self):
+        return self.audio_leg.local_port
+
+    async def stop(self):
+        """Retire the old connection, leaving every signaling leg alive."""
+        await self.relay.stop()
 
     def validate(self, registry):
         session = registry.get_session(self.token.call_id, generation=self.token.generation)
-        if (session is None or not session.live or self.reservation.released
+        owner = registry.get_leg_media(self.token.call_id, self.owner_leg_id)
+        if (session is None or not session.live
                 or registry.resource_for(self.token.call_id, "relay") is not self.relay
-                or self.reservation.ports != (self.relay.left_port, self.relay.right_port)
-                or self.relay.left_transport is None or self.relay.right_transport is None
-                or self.relay.left_transport.is_closing() or self.relay.right_transport.is_closing()
+                or (self.source_client is not None and
+                    registry.client_leg_for(self.source_client, call_id=self.token.call_id) is not self.client_leg)
+                or owner is None or owner.audio is not self.audio_leg
+                or self.audio_leg.closed or self.audio_leg.transport is None
+                or self.audio_leg.transport.is_closing()
+                or self.relay._stop_requested
                 or (self.video_relay is not None and self.relay.video_relay is not self.video_relay)):
             raise RuntimeError("retained caller media owner changed")
         return session
 
     async def adopt_for_application(self, hass, registry, on_complete):
-        """Move the current caller transport through the established parking adapter."""
-        from .local_media_bridge import adopt_relay_for_application
+        """Replace this leg's consumer through the common application entry."""
+        from .media_connections import prepare_source_application
 
         session = self.validate(registry)
         relay = self.relay
-        transport = relay.left_transport
-        protocol = transport.get_protocol()
-        media = None
+        prepared = None
         retired_name = f"retired_relay:{id(relay):x}"
         try:
-            with SessionHandoff(registry, session) as handoff:
-                handoff.preserve(relay, "left_transport", "video_relay", "_on_release", "_stop_requested")
-                media = adopt_relay_for_application(hass, relay, "left", self.caller_invite,
-                    self.reservation, on_complete)
-                media.release_reservation_on_stop = False
+            prepared = await prepare_source_application(self, on_complete)
+            # No await separates the final capability check, policy publication
+            # and consumer commit. SessionHandoff restores inventory on failure;
+            # the common connection owns exact-token media rollback.
+            self.validate(registry)
+            media = prepared.media
+            with SessionHandoff(registry, session):
                 session.release_resource(f"relay:{session.call_id}", value=relay)
                 session.add_resource(retired_name, relay, lambda _reason: relay.stop(), stage=CleanupStage.MEDIA)
                 registry.attach_relay(session.call_id, media)
+                registry.update_media(session.call_id, provisional=True,
+                    retained_source_media=None, audio_rtp_source=media.rtp_source,
+                    audio_leg=self.audio_leg, local_rtp_port=self.local_port)
+                prepared.commit()
         except BaseException:
-            if media is not None:
-                transport.set_protocol(protocol)
-                media.transport = None
-                media.video_relay = None
-                await media.stop()
+            if prepared is not None:
+                await prepared.rollback()
             raise
-        registry.update_media(session.call_id, provisional=True,
-            retained_source_media=None, audio_rtp_source=media.rtp_source)
-        # Closing the old B-leg cannot close the transport just moved to media.
         await relay.stop()
         registry.release_resource(session.call_id, retired_name, value=relay,
             generation=self.token.generation)
@@ -112,10 +153,6 @@ class PendingSipDestination:
             return None
         if client.dialog is not None:
             raise ServiceValidationError("The original SIP phone already answered")
-        if invite.initial_response_sent and invite.video_format is not None:
-            raise ServiceValidationError(
-                "This already-answered video source cannot change its ringing destination"
-            )
         return cls(
             hass,
             registry,
@@ -142,28 +179,50 @@ class PendingSipDestination:
                 "The ringing SIP destination changed or answered"
             )
 
+    def prepare_retirement(self):
+        """Select the old destination without changing its live ownership."""
+        self.validate()
+        return PreparedDestinationRetirement.capture(self.registry, self.session,
+            self.destination_id, self.client, self.endpoint_id)
+
     async def retire(self):
         self.validate()
         registry, session = self.registry, self.session
         pending_media = [resource for resource in session.resources
                          if resource.name.startswith("pending_bridge_media:")]
         relay = registry.resource_for(session.call_id, "relay")
+        source_client = registry.source_sip_client_for(session.call_id)
+        wire_id = source_client.dialog_ids.call_id if source_client is not None else self.invite.call_id
+        source_leg = registry.client_leg_for(source_client, call_id=session.call_id)
+        if source_client is not None and source_leg is None:
+            raise RuntimeError("The retained caller signaling leg changed")
+        owner = registry.get_leg_media(session.call_id, source_leg.leg_id if source_leg is not None else wire_id)
+        audio = owner.audio if owner is not None else None
+        reservation = pending_media[0].value if pending_media else None
+        if audio is None and self.invite.initial_response_sent and reservation is not None:
+            from .media_connections import acquire_incoming_endpoint
+
+            endpoint = await acquire_incoming_endpoint(self.hass, session.call_id,
+                self.invite, already_answered=True)
+            audio = endpoint.audio_leg
+            await audio.start()
+            self.validate()
+        retained = (RetainedSourceMedia(session.token, relay, reservation, self.invite,
+            self.invite.initial_response_sent, self.destination_id, source_client,
+            relay.video_relay, hass=self.hass, wire_id=wire_id, client_leg=source_leg)
+            if relay is not None and audio is not None else None)
         # Cut over reversible inventory before cancelling or closing any owner.
         with SessionHandoff(registry, session) as handoff:
             handoff.preserve(self, "retained_media", "retired")
-            for resource in pending_media:
-                if self.invite.initial_response_sent or relay is not None:
-                    handoff.preserve(resource.value, "released", "_audio_sockets")
-                    reservation = resource.value.transfer()
-                    retained = (RetainedSourceMedia(session.token, relay, reservation, self.invite,
-                        self.invite.initial_response_sent, self.destination_id) if relay is not None else None)
-                    registry.attach_media(session.call_id, {
-                        "rtp_reservation": reservation,
-                        "local_rtp_port": reservation.ports[0],
-                        "final_response_sent": self.invite.initial_response_sent,
-                        "retained_source_media": retained,
-                    }, provisional=True)
-                    self.retained_media = retained
+            if audio is not None and (self.invite.initial_response_sent or relay is not None):
+                registry.attach_media(session.call_id, {
+                    "audio_leg": audio,
+                    "local_rtp_port": audio.local_port,
+                    "audio_rtp_source": audio.sender,
+                    "final_response_sent": self.invite.initial_response_sent,
+                    "retained_source_media": retained,
+                }, provisional=True)
+                self.retained_media = retained
             session.update_metadata(
                 policy_endpoint_ids=tuple(
                     sorted(
@@ -252,17 +311,84 @@ class PendingSipDestination:
         self.session.create_task(redial(), name="sip-forward-resume")
 
 
-@contextmanager
-def _reversed_transfer_media(relay, reverse):
-    """Compensate an orientation change if its session handoff cannot commit."""
-    if reverse:
-        relay.reverse_held_sides()
-    try:
-        yield
-    except BaseException:
-        if reverse:
-            relay.reverse_held_sides()
-        raise
+@dataclass(slots=True)
+class PreparedDestinationRetirement:
+    """Withdraw one old signaling leg, then drain it after media publication."""
+
+    registry: object
+    session: object
+    leg: object
+    client: object
+    endpoint_id: str
+    pending_media: tuple
+    watcher: object
+    committed: bool = False
+    cleanup_task: object = None
+
+    @classmethod
+    def capture(cls, registry, session, wire_id, client, endpoint_id):
+        leg = registry.client_leg_for(client, call_id=session.call_id)
+        if leg is None or leg.dialog is not client or leg.closed or client.dialog is not None:
+            raise ServiceValidationError("The previous ringing destination changed")
+        return cls(registry, session, leg, client, endpoint_id,
+            tuple(resource for resource in session.resources
+                  if resource.name.startswith("pending_bridge_media:")),
+            registry.task_for(session.call_id, f"client_watcher:{wire_id}"))
+
+    def validate(self):
+        if (self.committed or not self.session.live
+                or self.registry.get_session(self.session.call_id) is not self.session
+                or self.session.legs.get(self.leg.leg_id) is not self.leg
+                or self.leg.dialog is not self.client or self.client.dialog is not None):
+            raise ServiceValidationError("The previous ringing destination changed")
+
+    def commit(self):
+        self.validate()
+        self.registry.remove_leg(self.session.call_id, self.leg.leg_id)
+        self.session.add_resource(f"retired_destination:{self.leg.leg_id}",
+            self.leg, self.leg.close, stage=CleanupStage.LEG)
+        if self.registry.bridge_link_for(self.session.call_id) == self.leg.leg_id:
+            self.registry.forget_bridge_link(self.session.call_id)
+        self.registry.release_endpoint_claim(self.session.call_id, self.endpoint_id)
+        self.committed = True
+
+    def rollback(self):
+        if self.cleanup_task is not None:
+            return False
+        if self.session.legs.get(self.leg.leg_id) is self.leg and not self.leg.closed:
+            self.committed = False
+            return True
+        return False
+
+    def finalize(self):
+        if not self.committed:
+            raise RuntimeError("The destination retirement has not committed")
+        if self.cleanup_task is not None:
+            return self.cleanup_task
+        name = f"client_watcher:{self.leg.sip_call_id or self.leg.leg_id}"
+        if self.registry.task_for(self.session.call_id, name) is self.watcher:
+            self.registry.cancel_task(self.session.call_id, name)
+
+        async def drain():
+            try:
+                if self.watcher is not None:
+                    await asyncio.gather(self.watcher, return_exceptions=True)
+                await self.leg.close("picked_up")
+            finally:
+                try:
+                    await asyncio.gather(*(resource.close("picked_up")
+                        for resource in self.pending_media), return_exceptions=True)
+                finally:
+                    if self.session.live:
+                        self.registry.release_resource(self.session.call_id,
+                            f"retired_destination:{self.leg.leg_id}", value=self.leg)
+                        for resource in self.pending_media:
+                            self.registry.release_resource(self.session.call_id,
+                                resource.name, value=resource.value)
+
+        self.cleanup_task = self.session.create_task(drain(),
+            name=f"retired-sip-destination-{self.leg.leg_id}")
+        return self.cleanup_task
 
 
 @dataclass(slots=True)
@@ -273,9 +399,9 @@ class EstablishedSipDestination(PendingSipDestination):
     retained_client: object = None
     referrer: object = None
     transaction: object = None
-    reversed_sides: bool = False
-    previous_release: object = None
-    previous_callbacks: tuple = ()
+    source_side: str = "left"
+    original_destination: object = None
+    previous_refer: object = None
     restored: bool = False
     settled: bool = False
     runtime: object = None
@@ -284,7 +410,6 @@ class EstablishedSipDestination(PendingSipDestination):
     @classmethod
     async def prepare(cls, hass, runtime, original, referrer, wire_id, *, refer_operation=None):
         from .local_call_media import ApplicationCallSource
-        from .media_ports import RtpPortReservation
         from .sip_rtp_bridge import SipRtpRelay
         from .call_transfer import _inbound_server
         from .endpoint_session import TerminationIntent
@@ -293,7 +418,7 @@ class EstablishedSipDestination(PendingSipDestination):
 
         registry = runtime.sip
         destination_id = registry.bridge_link_for(original.call_id)
-        destination = original.legs.get(destination_id)
+        destination = registry.client_leg_for(registry.sip_client_for(destination_id), call_id=original.call_id)
         relay = registry.resource_for(original.call_id, "relay")
         if (original.owner != "bridge" or original.state not in {"in_call", "held"}
                 or destination is None or destination.dialog is None
@@ -321,9 +446,16 @@ class EstablishedSipDestination(PendingSipDestination):
             invite = server.invite_for_call(original.call_id) if server is not None else None
         if invite is None:
             return None
-        ports = (relay.left_port, relay.right_port) if from_callee else (relay.right_port, relay.left_port)
-        if not set(ports) <= runtime.rtp_port_pool.get("used", set()):
-            raise RuntimeError("transfer source reservation changed")
+        source_side = "left" if from_callee else "right"
+        wire_id = (retained_client.dialog_ids.call_id if retained_client is not None
+                   else original.call_id)
+        source_leg = registry.client_leg_for(retained_client, call_id=original.call_id)
+        if retained_client is not None and source_leg is None:
+            raise RuntimeError("The retained transfer signaling leg changed")
+        source_owner = registry.get_leg_media(original.call_id, source_leg.leg_id if source_leg is not None else wire_id)
+        source_audio = getattr(relay, source_side + "_media")
+        if source_owner is None or source_owner.audio is not source_audio or source_audio.closed:
+            raise RuntimeError("transfer source media owner changed")
         policies = tuple(sorted(set((*original.endpoint_claims,
             *(original.metadata.get("policy_endpoint_ids") or ()), retained_endpoint)) - {""}))
         goal = original if from_callee else registry.upsert(goal_id, state="in_call", owner="bridge",
@@ -336,22 +468,20 @@ class EstablishedSipDestination(PendingSipDestination):
             original_metadata=dict(original.metadata),
             transaction=(getattr(referrer, "_incoming_refer_task", None) or refer_operation)
                 if referrer is not None else refer_operation,
-            reversed_sides=not from_callee, previous_release=relay._on_release,
-            previous_callbacks=tuple(getattr(destination.dialog, name, None)
-                for name in ("on_refer", "on_media_update", "on_info_dtmf", "on_info_video")))
+            source_side=source_side, original_destination=destination,
+            previous_refer=destination.dialog.on_refer)
         try:
             async with relay.media_reconfiguration_guard():
-                with _reversed_transfer_media(relay, not from_callee), SessionHandoff(registry, original, goal) as handoff:
-                    handoff.preserve(relay, "_on_release")
-                    reservation = RtpPortReservation(hass, ports)
-                    relay._on_release = None
-                    registry.remove_leg(original.call_id, destination_id)
+                with SessionHandoff(registry, original, goal):
+                    registry.remove_leg(original.call_id, destination.leg_id)
                     registry.forget_bridge_link(original.call_id)
                     if goal is not original:
                         registry.release_resource(original.call_id, f"relay:{original.call_id}", value=relay)
                         registry.attach_relay(goal.call_id, relay)
-                        registry.add_leg(goal.call_id, destination_id, role="caller", state="in_call", endpoint_id=retained_endpoint)
-                        registry.attach_sip_client(goal.call_id, destination_id, retained_client, role="caller", state="in_call",
+                        goal.add_leg(destination)
+                        registry.add_leg(goal.call_id, destination.leg_id, role="caller", state="in_call",
+                            sip_call_id=retained_client.dialog_ids.call_id, endpoint_id=retained_endpoint)
+                        registry.attach_sip_client(goal.call_id, destination.leg_id, retained_client, role="caller", state="in_call",
                                                    trunk_id=destination.trunk_id)
                         if retained_endpoint:
                             registry.transfer_endpoint_claim(original.call_id, goal.call_id, retained_endpoint)
@@ -359,10 +489,12 @@ class EstablishedSipDestination(PendingSipDestination):
                     else:
                         goal.add_resource(f"retired_destination:{destination_id}", destination, destination.close,
                                           stage=CleanupStage.LEG)
-                    operation.retained_media = RetainedSourceMedia(goal.token, relay, reservation, invite,
-                        True, destination_id, retained_client, relay.video_relay)
-                    registry.attach_media(goal.call_id, {"rtp_reservation": reservation,
-                        "local_rtp_port": ports[0], "final_response_sent": True,
+                    operation.retained_media = RetainedSourceMedia(goal.token, relay, None, invite,
+                        True, destination_id, retained_client, relay.video_relay,
+                        hass=hass, side=source_side, wire_id=wire_id, client_leg=source_leg)
+                    registry.attach_media(goal.call_id, {"audio_leg": source_audio,
+                        "local_rtp_port": source_audio.local_port,
+                        "audio_rtp_source": source_audio.sender, "final_response_sent": True,
                         "retained_source_media": operation.retained_media}, provisional=True)
                     registry.set_pending_invite(goal.call_id, invite)
                     registry.remember_invite_identity(goal.call_id, invite)
@@ -421,17 +553,13 @@ class EstablishedSipDestination(PendingSipDestination):
         relay = self.retained_media.relay
         if (self.registry.resource_for(goal.call_id, "relay") is not relay
                 or relay._stop_requested or relay._released):
-            # An application or successor already adopted this transport.
+            # An application or successor already replaced this connection.
             return False
         async with relay.media_reconfiguration_guard():
-            with _reversed_transfer_media(relay, self.reversed_sides), SessionHandoff(self.registry, original, goal) as handoff:
-                handoff.preserve(relay, "_on_release")
-                handoff.preserve(self.retained_media.reservation, "released", "_audio_sockets")
+            with SessionHandoff(self.registry, original, goal):
                 self.registry.take_media(goal.call_id, provisional=True)
-                self.retained_media.reservation.detach()
-                relay._on_release = self.previous_release
-                if self.reversed_sides:
-                    self.registry.remove_leg(goal.call_id, self.destination_id)
+                if goal is not original:
+                    self.registry.remove_leg(goal.call_id, self.original_destination.leg_id)
                     self.registry.release_resource(goal.call_id, f"relay:{goal.call_id}", value=relay)
                     self.registry.attach_relay(original.call_id, relay)
                     retained_endpoint = str(goal.metadata.get("source_endpoint_id") or "")
@@ -440,13 +568,14 @@ class EstablishedSipDestination(PendingSipDestination):
                 else:
                     self.registry.release_resource(original.call_id,
                         f"retired_destination:{self.destination_id}")
-                self.registry.add_leg(original.call_id, self.destination_id, role="callee", state="in_call",
+                original.add_leg(self.original_destination)
+                self.registry.add_leg(original.call_id, self.original_destination.leg_id, role="callee", state="in_call",
+                    sip_call_id=self.client.dialog_ids.call_id,
                     endpoint_id=str(original.metadata.get("dest_endpoint_id") or self.endpoint_id))
-                self.registry.attach_sip_client(original.call_id, self.destination_id, self.client,
+                self.registry.attach_sip_client(original.call_id, self.original_destination.leg_id, self.client,
                     role="callee", state="in_call")
                 self.registry.set_bridge_link(original.call_id, self.destination_id)
-                for name, value in zip(("on_refer", "on_media_update", "on_info_dtmf", "on_info_video"), self.previous_callbacks):
-                    setattr(self.client, name, value)
+                self.client.on_refer = self.previous_refer
                 original.metadata.update(self.original_metadata)
                 self.registry.transition(original.call_id, owner=self.original_owner, state=self.original_state,
                     callee=self.original_name, route_kind=self.original_route_kind)

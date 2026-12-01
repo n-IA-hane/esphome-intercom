@@ -24,6 +24,27 @@ from .test_trunk_calls_ha import trunks as trunks, lab as lab
 pytestmark = [pytest.mark.ha, pytest.mark.skipif(shutil.which("baresip") is None, reason="baresip is not installed")]
 
 
+def observe_final_refer_reply(monkeypatch, username="transfer_b"):
+    """Observe the independent peer's actual response to final REFER NOTIFY."""
+    from custom_components.voip_stack.core.sip import parse_sip_uri
+    from custom_components.voip_stack.core.sip_transfer import ReferNotifier
+
+    completed = asyncio.Event()
+    statuses = []
+    send = ReferNotifier._send
+
+    async def observe(notifier, status, terminal, reason="noresource"):
+        response = await send(notifier, status, terminal, reason)
+        if (terminal and status >= 200
+                and parse_sip_uri(notifier.dialog.remote_uri).user == username):
+            statuses.append((status, int(response.status_code or 0) if response is not None else 0))
+            completed.set()
+        return response
+
+    monkeypatch.setattr(ReferNotifier, "_send", observe)
+    return completed, statuses
+
+
 @pytest.fixture
 async def registered_phones(trunks, tmp_path, request):
     lab = trunks
@@ -96,10 +117,14 @@ module sndfile.so
 module_app account.so
 """)
             if name in video_names:
+                # Baresip expresses keyint in seconds, not frames. Callers
+                # with a bounded first-picture check can request a shorter
+                # GOP without changing the existing peer defaults.
+                keyframe_interval = getattr(request, "param", {}).get("video_keyframe_interval", 5)
                 with (config / "config").open("a") as stream:
                     stream.write("video_source fakevideo,nil\nvideo_display fakevideo,nil\n"
                                  "video_size 160x120\nvideo_fps 5\nvideo_bitrate 128000\n"
-                                 "avcodec_keyint 5\nmodule avcodec.so\nmodule fakevideo.so\n")
+                                 f"avcodec_keyint {keyframe_interval}\nmodule avcodec.so\nmodule fakevideo.so\n")
             if name in getattr(request, "param", {}).get("l16", ()):
                 with (config / "config").open("a") as stream:
                     stream.write("module l16.so\n")
@@ -144,7 +169,9 @@ module_app account.so
             trace = io.StringIO()
             for task in asyncio.all_tasks():
                 task.print_stack(file=trace)
-            Path("test_captures/ha-pbx/transfer-cleanup-stacks.txt").write_text(trace.getvalue())
+                capture = Path("test_captures/ha-pbx/transfer-cleanup-stacks.txt")
+                capture.parent.mkdir(parents=True, exist_ok=True)
+                capture.write_text(trace.getvalue())
             raise
         finally:
             for peer in peers:
@@ -233,14 +260,21 @@ async def test_registered_phone_consultation_preserves_original_call(registered_
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("hangup_side,redial", [(0, False), (2, False), (2, True)])
-async def test_attended_transfer_reuses_destination_and_delivers_duplex_audio(registered_phones, trunks, tmp_path, hangup_side, redial):
+async def test_attended_transfer_reuses_destination_and_delivers_duplex_audio(registered_phones, trunks, tmp_path, monkeypatch, hangup_side, redial):
     lab = trunks
     caller, operator, destination = registered_phones
     original, consultation = await establish_consultation(lab, registered_phones)
     relay = lab.calls.resource_for(consultation.call_id, "relay")
     _source, wire_id = lab.calls.bridge_for(consultation.call_id)
     client = lab.calls.sip_client_for(wire_id)
+    destination_audio = relay.right_media
+    destination_state = (destination_audio.receiver, destination_audio.encoder, destination_audio.sender)
+    destination_transports = (destination_audio.stream.rtp_transport, destination_audio.stream.rtcp_transport)
+    destination_fds = (destination_audio.stream.rtp_socket.fileno(), destination_audio.stream.rtcp_socket.fileno())
+    completed, statuses = observe_final_refer_reply(monkeypatch)
     await asyncio.to_thread(operator.command, "/atransferexec")
+    await asyncio.wait_for(completed.wait(), 4)
+    assert statuses[-1] == (200, 200)
     async with asyncio.timeout(4):
         while True:
             for peer in registered_phones:
@@ -252,7 +286,14 @@ async def test_attended_transfer_reuses_destination_and_delivers_duplex_audio(re
             assert "transfer failed" not in operator.output.lower(), operator.output
             await asyncio.sleep(0.01)
     replacement = sessions[0]
-    assert lab.calls.resource_for(replacement.call_id, "relay") is relay
+    previous_relay = relay
+    relay = lab.calls.resource_for(replacement.call_id, "relay")
+    assert relay is not previous_relay
+    assert relay.right_media is destination_audio
+    assert lab.calls.get_leg_media(replacement.call_id, wire_id).audio is destination_audio
+    assert (destination_audio.receiver, destination_audio.encoder, destination_audio.sender) == destination_state
+    assert (destination_audio.stream.rtp_transport, destination_audio.stream.rtcp_transport) == destination_transports
+    assert (destination_audio.stream.rtp_socket.fileno(), destination_audio.stream.rtcp_socket.fileno()) == destination_fds
     assert lab.calls.sip_client_for(wire_id) is client
     assert lab.runtime.endpoints.get("transfer_a").active_call_id == replacement.call_id
     assert lab.runtime.endpoints.get("transfer_c").active_call_id == replacement.call_id
@@ -572,8 +613,9 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
 @pytest.mark.parametrize("failure", ["busy", "non2xx", "exception", "cancel", "rollback_exception", "rollback_twice", "original_ends", "send_failure", "send_exception", "sdp_exception", "cancel_cleanup", "cancel_commit", "generation_reuse", "handoff_register", "handoff_claim", "handoff_bind"])
 async def test_replacement_failure_releases_only_candidate(registered_phones, trunks, monkeypatch, failure):
     from dataclasses import replace
-    from custom_components.voip_stack import media_renegotiation
+    from custom_components.voip_stack import call_replaces
     from custom_components.voip_stack.call_replaces import prepare_replacement, prepare_replacement_grant
+    from custom_components.voip_stack.media_connections import PreparedMediaConnection
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip_transfer import SipReplaces, SipReferTarget
     from custom_components.voip_stack.endpoint_registry import EndpointBusyError
@@ -595,38 +637,43 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
     claims = lab.calls.endpoint_claims_snapshot()
     selected_calls = {name: lab.runtime.endpoints.get(name).active_call_id for name in ("transfer_a", "transfer_b", "transfer_c")}
     ports = set(lab.runtime.rtp_port_pool["used"])
-    real_prepare = media_renegotiation.async_prepare_media_update
+    real_prepare = PreparedMediaConnection.prepare
+    real_rollback = PreparedMediaConnection.rollback
+    real_result = call_replaces._prepare_replacement_locked
     started = asyncio.Event()
     rollback_calls = []
     release = asyncio.Event()
 
-    async def prepare(*args):
+    async def prepare(_cls, *args, **kwargs):
         if failure == "non2xx":
-            return SipInviteResult(488, "Not Acceptable Here")
+            raise ValueError("injected incompatible media contract")
         if failure == "exception":
             raise RuntimeError("injected media preparation failure")
         if failure == "cancel":
             started.set()
             await asyncio.Future()
-        result = await real_prepare(*args)
-        if failure == "cancel_commit":
+        return await real_prepare(*args, **kwargs)
+
+    async def prepare_result(*args, **kwargs):
+        result = await real_result(*args, **kwargs)
+        if failure == "cancel_commit" and result.status == 200:
             async def waiting_commit():
                 started.set()
                 await release.wait()
                 await result.commit()
             return replace(result, commit=waiting_commit)
-        if failure == "cancel_cleanup":
-            async def slow_rollback():
+        return result
+
+    async def discard(connection):
+        if connection.session_call_id == invite.call_id:
+            if failure == "cancel_cleanup":
                 rollback_calls.append(True)
                 started.set()
                 await release.wait()
-            return replace(result, rollback=slow_rollback)
-        if failure == "rollback_exception":
-            async def broken_rollback():
+            elif failure == "rollback_exception":
                 rollback_calls.append(True)
                 raise RuntimeError("injected rollback failure")
-            return replace(result, rollback=broken_rollback)
-        return result
+        await real_rollback(connection)
 
     if failure == "busy":
         real_claim = lab.calls.claim_endpoint
@@ -635,7 +682,9 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
                 raise EndpointBusyError(lab.runtime.endpoints.get(endpoint_id), call_id)
             return real_claim(call_id, endpoint_id, **kwargs)
         monkeypatch.setattr(lab.calls, "claim_endpoint", claim)
-    monkeypatch.setattr(media_renegotiation, "async_prepare_media_update", prepare)
+    monkeypatch.setattr(PreparedMediaConnection, "prepare", classmethod(prepare))
+    monkeypatch.setattr(PreparedMediaConnection, "rollback", discard)
+    monkeypatch.setattr(call_replaces, "_prepare_replacement_locked", prepare_result)
     if failure == "handoff_register":
         real_register = lab.calls.register_bridge
         def broken_register(**kwargs):
@@ -652,13 +701,25 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
                 raise RuntimeError("injected handoff failure")
         monkeypatch.setattr(lab.calls, "transfer_endpoint_claim", broken_claim)
     elif failure == "handoff_bind":
-        from custom_components.voip_stack.bridge_media_updates import BridgeMediaUpdateBinder
-        real_bind = BridgeMediaUpdateBinder.attach
-        def broken_bind(self, *args, **kwargs):
-            real_bind(self, *args, **kwargs)
-            if kwargs["source_call_id"] == invite.call_id:
+        from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
+        previous_bindings = tuple((item.attachment, item.attachment.signaling)
+                                  for item in relay.prepared_attachments)
+        published_bindings = []
+        real_activate = SipRtpRelay.activate
+
+        def broken_activate(connection):
+            real_activate(connection)
+            context = connection._signaling_context
+            if context is not None and context[1] == invite.call_id:
+                # Signaling now travels on the audio consumer token. Inject
+                # the failure only after both real tokens became current,
+                # at the replacement for the retired binder.attach boundary.
+                attachments = tuple(item.attachment for item in connection.prepared_attachments)
+                assert len(attachments) == 2
+                assert all(item.current and item.signaling.kind == "bridge" for item in attachments)
+                published_bindings.append(attachments)
                 raise RuntimeError("injected handoff failure")
-        monkeypatch.setattr(BridgeMediaUpdateBinder, "attach", broken_bind)
+        monkeypatch.setattr(SipRtpRelay, "activate", broken_activate)
     try:
         if failure in {"send_failure", "send_exception", "sdp_exception"}:
             from custom_components.voip_stack import sip_listener
@@ -721,6 +782,11 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
                     await result.commit()
                 await result.rollback()
                 await result.rollback()
+                if failure == "handoff_bind":
+                    assert len(published_bindings) == 1
+                    assert all(attachment.current and attachment.signaling is strategy
+                               for attachment, strategy in previous_bindings)
+                    assert not any(attachment.current for attachment in published_bindings[0])
             elif failure == "cancel_cleanup":
                 task = asyncio.create_task(result.rollback())
                 await asyncio.wait_for(started.wait(), 2)
@@ -788,11 +854,11 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_replaces_accepts_the_media_commit_identity(registered_phones, trunks, monkeypatch):
     from dataclasses import replace
-    from custom_components.voip_stack import media_renegotiation
     from custom_components.voip_stack.call_replaces import prepare_replacement, prepare_replacement_grant
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity
     from custom_components.voip_stack.core.sip_transfer import SipReplaces, SipReferTarget
+    from custom_components.voip_stack.connection_negotiation import PreparedLegNegotiation
+    from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
 
     lab = trunks
     original, consultation = await establish_consultation(lab, registered_phones)
@@ -809,15 +875,19 @@ async def test_replaces_accepts_the_media_commit_identity(registered_phones, tru
     candidate = replace(before)
     grant = prepare_replacement_grant(lab.runtime, original, SipReferTarget("sip:transfer_c@127.0.0.1", key),
                                       lab.calls.sip_client_for(source_id))
-    prepare_media = media_renegotiation.async_prepare_media_update
-    async def prepare(*args):
-        result = await prepare_media(*args)
-        async def commit():
-            await result.commit()
+    commit_contract = PreparedLegNegotiation.commit_contract
+    def commit(update):
+        if update.client is client:
+            # Model the accepted revision at its owned commit boundary. A
+            # different dialog before that boundary is an external stale owner,
+            # which the separate replacement fault matrix must reject.
+            assert update.previous_dialog is before
+            update.candidate_dialog = candidate
             client._prepared_reinvite = (before, candidate, (), "inactive", client.media_endpoints)
-            assert client.commit_prepared_reinvite(before, candidate)
-        return replace(result, commit=commit, dialog_identity=PreparedDialogIdentity(client, before, candidate))
-    monkeypatch.setattr(media_renegotiation, "async_prepare_media_update", prepare)
+            update.prepared_sip = PreparedEndpointVideoReinvite(client, None, before, candidate)
+        return commit_contract(update)
+    monkeypatch.setattr(PreparedLegNegotiation, "commit_contract", commit)
+    result = None
     try:
         result = await prepare_replacement(lab.hass, invite, "127.0.0.1")
         assert result.status == 200
@@ -830,6 +900,8 @@ async def test_replaces_accepts_the_media_commit_identity(registered_phones, tru
         assert lab.calls.get_session(invite.call_id) is replacement
         await lab.calls.terminate_call_wait(invite.call_id, reason="test_complete")
     finally:
+        if result is not None:
+            await result.rollback()
         grant.release()
 
 
@@ -909,18 +981,39 @@ async def test_outside_refer_target_dialog_with_baresip_and_duplex_audio(registe
             await wait_for(lambda: any(item.method == "NOTIFY" and item.header("Call-ID") == "controlled-referral"
                                       and sip_transfer.parse_sipfrag_status(item.body) >= 200 for item in source.requests))
         else:
-            await wait_for(lambda: any(set(item.endpoint_claims) == {"transfer_b", "transfer_c"} and item.state == "in_call"
-                                      and lab.calls.resource_for(item.call_id, "relay") is not None for item in lab.calls.sessions.values()))
+            # Claims and the retained leg are published during preparation.
+            # Observe the actual subscription progress before asserting 481
+            # suppression; a prospective graph is not a completed transfer.
+            await wait_for(lambda: any(item.method == "NOTIFY" and item.header("Call-ID") == "controlled-referral"
+                                      and sip_transfer.parse_sipfrag_status(item.body) == 100 for item in source.requests))
         notifications = [item for item in source.requests if item.method == "NOTIFY" and item.header("Call-ID") == "controlled-referral"]
         assert [sip_transfer.parse_sipfrag_status(item.body) for item in notifications] == ([100] if reject_progress else [100, 200])
         assert all(item.header("Event") == "refer;id=7" for item in notifications)
         assert not any(item.header("Referred-By") for item in [sip.parse_message(refer)])
-        await wait_for(lambda: any(set(item.endpoint_claims) == {"transfer_b", "transfer_c"} and item.state == "in_call"
-                                      and lab.calls.resource_for(item.call_id, "relay") is not None for item in lab.calls.sessions.values()))
-        current = next(item for item in lab.calls.sessions.values() if set(item.endpoint_claims) == {"transfer_b", "transfer_c"})
+        def connected_transfer():
+            for item in lab.calls.sessions.values():
+                if set(item.endpoint_claims) != {"transfer_b", "transfer_c"} or item.state != "in_call":
+                    continue
+                graph = lab.calls.resource_for(item.call_id, "relay")
+                retained = lab.calls.source_sip_client_for(item.call_id)
+                destination = lab.calls.sip_client_for(lab.calls.bridge_link_for(item.call_id))
+                if not getattr(graph, "connected", False) or retained is None or destination is None:
+                    continue
+                left = lab.calls.get_leg_media(item.call_id, retained.dialog_ids.call_id)
+                right = lab.calls.get_leg_media(item.call_id, destination.dialog_ids.call_id)
+                if (left is not None and right is not None and graph.left_media is left.audio
+                        and graph.right_media is right.audio):
+                    return item
+            return None
+        await wait_for(lambda: connected_transfer() is not None)
+        current = connected_transfer()
         relay = lab.calls.resource_for(current.call_id, "relay")
         left, right = relay.left_tx_packets, relay.right_tx_packets
         await wait_for(lambda: relay.left_tx_packets >= left + 30 and relay.right_tx_packets >= right + 30)
+        notifications = [item for item in source.requests if item.method == "NOTIFY"
+                         and item.header("Call-ID") == "controlled-referral"]
+        assert [sip_transfer.parse_sipfrag_status(item.body) for item in notifications] == (
+            [100] if reject_progress else [100, 200])
         if lab.calls.get_session(call_id) is not None:
             bye_headers = [(key, answer.header(key)) for key in ("From", "To", "Call-ID")]
             bye_headers += [("Via", f"SIP/2.0/UDP 127.0.0.1:{source_port};branch=z9hG4bK-controlled-bye"), ("CSeq", "3 BYE")]
@@ -953,9 +1046,37 @@ async def test_outside_refer_target_dialog_with_baresip_and_duplex_audio(registe
 ], indirect=["registered_phones"])
 async def test_replaces_changes_video_contract_on_real_peer_dialogs(registered_phones, trunks, initial_video, final_video, monkeypatch, tmp_path):
     from collections import defaultdict
+    import json
+    from custom_components.voip_stack import connection_negotiation
     from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
     captured = defaultdict(list)
-    start_video = SipVideoRtpRelay.start
+    negotiations = []
+    prepare_video = SipVideoRtpRelay.prepare
+    prepare_destination = connection_negotiation.prepare_retained_destination
+
+    async def trace_destination(hass, source, target, **kwargs):
+        previous = target.dialog
+        result = await prepare_destination(hass, source, target, **kwargs)
+        candidate = result.candidate_dialog
+        negotiations.append({
+            "changed": result.changed,
+            "source_send": str(source.send_video_format),
+            "source_receive": str(source.recv_video_format),
+            "previous_send": str(previous.send_video_format),
+            "previous_receive": str(previous.recv_video_format),
+            "previous_direction": previous.local_video_direction,
+            "candidate_direction": candidate.local_video_direction,
+            "previous_sdp": previous.local_sdp_body,
+            "candidate_sdp": candidate.local_sdp_body,
+            "previous_version": previous.local_sdp_session_version,
+            "candidate_version": candidate.local_sdp_session_version,
+        })
+        (tmp_path / "retained-destination-negotiation.json").write_text(
+            json.dumps(negotiations, indent=2))
+        assert candidate.local_rtp_port == previous.local_rtp_port
+        if result.changed:
+            assert candidate.local_sdp_session_version > previous.local_sdp_session_version
+        return result
 
     class CaptureTransport:
         def __init__(self, transport, key):
@@ -967,13 +1088,15 @@ async def test_replaces_changes_video_contract_on_real_peer_dialogs(registered_p
         def __getattr__(self, name):
             return getattr(self.transport, name)
 
-    async def start(relay):
-        await start_video(relay)
+    async def prepare(relay):
+        result = await prepare_video(relay)
         for key, transport in tuple(relay._transports.items()):
             if not key[1] and not isinstance(transport, CaptureTransport):
                 relay._transports[key] = CaptureTransport(transport, (id(relay), key[0]))
+        return result
 
-    monkeypatch.setattr(SipVideoRtpRelay, "start", start)
+    monkeypatch.setattr(SipVideoRtpRelay, "prepare", prepare)
+    monkeypatch.setattr(connection_negotiation, "prepare_retained_destination", trace_destination)
     lab = trunks
     original, consultation = await establish_consultation(lab, registered_phones)
     relay = lab.calls.resource_for(consultation.call_id, "relay")
@@ -981,7 +1104,16 @@ async def test_replaces_changes_video_contract_on_real_peer_dialogs(registered_p
     client = lab.calls.sip_client_for(destination_id)
     assert (client.dialog.video_format is not None) is initial_video
     before = client.dialog
+    destination_media = lab.calls.get_leg_media(consultation.call_id, destination_id)
+    destination_audio = destination_media.audio
+    destination_audio_fds = (destination_audio.stream.rtp_socket.fileno(), destination_audio.stream.rtcp_socket.fileno())
+    destination_video = destination_media.video
+    destination_video_fds = ((destination_video.rtp_socket.fileno(), destination_video.rtcp_socket.fileno())
+                             if destination_video is not None else None)
+    completed, statuses = observe_final_refer_reply(monkeypatch)
     await asyncio.to_thread(registered_phones[1].command, "/atransferexec")
+    await asyncio.wait_for(completed.wait(), 6)
+    assert statuses[-1] == (200, 200)
     async with asyncio.timeout(6):
         while True:
             for peer in registered_phones:
@@ -993,9 +1125,19 @@ async def test_replaces_changes_video_contract_on_real_peer_dialogs(registered_p
             await asyncio.sleep(.01)
     replacement = sessions[0]
     assert replacement.live and replacement.answer_committed
-    assert lab.calls.resource_for(replacement.call_id, "relay") is relay
+    previous_relay = relay
+    relay = lab.calls.resource_for(replacement.call_id, "relay")
+    assert relay is not previous_relay
+    assert lab.calls.get_leg_media(replacement.call_id, destination_id) is destination_media
+    assert relay.right_media is destination_audio
+    assert (destination_audio.stream.rtp_socket.fileno(), destination_audio.stream.rtcp_socket.fileno()) == destination_audio_fds
+    if destination_video is not None:
+        assert destination_media.video is destination_video
+        assert (destination_video.rtp_socket.fileno(), destination_video.rtcp_socket.fileno()) == destination_video_fds
     assert lab.calls.sip_client_for(destination_id) is client
-    assert client.dialog is not before
+    if client.dialog is not before:
+        assert (client.dialog.local_sdp_session_version > before.local_sdp_session_version
+                or client.dialog.peer_offer_sdp != before.peer_offer_sdp)
     assert (client.dialog.video_format is not None) is final_video
     assert (relay.video_relay is not None) is final_video
     left, right = relay.left_tx_packets, relay.right_tx_packets
@@ -1335,8 +1477,13 @@ async def test_blind_transfer_service_retains_opposite_phone(
             sessions = tuple(lab.calls.sessions.values())
             if (len(sessions) == 1 and set(sessions[0].endpoint_claims) == {retained_id, "transfer_c"}
                     and ((sessions[0].call_id != original_id) if transferor_index == 0 else sessions[0] is original)):
-                replacement = sessions[0]
-                break
+                candidate = sessions[0]
+                graph = lab.calls.resource_for(candidate.call_id, "relay")
+                target_owner = lab.calls.get_leg_media(candidate.call_id, lab.calls.bridge_link_for(candidate.call_id))
+                if (getattr(graph, "connected", False) and target_owner is not None
+                        and graph.right_media is target_owner.audio):
+                    replacement = candidate
+                    break
             await asyncio.sleep(0.01)
     assert set(replacement.endpoint_claims) == {retained_id, "transfer_c"}
     assert not lab.runtime.endpoints.get(transferor_id).active_call_id

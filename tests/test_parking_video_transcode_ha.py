@@ -82,14 +82,19 @@ async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
     video, audio = original.video_relay, original.left_transport
     assert video is not None
     await wait_for(lambda: video.left_tx_packets > 3 and video.right_tx_packets > 3)
-    ports = tuple(video._transports[key].get_extra_info("sockname") for key in sorted(video._transports))
+    source_stream = video.left_stream
+    source_identity = (source_stream.rtp_socket.fileno(), source_stream.rtcp_socket.fileno(),
+        source_stream.rtp_transport, source_stream.rtcp_transport, source_stream.lease)
     runtime.runtime.endpoints.update("transfer_b", device_id="owned-video-operator")
     await runtime.hass.services.async_call("voip_stack", "park", {"device_id": "owned-video-operator"}, blocking=True, return_response=True)
     lot = get_parking_lot(runtime.hass)
     await wait_for(lambda: "701" in lot.calls and not runtime.runtime.endpoints.get("transfer_b").active_call_id)
     media = runtime.calls.resource_for(session.call_id, "relay")
-    assert media.transport is audio and media.video_relay is video
-    assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+    held = media.video_hold
+    assert media.transport is audio and held.current and held.stream is source_stream
+    assert video.stopping
+    assert (source_stream.rtp_socket.fileno(), source_stream.rtcp_socket.fileno(),
+        source_stream.rtp_transport, source_stream.rtcp_transport, source_stream.lease) == source_identity
     assert not video._transcode.transcoders
 
     # The existing H264 fixture produces 5fps. These are JPEG input rates and
@@ -155,16 +160,20 @@ async def test_parked_h264_source_jpeg_pickup_uses_two_owned_converters(
             assert result != "in_call"
             await wait_for(lambda: lot.calls["701"].claim is None)
             assert lot.calls["701"].session is session and session.live
-            assert media.video_relay is video and media.transport is audio
-            assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+            assert media.video_hold is held and held.current and media.transport is audio
+            assert (source_stream.rtp_socket.fileno(), source_stream.rtcp_socket.fileno(),
+                source_stream.rtp_transport, source_stream.rtcp_transport, source_stream.lease) == source_identity
             assert not video._transcode.transcoders and not video._staged_peers
             return
         assert result == "in_call"
         watcher = asyncio.create_task(picker.wait_for_dialog_termination())
         await wait_for(lambda: not lot.calls)
         resumed = runtime.calls.resource_for(session.call_id, "relay")
-        assert resumed.left_transport is audio and resumed.video_relay is video
-        assert tuple(video._transports[key].get_extra_info("sockname") for key in sorted(video._transports)) == ports
+        previous_video, video = video, resumed.video_relay
+        assert resumed.left_transport is audio and video.left_stream is source_stream
+        assert previous_video.stopping and not held.current
+        assert (source_stream.rtp_socket.fileno(), source_stream.rtcp_socket.fileno(),
+            source_stream.rtp_transport, source_stream.rtcp_transport, source_stream.lease) == source_identity
         assert set(video._transcode.transcoders) == {"left", "right"}
         workers = tuple(video._transcode.transcoders.values())
         assert len({id(worker) for worker in workers}) == 2

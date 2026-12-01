@@ -38,6 +38,7 @@ def commit_audio_session_update(
     session.remote_audio_rtcp_host = getattr(negotiated, "remote_audio_rtcp_host", "")
     session.remote_audio_rtcp_port = int(getattr(negotiated, "remote_audio_rtcp_port", 0))
     session.audio_rtcp_allowed = negotiated.audio_rtcp_allowed
+    session.audio_rtcp_min_interval = negotiated.audio_rtcp_min_interval
     session.local_audio_direction = negotiated.local_audio_direction
     session.remote_audio_connection_held = bool(
         negotiated.remote_audio_connection_held
@@ -73,24 +74,36 @@ def commit_video_session_update(
     video_format = negotiated.video_format
     if video_format is None:
         raise ValueError("committed video update has no video format")
-    session.remote_rtp_host = negotiated.remote_video_rtp_host
-    session.remote_rtp_port = int(negotiated.remote_video_rtp_port)
-    session.remote_rtcp_host = (
-        negotiated.remote_video_rtcp_host or negotiated.remote_video_rtp_host
-    )
-    session.remote_rtcp_port = int(
-        negotiated.remote_video_rtcp_port
-        or int(negotiated.remote_video_rtp_port) + 1
-    )
-    session.remote_rtcp_mux = bool(negotiated.remote_video_rtcp_mux)
-    session.remote_video_payload_types = tuple(
-        negotiated.remote_video_payload_types
-    )
-    session.video_format = video_format
-    session.local_video_format = negotiated.recv_video_format
-    session.local_direction = local_direction
-    session.remote_connection_held = bool(
-        negotiated.remote_video_connection_held
-    )
+    for key, value in video_session_contract_fields(negotiated, local_direction=local_direction).items():
+        setattr(session, key, value)
+    session.removed = False
+    stream = getattr(session, "media_stream", None)
+    if stream is not None:
+        from .sip_video_relay import VideoRtpPeer
+        from .video_media_leg import video_leg
+        state = video_leg(stream)
+        peer = VideoRtpPeer(session.remote_rtp_host, session.remote_rtp_port,
+            session.remote_rtcp_port, negotiated.send_video_format,
+            local_video_format=negotiated.recv_video_format, rtcp_host=session.remote_rtcp_host,
+            signaling_host=session.signaling_host, connection_held=session.remote_connection_held)
+        state.accept(state.retained_peer(peer))
     session.media_generation += 1
     session.update_event.set()
+
+
+def video_session_contract_fields(negotiated, *, local_direction):
+    """Immutable input for a staged browser video worker revision."""
+    return {
+        "remote_rtp_host": negotiated.remote_video_rtp_host,
+        "remote_rtp_port": int(negotiated.remote_video_rtp_port),
+        "remote_rtcp_host": negotiated.remote_video_rtcp_host or negotiated.remote_video_rtp_host,
+        "remote_rtcp_port": int(negotiated.remote_video_rtcp_port or int(negotiated.remote_video_rtp_port) + 1),
+        "remote_rtcp_mux": bool(negotiated.remote_video_rtcp_mux),
+        "remote_video_payload_types": tuple(negotiated.remote_video_payload_types),
+        "video_format": negotiated.video_format,
+        "local_video_format": negotiated.recv_video_format,
+        "local_direction": local_direction,
+        "remote_connection_held": bool(negotiated.remote_video_connection_held),
+        "signaling_host": str(getattr(negotiated, "signaling_host", "")
+            or getattr(negotiated, "source_host", "") or negotiated.remote_video_rtp_host),
+    }

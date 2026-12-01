@@ -172,6 +172,7 @@ class CallLeg:
     phase: LegPhase = LegPhase.NEW
     dialog: Any | None = None
     media: Any | None = None
+    signaling: Any | None = None
     role: str = ""
     state: str = ""
     local_uri: str = ""
@@ -192,7 +193,15 @@ class CallLeg:
 
             async def _close() -> None:
                 try:
-                    await _run_closer(self.closer, reason)
+                    try:
+                        if self.media is not None:
+                            self.media.quiesce()
+                        await _run_closer(self.closer, reason)
+                    finally:
+                        # Do not recycle a UDP port while its SIP closer can
+                        # still accept a late response from the previous call.
+                        if self.media is not None:
+                            await self.media.close(reason)
                 finally:
                     self.phase = LegPhase.CLOSED
 
@@ -346,6 +355,7 @@ class EndpointCallSession:
         self.tasks: set[asyncio.Task[Any]] = set()
         self.named_tasks: dict[str, asyncio.Task[Any]] = {}
         self.video_intent_lock = asyncio.Lock()
+        self.camera_send_authorizations: dict[str, Any] = {}
         self.endpoint_claims: dict[str, str] = {}
         self.event_context = CallEventContext()
         self.committed_state: CallStateSnapshot | None = None
@@ -812,6 +822,7 @@ class SessionHandoff:
         return False
 
     def _restore(self):
+        unpublished_claims = []
         for leg, state, phase, role, endpoint, wire in self.leg_states:
             leg.state, leg.phase, leg.role = state, phase, role
             leg.endpoint_id, leg.sip_call_id = endpoint, wire
@@ -819,11 +830,14 @@ class SessionHandoff:
             setattr(owner, name, value)
         for session, legs, resources, metadata, claims, tasks, named, answered, owner, state, phase in self.saved:
             session.ensure_live()
+            unpublished_claims.extend((endpoint_id, session.call_id)
+                for endpoint_id in set(session.endpoint_claims) - set(claims))
             for key in set(session.legs) - set(legs):
                 if self.registry is not None and self.registry.leg_index.get(key) == session.call_id:
                     self.registry.leg_index.pop(key, None)
             for task in session.tasks - tasks:
                 task.cancel()
+            session.tasks.update(tasks)
             # Keep cancelled new tasks owned until the ordinary cleanup barrier
             # drains them; no SIP leg or media closer is invoked by rollback.
             session.named_tasks = named
@@ -841,4 +855,9 @@ class SessionHandoff:
                 self.registry.leg_index[key] = owner
         if self.registry is not None:
             self.registry.restore_endpoint_claim_projection(self.claims)
+            for endpoint_id, call_id in unpublished_claims:
+                # The failed publication may have acquired a previously idle
+                # destination. Retire only this call's new claim; a subsequent
+                # owner or another still-live session keeps its projection.
+                self.registry._release_endpoint_projection(endpoint_id, call_id)
         return False

@@ -181,6 +181,83 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def test_self_call_keeps_distinct_media_and_closes_only_the_selected_signaling_leg(self) -> None:
+        async def exercise() -> None:
+            registry = _registry()
+            registry.activate()
+            session = registry.upsert("self-call", state="in_call", owner="queue")
+            client = types.SimpleNamespace(dialog_ids=types.SimpleNamespace(call_id="self-call"),
+                audio_media=None, terminate=mock.AsyncMock(), close=mock.AsyncMock())
+            registry.attach_sip_client(session.call_id, "uac:self-call", client, role="ha_softphone")
+            outgoing = registry.client_leg_for(client)
+            registry.add_leg(session.call_id, "self-call", role="caller", state="in_call")
+            incoming = session.legs["self-call"]
+            streams = [types.SimpleNamespace(quiesce=mock.Mock(), close=mock.AsyncMock())
+                       for _ in range(2)]
+            owners = [registry.attach_leg_media(session.call_id, leg.leg_id, "audio", stream)
+                      for leg, stream in zip((outgoing, incoming), streams)]
+            self.assertIsNot(owners[0], owners[1])
+            self.assertIs(client.audio_media, streams[0])
+            self.assertIsNone(incoming.dialog)
+            self.assertEqual(outgoing.sip_call_id, incoming.sip_call_id)
+            self.assertIs(registry.sip_client_for("self-call"), client)
+            self.assertIs(registry.sip_client_for(outgoing.leg_id), client)
+            self.assertIsNone(registry.client_leg_for(types.SimpleNamespace(dialog_ids=client.dialog_ids)))
+            # A watcher reattachment carries the wire ID, retaining the exact
+            # UAC object and never assigning its client to the incoming leg.
+            registry.attach_sip_client(session.call_id, "self-call", client, role="ha_softphone")
+            self.assertIs(registry.client_leg_for(client), outgoing)
+            self.assertIsNone(incoming.dialog)
+            from custom_components.voip_stack.endpoint_session import SessionHandoff
+            goal = registry.upsert("transfer-goal", state="in_call", owner="bridge")
+            with self.assertRaisesRegex(RuntimeError, "publication failed"):
+                with SessionHandoff(registry, session, goal):
+                    registry.remove_leg(session.call_id, outgoing.leg_id)
+                    goal.add_leg(outgoing)
+                    registry.add_leg(goal.call_id, outgoing.leg_id, role="caller",
+                        state="in_call", sip_call_id=outgoing.sip_call_id)
+                    registry.attach_sip_client(goal.call_id, outgoing.leg_id, client, role="caller")
+                    self.assertEqual(registry.resolve_session_id("self-call"), session.call_id)
+                    self.assertEqual(registry.resolve_session_id(outgoing.leg_id), goal.call_id)
+                    self.assertIs(registry.client_leg_for(client), outgoing)
+                    self.assertIs(registry.client_leg_for(client, call_id=goal.call_id), outgoing)
+                    self.assertIsNone(registry.client_leg_for(client, call_id=session.call_id))
+                    self.assertIs(registry.sip_client_for("self-call"), client)
+                    self.assertIs(session.legs["self-call"], incoming)
+                    moved_watcher = asyncio.create_task(asyncio.Event().wait())
+                    registry.attach_client_watcher("self-call", moved_watcher)
+                    self.assertIs(goal.named_tasks["client_watcher:self-call"], moved_watcher)
+                    self.assertNotIn("client_watcher:self-call", session.named_tasks)
+                    raise RuntimeError("publication failed")
+            await asyncio.gather(moved_watcher, return_exceptions=True)
+            self.assertTrue(moved_watcher.cancelled())
+            self.assertIs(registry.client_leg_for(client, call_id=session.call_id), outgoing)
+            self.assertIsNone(registry.client_leg_for(client, call_id=goal.call_id))
+            self.assertIs(session.legs["self-call"], incoming)
+            self.assertIs(registry.sip_client_for("self-call"), client)
+            self.assertIs(client.audio_media, streams[0])
+            watcher = asyncio.create_task(asyncio.Event().wait())
+            registry.attach_client_watcher("self-call", watcher)
+            await registry.close_leg(session.call_id, incoming.leg_id, reason="incoming_ended")
+            self.assertFalse(watcher.done())
+            self.assertTrue(owners[1].closed)
+            self.assertFalse(owners[0].closed)
+            self.assertIs(registry.sip_client_for("self-call"), client)
+            await registry.close_leg(session.call_id, outgoing.leg_id, reason="outgoing_ended")
+            self.assertTrue(watcher.cancelled())
+            self.assertIsNone(registry.client_leg_for(client))
+            self.assertIsNone(registry.sip_client_for("self-call"))
+            client.terminate.assert_awaited_once()
+            client.close.assert_awaited_once()
+            self.assertTrue(all(owner.closed for owner in owners))
+            for stream in streams:
+                stream.close.assert_awaited_once()
+            self.assertFalse(registry.media_legs)
+            self.assertTrue(session.live)
+            await registry.shutdown()
+
+        asyncio.run(exercise())
+
     def test_terminal_bridge_cleanup_recognizes_its_current_watcher(self) -> None:
         async def exercise() -> None:
             registry = _registry()

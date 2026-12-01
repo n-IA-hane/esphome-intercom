@@ -1,4 +1,4 @@
-"""Audio-only HA-requested pickup adopts the retained RTP and RTCP owners."""
+"""Audio pickup reconnects the retained canonical RTP and RTCP owner."""
 import asyncio
 import json
 import struct
@@ -86,16 +86,25 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
         application = runtime.calls.resource_for(call_id, "parking")
         media = application.media
         assert media.video_relay is None
-        transport, reservation, rtcp_owner = media.transport, media.reservation, media.rtcp
+        audio = media.audio_leg
+        owner = runtime.calls.get_leg_media(call_id, source_ids.call_id)
+        assert owner.audio is audio
+        transport, lease, rtcp_owner = media.transport, audio.stream.lease, media.rtcp
+        identities = (audio, audio.receiver, audio.encoder, audio.sender,
+            audio.stream.rtp_transport, audio.stream.rtcp_transport, lease)
         assert rtcp_owner is not None and rtcp_owner.minimum_interval == 5
         rtcp_transport = rtcp_owner.transport
         rtcp_socket = rtcp_transport.get_extra_info("socket")
-        ports = tuple(reservation.ports)
+        ports = {audio.stream.local_port}
+        assert runtime.runtime.rtp_port_pool["used"] == ports
+        rtp_socket = transport.get_extra_info("socket")
+        rtp_fd = rtp_socket.fileno()
         receipt["before"] = {"call_id": call_id, "generation": generation,
             "RTP_port": media.local_rtp_port, "RTCP_port": rtcp_owner.local_port,
             "RTCP_owner_id": id(rtcp_owner), "RTP_transport_id": id(transport),
             "RTCP_transport_id": id(rtcp_transport), "RTCP_fd": rtcp_socket.fileno(),
-            "reserved_ports": ports, "session_claims": dict(session.endpoint_claims)}
+            "reserved_ports": sorted(ports), "RTP_fd": rtp_fd,
+            "session_claims": dict(session.endpoint_claims)}
         save()
         if outcome != "answer":
             target = runtime.phones[1]
@@ -120,6 +129,11 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
             assert application.media is media and media.transport is transport and not transport.is_closing()
             assert media.rtcp is rtcp_owner and rtcp_owner.transport is rtcp_transport
             assert not rtcp_transport.is_closing() and not rtcp_owner.closed
+            assert media.audio_leg is audio and runtime.calls.get_leg_media(call_id, source_ids.call_id) is owner
+            assert (audio, audio.receiver, audio.encoder, audio.sender,
+                audio.stream.rtp_transport, audio.stream.rtcp_transport, audio.stream.lease) == identities
+            assert rtp_socket.fileno() == rtp_fd and not lease.released
+            assert runtime.runtime.rtp_port_pool["used"] == ports
             assert session.generation == generation and source_client.dialog_ids == source_ids
             assert set(session.endpoint_claims) == {"bedroom0"}
             receipt["after_rollback"] = {"slot": result["slot"], "owner": session.owner,
@@ -135,13 +149,21 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
         assert session.live and session.owner == "bridge" and session.generation == generation
         assert source_client.dialog_ids == source_ids and not lot.calls
         relay = runtime.calls.resource_for(call_id, "relay")
-        assert relay.left_transport is transport and relay.audio_rtcp["left"] is rtcp_owner
+        assert relay.left_media is audio and relay.left_transport is transport
+        assert relay.left_media.rtcp is rtcp_owner
         assert rtcp_owner.transport is rtcp_transport and rtcp_socket.fileno() == receipt["before"]["RTCP_fd"]
-        assert tuple((relay.left_port, relay.right_port)) == ports
-        assert runtime.runtime.rtp_port_pool["used"] == set(ports)
-        assert len([r for r in session.resources if r.name == "audio_rtcp:" + str(relay.left_port)]) == 1
+        assert (audio, audio.receiver, audio.encoder, audio.sender,
+            audio.stream.rtp_transport, audio.stream.rtcp_transport, audio.stream.lease) == identities
+        assert rtp_socket.fileno() == rtp_fd and not lease.released
+        assert relay.left_port == audio.stream.local_port
+        assert relay.right_media is not audio and relay.right_media.stream.lease is not lease
+        assert not relay.right_media.stream.lease.released
+        assert relay.right_media.rtcp is not rtcp_owner
+        destination_client = runtime.calls.sip_client_for(runtime.calls.bridge_link_for(call_id))
+        assert runtime.calls.get_leg_media(call_id, destination_client.dialog_ids.call_id).audio is relay.right_media
+        assert runtime.runtime.rtp_port_pool["used"] == {relay.left_port, relay.right_port}
         receipt["after_pickup"] = {"owner": session.owner, "generation": session.generation,
-            "RTCP_owner_id": id(relay.audio_rtcp["left"]), "RTP_transport_id": id(relay.left_transport),
+            "RTCP_owner_id": id(relay.left_media.rtcp), "RTP_transport_id": id(relay.left_transport),
             "RTCP_transport_id": id(rtcp_owner.transport), "RTCP_fd": rtcp_socket.fileno(),
             "reserved_ports": sorted(runtime.runtime.rtp_port_pool["used"]),
             "claims": dict(session.endpoint_claims)}

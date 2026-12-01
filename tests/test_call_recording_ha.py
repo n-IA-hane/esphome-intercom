@@ -213,23 +213,11 @@ async def test_browser_to_sip_recording_captures_both_existing_media_paths(regis
     await wait_for(lambda: runtime.runtime.endpoints.get(endpoint.endpoint_id).active_call_id and
         runtime.calls.get_session(runtime.runtime.endpoints.get(endpoint.endpoint_id).active_call_id).state == 'in_call')
     media = audio_ws_view._active_softphone_media_session(runtime.hass, endpoint.endpoint_id)
-    class Browser:
-        def __init__(self):
-            self.messages = asyncio.Queue()
-            self.ready = asyncio.Event()
-        def force_close(self):
-            pass
-        def __aiter__(self):
-            return self
-        async def __anext__(self):
-            return await self.messages.get()
-        async def send_json(self, _value):
-            if "tx_format" in _value:
-                self.contract = _value
-            self.ready.set()
-        async def send_bytes(self, _value):
-            pass
-    browser = Browser()
+    from .test_retained_browser_video_handoff_ha import attach_recipient_audio
+    state = SimpleNamespace(lab=runtime, call_id=media.call_id, tasks=[])
+    audio_leg = media.audio_leg
+    identity = (audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
+        audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender)
     # The call-connected automation can run before the card opens its media socket.
     await runtime.hass.services.async_call('voip_stack', 'start_recording',
         {'device_id': endpoint.device_id}, blocking=True)
@@ -239,18 +227,24 @@ async def test_browser_to_sip_recording_captures_both_existing_media_paths(regis
         def fail_bind(_recording, _observe):
             raise ValueError('injected observer binding failure')
         monkeypatch.setattr(CallRecording, 'bind_media', fail_bind)
-    worker = asyncio.create_task(audio_ws_view._run_audio_session(runtime.hass, browser, media, endpoint_id=endpoint.endpoint_id))
+    failed_recording = runtime.calls.resource_for(media.call_id, "recording")
+    media, browser = await attach_recipient_audio(state, endpoint, client_id="recording-owner")
+    worker = state.tasks[-1]
     try:
         await asyncio.wait_for(browser.ready.wait(), 2)
         await wait_for(lambda: media.observe_audio is not None)
         if binding_failure:
             await wait_for(lambda: runtime.calls.resource_for(media.call_id, 'recording') is None)
-            assert not worker.done()
+            assert not worker.done() and failed_recording.error == "capture_error"
+            assert (media.audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
+                audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender) == identity
+            assert not audio_leg.closed and not audio_leg.stream.lease.released
+            assert media.prepared_attachment.attachment.current
             monkeypatch.setattr(CallRecording, 'bind_media', original_bind)
             await runtime.hass.services.async_call('voip_stack', 'start_recording',
                 {'device_id': endpoint.device_id}, blocking=True)
         from custom_components.voip_stack.core.audio_format import parse_audio_format_token
-        fmt = parse_audio_format_token(browser.contract['tx_format'])
+        fmt = parse_audio_format_token(browser.json[0]['tx_format'])
         for index in range(round(800 / fmt.frame_ms)):
             frame = struct.pack(f'<{fmt.nominal_frame_samples}h',
                 *(int(5000 * math.sin(2 * math.pi * 650 * (i + index * fmt.nominal_frame_samples) / fmt.sample_rate))
@@ -267,8 +261,11 @@ async def test_browser_to_sip_recording_captures_both_existing_media_paths(regis
         for tone in (550, 650):
             assert spectrum[np.abs(frequencies - tone) < 5].max() > 100_000
         assert runtime.calls.get_session(media.call_id).state == 'in_call'
+        assert (media.audio_leg, audio_leg.stream.rtp_socket, audio_leg.stream.rtcp_socket,
+            audio_leg.stream.lease, audio_leg.receiver, audio_leg.encoder, audio_leg.sender) == identity
         await runtime.hass.services.async_call('voip_stack', 'hangup', {'device_id': endpoint.device_id}, blocking=True)
         await asyncio.wait_for(worker, 2)
+        await wait_for(lambda: not runtime.calls.sessions)
         assert not runtime.calls.sessions and not runtime.runtime.rtp_port_pool.get('used', set())
     finally:
         if not worker.done():

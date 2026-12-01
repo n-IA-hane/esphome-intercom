@@ -93,10 +93,13 @@ class CurrentCallTool(Tool):
                     and not asyncio.current_task().cancelling()):
                 raise
             status = "failed_resumed"
+        # A late route result belongs only to the generation that invoked it.
+        if (not session.live
+                or registry.get_session(self.call_id, generation=self.generation) is not session):
+            return {"status": "ended"}
         if status == "failed_resumed":
             session.update_metadata(assist_transfer_result="not_answered")
             return {"status": "not_answered", "resumed": True}
-        status = status if session.live else "ended"
         session.update_metadata(assist_transfer_result=status)
         return {"status": status}
 

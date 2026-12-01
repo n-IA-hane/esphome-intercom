@@ -84,7 +84,7 @@ async def verify_browser_picture(state):
 async def attach_recipient_video(state, recipient, video):
     from custom_components.voip_stack.media_ws_session import async_media_websocket_session
     state.video_boundary = BrowserBoundary()
-    video_ws_view._detach_video_socket(state.lab.hass, video)
+    video_ws_view._bind_video_stream(state.lab.hass, video)
 
     async def run_video():
         video_owner = MediaWebSocketOwner(websocket=state.video_boundary, client_id="transfer-video-owner")
@@ -99,16 +99,17 @@ async def attach_recipient_video(state, recipient, video):
     await asyncio.wait_for(state.video_boundary.ready.wait(), 2)
 
 
-async def attach_recipient_audio(state, recipient, *, ready=True):
+async def attach_recipient_audio(state, recipient, *, ready=True, client_id="transfer-video-owner"):
     runtime, registry = state.lab.runtime, state.lab.calls
     audio = audio_ws_view._active_softphone_media_session(state.lab.hass, recipient.endpoint_id)
     assert audio is not None
     boundary = BrowserBoundary()
     owner_key = f"{recipient.endpoint_id}|{state.call_id}"
-    owner = MediaWebSocketOwner(websocket=boundary, client_id="transfer-video-owner")
+    owner = MediaWebSocketOwner(websocket=boundary, client_id=client_id)
     runtime.media.owners_for("audio")[owner_key] = owner
     playback = registry.resource_for(state.call_id, "browser_playback")
-    playback.attach(boundary)
+    if playback is not None:
+        playback.attach(boundary)
 
     async def run_browser():
         try:
@@ -116,7 +117,8 @@ async def attach_recipient_audio(state, recipient, *, ready=True):
                 endpoint_id=recipient.endpoint_id, playback=playback,
                 handoff_requested=owner.handoff_requested)
         finally:
-            playback.detach(boundary)
+            if playback is not None:
+                playback.detach(boundary)
             await async_release_media_owner(runtime.media.owners_for("audio"),
                 runtime.media.owner_lock_for("audio"), owner_key, owner)
 
@@ -195,7 +197,7 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
         assert original_session.owner == "ha_softphone" and original_session.live
         assert state.client.dialog.call_id == original_wire_id
         assert state.client.dialog.local_rtp_port == original_audio_port
-        assert registry.resource_for(state.call_id, "relay").left_port == original_audio_port
+        assert registry.resource_for(state.call_id, "relay").audio_leg.local_port == original_audio_port
         assert state.endpoint.endpoint_id not in original_session.endpoint_claims
         assert recipient.endpoint_id in original_session.endpoint_claims
         # Prove the transfer itself and independent decoded PCM before video.
@@ -205,7 +207,9 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
         from custom_components import voip_stack
         state.lab.hass.services.async_register("voip_stack", "set_send_video", voip_stack._handle_set_send_video_service)
         if not accept_video:
-            assert video is None and state.peer.direction == "inactive"
+            assert video is None
+            assert not offers  # Hold consumes the existing leg without a SIP re-offer.
+            assert staged_descriptor["gateway_video"].hold.current
             assert staged_descriptor["video_receive_allowed"] is False
             assert staged_descriptor["camera_send_authorized"] is False
             assert staged_descriptor["local_video_rtp_port"] == 0
@@ -235,8 +239,8 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
             await verify_browser_picture(state)
         await verify_remote_picture(state)
         descriptor = registry.resource_for(state.call_id, "softphone_media")
-        original_invite, lease = descriptor["invite"], descriptor["video_rtp_reservation"]
-        original_transport, audio_clock = audio.handoff_transport, audio.rtp_source
+        original_invite, lease = descriptor["invite"], descriptor["video_stream"].lease
+        original_transport, audio_clock = audio.audio_leg.stream.rtp_transport, audio.rtp_source
         current_video = runtime.media.sessions_for("video")[(state.call_id, recipient.endpoint_id)]
         both_off = state.encoding == "JPEG" and send_video
         if both_off:
@@ -258,11 +262,11 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
             if both_off and not enabled:
                 assert len(state.peer.phone.invites) == before_invites
             assert registry.resource_for(state.call_id, "softphone_media") is descriptor
-            assert descriptor["video_rtp_reservation"] is lease and not lease.released
-            assert audio.handoff_transport is original_transport and audio.rtp_source is audio_clock
+            assert descriptor["video_stream"].lease is lease and not lease.released
+            assert audio.audio_leg.stream.rtp_transport is original_transport and audio.rtp_source is audio_clock
             assert descriptor["invite"].remote_rtp_port == original_invite.remote_rtp_port
-            assert descriptor["invite"].send_format is original_invite.send_format
-            assert descriptor["invite"].recv_format is original_invite.recv_format
+            assert descriptor["invite"].send_format == descriptor["audio_leg"].contract.send_format
+            assert descriptor["invite"].recv_format == descriptor["audio_leg"].contract.recv_format
             assert runtime.media.sessions_for("video")[(state.call_id, recipient.endpoint_id)] is current_video
             relay_video = registry.resource_for(state.call_id, "relay").video_relay
             assert relay_video.left.receive_state is not relay_video.right.receive_state
@@ -372,45 +376,67 @@ async def offer_transfer(state):
 
 
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG"), ("UAS", "JPEG")], indirect=True)
-@pytest.mark.parametrize("failure", ["install", "reject", "decline", "cancel_ringing", "cancel", "cancel_twice"])
+@pytest.mark.parametrize("failure", ["install", "reject", "decline", "cancel_ringing", "cancel", "cancel_twice",
+    "activate", "flush", "claim"])
 async def test_failed_gateway_transfer_restores_original_wire_media_and_budget(source_call, monkeypatch, failure, tmp_path):
     from custom_components.voip_stack.browser_gateway_video import BrowserGatewayVideo
-    from custom_components.voip_stack.core import sdp
+    from custom_components.voip_stack.media_connections import DirectBrowserConnection
 
     state = source_call
     registry, runtime = state.lab.calls, state.lab.runtime
     await verify_browser_picture(state)
     original_media = registry.resource_for(state.call_id, "softphone_media")
-    original_transport = state.audio.handoff_transport
+    original_transport = state.audio.audio_leg.stream.rtp_transport
     original_ports = set(runtime.rtp_port_pool["used"])
     original_video_port = state.client.dialog.local_video_rtp_port
+    original_offer_count = len(state.peer.phone.invites)
     session = registry.get_session(state.call_id)
     original_parties = (session.caller, session.callee)
     original_clock = (session.event_context.connected_at, session.event_context.connected_at_epoch)
     seen, pending = asyncio.Event(), []
-    injected = []
-    native_answer = state.peer.phone.answer
     if failure == "install":
         def install(_self, _peer):
             raise ValueError("injected gateway descriptor failure")
         monkeypatch.setattr(BrowserGatewayVideo, "install", install)
     elif failure in {"reject", "cancel", "cancel_twice"}:
-        def answer():
-            request, remote = state.peer.phone.last_request, state.peer.phone.remote
-            video = sdp.parse_video_sdp(request.body)
-            if video and video["direction"] != "inactive" and state.peer.direction == "inactive" and not injected:
-                injected.append(True)
-                port, direction = int(video["media_port"]), video["direction"]
-                if failure == "reject":
-                    state.peer.events.append({"call_id": state.call_id, "cseq": request.header("CSeq"),
-                        "video_port": port, "direction": direction, "status": 488})
-                    state.peer.finish(request, remote, port, direction, 488)
-                else:
-                    pending.append(lambda: state.peer.finish(request, remote, port, direction, 200))
-                    seen.set()
-                return
-            native_answer()
-        monkeypatch.setattr(state.peer.phone, "answer", answer)
+        native_prepare = DirectBrowserConnection.prepare
+        release = asyncio.Event()
+        async def prepare(connection, *args, **kwargs):
+            result = await native_prepare(connection, *args, **kwargs)
+            if connection.endpoint_id != "fault-video-browser":
+                return result
+            if failure == "reject":
+                raise RuntimeError("injected destination connection rejection")
+            pending.append(release.set)
+            seen.set()
+            await release.wait()
+            return result
+        monkeypatch.setattr(DirectBrowserConnection, "prepare", prepare)
+    elif failure == "activate":
+        from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+        activate = SipVideoRtpRelay.activate
+        def fail_activation(video):
+            activate(video)
+            raise RuntimeError("injected gateway video activation failure")
+        monkeypatch.setattr(SipVideoRtpRelay, "activate", fail_activation)
+    elif failure == "flush":
+        from custom_components.voip_stack.media_leg import MediaConnection
+        from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
+        flush = MediaConnection.flush
+        def fail_flush(connection):
+            flush(connection)
+            if any(isinstance(getattr(item, "owner", None), SipVideoRtpRelay) for item in connection.prepared):
+                raise RuntimeError("injected gateway flush failure")
+        monkeypatch.setattr(MediaConnection, "flush", fail_flush)
+    elif failure == "claim":
+        transition = registry.transition
+        refused = []
+        def refuse_claim(*args, **kwargs):
+            if kwargs.get("owner") == "ha_softphone" and kwargs.get("state") == "in_call" and not refused:
+                refused.append(True)
+                return None
+            return transition(*args, **kwargs)
+        monkeypatch.setattr(registry, "transition", refuse_claim)
     recipient, transfer = await offer_transfer(state)
     try:
         if failure == "decline":
@@ -445,12 +471,13 @@ async def test_failed_gateway_transfer_restores_original_wire_media_and_budget(s
         assert (session.caller, session.callee) == original_parties
         assert (session.event_context.connected_at, session.event_context.connected_at_epoch) == original_clock
         assert registry.resource_for(state.call_id, "softphone_media") is original_media
-        assert state.audio.handoff_transport is original_transport
+        assert state.audio.audio_leg.stream.rtp_transport is original_transport
         assert state.endpoint.endpoint_id in session.endpoint_claims
         assert recipient.endpoint_id not in session.endpoint_claims
         assert not runtime.endpoints.require(recipient.endpoint_id).active_call_id
         assert set(runtime.rtp_port_pool["used"]) == original_ports
         assert state.client.dialog.local_video_rtp_port == original_video_port
+        assert len(state.peer.phone.invites) == original_offer_count
         assert state.peer.direction == "sendrecv"
         assert not any(request.method == "BYE" for request in state.peer.phone.requests)
         await verify_browser_picture(state)
@@ -464,19 +491,20 @@ async def test_failed_gateway_transfer_restores_original_wire_media_and_budget(s
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG")], indirect=True)
 async def test_obsolete_gateway_answer_preserves_replacement_owner(source_call, monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack.browser_gateway_video import BrowserGatewayVideo
+    from custom_components.voip_stack.media_connections import DirectBrowserConnection
 
     state = source_call
     registry, session = state.lab.calls, state.lab.calls.get_session(state.call_id)
     entered, release = asyncio.Event(), asyncio.Event()
-    native_prepare = BrowserGatewayVideo.prepare
+    native_prepare = DirectBrowserConnection.prepare
 
     async def prepare(control, *args, **kwargs):
+        result = await native_prepare(control, *args, **kwargs)
         entered.set()
         await release.wait()
-        return await native_prepare(control, *args, **kwargs)
+        return result
 
-    monkeypatch.setattr(BrowserGatewayVideo, "prepare", prepare)
+    monkeypatch.setattr(DirectBrowserConnection, "prepare", prepare)
     recipient, transfer = await offer_transfer(state)
     await state.lab.hass.services.async_call("voip_stack", "answer", {
         "device_id": recipient.device_id, "call_id": state.call_id,
@@ -490,6 +518,9 @@ async def test_obsolete_gateway_answer_preserves_replacement_owner(source_call, 
     successor_media = dict(source_media)
     registry.attach_media(state.call_id, successor_media)
     successor = SimpleNamespace(stop=AsyncMock(), video_relay=None)
+    previous_connection = registry.resource_for(state.call_id, "relay")
+    if previous_connection is not None:
+        registry.release_resource(state.call_id, f"relay:{state.call_id}", value=previous_connection)
     registry.attach_relay(state.call_id, successor)
     registry.transition(state.call_id, owner="successor", state="in_call", callee="Successor")
     session.update_metadata(endpoint_id="successor-endpoint", marker="preserve")
@@ -513,7 +544,7 @@ async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_
     """An independent 200 moves audio; browser PCM must reach it before learning."""
     from custom_components import voip_stack
     from custom_components.voip_stack.audio_ws import decode_audio_frame, encode_audio_frame
-    from custom_components.voip_stack.core import rtp, sip
+    from custom_components.voip_stack.core import rtp, sdp, sip
     from custom_components.voip_stack.core.audio_format import parse_audio_format_token
     from custom_components.voip_stack.store import config_entry
     from homeassistant.config_entries import ConfigSubentry
@@ -550,8 +581,8 @@ async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_
     await verify_browser_picture(state)
     await verify_remote_picture(state)
     descriptor, relay = registry.resource_for(state.call_id, "softphone_media"), registry.resource_for(state.call_id, "relay")
-    initial_invite, initial_transport, initial_clock = descriptor["invite"], audio.handoff_transport, audio.rtp_source
-    initial_lease = descriptor["rtp_reservation"]
+    initial_invite, initial_transport, initial_clock = descriptor["invite"], audio.audio_leg.stream.rtp_transport, audio.rtp_source
+    initial_lease = audio.audio_leg.stream.lease
     original_audio_port = state.peer.phone.rtp_socket.getsockname()[1]
     new_audio, new_rtcp = bind_media_pair()
     new_port = new_audio.getsockname()[1]
@@ -568,7 +599,19 @@ async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_
     monkeypatch.setattr(state.peer.phone, "respond", moved_answer)
     state.lab.hass.services.async_register("voip_stack", "set_send_video", voip_stack._handle_set_send_video_service)
     try:
-        for enabled in (False, True):
+        # OFF only gates the browser sender. The peer then authors a real
+        # send-only contract, so ON needs a legitimate capability upgrade.
+        # Its independent 200 is free to change the complete audio answer.
+        offers_before = len(state.peer.events)
+        await state.lab.hass.services.async_call("voip_stack", "set_send_video", {
+            "device_id": recipient.device_id, "send_video": False}, blocking=True)
+        assert len(state.peer.events) == offers_before and not responses
+        from .retained_video_peer import remote_video_offer
+        reply = await remote_video_offer(state, monkeypatch, enabled=True,
+            direction="sendonly", sequence=210)
+        assert reply.status_code == 200
+        assert not sdp.remote_can_receive(state.client.dialog.video_format)
+        for enabled in (True, False, True):
             await state.lab.hass.services.async_call("voip_stack", "set_send_video", {
                 "device_id": recipient.device_id, "send_video": enabled}, blocking=True)
             accepted = state.client.dialog
@@ -577,9 +620,10 @@ async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_
             # the peer; HA's independently offered receive quantum remains.
             assert accepted.send_format.frame_ms == accepted.send_format.max_frame_ms == 10
             assert registry.resource_for(state.call_id, "softphone_media") is descriptor
-            assert descriptor["rtp_reservation"] is initial_lease
-            assert descriptor["invite"].remote_rtp_port == initial_invite.remote_rtp_port
-            assert audio.handoff_transport is initial_transport and audio.rtp_source is initial_clock
+            assert audio.audio_leg.stream.lease is initial_lease and not initial_lease.released
+            assert descriptor["audio_leg"].contract.remote_rtp_port == new_port
+            assert descriptor["invite"].remote_rtp_port == new_port
+            assert audio.audio_leg.stream.rtp_transport is initial_transport and audio.rtp_source is initial_clock
             # Send browser microphone first. No RTP from the new source port
             # has been sent, so symmetric RTP cannot repair a stale destination.
             capture = parse_audio_format_token(state.boundary.json[0]["tx_format"])
@@ -603,7 +647,7 @@ async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_
                 sequence = state.media_sequence
                 packet = rtp.RtpPacket(accepted.recv_format.payload_type, sequence,
                     sequence * count, 0x1111, struct.pack(f"!{count}h", *([3456] * count)))
-                await state.lab.hass.loop.sock_sendto(new_audio, rtp.build_packet(packet), ("127.0.0.1", relay.left_port))
+                await state.lab.hass.loop.sock_sendto(new_audio, rtp.build_packet(packet), ("127.0.0.1", relay.audio_leg.local_port))
                 state.media_sequence += 1
                 await asyncio.sleep(.01)
             async with asyncio.timeout(2):
@@ -612,12 +656,13 @@ async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_
                     samples = struct.unpack(f"<{len(raw)//2}h", raw)
                     if samples and abs(sum(samples) / len(samples) - 3456) < 20:
                         break
+        assert len(responses) == 1
     finally:
         (tmp_path / "local-camera-accepted-audio-delta.json").write_text(json.dumps({
             "responses": responses, "original_audio_port": original_audio_port, "accepted_audio_port": new_port,
             "dialog_audio_port": state.client.dialog.remote_rtp_port if state.client.dialog is not None else None,
-            "relay_audio_port": relay.left.port, "old_peer_received_packets": state.peer.phone.audio.qsize(),
-            "relay_send_format": str(relay.left.send_rtp_format),
+            "relay_audio_port": relay.audio_leg.contract.remote_rtp_port, "old_peer_received_packets": state.peer.phone.audio.qsize(),
+            "relay_send_format": str(relay.audio_leg.contract.send_format),
             "dialog_send_format": str(state.client.dialog.send_format) if state.client.dialog is not None else None,
         }, indent=2) + "\n")
         new_audio.close()
@@ -684,7 +729,7 @@ async def test_audio_only_source_transfer_camera_on_keeps_pcm_after_browser_reco
             packet = rtp.RtpPacket(wire.payload_type, sequence, sequence * count, 0x1111,
                 struct.pack(f"!{count}h", *([3456] * count)))
             await state.lab.hass.loop.sock_sendto(state.peer.phone.rtp_socket, rtp.build_packet(packet),
-                ("127.0.0.1", relay.left_port))
+                ("127.0.0.1", relay.audio_leg.local_port))
             state.media_sequence += 1
             await asyncio.sleep(wire.frame_ms / 1000)
         async with asyncio.timeout(1):
@@ -698,7 +743,7 @@ async def test_audio_only_source_transfer_camera_on_keeps_pcm_after_browser_reco
     finally:
         (tmp_path / "audio-only-source-camera-addition.json").write_text(json.dumps({
             "before_audio_port": original.remote_rtp_port, "after_audio_port": descriptor["invite"].remote_rtp_port,
-            "relay_right_port": relay.right_port,
+            "sip_leg_local_port": relay.audio_leg.local_port,
             "before_recv_format": str(original.recv_format), "after_recv_format": str(descriptor["invite"].recv_format),
             "reconnected_remote_port": getattr(reconnected, "remote_rtp_port", None),
             "reconnected_recv_format": str(getattr(reconnected, "recv_format", None)),

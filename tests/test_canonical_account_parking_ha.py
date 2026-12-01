@@ -10,6 +10,7 @@ from custom_components.voip_stack.phone_config import phone_subentry_by_endpoint
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 from .test_browser_logical_availability_ha import end_call
+from .test_parking_lot_ha import pickup_with_ready_audio
 
 pytestmark = pytest.mark.ha
 
@@ -99,6 +100,7 @@ async def test_native_park_then_explicit_card_pickup_uses_same_account_ha_leg(tr
     recompute_account_availability(runtime.hass)
     evidence = {"same_account": "transfer_b", "real_physical_device": False, "home_requests": 0}
     media_task = None
+    tasks = []
 
     async def wait_for(predicate):
         async with asyncio.timeout(5):
@@ -148,11 +150,14 @@ async def test_native_park_then_explicit_card_pickup_uses_same_account_ha_leg(tr
         assert lot.calls[parked["slot"]].claim is None and session.owner == "parking" and session.live
         evidence["unclaimed_wrong_endpoint_and_stale_overrides_rejected"] = True
         native_established = native.read().count("Call established")
-        await runtime.hass.services.async_call("voip_stack", "pickup", {
-            "device_id": "same-account-device", "slot": parked["slot"], "call_id": token.call_id,
-            "expected_generation": token.generation, "media_client_id": "same-account-browser-client",
-            "answer_timeout": 2}, blocking=True, return_response=True)
-        media = audio_ws_view._active_softphone_media_session(runtime.hass, "transfer_b")
+        media, browser = await pickup_with_ready_audio(runtime,
+            runtime.runtime.endpoints.get("transfer_b"), token.call_id,
+            runtime.hass.services.async_call("voip_stack", "pickup", {
+                "device_id": "same-account-device", "slot": parked["slot"], "call_id": token.call_id,
+                "expected_generation": token.generation, "media_client_id": "same-account-browser-client",
+                "answer_timeout": 2}, blocking=True, return_response=True),
+            tasks, client_id="same-account-browser-client")
+        media_task = tasks[-1]
         evidence.update(original_call_id=token.call_id, generation=token.generation,
             original_session_alive=runtime.calls.get_session(token.call_id, generation=token.generation) is session and session.live,
             canonical_kind=runtime.runtime.endpoints.get("transfer_b").kind.value,
@@ -164,23 +169,8 @@ async def test_native_park_then_explicit_card_pickup_uses_same_account_ha_leg(tr
         assert not evidence["native_redialled"] and evidence["caller_established_once"], evidence
         assert evidence["canonical_kind"] == "sip_account" and not lot.calls
 
-        class Browser:
-            def __init__(self):
-                self.messages, self.frames, self.ready = asyncio.Queue(), asyncio.Queue(), asyncio.Event()
-                self.closed = False
-            def force_close(self):
-                self.closed = True
-                self.messages.put_nowait(SimpleNamespace(type=8))
-            def __aiter__(self): return self
-            async def __anext__(self): return await self.messages.get()
-            async def send_json(self, _value): self.ready.set()
-            async def send_bytes(self, value): self.frames.put_nowait(value)
-
-        browser = Browser()
-        media_task = asyncio.create_task(audio_ws_view._run_audio_session(runtime.hass, browser, media, endpoint_id="transfer_b"))
-        await asyncio.wait_for(browser.ready.wait(), 2)
         async with asyncio.timeout(3):
-            while not any(audio_ws.decode_audio_frame(await browser.frames.get())):
+            while not any(audio_ws.decode_audio_frame(await browser.audio.get())):
                 pass
         evidence["caller_nonzero_PCM_received_by_HA"] = True
         # Parking follows the actual browser media owner; native retrieval has
@@ -202,9 +192,10 @@ async def test_native_park_then_explicit_card_pickup_uses_same_account_ha_leg(tr
         evidence["HA_park_then_same_account_native_pickup"] = True
         evidence["reverse_bidirectional_RTP"] = True
     finally:
-        if media_task is not None:
-            media_task.cancel()
-            await asyncio.gather(media_task, return_exceptions=True)
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await end_call(runtime, caller)
         await owner.async_close()
         runtime.runtime.ha_bindings = None

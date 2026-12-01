@@ -124,7 +124,13 @@ def bind_browser_recording(runtime, media, endpoint_id):
             or runtime.endpoints.get(recording.endpoint.endpoint_id) is None
             or not call_belongs_to_endpoint(registry, session.call_id, recording.endpoint.endpoint_id)):
         return False
-    recording.bind_media(media.observe_audio)
+    try:
+        recording.bind_media(media.observe_audio)
+    except Exception:
+        # Recording is a tap on an established conversation. A rejected tap
+        # must settle its own writer without ending the WS or its media leg.
+        recording.end("capture_error")
+        return False
     return True
 
 

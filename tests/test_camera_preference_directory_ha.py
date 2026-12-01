@@ -343,9 +343,10 @@ async def test_camera_preference_keeps_real_pcm_owner_and_packets(
     remote = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     remote.bind(("127.0.0.1", 0))
     remote.setblocking(False)
-    local = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    local.bind(("127.0.0.1", 0))
-    local.setblocking(False)
+    from .sip_peer_sockets import bind_media_pair
+    local, control = bind_media_pair()
+    owner = camera.runtime.sip.upsert("camera-call", owner="ha_softphone", state="in_call", endpoint_id="kitchen")
+    camera.runtime.sip.claim_endpoint(owner.call_id, "kitchen", role="source")
     session = view._SoftphoneMediaSession(
         call_id="camera-call",
         local_rtp_port=local.getsockname()[1],
@@ -354,6 +355,8 @@ async def test_camera_preference_keeps_real_pcm_owner_and_packets(
         send_format=sdp.RtpPcmFormat(100, "L16", 48000, 1, 10),
         recv_format=sdp.RtpPcmFormat(97, "L16", 16000, 1, 10),
         rtp_socket=local,
+        rtcp_socket=control,
+        call_token=owner.token,
         signaling_host="127.0.0.1",
     )
     browser = Browser()

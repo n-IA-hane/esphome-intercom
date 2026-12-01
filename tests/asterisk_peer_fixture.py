@@ -20,6 +20,12 @@ async def asterisk_middle(directory, *, port, port_a, port_b, transport, passwor
     binary = root / "usr/sbin/asterisk"
     if not binary.is_file():
         pytest.skip("The configured Asterisk test executable is unavailable")
+    module_directory = next((path for path in (
+        root / "usr/lib/asterisk/modules",
+        root / "usr/lib/x86_64-linux-gnu/asterisk/modules",
+    ) if (path / "res_pjsip.so").is_file()), None)
+    if module_directory is None:
+        raise RuntimeError("The configured Asterisk runtime has no PJSIP modules")
     for name in ("etc", "run", "log", "db", "lib", "spool"):
         (directory / name).mkdir(parents=True, exist_ok=True)
     # Unix control socket paths have a much smaller limit than pytest's
@@ -31,7 +37,7 @@ async def asterisk_middle(directory, *, port, port_a, port_b, transport, passwor
         "[directories]", f"astetcdir={directory / 'etc'}", f"astrundir={control_path}",
         f"astlogdir={directory / 'log'}", f"astdbdir={directory / 'db'}",
         f"astvarlibdir={directory / 'lib'}", f"astspooldir={directory / 'spool'}",
-        f"astmoddir={root / 'usr/lib/asterisk/modules'}",
+        f"astmoddir={module_directory}",
         f"astdatadir={root / 'usr/share/asterisk'}", "[options]", "verbose=3", "nocolor=yes", "",
     ]))
     modules = (

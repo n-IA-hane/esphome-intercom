@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.voip_stack import bridge_media_updates
 from custom_components.voip_stack.parking import get_parking_lot
+from custom_components.voip_stack.parking_lot import ParkingError
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
 from .test_owned_video_hold_sequence_ha import (
     source_call as source_call, lab as lab, custom_integrations as custom_integrations,
@@ -31,10 +31,26 @@ async def park_and_picker(state):
 
 
 async def pickup(state, picker):
-    return await state.lab.hass.services.async_call('voip_stack', 'call', {
+    from .test_retained_browser_video_handoff_ha import attach_recipient_audio
+    task = asyncio.create_task(state.lab.hass.services.async_call('voip_stack', 'call', {
         'device_id': picker.device_id, 'destination': '701',
         'media_client_id': 'new-browser-owner', 'send_video': True,
-    }, blocking=True)
+    }, blocking=True))
+    state.tasks.append(task)
+    try:
+        await wait_until(lambda: task.done() or state.lab.calls.resource_for(state.call_id,
+            f'softphone_media_endpoint:{picker.endpoint_id}') is not None)
+        boundary = None
+        if not task.done():
+            _audio, boundary = await attach_recipient_audio(state, picker, client_id='new-browser-owner')
+        result = await task
+        if boundary is not None:
+            state.boundary = boundary
+        return result
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 async def verify_resumed_browser_media(state, picker, *, receive_video):
@@ -44,13 +60,9 @@ async def verify_resumed_browser_media(state, picker, *, receive_video):
     from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner
     from .test_bridge_video_framerate_wire_ha import _jpeg_frame
 
-    state.boundary, state.video_boundary = BrowserBoundary(), BrowserBoundary()
-    audio = audio_ws_view._active_softphone_media_session(state.lab.hass, picker.endpoint_id)
-    state.tasks.append(asyncio.create_task(audio_ws_view._run_audio_session(state.lab.hass,
-        state.boundary, audio, endpoint_id=picker.endpoint_id)))
-    await asyncio.wait_for(state.boundary.ready.wait(), 2)
+    state.video_boundary = BrowserBoundary()
     video = video_ws_view._active_video_session(state.lab.hass, picker.endpoint_id)
-    video_ws_view._detach_video_socket(state.lab.hass, video)
+    video_ws_view._bind_video_stream(state.lab.hass, video)
     async def run_video():
         owner = MediaWebSocketOwner(websocket=state.video_boundary, client_id='new-browser-owner')
         async with async_media_websocket_session(state.lab.runtime.media, state.lab.calls, state.call_id,
@@ -87,23 +99,25 @@ def assert_retryable(state, picker, application, ports):
     assert get_parking_lot(state.lab.hass).calls['701'].claim is None
     assert picker.endpoint_id not in session.endpoint_claims
     assert not state.lab.runtime.endpoints.get(picker.endpoint_id).active_call_id
-    assert state.peer.direction == 'inactive'
+    assert state.peer.direction == state.client.dialog.local_video_direction
+    assert application.media.video_hold.current
 
 
 @pytest.mark.parametrize('source_call', [False, True], indirect=True)
-async def test_public_browser_pickup_retargets_held_then_resumes_same_wire(source_call):
+async def test_public_browser_pickup_reconnects_held_media_on_same_wire(source_call):
     state = source_call
     picker, application = await park_and_picker(state)
     old_port = state.peer.video_port
     old_media = application.media
+    source_stream = old_media.video_hold.stream
     wire_id = state.client.dialog.call_id
+    expected_direction = state.client.dialog.local_video_direction
     start = len(state.peer.events)
     await pickup(state, picker)
     offers = state.peer.events[start:]
-    expected_direction = 'sendrecv' if source_call.owned.held_video.source.video_format.direction == 'sendrecv' else 'sendonly'
-    assert [(event['direction'], event['status']) for event in offers] == [('inactive', 200), (expected_direction, 200)]
-    assert offers[0]['video_port'] != old_port
-    assert offers[0]['video_port'] == offers[1]['video_port']
+    assert offers == []
+    assert state.peer.video_port == old_port
+    assert state.lab.calls.resource_for(state.call_id, 'relay').video_relay.left_stream is source_stream
     assert all(event['call_id'] == wire_id for event in state.peer.events)
     assert state.lab.calls.get_session(state.call_id).owner == 'ha_softphone'
     assert not get_parking_lot(state.lab.hass).calls
@@ -113,188 +127,176 @@ async def test_public_browser_pickup_retargets_held_then_resumes_same_wire(sourc
     await verify_resumed_browser_media(state, picker, receive_video=expected_direction == 'sendrecv')
 
 
-@pytest.mark.parametrize('failure', ['reject', 'cancel', 'cancel_twice', 'cancel_held', 'commit'])
-async def test_failed_resume_restores_port_and_releases_browser_for_retry(source_call, monkeypatch, failure):
+@pytest.mark.parametrize('failure', ['prepare', 'cancel', 'cancel_twice', 'cancel_cleanup', 'claim', 'activate', 'flush'])
+async def test_failed_resume_preserves_leg_and_releases_browser_for_retry(source_call, monkeypatch, failure):
+    from custom_components.voip_stack.media_connections import DirectBrowserConnection
+    from custom_components.voip_stack.media_leg import MediaConnection
+    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
     state = source_call
     picker, application = await park_and_picker(state)
     ports = set(state.lab.runtime.rtp_port_pool['used'])
-    old_port = state.peer.video_port
-    original_answer = state.peer.phone.answer
-    seen = asyncio.Event()
-    pending = []
-
-    def answer():
-        peer = state.peer
-        request, remote = peer.phone.last_request, peer.phone.remote
-        video = sdp.parse_video_sdp(request.body)
-        held_move = video['direction'] == 'inactive' and int(video['media_port']) != peer.video_port
-        if peer.direction == 'inactive' and (video['direction'] != 'inactive' or (failure == 'cancel_held' and held_move)):
-            if failure == 'reject':
-                peer.events.append({'call_id': request.header('Call-ID'), 'cseq': request.header('CSeq'),
-                    'video_port': video['media_port'], 'direction': video['direction'], 'status': 488})
-                peer.finish(request, remote, int(video['media_port']), video['direction'], 488)
-            elif failure != 'commit':
-                pending.append(original_answer)
-                seen.set()
-            else:
-                original_answer()
-            return
-        original_answer()
-
-    monkeypatch.setattr(state.peer.phone, 'answer', answer)
+    old_port, old_dialog = state.peer.video_port, state.client.dialog
+    source = state.lab.calls.get_leg_media(state.call_id, old_dialog.call_id)
+    identities = (source.audio.attachment, source.video.attachment,
+        source.audio.stream.rtp_socket, source.video.rtp_socket, source.video.rtcp_socket, source.video.lease)
+    seen, release, cleaning = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    native_prepare, native_rollback = DirectBrowserConnection.prepare, DirectBrowserConnection.rollback
     start = len(state.peer.events)
-    if failure == 'commit':
-        native_transition = state.lab.calls.transition
-        rejected = []
-        def reject_claim(*args, **kwargs):
-            if kwargs.get('owner') == 'ha_softphone' and kwargs.get('state') == 'in_call' and not rejected:
-                rejected.append(True)
-                return None
-            return native_transition(*args, **kwargs)
-        with monkeypatch.context() as fault:
+    with monkeypatch.context() as fault:
+        if failure in {'prepare', 'cancel', 'cancel_twice', 'cancel_cleanup'}:
+            async def prepare(connection, **options):
+                result = await native_prepare(connection, **options)
+                seen.set()
+                if failure == 'prepare':
+                    raise RuntimeError('injected prepared browser failure')
+                await release.wait()
+                return result
+            fault.setattr(DirectBrowserConnection, 'prepare', prepare)
+            if failure == 'cancel_cleanup':
+                async def rollback(connection):
+                    cleaning.set()
+                    await release.wait()
+                    await native_rollback(connection)
+                fault.setattr(DirectBrowserConnection, 'rollback', rollback)
+        elif failure == 'claim':
+            native_transition = state.lab.calls.transition
+            def reject_claim(*args, **kwargs):
+                if kwargs.get('owner') == 'ha_softphone' and kwargs.get('state') == 'in_call':
+                    return None
+                return native_transition(*args, **kwargs)
             fault.setattr(state.lab.calls, 'transition', reject_claim)
-            with pytest.raises(ServiceValidationError, match='changed before commit'):
+        elif failure == 'activate':
+            activate = SipVideoRtpRelay.activate
+            def fail_activation(video):
+                activate(video)
+                raise RuntimeError('injected browser video activation failure')
+            fault.setattr(SipVideoRtpRelay, 'activate', fail_activation)
+        else:
+            flush = MediaConnection.flush
+            def fail_flush(connection):
+                flush(connection)
+                if any(isinstance(getattr(item, 'owner', None), SipVideoRtpRelay) for item in connection.prepared):
+                    raise RuntimeError('injected browser common flush failure')
+            fault.setattr(MediaConnection, 'flush', fail_flush)
+        if failure.startswith('cancel'):
+            task = asyncio.create_task(pickup(state, picker))
+            try:
+                await asyncio.wait_for(seen.wait(), 2)
+                task.cancel()
+                await asyncio.sleep(0)
+                if failure == 'cancel_twice':
+                    task.cancel()
+                    await asyncio.sleep(0)
+                if failure == 'cancel_cleanup':
+                    await asyncio.wait_for(cleaning.wait(), 2)
+                    assert not task.done()
+                release.set()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            finally:
+                # Even a failed barrier assertion must release the injected
+                # cleanup hold and join the task owned by this test.
+                release.set()
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        else:
+            with pytest.raises(ParkingError, match='could not accept'):
                 await pickup(state, picker)
-        assert rejected
-        assert [(e['direction'], e['status']) for e in state.peer.events[start:]] == [
-            ('inactive', 200), ('sendonly', 200), ('inactive', 200), ('inactive', 200)]
-    elif failure == 'reject':
-        with pytest.raises(ServiceValidationError, match='rejected browser video pickup'):
-            await pickup(state, picker)
-        assert [(e['direction'], e['status']) for e in state.peer.events[start:]] == [
-            ('inactive', 200), ('sendonly', 488), ('inactive', 200)]
-    else:
-        task = asyncio.create_task(pickup(state, picker))
-        await asyncio.wait_for(seen.wait(), 2)
-        task.cancel()
-        await asyncio.sleep(0)
-        if failure == 'cancel_twice':
-            task.cancel()
-            await asyncio.sleep(0)
-        assert not task.done()
-        monkeypatch.setattr(state.peer.phone, 'answer', original_answer)
-        pending[-1]()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        expected = [('inactive', 200), ('inactive', 200)] if failure == 'cancel_held' else [
-            ('inactive', 200), ('sendonly', 200), ('inactive', 200), ('inactive', 200)]
-        assert [(e['direction'], e['status']) for e in state.peer.events[start:]] == expected
-    assert state.peer.video_port == old_port
+    if failure in {'prepare', 'cancel', 'cancel_twice', 'cancel_cleanup'}:
+        assert seen.is_set(), 'The fault must follow actual connection preparation'
+    assert state.peer.events[start:] == []
+    assert state.peer.video_port == old_port and state.client.dialog is old_dialog
+    assert (source.audio.attachment, source.video.attachment,
+        source.audio.stream.rtp_socket, source.video.rtp_socket, source.video.rtcp_socket, source.video.lease) == identities
     assert_retryable(state, picker, application, ports)
-    monkeypatch.setattr(state.peer.phone, 'answer', original_answer)
     await pickup(state, picker)
     assert state.lab.calls.get_session(state.call_id).owner == 'ha_softphone'
+    await verify_resumed_browser_media(state, picker, receive_video=old_dialog.local_video_direction == 'sendrecv')
 
 
 @pytest.mark.parametrize('replacement', ['owner', 'dialog'])
-async def test_superseded_browser_answer_cannot_restore_or_terminate_successor(source_call, monkeypatch, replacement):
-    from custom_components.voip_stack.inbound_answer import AnswerTransaction
+async def test_superseded_browser_connection_cannot_restore_or_terminate_successor(source_call, monkeypatch, replacement):
+    from custom_components.voip_stack.media_connections import DirectBrowserConnection
+    from custom_components.voip_stack.video_media_leg import VideoHoldConnection
     state = source_call
     picker, application = await park_and_picker(state)
     registry = state.lab.calls
-    original_commit = AnswerTransaction.commit
-    successor = SimpleNamespace(stop=AsyncMock())
-    restored, prepared_updates = [], []
     old_ports = set(state.lab.runtime.rtp_port_pool['used'])
-    old_video_port = state.peer.video_port
-    original_prepare = bridge_media_updates.prepare_source_video_update
+    old_dialog = state.client.dialog
+    old_stream = application.media.video_hold.stream
+    original_prepare = DirectBrowserConnection.prepare
+    successors = []
+    offer_count = len(state.peer.events)
 
-    async def prepare(*args, **kwargs):
-        prepared = await original_prepare(*args, **kwargs)
-        prepared_updates.append(prepared)
-        original_restore = prepared.restore
-        async def restore(**kwargs):
-            restored.append(True)
-            return await original_restore(**kwargs)
-        # Track the real production composite, without replacing its behavior.
-        return _ObservePrepared(prepared, restore)
-
-    async def supersede(transaction, *args, **kwargs):
-        result = await original_commit(transaction, *args, claim=lambda: False, **{
-            key: value for key, value in kwargs.items() if key != 'claim'})
+    async def supersede(connection, **options):
+        result = await original_prepare(connection, **options)
         if replacement == 'owner':
+            successor_hold = VideoHoldConnection(old_stream)
+            await successor_hold.start()
+            successor = SimpleNamespace(video_hold=successor_hold, stop=successor_hold.stop)
+            successors.append(successor)
             registry.transition(state.call_id, owner='successor', state='in_call')
             old_media = registry.resource_for(state.call_id, 'relay')
             registry.release_resource(state.call_id, f'relay:{state.call_id}', value=old_media)
             registry.get_session(state.call_id).add_resource('superseded_media', old_media, lambda _reason: old_media.stop())
             registry.attach_relay(state.call_id, successor)
         else:
-            # A later offer owner settles the accepted pending SDP, then
-            # returns the same physical source to parking through real SIP
-            # offers. The obsolete answer must not overwrite this new dialog.
-            assert prepared_updates[-1].commit()
-            for port in (state.client.dialog.local_video_rtp_port, old_video_port):
-                previous = state.client.dialog
-                updated = await state.client.async_prepare_video_reinvite(expected_dialog=previous,
-                    local_video_rtp_port=port, video_formats=(previous.video_format,), video_direction='inactive')
-                assert updated is not None and state.client.commit_prepared_reinvite(previous, updated)
+            # A real, independently accepted direction change wins while the
+            # browser candidate is staged. Its complete audio/video generation
+            # must invalidate the obsolete consumer preparation.
+            from custom_components.voip_stack.sip_local_media import apply_endpoint_local_offer
+            client = state.client
+            async def prepare_successor():
+                return await client.async_prepare_video_reinvite(expected_dialog=old_dialog,
+                    local_video_rtp_port=old_dialog.local_video_rtp_port,
+                    video_formats=(old_dialog.video_format,), video_direction='sendrecv')
+            assert await apply_endpoint_local_offer(client, prepare_successor)
+            assert client.dialog is not old_dialog
+            assert client.dialog.local_video_direction == state.peer.direction == 'sendrecv'
+            successors.append(client.dialog)
         return result
 
-    monkeypatch.setattr(bridge_media_updates, 'prepare_source_video_update', prepare)
-    monkeypatch.setattr(AnswerTransaction, 'commit', supersede)
-    with pytest.raises(ServiceValidationError, match='changed before commit'):
-        await pickup(state, picker)
-    if replacement == 'owner':
-        assert not restored
-        assert registry.get_session(state.call_id).live
-        assert registry.get_session(state.call_id).owner == 'successor'
-        assert registry.resource_for(state.call_id, 'relay') is successor
-    else:
-        assert restored and prepared_updates[-1].superseded
-        assert_retryable(state, picker, application, old_ports)
-        monkeypatch.setattr(AnswerTransaction, 'commit', original_commit)
-        await pickup(state, picker)
-        assert registry.get_session(state.call_id).owner == 'ha_softphone'
+    with monkeypatch.context() as fault:
+        fault.setattr(DirectBrowserConnection, 'prepare', supersede)
+        with pytest.raises(ParkingError, match='could not accept'):
+            await pickup(state, picker)
+    assert registry.get_session(state.call_id).live
     assert not state.client._closing and state.client.dialog is not None
     assert not any(request.method == 'BYE' for request in state.peer.phone.requests)
+    assert get_parking_lot(state.lab.hass).calls['701'].claim is None
     if replacement == 'owner':
-        assert get_parking_lot(state.lab.hass).calls['701'].claim is None
-
-
-
-async def test_current_owner_restore_rejection_still_terminates_failed_call(source_call, monkeypatch):
-    state = source_call
-    picker, _application = await park_and_picker(state)
-    native_transition = state.lab.calls.transition
-    rejected = []
-    native_answer = state.peer.phone.answer
-    restore_rejections = []
-
-    def reject_claim(*args, **kwargs):
-        if kwargs.get('owner') == 'ha_softphone' and kwargs.get('state') == 'in_call' and not rejected:
-            rejected.append(True)
-            return None
-        return native_transition(*args, **kwargs)
-
-    def answer():
-        peer = state.peer
-        request, remote = peer.phone.last_request, peer.phone.remote
-        video = sdp.parse_video_sdp(request.body)
-        if peer.direction != 'inactive' and video['direction'] == 'inactive':
-            restore_rejections.append(True)
-            peer.finish(request, remote, int(video['media_port']), video['direction'], 488)
-            return
-        native_answer()
-
-    monkeypatch.setattr(state.lab.calls, 'transition', reject_claim)
-    monkeypatch.setattr(state.peer.phone, 'answer', answer)
-    with pytest.raises(ServiceValidationError, match='changed before commit'):
+        assert registry.get_session(state.call_id).owner == 'successor'
+        assert registry.resource_for(state.call_id, 'relay') is successors[0]
+        assert successors[0].video_hold.current and old_stream.attachment.owner is successors[0].video_hold
+    else:
+        assert state.client.dialog is successors[0]
+        assert len(state.peer.events) == offer_count + 1
+        assert state.client.dialog.local_video_rtp_port == old_dialog.local_video_rtp_port
+        assert_retryable(state, picker, application, old_ports)
         await pickup(state, picker)
-    assert rejected and restore_rejections
+        assert registry.get_session(state.call_id).owner == 'ha_softphone'
+        await verify_resumed_browser_media(state, picker, receive_video=True)
+
+
+async def test_failure_after_retiring_previous_application_terminates_current_call(source_call, monkeypatch):
+    state = source_call
+    picker, application = await park_and_picker(state)
+    original_release = type(application).release_media_for_forward
+    retired = []
+
+    async def fail_after_retirement(actual):
+        await original_release(actual)
+        if actual is not application:
+            return
+        retired.append(True)
+        raise RuntimeError('injected failure after committed application retirement')
+
+    monkeypatch.setattr(type(application), 'release_media_for_forward', fail_after_retirement)
+    with pytest.raises(ParkingError, match='could not accept'):
+        await pickup(state, picker)
+    assert retired
     await wait_until(lambda: not state.lab.calls.sessions)
     assert not state.lab.runtime.rtp_port_pool['used']
     assert not get_parking_lot(state.lab.hass).calls
     assert not state.lab.runtime.endpoints.get(picker.endpoint_id).active_call_id
-
-
-class _ObservePrepared:
-    def __init__(self, prepared, restore):
-        self.prepared, self.restore = prepared, restore
-    @property
-    def candidate(self):
-        return self.prepared.candidate
-    @property
-    def superseded(self):
-        return self.prepared.superseded
-    def commit(self):
-        return self.prepared.commit()

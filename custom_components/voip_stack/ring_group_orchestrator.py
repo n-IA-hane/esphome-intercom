@@ -37,12 +37,6 @@ from .fsm import (
     sip_failure_response as _sip_failure_response,
 )
 from .groups import GROUP_TYPE_RING
-from .inbound_answer import (
-    async_commit_runtime_answer,
-)
-from .media_ports import (
-    allocate_sip_rtp_port as _allocate_sip_rtp_port,
-)
 from .outbound_attempts import (
     BrowserLeg,
     OutboundLeg,
@@ -64,13 +58,12 @@ from .group_candidates import (
     GroupCandidates,
     async_prepare_group_candidates,
 )
-from .ring_group_fork import build_ring_group_fork, group_leg_observer, run_owned_ring_group_fork
+from .ring_group_fork import build_ring_group_fork, group_leg_closer, group_leg_observer, run_owned_ring_group_fork
 from .route_abort import (
     RouteAbortContext,
     RouteAbortIntent,
     async_abort_route,
 )
-from .core.sdp import build_answer_directional
 from .sip_runtime import send_final_response as _sip_send_final_response
 
 if TYPE_CHECKING:
@@ -347,6 +340,7 @@ async def run_ring_group_call(
         return
 
     leg_state = group_leg_observer(hass, registry, session)
+    close_leg = group_leg_closer(registry, session)
     from .local_redirect import LocalAccountRedirect
 
     redirect = LocalAccountRedirect(
@@ -362,7 +356,8 @@ async def run_ring_group_call(
             route_kind=route_kind, origin_endpoint_id=origin_endpoint_id if ha_origin else "",
             source_endpoint_id=source_endpoint_id, origin_media_client_id=origin_media_client_id,
             ring_endpoint_ids=tuple(leg.endpoint_id for leg in browser_legs)),
-        on_leg_state=leg_state, overall_timeout=ring_policy.overall_timeout,
+        on_leg_state=leg_state, on_leg_close=close_leg,
+        overall_timeout=ring_policy.overall_timeout,
     )
 
     (
@@ -376,6 +371,7 @@ async def run_ring_group_call(
         browser_legs=browser_legs,
         preflight_failures=preflight_failures,
         on_leg_state=leg_state,
+        on_leg_close=close_leg,
         follow_redirect=redirect.follow,
     )
 
@@ -569,98 +565,55 @@ async def run_ring_group_call(
                 if winner.pickup:
                     publish_bridge_projection(hass, session, event_type="picked_up", route_kind="pickup")
                 return
+            from .browser_answer_media import prepare_browser_answer_media
             from .config import transport_config
             from .const import CONF_VIDEO_CAMERA_SEND
-            from .core.sdp import browser_video_send_supported, constrained_video_direction
-            from .media_ports import reserve_sip_video_media
-            from .sip_server_state import answered_media_contract
+            from .inbound_answer import AnswerTransaction, bind_final_response, confirm_existing_caller_leg
 
             endpoint = endpoint_registry.get(winner.endpoint_id)
             accept_video = bool(browser_decision.get("accept_video", True)) and (
                 endpoint is None or endpoint.supports("video"))
             camera_send = bool(accept_video and transport_config(hass).get(CONF_VIDEO_CAMERA_SEND, False)
                 and browser_decision.get("send_video", False))
-            video_direction = (constrained_video_direction(invite.video_format.direction,
-                allow_send=bool(camera_send and browser_video_send_supported(invite.video_format)
-                    and not invite.remote_video_connection_held))
-                if accept_video and invite.video_format is not None else "inactive")
-            reservation = None
-            video_rtp_socket = video_rtcp_socket = None
-            local_video_rtp_port = 0
-            video_failure_reason = ""
-            if invite.video_format is not None and accept_video:
-                try:
-                    reservation, video_rtp_socket, video_rtcp_socket = reserve_sip_video_media(hass)
-                    local_rtp_port, local_video_rtp_port = reservation.ports
-                except (OSError, RuntimeError) as err:
-                    _LOGGER.warning("SIP fork video socket unavailable, answering audio-only: %s", err)
-                    video_failure_reason = "local_video_resources_unavailable"
-                    local_rtp_port = _allocate_sip_rtp_port(hass)
-                    video_direction = "inactive"
-            else:
-                local_rtp_port = _allocate_sip_rtp_port(hass)
-            media = {
-                "invite": invite,
-                "local_video_rtp_port": local_video_rtp_port,
-                "video_direction": video_direction,
-                "camera_send_authorized": camera_send,
-                "video_rtp_socket": video_rtp_socket,
-                "video_rtcp_socket": video_rtcp_socket,
-                "rtp_reservation": reservation,
-                "video_failure_reason": video_failure_reason,
-                "local_rtp_port": local_rtp_port,
-                "endpoint_id": winner.endpoint_id,
-                "media_client_id": winner_media_client_id,
-            }
-            try:
-                answer = build_answer_directional(
-                    local_ip,
-                    local_ip,
-                    local_rtp_port,
-                    invite.send_format,
-                    invite.recv_format,
-                    recv_formats=invite.recv_formats, send_formats=invite.send_formats,
-                    audio_rtcp=invite.audio_rtcp_min_interval > 0, remote_sdp=invite.remote_sdp, dtmf_direction=getattr(invite, "dtmf_direction", None),
-                    video_port=local_video_rtp_port,
-                    video_format=invite.answer_video_format if accept_video else None,
-                    video_direction=video_direction,
-                )
-                answered_invite = answered_media_contract(invite, answer)
-                media["invite"] = answered_invite
-                registry.take_pending_invite(invite.call_id)
-                registry.attach_media(invite.call_id, media)
-            except BaseException:
-                from .media_reservation import release_media_reservation
-                release_media_reservation(media)
-                raise
-            registry.add_leg(
-                invite.call_id,
-                f"browser:{winner.endpoint_id}",
-                role="ha_softphone",
-                state=CallState.IN_CALL.value,
+            prepared = await prepare_browser_answer_media(
+                hass, authoritative_session, invite, local_ip=local_ip,
+                endpoint_id=winner.endpoint_id, media_client_id=winner_media_client_id,
+                accept_video=accept_video, camera_send=camera_send,
             )
-            if not (
-                await async_commit_runtime_answer(
-                    registry,
-                    invite.call_id,
-                    answer,
-                    send_final_response=_sip_send_final_response,
-                    response_context=hass,
-                    owner="ha_softphone",
-                    caller=invite.caller,
-                    callee=entry.display_name,
-                    route_kind=route_kind,
-                    endpoint_id=winner.endpoint_id,
-                    dest_endpoint_id=winner.endpoint_id,
+            media = prepared.media
+            answered_invite = media["invite"]
+            transaction = AnswerTransaction(authoritative_session,
+                bind_final_response(_sip_send_final_response, hass,
+                    authoritative_session.token, answered_invite))
+
+            def publish_answer():
+                claimed = registry.transition(
+                    invite.call_id, state=CallState.IN_CALL.value, owner="ha_softphone",
+                    caller=invite.caller, callee=entry.display_name, route_kind=route_kind,
+                    endpoint_id=winner.endpoint_id, dest_endpoint_id=winner.endpoint_id,
                     media_client_id=winner_media_client_id,
-                    media_contract=answered_invite,
+                    expected_generation=authoritative_session.generation,
                 )
-            ).committed:
-                await _rollback_route(
-                    TerminalReason.PROTOCOL_ERROR.value,
-                    settle=False,
-                )
+                if claimed is None:
+                    return False
+                registry.add_leg(invite.call_id, f"browser:{winner.endpoint_id}",
+                    role="ha_softphone", state=CallState.IN_CALL.value)
+                confirm_existing_caller_leg(registry, claimed, invite.call_id)
+                registry.take_pending_invite(invite.call_id)
+                return True
+
+            try:
+                result = await transaction.commit(prepared.answer_sdp,
+                    claim=lambda: prepared.commit(publish=publish_answer),
+                    response_already_sent=prepared.response_already_sent)
+            except BaseException:
+                await prepared.rollback()
+                raise
+            if not result.committed:
+                await prepared.rollback()
+                await _rollback_route(TerminalReason.PROTOCOL_ERROR.value, settle=False)
                 return
+            await prepared.retire_previous()
             winner_leg_id = f"browser:{winner.endpoint_id}"
             observe_phone_leg_projection(
                 hass,
@@ -671,20 +624,7 @@ async def run_ring_group_call(
                 leg_id=winner_leg_id,
                 peer_name=invite.caller,
                 direction="incoming",
-                selected_tx_format=invite.send_format.audio_format.wire_token(),
-                selected_rx_format=invite.recv_format.audio_format.wire_token(),
-                selected_tx_rtp_format=invite.send_format.wire_token(),
-                selected_rx_rtp_format=invite.recv_format.wire_token(),
-                audio_mode="full_duplex",
-                video_active=bool(local_video_rtp_port and video_direction != "inactive"),
-                video_requested=invite.video_format is not None,
-                video_negotiated=bool(local_video_rtp_port),
-                video_status="degraded" if video_failure_reason else "active" if local_video_rtp_port else "inactive",
-                video_failure_reason=video_failure_reason,
-                video_format=answered_invite.video_format.wire_token() if answered_invite.video_format else "",
-                video_send_format=answered_invite.send_video_format.wire_token() if answered_invite.send_video_format else "",
-                video_receive_format=answered_invite.recv_video_format.wire_token() if answered_invite.recv_video_format else "",
-                video_direction=video_direction,
+                **prepared.media_projection,
                 route_kind=route_kind,
                 sip_status_code=200,
                 last_sip_event="SIP_RESPONSE",
@@ -699,10 +639,7 @@ async def run_ring_group_call(
                 dialed_target=entry.display_name,
                 connected_party=connected_party,
                 answered_by=connected_party,
-                selected_tx_format=invite.send_format.audio_format.wire_token(),
-                selected_rx_format=invite.recv_format.audio_format.wire_token(),
-                selected_tx_rtp_format=invite.send_format.wire_token(),
-                selected_rx_rtp_format=invite.recv_format.wire_token(),
+                **prepared.media_projection,
                 sip_status_code=200,
                 last_sip_event="SIP_RESPONSE",
                 route_kind=route_kind,
@@ -735,13 +672,7 @@ async def run_ring_group_call(
                 settle=False,
             )
             return
-        source_relay_port, dest_relay_port = winner.ports.ports
         preanswered = registry.resource_for(invite.call_id, "preanswered") or {}
-        source_reservation = preanswered.get("rtp_reservation")
-        reservations = (winner.ports,)
-        if source_reservation is not None and source_reservation is not winner.ports:
-            source_relay_port = source_reservation.ports[0]
-            reservations = (source_reservation, winner.ports)
         dialed_target = entry.display_name or invite.target
         connected_party = counterpart_display(
             winner.client.connected_party, fallback=winner.member or invite.target,
@@ -754,14 +685,7 @@ async def run_ring_group_call(
             BridgeCommitData(
                 invite=invite,
                 winner=winner,
-                source_relay_port=source_relay_port,
-                dest_relay_port=dest_relay_port,
                 local_ip=local_ip,
-                release_port_pairs=tuple(item.ports for item in reservations),
-                detach_reservations=reservations,
-                enable_video_transcoding=bool(
-                    runtime.config.get(CONF_VIDEO_TRANSCODING, False)
-                ),
                 local_endpoint_id=origin_endpoint_id,
             ),
             BridgeCommitPolicy(
@@ -773,7 +697,7 @@ async def run_ring_group_call(
                 origin=call_ingress,
                 expected_generation=call_generation,
                 local_source=ha_origin,
-                consume_pending_source=source_reservation is not None,
+                consume_pending_source=bool(preanswered),
                 response_already_sent=bool(preanswered.get("final_response_sent", False)),
                 answer_owner="ha_softphone" if ha_origin else "bridge",
                 endpoint_id=origin_endpoint_id if ha_origin else "",
@@ -794,10 +718,7 @@ async def run_ring_group_call(
             dialed_target=dialed_target,
             connected_party=connected_party,
             answered_by=connected_party,
-            selected_tx_format=invite.send_format.audio_format.wire_token(),
-            selected_rx_format=invite.recv_format.audio_format.wire_token(),
-            selected_tx_rtp_format=invite.send_format.wire_token(),
-            selected_rx_rtp_format=invite.recv_format.wire_token(),
+            **committed.media_projection,
             sip_status_code=200,
             last_sip_event="SIP_RESPONSE",
             route_kind=route_kind,
@@ -818,10 +739,7 @@ async def run_ring_group_call(
                 dialed_target=dialed_target,
                 connected_party=connected_party,
                 answered_by=connected_party,
-                selected_tx_format=invite.recv_format.audio_format.wire_token(),
-                selected_rx_format=invite.send_format.audio_format.wire_token(),
-                selected_tx_rtp_format=invite.recv_format.wire_token(),
-                selected_rx_rtp_format=invite.send_format.wire_token(),
+                **committed.browser_media_projection,
                 audio_mode="full_duplex",
                 route_kind=route_kind,
                 sip_status_code=200,

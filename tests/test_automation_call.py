@@ -36,7 +36,7 @@ async def test_automation_idle_deadline_uses_the_session_resource_owner(applicat
 
 
 @pytest.fixture
-def application(hass, monkeypatch, socket_enabled):
+async def application(hass, monkeypatch, socket_enabled):
     from pytest_homeassistant.common import MockConfigEntry
     from custom_components.voip_stack.duration_config import initialize_duration_config
     configured = MockConfigEntry(domain="voip_stack", version=7, minor_version=7,
@@ -44,6 +44,15 @@ def application(hass, monkeypatch, socket_enabled):
     configured.add_to_hass(hass)
     registry = SipEndpointRuntime(allow_dark_sessions=True)
     registry.activate()
+    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.media_leg import MediaStream
+    endpoints = EndpointRegistry()
+    configured.runtime_data = VoipStackRuntime(transport_config=entry_transport_config(configured),
+        assist_config={}, trunk_config={}, endpoints=endpoints,
+        phones=PhoneAdapterRegistry(hass, endpoints), sip=registry)
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.1", 0))
     peer.setblocking(False)
@@ -52,10 +61,19 @@ def application(hass, monkeypatch, socket_enabled):
         port = probe.getsockname()[1]
     released = []
     reservation = media_ports.RtpPortReservation(hass, (port, port + 2))
-    monkeypatch.setattr(
-        media_ports, "release_sip_rtp_port_pair", lambda _h, pair: released.append(pair)
-    )
-    monkeypatch.setattr(local_application.RtpPortReservation, "allocate", lambda _h: reservation)
+    close_stream = MediaStream.close
+    closed_legs = set()
+    async def observe_close(stream):
+        first = stream.local_port == port and id(stream) not in closed_legs
+        if first:
+            closed_legs.add(id(stream))
+        await close_stream(stream)
+        if first:
+            released.append(stream.local_port)
+    monkeypatch.setattr(MediaStream, "close", observe_close)
+    allocate = local_application.RtpPortReservation.allocate
+    monkeypatch.setattr(local_application.RtpPortReservation, "allocate", lambda _h: (
+        reservation if not reservation.released else allocate(_h)))
     monkeypatch.setattr(module, "call_registry", lambda _h: registry)
     monkeypatch.setattr(local_application, "call_registry", lambda _h: registry)
     monkeypatch.setattr(local_application, "publish_bridge_projection", Mock())
@@ -92,8 +110,12 @@ def application(hass, monkeypatch, socket_enabled):
     registry.own_resource(
         invite.call_id, f"automation:{invite.call_id}", app, app.close
     )
-    yield app, registry, peer, released
-    peer.close()
+    try:
+        yield app, registry, peer, released
+    finally:
+        await registry.shutdown()
+        reservation.release()
+        peer.close()
 
 
 def service(app, *, context=None, **data):
@@ -487,12 +509,20 @@ async def test_browser_forward_preparation_failure_preserves_original_playback(a
     key = f"browser_playback:{app.session.call_id}"
     registry.own_resource(app.session.call_id, key, playback, playback.close, stage=CleanupStage.MEDIA)
     target = PhoneEndpoint(endpoint_id="target-browser", name="Target", device_id="target-device", kind="browser")
+    from custom_components.voip_stack.runtime_data import require_runtime_data
+    require_runtime_data(app.hass).endpoints.register(target)
     runtime = SimpleNamespace(hass=app.hass, local_ip="127.0.0.1")
+    browser_owners = {}
     monkeypatch.setattr(handoff, "require_runtime_data", lambda _h: SimpleNamespace(
-        media=SimpleNamespace(owners_for=lambda _kind: {})))
+        media=SimpleNamespace(owners_for=lambda _kind: browser_owners, sessions_for=lambda _kind: {})))
     monkeypatch.setattr(handoff, "publish_phone_projection", Mock())
     if failure_stage == "source":
-        monkeypatch.setattr(handoff.LocalMediaBridge, "prepare", AsyncMock(side_effect=RuntimeError("source media witness")))
+        released = asyncio.Event()
+        browser_owners[f"{target.endpoint_id}|{app.session.call_id}"] = SimpleNamespace(
+            released=released, client_id="", revoke=released.set)
+        monkeypatch.setattr(BrowserPlayback, "wait_ready", AsyncMock())
+        from custom_components.voip_stack.browser_media_connection import BrowserConnectionPlan
+        monkeypatch.setattr(BrowserConnectionPlan, "prepare", AsyncMock(side_effect=RuntimeError("source media witness")))
     else:
         # Use the actual reserved UDP socket path before failing admission.
         monkeypatch.setattr(BrowserPlayback, "wait_ready", AsyncMock(side_effect=RuntimeError("readiness media witness")))
@@ -521,10 +551,13 @@ async def test_local_announcement_decodes_negotiated_rtp_dtmf_once(application):
         received = []
         app.media.on_dtmf = lambda side, digit, transport: received.append((side, digit, transport))
         packet = rtp.build_packet(rtp.RtpPacket(payload_type=100, sequence=1, timestamp=1000, ssrc=123, payload=b"\x01\x80\x00\xa0"))
-        app.media.handle_rtp(packet, peer.getsockname())
-        app.media.handle_rtp(packet, peer.getsockname())
+        await app.hass.loop.sock_sendto(peer, packet, ("127.0.0.1", app.media.local_rtp_port))
+        await app.hass.loop.sock_sendto(peer, packet, ("127.0.0.1", app.media.local_rtp_port))
+        async with asyncio.timeout(1):
+            while not received:
+                await asyncio.sleep(0)
         assert received == [("left", "1", "rtp_event")]
-        assert app.media.counters["drop_payload_type"] == 0
+        assert app.media.counters["drop_payload"] == 0
     finally:
         await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
 

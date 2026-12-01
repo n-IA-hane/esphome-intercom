@@ -121,6 +121,9 @@ async def _async_cleanup_sip_runtime_impl(
                 _LOGGER.debug("Ignoring SIP client terminate cleanup error", exc_info=True)
         try:
             await client.close()
+            wait_media_closed = getattr(client, "wait_media_closed", None)
+            if wait_media_closed is not None:
+                await wait_media_closed()
             result.client_closed = True
         except asyncio.CancelledError:
             _LOGGER.debug("SIP client close cleanup was internally cancelled")

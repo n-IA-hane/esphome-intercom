@@ -170,6 +170,8 @@ def call_registry(hass: HomeAssistant) -> SipEndpointRuntime:
             )
         )
     runtime.sip.bind_endpoint_registry(runtime.endpoints)
+    from .media_signaling import ensure_leg_signaling
+    runtime.sip.media_signaling_factory = lambda client: ensure_leg_signaling(hass, client)
     from .call_projection import bind_state_publisher
 
     bind_state_publisher(hass, runtime.sip)

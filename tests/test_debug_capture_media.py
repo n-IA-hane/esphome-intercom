@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from .permanent_media_support import make_memory_relay, close_relay, MemoryDatagramTransport
+
 from .voip_phase1_support import _load_audio_ws_runtime_module, _load_intercom_module
 
 
@@ -24,7 +26,7 @@ async def test_relay_writes_private_capture_in_selected_media_directory(tmp_path
     bridge = _load_intercom_module("sip_rtp_bridge")
     fmt = audio.AudioFormat(16000, "s16le", 1, 20)
     directory = tmp_path / "media" / "voip_stack" / "debug"
-    relay = bridge.SipRtpRelay(
+    relay = make_memory_relay(
         left=bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
         right=bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
         left_port=42000, right_port=42002,
@@ -32,6 +34,8 @@ async def test_relay_writes_private_capture_in_selected_media_directory(tmp_path
     )
     relay._capture_pcm("left", bytes(fmt.nominal_frame_bytes))
     await relay.stop()
+    assert not relay.left_media.closed and not relay.right_media.closed
+    await close_relay(relay)
     assert len(list(directory.glob("*.wav"))) == 2
     assert directory.stat().st_mode & 0o777 == 0o700
     assert all(path.stat().st_mode & 0o777 == 0o600 for path in directory.iterdir())
@@ -44,17 +48,17 @@ async def test_unavailable_capture_does_not_interrupt_rtp_or_cleanup(tmp_path, d
     rtp = _load_intercom_module("rtp")
     captures = _load_intercom_module("debug_capture")
     fmt = audio.AudioFormat(16000, "s16le", 1, 20)
-    released = []
     directory = tmp_path / "blocked" if destination_available else None
-    relay = bridge.SipRtpRelay(
+    relay = make_memory_relay(
         left=bridge.RtpPeer("127.0.0.2", 40000, 96, fmt),
         right=bridge.RtpPeer("127.0.0.3", 41000, 96, fmt),
         left_port=42000, right_port=42002,
-        debug_capture=True, capture_directory=directory, on_release=released.append,
+        debug_capture=True, capture_directory=directory,
     )
-    transport = Mock()
-    relay.right_transport = transport
-    relay.handle_packet("left", rtp.build_packet(rtp.RtpPacket(
+    transport = MemoryDatagramTransport()
+    transport.sendto = Mock(wraps=transport.sendto)
+    relay.right_media.stream.rtp_transport = transport
+    relay.left_media.stream.receive(rtp.build_packet(rtp.RtpPacket(
         96, 1, 0, 123, bytes(fmt.nominal_frame_bytes))), ("127.0.0.2", 40000))
     assert transport.sendto.call_count == 1
     if destination_available:
@@ -68,7 +72,9 @@ async def test_unavailable_capture_does_not_interrupt_rtp_or_cleanup(tmp_path, d
         await relay.stop()
         assert "no Home Assistant media directory" in caplog.text
     await relay.stop()
-    assert released == [(42000, 42002)]
+    assert not relay.left_media.closed and not relay.right_media.closed
+    await close_relay(relay)
+    assert relay.left_media.closed and relay.right_media.closed
     assert captures.debug_capture_pending_writes() == 0
     assert not list(tmp_path.iterdir())
 

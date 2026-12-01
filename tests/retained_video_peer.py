@@ -23,7 +23,7 @@ from .test_owned_video_hold_sequence_ha import BrowserBoundary, HeldEndpointPeer
 from .test_video_originate_unknown_ha import set_configured_video_policy
 
 
-async def remote_video_offer(state, monkeypatch, *, enabled, sequence):
+async def remote_video_offer(state, monkeypatch, *, enabled, sequence, direction="sendrecv"):
     """The registered source authors its own standard in-dialog video reoffer."""
     previous = state.client.dialog if state.role == "UAC" else state.owned.server.invite_for_call(state.call_id)
     peer_dialog = state.client.dialog if state.role == "UAC" else state.native_caller.dialog
@@ -32,6 +32,8 @@ async def remote_video_offer(state, monkeypatch, *, enabled, sequence):
     remote_uri = peer_dialog.remote_uri if state.role == "UAC" else peer_dialog.local_uri
     local_tag = ids.local_tag if state.role == "UAC" else ids.remote_tag
     remote_tag = ids.remote_tag if state.role == "UAC" else ids.local_tag
+    destination = (state.peer.phone.remote if state.role == "UAC" else
+        (peer_dialog.remote_host, peer_dialog.remote_sip_port))
     replies = asyncio.Queue()
     native_receive = state.peer.phone.datagram_received
 
@@ -55,9 +57,9 @@ async def remote_video_offer(state, monkeypatch, *, enabled, sequence):
             f"m=audio {state.peer.phone.rtp_socket.getsockname()[1]} RTP/AVP {state.peer.phone.payload_type}\r\n"
             f"a=rtpmap:{state.peer.phone.payload_type} L16/16000/1\r\na=ptime:10\r\na=sendrecv\r\n"
             f"m=video {video_port} RTP/AVP 26\r\na=rtpmap:26 JPEG/90000\r\n"
-            f"a={'sendrecv' if enabled else 'inactive'}\r\n")
+            f"a={direction if enabled else 'inactive'}\r\n")
         state.peer.phone.transport.sendto(sip.build_request("INVITE", local_uri, headers, body.encode()),
-            state.peer.phone.remote)
+            destination)
         async with asyncio.timeout(2):
             while True:
                 reply = await replies.get()
@@ -65,7 +67,7 @@ async def remote_video_offer(state, monkeypatch, *, enabled, sequence):
                     break
         ack = [(name, value) for name, value in headers if name not in {"CSeq", "Content-Type"}]
         ack.append(("CSeq", f"{sequence} ACK"))
-        state.peer.phone.transport.sendto(sip.build_request("ACK", local_uri, ack), state.peer.phone.remote)
+        state.peer.phone.transport.sendto(sip.build_request("ACK", local_uri, ack), destination)
         await wait_until(lambda: (state.client.dialog if state.role == "UAC" else
             state.owned.server.invite_for_call(state.call_id)) is not previous or reply.status_code != 200)
         return reply
@@ -205,7 +207,7 @@ async def retained_source_call(lab, monkeypatch, request):
         tasks.append(asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, boundary, audio,
             endpoint_id=endpoint.endpoint_id)))
         await asyncio.wait_for(boundary.ready.wait(), 2)
-        await wait_until(lambda: audio.handoff_transport is not None)
+        await wait_until(lambda: audio.audio_leg.stream.rtp_transport is not None)
         video = video_ws_view._active_video_session(lab.hass, endpoint.endpoint_id)
         video_boundary = BrowserBoundary()
 
@@ -220,7 +222,7 @@ async def retained_source_call(lab, monkeypatch, request):
             assert video is None and client.dialog.video_format is None
         else:
             assert video is not None and video.video_format.encoding == encoding
-            video_ws_view._detach_video_socket(lab.hass, video)
+            video_ws_view._bind_video_stream(lab.hass, video)
             tasks.append(asyncio.create_task(run_video()))
             await asyncio.wait_for(video_boundary.ready.wait(), 2)
         owned = OwnedSipSource.capture(lab.hass, lab.calls.get_session(call_id), endpoint.endpoint_id)

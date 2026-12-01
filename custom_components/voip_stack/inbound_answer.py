@@ -254,6 +254,21 @@ def confirm_existing_caller_leg(runtime: CallRuntimeApi, session: EndpointCallSe
             state=CallState.IN_CALL.value, generation=session.generation)
 
 
+def claim_runtime_answer(runtime, session, *, owner, caller="", callee="",
+                         route_kind="", endpoint_id="", source_endpoint_id="",
+                         dest_endpoint_id="", media_client_id="") -> bool:
+    """Publish the answer policy inside the caller's synchronous transaction."""
+    claimed = runtime.transition(session.call_id, state=CallState.IN_CALL.value,
+        owner=owner, caller=caller, callee=callee, route_kind=route_kind,
+        expected_generation=session.generation, endpoint_id=endpoint_id,
+        source_endpoint_id=source_endpoint_id, dest_endpoint_id=dest_endpoint_id,
+        media_client_id=media_client_id)
+    if claimed is None:
+        return False
+    confirm_existing_caller_leg(runtime, claimed, session.call_id)
+    return True
+
+
 async def async_commit_runtime_answer(
     runtime: CallRuntimeApi,
     call_id: str,
@@ -280,23 +295,10 @@ async def async_commit_runtime_answer(
     if media_contract is None:
         media_contract = runtime.artifact_for(call_id, "caller_invite")
     def claim() -> bool:
-        claimed = runtime.transition(
-            call_id,
-            state=CallState.IN_CALL.value,
-            owner=owner,
-            caller=caller,
-            callee=callee,
-            route_kind=route_kind,
-            expected_generation=session.generation,
-            endpoint_id=endpoint_id,
-            source_endpoint_id=source_endpoint_id,
-            dest_endpoint_id=dest_endpoint_id,
-            media_client_id=media_client_id,
-        )
-        if claimed is None:
-            return False
-        confirm_existing_caller_leg(runtime, claimed, call_id)
-        return True
+        return claim_runtime_answer(runtime, session, owner=owner, caller=caller,
+            callee=callee, route_kind=route_kind, endpoint_id=endpoint_id,
+            source_endpoint_id=source_endpoint_id, dest_endpoint_id=dest_endpoint_id,
+            media_client_id=media_client_id)
 
     return await async_commit_answer(
         session,

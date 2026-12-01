@@ -165,6 +165,8 @@ class SipEndpointRuntime(CallRuntimeApi):
         self.calls: dict[str, EndpointCallSession] = {}
         self.sessions = self.calls
         self.leg_index: dict[str, str] = {}
+        self.media_legs: dict[object, Any] = {}
+        self._pending_media_legs: dict[object, tuple[Any, str]] = {}
         self.terminated_call_ids: OrderedDict[
             str, tuple[int, CallEventContext | None]
         ] = OrderedDict()
@@ -185,6 +187,7 @@ class SipEndpointRuntime(CallRuntimeApi):
         self.refer_call: Any | None = None
         self.start_ring_group_from_ha: Any | None = None
         self.ring_conference_members_from_ha: Any | None = None
+        self.media_signaling_factory = None
 
     @property
     def active(self) -> bool:
@@ -487,6 +490,8 @@ class SipEndpointRuntime(CallRuntimeApi):
             stage=CleanupStage.MEDIA,
         ):
             raise RuntimeError(f"call session {call_id!r} is unavailable")
+        from .media_signaling import publish_connection_identity
+        publish_connection_identity(getattr(relay, "prepared_attachments", ()))
 
     @committed_operation
     def claim_endpoint(
@@ -613,7 +618,10 @@ class SipEndpointRuntime(CallRuntimeApi):
                 raise RuntimeError("handoff claim owner changed")
             endpoint = self._endpoint_registry.get(endpoint_id)
             if endpoint is not None and endpoint.active_call_id != owner:
-                self._endpoint_registry.release_call(endpoint_id, endpoint.active_call_id, remaining_call_id=owner)
+                if endpoint.active_call_id:
+                    self._endpoint_registry.release_call(endpoint_id, endpoint.active_call_id, remaining_call_id=owner)
+                else:
+                    self._endpoint_registry.claim_call(endpoint_id, owner)
 
     @committed_operation
     def transfer_endpoint_claim(self, source_id: str, destination_id: str, endpoint_id: str) -> None:
@@ -782,6 +790,63 @@ class SipEndpointRuntime(CallRuntimeApi):
         )
         return False, None
 
+    @staticmethod
+    def _media_identity(call_id, leg_id):
+        # A SIP wire Call-ID identifies a dialog across session reparenting.
+        # Browser/local IDs identify an endpoint, which may have several calls.
+        identity = str(leg_id or "").strip()
+        return (str(call_id), identity) if identity.startswith(("browser:", "local:")) else identity
+
+    def get_leg_media(self, call_id, leg_id):
+        session_id = self.resolve_session_id(call_id)
+        return self.media_legs.get(self._media_identity(session_id, leg_id))
+
+    def attach_leg_media(self, call_id, leg_id, kind, stream):
+        """Attach transport ownership to the exact signaling leg.
+
+        Preparation can precede publication of the CallLeg. Its temporary
+        cleanup is promoted, once, when observe_leg installs that same leg.
+        """
+        from .media_leg import MediaLeg
+
+        session = self.get_session(self.resolve_session_id(call_id))
+        if session is None or not session.live:
+            raise RuntimeError("The call ended before media preparation")
+        clean_leg_id = str(leg_id or "").strip()
+        if not clean_leg_id:
+            raise ValueError("A media owner requires its exact signaling leg")
+        identity = self._media_identity(session.call_id, clean_leg_id)
+        media = self.media_legs.get(identity)
+        if media is None or media.closed:
+            def forget(value):
+                if self.media_legs.get(identity) is value:
+                    self.media_legs.pop(identity, None)
+                    self._pending_media_legs.pop(identity, None)
+            media = MediaLeg(identity, on_close=forget)
+            self.media_legs[identity] = media
+        media.attach_stream(kind, stream)
+        leg = session.legs.get(clean_leg_id)
+        if leg is not None:
+            if leg.media is not None and leg.media is not media:
+                raise RuntimeError("The signaling leg already owns different media")
+            leg.media = media
+            if kind == "audio" and leg.signaling is not None:
+                stream.signaling = leg.signaling
+            if kind == "audio" and hasattr(leg.dialog, "audio_media"):
+                leg.dialog.audio_media = stream
+            self._promote_leg_media(identity)
+        elif identity not in self._pending_media_legs:
+            name = f"media_leg:{identity}"
+            session.add_resource(name, media, media.close, stage=CleanupStage.RESERVATION)
+            self._pending_media_legs[identity] = (session, name)
+        return media
+
+    def _promote_leg_media(self, identity):
+        pending = self._pending_media_legs.pop(identity, None)
+        if pending is not None:
+            session, name = pending
+            session.release_resource(name, value=self.media_legs.get(identity))
+
     def observe_leg(
         self,
         call_id: str,
@@ -834,6 +899,13 @@ class SipEndpointRuntime(CallRuntimeApi):
             leg.dialog = dialog
         if media is not None:
             leg.media = media
+        else:
+            identity = self._media_identity(session.call_id, clean_leg_id)
+            if identity in self.media_legs:
+                leg.media = self.media_legs[identity]
+                self._promote_leg_media(identity)
+        if leg.media is not None and leg.media.audio is not None and hasattr(leg.dialog, "audio_media"):
+            leg.dialog.audio_media = leg.media.audio
         if closer is not None:
             leg.closer = closer
         session.revision += 1

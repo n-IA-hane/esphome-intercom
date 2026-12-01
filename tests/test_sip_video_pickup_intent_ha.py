@@ -54,7 +54,7 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
     monkeypatch.setattr(softphone_originate, '_ha_advertise_host', AsyncMock(return_value='127.0.0.1'))
     monkeypatch.setattr(softphone_originate, '_resolve_target_device', AsyncMock(return_value=None))
     captured = defaultdict(list)
-    native_start = SipVideoRtpRelay.start
+    native_activate = SipVideoRtpRelay.activate
 
     class CaptureTransport:
         def __init__(self, transport, key):
@@ -66,13 +66,13 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
         def __getattr__(self, name):
             return getattr(self.transport, name)
 
-    async def capture_start(relay):
-        await native_start(relay)
+    def capture_activate(relay):
+        native_activate(relay)
         for key, transport in tuple(relay._transports.items()):
             if not key[1] and not isinstance(transport, CaptureTransport):
                 relay._transports[key] = CaptureTransport(transport, key[0])
 
-    monkeypatch.setattr(SipVideoRtpRelay, 'start', capture_start)
+    monkeypatch.setattr(SipVideoRtpRelay, 'activate', capture_activate)
     tasks, writers, evidence = [], [], {}
     call_id = ''
 
@@ -140,7 +140,7 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
         assert video is not None and not video.can_send and video.can_receive
         if source_client is not None:
             source_client.audio_rtp_socket = None
-        video_ws_view._detach_video_socket(runtime.hass, video)
+        video_ws_view._bind_video_stream(runtime.hass, video)
         audio_writer, video_writer = Browser(), Browser()
         writers.extend((audio_writer, video_writer))
         tasks.append(asyncio.create_task(audio_ws_view._run_audio_session(runtime.hass, audio_writer, audio,
@@ -160,8 +160,10 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
             f'/transfer sip:700@127.0.0.1:{runtime.runtime.transport_config["sip_port"]}')
         await wait_for(lambda: '701' in lot.calls and not runtime.runtime.endpoints.get('transfer_c').active_call_id)
         application = runtime.calls.resource_for(call_id, 'parking')
-        held = application.media.video_relay
-        assert held is not None
+        held = application.media.video_hold
+        assert held is not None and held.current
+        retained_stream = held.stream
+        retained_fds = (retained_stream.rtp_socket.fileno(), retained_stream.rtcp_socket.fileno())
         assert peer_offer() is accepted_offer
         before = {side: len(captured[side]) for side in ('left', 'right')}
         await asyncio.to_thread(video_picker.dial, '701')
@@ -177,7 +179,7 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
             source_intent=source_intent, final_source_direction=source_dialog().video_format.direction,
             final_source_offer=(source_client.dialog.local_sdp_body if source_client is not None
                 else source_endpoint.active_dialogs[call_id].local_sdp_body),
-            picker_answer=picker_answer, video_source=repr(application.video_source))
+            picker_answer=picker_answer, video_source=repr(held.leg.peer))
         (tmp_path / 'intent-wire.json').write_text(json.dumps(evidence, indent=2) + '\n')
         assert source_dialog().video_format.direction == expected
         assert sdp.parse_video_sdp(picker_answer)['direction'] == expected
@@ -187,7 +189,9 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
         for side in ('left', 'right') if source_intent == 'sendrecv' else ('right',):
             await asyncio.to_thread(assert_h264_color_bars, captured[side][before[side]:], tmp_path / f'new-picker-{side}.h264')
         if source_intent != 'sendrecv':
-            assert held.left_tx_packets == 0
+            assert relay.video_relay.left_tx_packets == 0
+        assert relay.video_relay.left_stream is retained_stream
+        assert (retained_stream.rtp_socket.fileno(), retained_stream.rtcp_socket.fileno()) == retained_fds
         assert session.generation == original_generation and source.read().count('Call established') == 1
         await asyncio.to_thread(video_picker.hangup)
         await wait_for(lambda: not runtime.calls.sessions)
@@ -210,8 +214,9 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
 async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, monkeypatch):
     from custom_components.voip_stack.bridge_media_updates import BridgeMediaUpdateBinder
     from custom_components.voip_stack.core import sip
-    from custom_components.voip_stack.media_ports import RtpPortReservation, reserve_sip_video_relay_media
-    from custom_components.voip_stack.sip_bridge import dialog_rtp_peer, dialog_video_rtp_peer
+    from custom_components.voip_stack.audio_media_leg import acquire_audio_leg, acquire_client_audio
+    from custom_components.voip_stack.media_ports import RtpPortReservation, attach_leg_media
+    from custom_components.voip_stack.sip_bridge import acquire_leg_video, dialog_video_rtp_peer
     from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
 
     client, peer = source_uac
@@ -221,18 +226,29 @@ async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, mon
     assert previous.peer_offer_sdp is None
     calls.upsert(original_id, state='in_call', owner='bridge', source_endpoint_id='bedroom0', dest_endpoint_id='bedroom1')
     calls.attach_sip_client(original_id, original_id, client, role='caller', state='in_call')
-    audio = RtpPortReservation.allocate(hass)
-    video, sockets = reserve_sip_video_relay_media(hass)
-    relay = SipRtpRelay(left=dialog_rtp_peer(previous), right=dialog_rtp_peer(previous),
-        left_port=audio.ports[0], right_port=audio.ports[1], on_release=lambda _ports: audio.release())
+    left = acquire_client_audio(hass, client, call_id=original_id)
+    other_id = "independent-media-destination"
+    calls.add_leg(original_id, other_id, role='destination', state='in_call')
+    reservation = RtpPortReservation.allocate(hass)
+    try:
+        right = acquire_audio_leg(hass, previous, reservation.ports[0], reservation=reservation)
+        attach_leg_media(hass, original_id, other_id, 'audio', right)
+    finally:
+        reservation.release()
+    relay = SipRtpRelay(left_media=left, right_media=right)
     child = SipVideoRtpRelay(left=dialog_video_rtp_peer(previous), right=dialog_video_rtp_peer(previous),
-        left_port=video.ports[0], right_port=video.ports[1],
-        left_socket=sockets[0], left_rtcp_socket=sockets[1], right_socket=sockets[2], right_rtcp_socket=sockets[3],
-        on_release=lambda _ports: video.release())
+        left_stream=acquire_leg_video(hass, original_id, original_id),
+        right_stream=acquire_leg_video(hass, original_id, other_id))
     relay.attach_video_relay(child)
     calls.attach_relay(original_id, relay)
     await relay.start()
-    BridgeMediaUpdateBinder(hass).attach_audio_side(client, relay, source_call_id=original_id, side='left')
+    from .permanent_media_support import publish_relay_strategies
+    from custom_components.voip_stack.media_signaling import incoming_media_strategy
+    await publish_relay_strategies(hass, relay, {
+        "left": (client, BridgeMediaUpdateBinder(hass).prepare_side(client, relay,
+            source_call_id=original_id, side="left")),
+        "right": (None, incoming_media_strategy("bridge")),
+    })
     responses = asyncio.Queue()
     receive = peer.datagram_received
     def observe(raw, address):
@@ -268,7 +284,6 @@ async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, mon
             await asyncio.sleep(0)
     first = client.dialog
     await client.terminate(timeout=.5)
-    calls.remove_leg(original_id, original_id)
     await calls.terminate_call_wait(original_id, reason='test_done')
     assert client.dialog is None and 'peer_offer_sdp' not in vars(client)
     assert first.peer_offer_sdp == body.encode()

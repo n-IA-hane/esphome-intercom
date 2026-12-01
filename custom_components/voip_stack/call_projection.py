@@ -183,7 +183,7 @@ def _bind_media_route_diagnostics(hass, registry, session) -> None:
             return
 
         def current():
-            return (session.owns(token) and session.state == "in_call"
+            return (not relay._stop_requested and session.owns(token) and session.state == "in_call"
                     and registry.get_session(token.call_id, generation=token.generation) is session
                     and any(item is resource and item.value is relay for item in session.resources))
 

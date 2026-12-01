@@ -72,7 +72,7 @@ async def make_caller(lab, name="Independent caller"):
 
 @pytest.mark.parametrize("arrival", ["invite", "ack"])
 async def test_public_automation_reads_first_peer_packet_once_on_reserved_fd(lab, monkeypatch, arrival):
-    from custom_components.voip_stack import local_call_media
+    from custom_components.voip_stack import media_leg
     from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
 
     ordinary_phone(lab)
@@ -90,14 +90,14 @@ async def test_public_automation_reads_first_peer_packet_once_on_reserved_fd(lab
         return result
 
     monkeypatch.setattr(RtpAudioReceiver, "decode_packet", decode_packet)
-    original_packet = local_call_media._LocalRtpProtocol.datagram_received
+    original_packet = media_leg._MediaProtocol.datagram_received
 
     def packet(protocol, raw, address):
         if raw == captured.get("raw"):
             consumed.append(raw)
         original_packet(protocol, raw, address)
 
-    monkeypatch.setattr(local_call_media._LocalRtpProtocol, "datagram_received", packet)
+    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", packet)
     original = phone.datagram_received
 
     def receive(raw, address):
@@ -131,7 +131,7 @@ async def test_public_automation_reads_first_peer_packet_once_on_reserved_fd(lab
         # The validated packet precedes duration conversion. Keep the local
         # receive quantum tied to the actual SDP, independently of wire ptime.
         assert media.decoder.selected_format.audio_format.nominal_frame_bytes == captured["receive_bytes"]
-        assert media.rx_converter.src.nominal_frame_bytes == captured["receive_bytes"]
+        assert media.audio_leg.attachment.converter.src.nominal_frame_bytes == captured["receive_bytes"]
         await lab.calls.terminate_call_wait(result["call_id"], reason="test_done")
         assert captured["socket"].fileno() < 0
         assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
@@ -170,15 +170,15 @@ async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_ex
         original_signal(raw, address)
 
     monkeypatch.setattr(phone, "datagram_received", receive)
-    original_packet = conference.ConferenceRoom.handle_rtp
+    original_pcm = conference.ConferenceRoom._receive_pcm
 
-    def handle(room, call_id, raw, address):
-        if raw == captured.get("raw"):
-            assert call_id in room.legs and room.legs[call_id].role == "auto_invited"
-            consumed.append(raw)
-        original_packet(room, call_id, raw, address)
+    def receive_pcm(room, leg, pcm):
+        if leg.call_id == captured.get("call_id"):
+            assert room.legs.get(leg.call_id) is leg and leg.role == "auto_invited"
+            consumed.append(pcm)
+        original_pcm(room, leg, pcm)
 
-    monkeypatch.setattr(conference.ConferenceRoom, "handle_rtp", handle)
+    monkeypatch.setattr(conference.ConferenceRoom, "_receive_pcm", receive_pcm)
     caller, media = await make_caller(lab)
     manager = conference.conference_manager(lab.hass, local_ip="127.0.0.1")
     try:
@@ -187,8 +187,9 @@ async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_ex
         await wait_for(lambda: bool(consumed))
         room = manager.rooms["ReservedConference"]
         leg = room.legs[captured["call_id"]]
-        assert leg.transport.get_extra_info("socket").fileno() == captured["fd"]
-        assert leg.rx_packets == 1 and consumed == [captured["raw"]]
+        assert leg.media.transport.get_extra_info("socket").fileno() == captured["fd"]
+        assert leg.rx_packets == 1
+        assert consumed == [struct.pack("<320h", *([3456] * 320))]
         async with asyncio.timeout(3):
             while rtp.parse_packet(await lab.hass.loop.sock_recv(media, 4096)).payload != payload:
                 pass
@@ -205,7 +206,7 @@ async def test_public_conference_auto_invite_reads_queued_first_rtp_after_leg_ex
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_packets(trunks, monkeypatch, tmp_path, record_property):
-    from custom_components.voip_stack import sip_rtp_bridge
+    from custom_components.voip_stack import media_leg
     from custom_components.voip_stack.endpoint_routing import roster_from_peers
     from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
     from custom_components.voip_stack.sip_registrar import account_from_mapping
@@ -292,20 +293,20 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
     async def create(*args, **kwargs):
         result = await original_create(*args, **kwargs)
         transport, protocol = result
-        if isinstance(protocol, sip_rtp_bridge._RelayProtocol) and protocol.side == "right":
-            captured.update(picker_socket=kwargs["sock"], picker_fd=transport.get_extra_info("socket").fileno())
+        if isinstance(protocol, media_leg._MediaProtocol) and not protocol.control:
+            captured.setdefault("streams", {})[protocol.stream.local_port] = (
+                kwargs["sock"], transport.get_extra_info("socket").fileno())
         return result
 
     monkeypatch.setattr(lab.hass.loop, "create_datagram_endpoint", create)
-    original_packet = sip_rtp_bridge._RelayProtocol.datagram_received
+    original_packet = media_leg._MediaProtocol.datagram_received
 
     def packet(protocol, raw, address):
         if raw in (captured.get("source_raw"), captured.get("picker_raw")):
-            assert protocol.relay.left.can_receive and protocol.relay.right.can_receive
             consumed.append(raw)
         original_packet(protocol, raw, address)
 
-    monkeypatch.setattr(sip_rtp_bridge._RelayProtocol, "datagram_received", packet)
+    monkeypatch.setattr(media_leg._MediaProtocol, "datagram_received", packet)
     try:
         await registration.start()
         assert await registration.wait_for_registration(timeout=3)
@@ -320,6 +321,7 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
                 wire_evidence["picker_answer_sdp"] = response.body.decode()
                 port = int(re.search(rb"m=audio (\d+)", response.body)[1])
                 pt = int(re.search(rb"a=rtpmap:(\d+) L16/16000", response.body)[1])
+                captured["picker_socket"], captured["picker_fd"] = captured["streams"][port]
                 captured["picker_raw"] = rtp.build_packet(rtp.RtpPacket(pt, 4004, 320, 0x141421, picker_pcm))
                 picker_media.sendto(captured["picker_raw"], ("127.0.0.1", port))
                 assert captured["picker_socket"].recv(4096, socket.MSG_PEEK) == captured["picker_raw"]

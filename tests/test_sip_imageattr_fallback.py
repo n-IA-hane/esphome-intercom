@@ -92,8 +92,11 @@ class ImageAttributeFallbackTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(sip.parse_message(raw).method == "BYE" for raw, _ in self.sent))
         self.assertIs(self.client.dialog, self.current)
         if decline:
-            self.assertIsNone(candidate)
-            self.assertIsNone(self.client._prepared_reinvite)
+            self.assertIsNotNone(candidate)
+            self.assertEqual(candidate.local_sdp_body.encode(), first.body)
+            self.assertFalse(candidate.imageattr_fallback_needed)
+            self.assertTrue(self.client.commit_prepared_reinvite(self.current, candidate))
+            self.assertIs(self.client.dialog, candidate)
         else:
             self.assertIsNotNone(candidate)
             self.assertFalse(candidate.imageattr_fallback_needed)
@@ -108,10 +111,25 @@ class ImageAttributeFallbackTest(unittest.IsolatedAsyncioTestCase):
     async def test_unsolicited_attribute_on_retry_cannot_start_an_offer_loop(self):
         await self.exercise_incompatible_answer(unsolicited=True)
 
-    async def test_rejected_optional_retry_leaves_the_audio_call_alive(self):
+    async def test_rejected_optional_retry_keeps_the_first_accepted_contract(self):
         await self.exercise_incompatible_answer(decline=True)
 
-    async def test_initial_fallback_uses_the_same_staged_offer_owner(self):
+    async def test_established_fallback_uses_the_same_staged_offer_owner(self):
+        from custom_components.voip_stack.sip_client import PreparedDialogMediaUpdate
+
+        applied = []
+
+        async def prepare_media(previous, candidate, method):
+            self.assertIs(previous, self.current)
+            self.assertEqual(method, "LOCAL_OFFER")
+
+            async def commit():
+                self.assertIs(self.client.dialog, self.current)
+                applied.append(candidate)
+
+            return PreparedDialogMediaUpdate(commit)
+
+        self.client.on_media_update = prepare_media
         jpeg = bounded_jpeg()
         self.client.video_formats = (jpeg,)
         self.client.video_format = jpeg
@@ -137,4 +155,5 @@ class ImageAttributeFallbackTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.dialog.send_format, self.current.send_format)
         self.assertIsNone(self.client._prepared_reinvite)
         self.assertFalse(self.client.dialog.imageattr_fallback_needed)
+        self.assertEqual(applied, [self.client.dialog])
         self.assertEqual(sum(sip.parse_message(raw).method == "INVITE" for raw, _ in self.sent), 1)

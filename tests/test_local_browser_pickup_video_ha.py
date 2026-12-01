@@ -109,18 +109,21 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
         call_id = _ha_softphone_store(lab.hass, casa.endpoint_id)['call_id']
         assert _ha_softphone_store(lab.hass, target.endpoint_id)['state'] == 'ringing'
         if answer_race:
-            from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
-            start = SipRtpRelay.start
+            from custom_components.voip_stack.media_connections import PreparedBrowserConnection
+            prepare = PreparedBrowserConnection.prepare
             answered = False
-            async def original_phone_answers(relay):
+            losing_connections = []
+            async def original_phone_answers(cls, *args, **kwargs):
                 nonlocal answered
+                prepared = await prepare(*args, **kwargs)
+                losing_connections.append(prepared)
                 if not answered:
                     answered = True
                     await lab.hass.services.async_call('voip_stack', 'answer', {
                         'device_id': target.device_id, 'call_id': call_id,
                         'media_client_id': 'original-test-answer-owner', 'send_video': False}, blocking=True)
-                await start(relay)
-            monkeypatch.setattr(SipRtpRelay, 'start', original_phone_answers)
+                return prepared
+            monkeypatch.setattr(PreparedBrowserConnection, 'prepare', classmethod(original_phone_answers))
         outcome = await picker.invite(target='pickup.Test ringing', remote_host='127.0.0.1', remote_sip_port=sip_port, timeout=3)
         if outcome == 'ringing':
             outcome = await picker.wait_for_final(timeout=3)
@@ -133,7 +136,18 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
             assert lab.runtime.endpoints.get(target.endpoint_id).active_call_id == call_id
             assert not lab.runtime.endpoints.get(picker_endpoint.endpoint_id).active_call_id
             assert session.endpoint_claims == {casa.endpoint_id: 'source', target.endpoint_id: 'destination'}
-            assert not lab.runtime.rtp_port_pool.get('used'), 'Rollback must release both relay and browser video reservations'
+            losing = losing_connections[0]
+            source_streams = (losing.video_relay.left_stream,
+                              losing.source_media_descriptor['video_stream'])
+            # A losing route must retire its destination; the browser's real
+            # permanent adapters remain owned by the still-live local call.
+            assert losing.destination_owner.closed
+            assert losing.destination_owner.audio.stream.closed
+            assert losing.destination_owner.video.closed
+            assert all(not stream.closed and not stream.lease.released
+                       for stream in source_streams)
+            assert set(lab.runtime.rtp_port_pool.get('used', ())) == {
+                stream.local_port for stream in source_streams}
             from custom_components.voip_stack.local_softphone_runtime import local_softphone_bridge, LOCAL_AUDIO_FORMAT
             winner = local_softphone_bridge(lab.hass)
             caller_lease = winner.acquire_media(call_id, casa.endpoint_id, 'casa-camera-owner')
@@ -155,11 +169,13 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
         tasks.append(asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, audio_browser, audio,
             endpoint_id=casa.endpoint_id)))
         await asyncio.wait_for(audio_browser.ready.wait(), 2)
-        pcm = struct.pack('<h', 7000) * audio.send_format.audio_format.nominal_frame_samples
+        from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+        capture = parse_audio_format_token(audio_browser.negotiated['tx_format'])
+        pcm = struct.pack('<h', 7000) * capture.nominal_frame_samples
         async def feed_browser_audio():
             for _ in range(20):
                 audio_browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=audio_ws.encode_audio_frame(pcm)))
-                await asyncio.sleep(.01)
+                await asyncio.sleep(capture.frame_ms / 1000)
         tasks.append(asyncio.create_task(feed_browser_audio()))
         # Startup playout may emit silence; the oracle requires the new nonzero
         # source, not the first packet or a mere counter increase.
@@ -198,7 +214,7 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
         assert video.send_video_format.max_framerate == 10
         limits = video.send_video_format.image_attributes.recv.sets[0]
         assert limits.x.maximum == 320 and limits.y.maximum == 240
-        video_ws_view._detach_video_socket(lab.hass, video)
+        video_ws_view._bind_video_stream(lab.hass, video)
         video_browser = Browser()
         async def run_video():
             owner = MediaWebSocketOwner(websocket=video_browser, client_id='casa-camera-owner')

@@ -110,6 +110,10 @@ def test_dashboard_top_options_and_outgoing_media_share_camera_intent(camera_on,
             }""")
             page.wait_for_function("engine._video.visible")
             page.evaluate("card._els.settingsBtn.click()")
+            # Opening either gear starts an actual asynchronous device scan.
+            # Compare the panels once that scan has completed on each side,
+            # rather than racing the temporary disabled state of its selectors.
+            page.wait_for_function("!card._mediaDeviceBusy")
             assert checkbox.is_checked() is camera_on
             # Both gears expose one complete panel, retaining the same control
             # nodes, handlers and values, including every device selector.
@@ -121,6 +125,7 @@ def test_dashboard_top_options_and_outgoing_media_share_camera_intent(camera_on,
               window.beforeControls=controlState();
               card._els.settingsBtn.click();dashboard._els.options.click();
             }""")
+            page.wait_for_function("!card._mediaDeviceBusy")
             assert page.evaluate("card._els.settingsPanel===commonPanel && commonControls.every(node=>commonPanel.contains(node))")
             assert page.evaluate("controlState()") == page.evaluate("beforeControls")
             assert page.evaluate("commonControls.filter(node=>node.tagName==='INPUT').length") >= 5

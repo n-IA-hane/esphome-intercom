@@ -47,7 +47,8 @@ async def wait_for(predicate):
 async def test_udp_duplicate_rr_and_unique_pcm_for_local_and_relay(lab, owner_kind):
     from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia
     from custom_components.voip_stack.media_ports import RtpPortReservation
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
+    from .permanent_media_support import make_reserved_relay, close_relay
     wire = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
     incoming, control, destination, destination_control = (datagram() for _ in range(4))
     reservation = RtpPortReservation.allocate(lab.hass)
@@ -56,6 +57,7 @@ async def test_udp_duplicate_rr_and_unique_pcm_for_local_and_relay(lab, owner_ki
         contract = LocalAudioContract("duplicate-local", "127.0.0.1", incoming.getsockname()[1], wire, wire,
             local_audio_direction="recvonly", source_host="127.0.0.1", audio_rtcp_min_interval=5,
             remote_audio_rtcp_host="127.0.0.1", remote_audio_rtcp_port=control.getsockname()[1])
+        lab.calls.upsert(contract.call_id, state="in_call", owner="automation")
         media = LocalCallMedia(lab.hass, invite=contract, local_rtp_port=reservation.ports[0],
                               reservation=reservation, on_complete=AsyncMock())
         media.decoder.add_pcm_observer(lambda frame, _format: pcm.append(frame))
@@ -64,15 +66,16 @@ async def test_udp_duplicate_rr_and_unique_pcm_for_local_and_relay(lab, owner_ki
             return RtpPeer("127.0.0.1", sock.getsockname()[1], 96, AudioFormat(16000),
             rtp_format=wire, send_rtp_format=wire, rtcp_host="127.0.0.1", rtcp_port=rtcp.getsockname()[1],
             rtcp_minimum_interval=5)
-        media = SipRtpRelay(left=peer(incoming, control), right=peer(destination, destination_control),
-            left_port=reservation.ports[0], right_port=reservation.ports[1], on_release=lambda _ports: reservation.release())
+        media = make_reserved_relay(lab.hass, reservation,
+            peer(incoming, control), peer(destination, destination_control))
+        reservation.release()
         media.observe_audio(lambda side, frame, _format: pcm.append(frame) if side == "left" else None)
     try:
         await media.start()
         port = media.local_rtp_port if owner_kind == "local" else media.left_port
         for sequence, value in [(10, 1000), (11, 2000), (11, 2000)]:
             await lab.hass.loop.sock_sendto(incoming, packet(sequence, value), ("127.0.0.1", port))
-        await wait_for(lambda: len(pcm) == 2 and (media.counters["drop_sequence"] if owner_kind == "local" else media.dropped))
+        await wait_for(lambda: len(pcm) == 2 and (media.counters["drop_sequence"] if owner_kind == "local" else media.left_media.counters["drop_sequence"]))
         assert b"".join(pcm) == struct.pack("<640h", *([1000] * 320 + [2000] * 320))
         owner = media.rtcp if owner_kind == "local" else media.audio_rtcp["left"]
         owner.send_report()
@@ -81,7 +84,12 @@ async def test_udp_duplicate_rr_and_unique_pcm_for_local_and_relay(lab, owner_ki
         assert owner.reception.received == 3
     finally:
         await media.stop()
+        if owner_kind == "local":
+            await lab.calls.terminate_call_wait(contract.call_id, reason="test_done")
+        else:
+            await close_relay(media)
         reservation.release()
+        assert not lab.runtime.rtp_port_pool.get("used")
         for sock in (incoming, control, destination, destination_control):
             sock.close()
 
@@ -133,9 +141,9 @@ async def test_browser_udp_duplicate_rr_preserves_the_same_two_pcm_frames(
         await ws.send_json({"type": "audio_ready"})
         await wait_for(lambda: (call_id, endpoint.endpoint_id) in lab.runtime.media.sessions_for("audio"))
         media = lab.runtime.media.sessions_for("audio")[(call_id, endpoint.endpoint_id)]
-        await wait_for(lambda: media.audio_state is not None and media.audio_rtcp is not None)
+        await wait_for(lambda: media.audio_leg is not None and media.audio_leg.rtcp is not None)
         pcm = []
-        media.audio_state.receiver.add_pcm_observer(lambda frame, _format: pcm.append(frame))
+        media.audio_leg.receiver.add_pcm_observer(lambda frame, _format: pcm.append(frame))
         for sequence, value in [(10, 1000), (11, 2000)]:
             await lab.hass.loop.sock_sendto(phone.rtp_socket, packet(sequence, value, client.dialog.recv_format.payload_type), ("127.0.0.1", client.local_rtp_port))
         delivered = []
@@ -144,12 +152,12 @@ async def test_browser_udp_duplicate_rr_preserves_the_same_two_pcm_frames(
             if message.type == WSMsgType.BINARY:
                 delivered.append(decode_audio_frame(message.data))
         await lab.hass.loop.sock_sendto(phone.rtp_socket, packet(11, 2000, client.dialog.recv_format.payload_type), ("127.0.0.1", client.local_rtp_port))
-        await wait_for(lambda: not media.audio_state.receiver.last_packet_accepted)
+        await wait_for(lambda: media.audio_leg.counters["drop_sequence"] == 1)
         assert b"".join(pcm) == struct.pack("<640h", *([1000] * 320 + [2000] * 320))
         with suppress(asyncio.TimeoutError):
             message = await ws.receive(timeout=.05)
             assert message.type != WSMsgType.BINARY
-        owner = media.audio_rtcp
+        owner = media.audio_leg.rtcp
         owner.send_report()
         raw, _address = await asyncio.wait_for(lab.hass.loop.sock_recvfrom(control, 4096), 2)
         assert loss_block(raw) == -1 and owner.reception.received == 3

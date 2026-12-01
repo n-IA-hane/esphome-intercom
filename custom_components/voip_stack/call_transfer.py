@@ -455,7 +455,7 @@ async def async_transfer_target(
         if hass is not None:
             from .local_softphone_runtime import PendingLocalSource
             endpoint = runtime.endpoints.get(str(session.metadata.get("source_endpoint_id") or ""))
-            leg = session.legs.get(source_client.dialog_ids.call_id)
+            leg = calls.client_leg_for(source_client, call_id=session.call_id)
             browser_source = calls.resource_for(session.call_id, "browser_source")
             browser_origin = (session.owner == "ha_softphone" and leg is not None
                               and leg.role == "ha_softphone" and session.artifacts.caller_invite is None)

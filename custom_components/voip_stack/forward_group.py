@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from .call_projection import publish_bridge_projection
 from .counterpart_display import connected_display_name, counterpart_display
 from .const import (
-    CONF_VIDEO_TRANSCODING,
     DOMAIN,
 )
 from .dial_fork import DialDisposition, DialOutcome, terminal_reason
@@ -38,6 +37,7 @@ from .ring_group import (
 from .ring_group_fork import (
     account_offer_outcome,
     build_ring_group_fork,
+    group_leg_closer,
     group_leg_observer,
     run_owned_ring_group_fork,
 )
@@ -118,15 +118,7 @@ class ForwardGroup:
         if account_plan and self.endpoints.get(account_plan.endpoint_id) is None:
             raise RuntimeError("account disappeared before forwarding")
         try:
-            from .endpoint_dialing import OutboundLegPolicy
-
-            if self.operation.parked_media is not None:
-                self.operation._prepare_parked_audio_socket()
-
             def prepare_candidate(**kwargs):
-                if self.operation.parked_media is not None:
-                    kwargs["policy"] = replace(kwargs.get("policy") or OutboundLegPolicy(),
-                        prepared_audio_owner=self.operation)
                 return self.operation.runtime.prepare_outbound_leg(**kwargs)
 
             self.preparation = GroupCandidateRuntime(
@@ -162,13 +154,8 @@ class ForwardGroup:
                     else frozenset()
                 ),
             )
-            if self.operation.retained_media is not None:
-                for attempt in self.candidates.attempts:
-                    attempt.client.local_rtp_port = (
-                        self.operation.retained_media.reservation.ports[1]
-                    )
             for attempt in tuple(self.candidates.attempts):
-                if await self.operation._prepare_parked_socket(attempt) is not False:
+                if await self.operation._validate_source_for_destination(attempt) is not False:
                     continue
                 await async_close_outbound_leg(attempt)
                 self.candidates.attempts.remove(attempt)
@@ -347,6 +334,7 @@ class ForwardGroup:
         self.observe_leg = group_leg_observer(
             self.operation.runtime.hass, self.operation.registry, self.session
         )
+        close_leg = group_leg_closer(self.operation.registry, self.session)
         for browser_leg in self.candidates.browser_legs:
             self.offer_start(browser_leg.endpoint_id, rang=True)
         from .local_redirect import LocalAccountRedirect
@@ -361,18 +349,16 @@ class ForwardGroup:
             route_future=self.route_future, attempts=self.candidates.attempts,
             browser_legs=self.candidates.browser_legs,
             publish_browser=self.publish_browser_candidates, on_leg_state=self.leg_state,
+            on_leg_close=close_leg,
             overall_timeout=(self.operation.plan.ring_timeout
                 if self.operation.plan.ring_timeout is not None else float("inf")),
         )
 
         async def follow_redirect(outbound, dial_sip):
             async def dial_redirected(candidate):
-                # The forwarding operation still owns retained source media.
-                # Redirected Contacts use the same socket preparation as its
-                # initial candidates before they send an INVITE.
-                if self.operation.retained_media is not None:
-                    candidate.client.local_rtp_port = self.operation.retained_media.reservation.ports[1]
-                if await self.operation._prepare_parked_socket(candidate) is False:
+                # Redirected Contacts are new signaling legs. The source
+                # remains owned by the original call throughout ringing.
+                if await self.operation._validate_source_for_destination(candidate) is False:
                     return DialOutcome(DialDisposition.MEDIA_INCOMPATIBLE, 488)
                 return await dial_sip(candidate)
 
@@ -396,6 +382,7 @@ class ForwardGroup:
             and self.operation.source.local is None
             else self.publish_ringing,
             on_leg_state=self.leg_state,
+            on_leg_close=close_leg,
             follow_redirect=follow_redirect,
         )
         fork_result = None
@@ -466,7 +453,6 @@ class ForwardGroup:
         if (
             application is not None
             and application.media is not None
-            and not self.operation.local_answer_authorized(winner.endpoint_id)
         ):
             from .browser_application_handoff import forward_application_to_browser
 
@@ -562,16 +548,8 @@ class ForwardGroup:
         self.operation.destination_call_id = self.operation.client.dialog_ids.call_id
         if (self.operation.owned_sip_source is not None
                 or self.operation.parked_media is not None
-                or self.operation.retained_media is not None
-                and self.operation.retained_media.video_relay is not None):
+                or self.operation.retained_media is not None):
             await self.operation._prepare_destination_media(winner)
-        dest_relay_port = winner.ports.ports[1]
-        source_ports = self.operation.reservation.ports
-        winner_ports = winner.ports.ports
-        retain_ports = self.operation.retained_media is not None or self.operation.parked_media is not None
-        if retain_ports:
-            dest_relay_port = self.operation.reservation.ports[1]
-            winner.ports.release()
         response_already_sent = source_dialog_is_answered(self.operation.preanswered)
         connected_party = counterpart_display(
             winner.client.connected_party, fallback=winner.member,
@@ -579,33 +557,16 @@ class ForwardGroup:
             display_name=connected_display_name(winner.client),
         )
 
-        if application is not None and self.operation.parked_media is None:
+        if application is not None and self.operation.parked_media is None and local_source is None:
             await application.release_media_for_forward()
-        if local_source is not None:
-            local_source.commit()
         committed = await async_commit_outbound_bridge(
             self.operation.runtime.hass,
             self.operation.registry,
             BridgeCommitData(
                 invite=invite,
                 winner=winner,
-                source_relay_port=self.operation.owned_sip_source.local_port
-                if self.operation.owned_sip_source is not None else self.operation.reservation.ports[0],
-                dest_relay_port=dest_relay_port,
                 local_ip=self.operation.runtime.local_ip,
-                release_port_pairs=(
-                    (source_ports,)
-                    if retain_ports
-                    else (source_ports, winner_ports)
-                ),
-                detach_reservations=(
-                    (self.operation.reservation,)
-                    if retain_ports
-                    else (self.operation.reservation, winner.ports)
-                ),
-                enable_video_transcoding=bool(
-                    self.operation.runtime.config.get(CONF_VIDEO_TRANSCODING, False)
-                ),
+                source_allocation=self.operation.reservation,
                 local_endpoint_id=local_source.call.caller_endpoint_id
                 if local_source is not None
                 else "",
@@ -617,8 +578,6 @@ class ForwardGroup:
                 if self.operation.retained_media is not None else None,
                 prepared_media=self.operation.prepared_media,
                 retained_media=self.operation.retained_media,
-                retained_video_update=self.operation.retained_video_update,
-                retained_video_answer=self.operation.retained_video_answer,
             ),
             BridgeCommitPolicy(
                 route_kind=self.route_kind,
@@ -652,7 +611,6 @@ class ForwardGroup:
         )
         if committed is None:
             raise RuntimeError(TerminalReason.CANCELLED.value)
-        self.operation.retained_video_update = None
         if self.operation.parked_media is not None:
             await application.release_media_for_forward()
         session.update_metadata(connected_party=connected_party,
@@ -674,10 +632,7 @@ class ForwardGroup:
                 sip_status_code=200,
                 last_sip_event="SIP_RESPONSE",
                 sip_uri=str(winner.uri),
-                video_active=bool(committed.relay.video_relay),
-                video_requested=invite.video_format is not None,
-                video_negotiated=bool(committed.relay.video_relay),
-                video_failure_reason=committed.video_failure_reason,
+                **committed.media_projection,
             )
         return
 

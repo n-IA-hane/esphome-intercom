@@ -55,6 +55,8 @@ class VideoReceiveWorkers:
 
     def admit_source(self, packet, now, *, transcoded=False):
         """Validate a same-generation RTP source transition before reordering."""
+        if not self.session.media_current:
+            return False
         if self.receive_generation != self.state.applied_media_generation:
             self.receive_generation = self.state.applied_media_generation
             self.receive_state = rtp.RtpReceiveState()

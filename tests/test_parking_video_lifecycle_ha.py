@@ -1,5 +1,7 @@
 """Slots share the call session's cleanup and arbitrate pickup atomically."""
 
+from custom_components.voip_stack.media_leg import MediaStream
+
 import asyncio
 from types import SimpleNamespace
 
@@ -43,221 +45,200 @@ def prepared_video_candidate(peer, call_id, *, source_client=None):
 
 
 @pytest.fixture
-async def av_transaction_owner(monkeypatch):
+async def av_transaction_owner(hass, monkeypatch, socket_enabled):
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack import parking, call_transfer, local_call_media, bridge_media_updates
-    from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay, RtpPeer
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.voip_stack import parking, call_transfer, bridge_media_updates
+    from custom_components.voip_stack.audio_media_leg import AudioMediaLeg
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.media_ports import acquire_media_stream, attach_leg_media
+    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+    from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
     from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
-    from custom_components.voip_stack.core.audio_format import AudioFormat
     from custom_components.voip_stack.core.sdp import RtpVideoFormat
+    from .sip_peer_sockets import bind_media_pair
+
     owner = SipEndpointRuntime()
     owner.activate()
-    original = owner.upsert("transaction-original", state="in_call", owner="bridge", caller="Caller", callee="Receiver",
-        source_endpoint_id="caller", dest_endpoint_id="callee")
-    for wire_id, role in ((original.call_id, "caller"), ("transaction-destination", "callee")):
-        client = SimpleNamespace(dialog_ids=SimpleNamespace(call_id=wire_id), local_ip="127.0.0.1",
-            close=AsyncMock(), terminate=AsyncMock(), on_refer=None,
-            async_wait_for_media_idle=AsyncMock(return_value=True))
-        owner.add_leg(original.call_id, wire_id, role=role, state="in_call").dialog = client
-    owner.set_bridge_link(original.call_id, "transaction-destination")
-    audio = AudioFormat(8000, "s16le", 1, 20)
-    relay = SipRtpRelay(left=RtpPeer("127.0.0.1", 41000, 96, audio), right=RtpPeer("127.0.0.1", 42000, 96, audio),
-        left_port=43000, right_port=43002)
-    video = SipVideoRtpRelay(
-        left=VideoRtpPeer("127.0.0.1", 44000, 44001, RtpVideoFormat(payload_type=103, encoding="H264")),
-        right=VideoRtpPeer("127.0.0.1", 45000, 45001, RtpVideoFormat(payload_type=26, encoding="JPEG")),
-        left_port=46000, right_port=46002)
+    runtime = VoipStackRuntime({'rtp_port': 43000}, {}, {}, EndpointRegistry(), None, sip=owner)
+    entry = MockConfigEntry(domain='voip_stack', data={})
+    entry.runtime_data = runtime
+    entry.add_to_hass(hass)
+    original = owner.upsert('transaction-original', state='in_call', owner='bridge', caller='Caller', callee='Receiver',
+        source_endpoint_id='caller', dest_endpoint_id='callee')
+    audio_legs, video_streams = [], []
+    peers = [VideoRtpPeer('127.0.0.1', port, port + 1,
+        RtpVideoFormat(payload_type=103, encoding='H264')) for port in (44000, 45000)]
+    for (wire_id, role), peer in zip(((original.call_id, 'caller'), ('transaction-destination', 'callee')), peers, strict=True):
+        client = SimpleNamespace(dialog_ids=SimpleNamespace(call_id=wire_id), local_ip='127.0.0.1',
+            close=AsyncMock(), terminate=AsyncMock(), on_refer=None, on_media_update=None, on_info_dtmf=None,
+            audio_rtp_source=None, max_forwards=70, async_wait_for_media_idle=AsyncMock(return_value=True),
+            dialog=prepared_video_candidate(peer, wire_id, source_client=True))
+        owner.add_leg(original.call_id, wire_id, role=role, state='in_call').dialog = client
+        for kind in ('audio', 'video'):
+            data, control = bind_media_pair()
+            stream = acquire_media_stream(hass, data.getsockname()[1], rtp_socket=data, rtcp_socket=control)
+            if kind == 'audio':
+                audio = AudioMediaLeg(client.dialog, stream)
+                audio_legs.append(audio)
+                attach_leg_media(hass, original.call_id, wire_id, kind, audio)
+                client.dialog.local_rtp_port = stream.local_port
+            else:
+                attach_leg_media(hass, original.call_id, wire_id, kind, stream)
+                video_streams.append(stream)
+                client.dialog.local_video_rtp_port = stream.local_port
+    owner.set_bridge_link(original.call_id, 'transaction-destination')
+    relay = SipRtpRelay(left_media=audio_legs[0], right_media=audio_legs[1])
+    video = SipVideoRtpRelay(left=peers[0], right=peers[1],
+        left_stream=video_streams[0], right_stream=video_streams[1])
     relay.attach_video_relay(video)
+    await relay.start()
+    await video.start()
     owner.attach_relay(original.call_id, relay)
-    runtime = SimpleNamespace(sip=owner, rtp_port_pool={"used": {43000, 43002}})
-    lot = ParkingLot(("701",))
-    monkeypatch.setattr(parking, "require_runtime_data", lambda _: runtime)
-    monkeypatch.setattr(parking, "call_registry", lambda _: owner)
-    monkeypatch.setattr(bridge_media_updates, "call_registry", lambda _: owner)
-    monkeypatch.setattr(parking, "get_parking_lot", lambda _: lot)
-    monkeypatch.setattr(parking, "parking_settings", lambda _: {})
-    monkeypatch.setattr(call_transfer, "_inbound_server", lambda *_: (None, None))
-    monkeypatch.setattr(local_call_media.ApplicationCallSource, "from_client", lambda *_args, **_kwargs: object())
+    lot = ParkingLot(('701',))
+    monkeypatch.setattr(parking, 'get_parking_lot', lambda _: lot)
+    monkeypatch.setattr(parking, 'parking_settings', lambda _: {})
+    monkeypatch.setattr(call_transfer, '_inbound_server', lambda *_: (None, None))
+    monkeypatch.setattr(parking, 'call_registry', lambda _: owner)
+    monkeypatch.setattr(bridge_media_updates, 'call_registry', lambda _: owner)
     try:
-        yield SimpleNamespace(owner=owner, original=original, relay=relay, video=video, lot=lot)
+        yield SimpleNamespace(hass=hass, runtime=runtime, owner=owner, original=original,
+            relay=relay, video=video, lot=lot)
     finally:
         for session in tuple(owner.sessions.values()):
-            await session.terminate(TerminationIntent("fixture_cleanup"))
+            await session.terminate(TerminationIntent('fixture_cleanup'))
 
 
-@pytest.mark.parametrize("origin", ["caller", "callee"])
-async def test_parking_goal_and_slot_are_released_when_video_rollback_raises(av_transaction_owner, monkeypatch, origin):
-    from unittest.mock import AsyncMock
-    from custom_components.voip_stack import parking
+def application_source(state, side='left'):
+    from custom_components.voip_stack.local_call_media import ApplicationCallSource
+    from custom_components.voip_stack.media_connections import LocalMediaEndpoint
+    wire = state.original.call_id if side == 'left' else 'transaction-destination'
+    client = state.original.legs[wire].dialog
+    invite = ApplicationCallSource.from_client(client, call_id=state.original.call_id,
+        caller=state.original.caller, allow_video=True)
+    return LocalMediaEndpoint(state.hass, state.original.call_id, wire,
+        getattr(state.relay, side + '_media'), invite)
+
+
+@pytest.mark.parametrize('origin', ['caller', 'callee'])
+async def test_parking_goal_and_slot_are_released_when_cleanup_raises(av_transaction_owner, monkeypatch, origin):
+    from custom_components.voip_stack import parking, media_connections
     state = av_transaction_owner
-    update = SimpleNamespace(commit=AsyncMock(side_effect=RuntimeError("cutover failed")),
-                             rollback=AsyncMock(side_effect=RuntimeError("restore failed")))
-    prepare = AsyncMock(return_value=update)
-    monkeypatch.setattr(parking, "prepare_retained_video_handoff", prepare)
-    with pytest.raises(RuntimeError, match="restore failed"):
-        await parking.park_established_sip_call(object(), state.original.call_id, origin)
-    assert prepare.await_args.args[1] is state.original
+    native = media_connections.prepare_source_application
+    staged = []
+    async def prepare(*args, **kwargs):
+        prepared = await native(*args, **kwargs)
+        staged.append(prepared)
+        class FailedCandidate:
+            media = prepared.media
+            def validate(self):
+                raise RuntimeError('cutover rejected')
+            async def rollback(self):
+                await prepared.rollback()
+                raise RuntimeError('cleanup observer failed')
+        return FailedCandidate()
+    monkeypatch.setattr(media_connections, 'prepare_source_application', prepare)
+    with pytest.raises(RuntimeError, match='cleanup observer failed'):
+        await parking.park_established_sip_call(state.hass, state.original.call_id, origin)
+    assert staged and staged[0].retired
     assert set(state.owner.sessions) == {state.original.call_id}
     assert not state.lot.calls and state.original.live
-    assert state.owner.resource_for(state.original.call_id, "relay") is state.relay
+    assert state.owner.resource_for(state.original.call_id, 'relay') is state.relay
+    assert state.relay.connected
+    assert all(stream.attachment.owner is state.video for stream in (state.video.left_stream, state.video.right_stream))
 
 
-async def test_irrecoverable_video_restore_terminates_original_not_only_temporary_goal(av_transaction_owner, monkeypatch):
-    from unittest.mock import AsyncMock, Mock
-    from custom_components.voip_stack import parking, sip_video_relay as vr, bridge_media_updates, local_media_bridge
-    from custom_components.voip_stack.core import sdp
+async def test_video_activation_failure_restores_both_original_media_consumers(av_transaction_owner, monkeypatch):
+    from custom_components.voip_stack.media_connections import prepare_source_application
+    from custom_components.voip_stack.video_media_leg import VideoHoldConnection
     state = av_transaction_owner
-    video = state.video
-    video.configure_transcoding(SimpleNamespace(data={}), "actual-owner")
-    video.started, video._transcode_registered = True, True
-    video._maintain_nat = Mock()
+    source = application_source(state)
+    previous_audio, previous_video = source.audio_leg.attachment, state.video.left_stream.attachment
+    prepared = await prepare_source_application(source, lambda _reason: None)
+    native = VideoHoldConnection.activate
+    def fail_after_activate(hold):
+        native(hold)
+        raise RuntimeError('video activation rejected')
+    monkeypatch.setattr(VideoHoldConnection, 'activate', fail_after_activate)
+    with pytest.raises(RuntimeError, match='video activation rejected'):
+        prepared.commit()
+    await prepared.rollback()
+    assert source.audio_leg.attachment is previous_audio and previous_audio.current
+    assert state.video.left_stream.attachment is previous_video and previous_video.current
+    assert state.original.live and state.relay.connected
+
+
+async def test_obsolete_application_rollback_does_not_detach_new_video_owner(av_transaction_owner):
+    from custom_components.voip_stack.media_connections import prepare_source_application
+    from custom_components.voip_stack.video_media_leg import VideoHoldConnection
+    state = av_transaction_owner
+    source = application_source(state)
+    previous_audio = source.audio_leg.attachment
+    prepared = await prepare_source_application(source, lambda _reason: None)
+    successor = VideoHoldConnection(state.video.left_stream)
+    await successor.start()
+    try:
+        await prepared.rollback()
+        assert successor.current and state.video.left_stream.attachment.owner is successor
+        assert source.audio_leg.attachment is previous_audio and previous_audio.current
+        assert state.original.live
+    finally:
+        successor.restore()
+        await successor.stop()
+
+
+async def test_cancelled_video_hold_keeps_previous_conversion_workers_alive(av_transaction_owner, monkeypatch):
+    from custom_components.voip_stack.media_connections import prepare_source_application
+    from custom_components.voip_stack.sip_video_relay import _TranscodeGeneration
+    from custom_components.voip_stack.video_media_leg import VideoHoldConnection
+    state = av_transaction_owner
     alive = set()
     class Worker:
         def __init__(self, side):
             self.side = side
-            alive.add(side)
-        async def async_close(self): alive.discard(self.side)
-    video._transcode = vr._TranscodeGeneration({"left", "right"}, {s: Worker(s) for s in ("left", "right")}, {}, {})
-    async def source_update(*_args, **kwargs):
-        candidate = prepared_video_candidate(parking._video_peer_direction(video.right,
-            sdp.local_direction_for_remote(kwargs["video_direction"])), _args[1],
-            source_client=kwargs.get("source_client"))
-        return SimpleNamespace(candidate=candidate, commit=lambda: True,
-            restore=AsyncMock(return_value=False))
-    monkeypatch.setattr(bridge_media_updates, "prepare_source_video_update", source_update)
-    monkeypatch.setattr(local_media_bridge, "adopt_relay_for_application", Mock(side_effect=RuntimeError("adoption failed")))
-    monkeypatch.setattr(video, "_build_transcode_generation", AsyncMock(side_effect=RuntimeError("encoder restart failed")))
-    monkeypatch.setattr(vr, "_register_transcoder", AsyncMock())
-    monkeypatch.setattr(vr, "_unregister_transcoder", AsyncMock())
-    requested = Mock(wraps=state.owner.request_termination)
-    monkeypatch.setattr(state.owner, "request_termination", requested)
-    with pytest.raises(ParkingError, match="could not be restored"):
-        await parking.park_established_sip_call(object(), state.original.call_id, "caller")
-    assert not state.original.live
-    assert state.original.call_id in [call.args[0] for call in requested.call_args_list]
-    await asyncio.shield(state.original._termination_task)
-    assert not state.owner.sessions and not state.lot.calls and not alive
-
-
-async def test_obsolete_video_handoff_rollback_does_not_touch_new_owner(av_transaction_owner, monkeypatch):
-    from unittest.mock import AsyncMock, Mock
-    from custom_components.voip_stack import parking, bridge_media_updates
-    from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
-    state = av_transaction_owner
-    video = state.video
-    video.started = True
-    video._maintain_nat = Mock()
-    prepared = SimpleNamespace(candidate=prepared_video_candidate(
-        parking._video_peer_direction(video.left, "inactive"), state.original.call_id),
-        commit=lambda: True, restore=AsyncMock(return_value=False))
-    monkeypatch.setattr(bridge_media_updates, "prepare_source_video_update", AsyncMock(return_value=prepared))
-    update = await parking.prepare_retained_video_handoff(object(), state.original, video,
-        parking._video_peer_direction(video.left, "inactive"), parking._video_peer_direction(video.right, "inactive"))
-    replacement = SipRtpRelay(left=state.relay.left, right=state.relay.right, left_port=43000, right_port=43002)
-    replacement.attach_video_relay(video)
-    state.relay.video_relay = None
-    state.owner.release_resource(state.original.call_id, f"relay:{state.original.call_id}", value=state.relay)
-    state.owner.attach_relay(state.original.call_id, replacement)
-    await update.rollback()
-    prepared.restore.assert_not_awaited()
-    assert state.original.live and state.owner.resource_for(state.original.call_id, "relay") is replacement
-    assert not video._staged_peers
-    await state.relay.stop()
-
-
-async def test_cancelled_video_hold_finishes_settlement_and_compensates_sip_and_workers(monkeypatch):
-    from unittest.mock import AsyncMock, Mock
-    from custom_components.voip_stack import parking, sip_video_relay as vr, bridge_media_updates
-    from custom_components.voip_stack.core import sdp
-    left = vr.VideoRtpPeer("127.0.0.1", 41000, 41001, sdp.RtpVideoFormat(payload_type=103, encoding="H264"))
-    right = vr.VideoRtpPeer("127.0.0.1", 42000, 42001, sdp.RtpVideoFormat(payload_type=26, encoding="JPEG"))
-    video = vr.SipVideoRtpRelay(left=left, right=right, left_port=43000, right_port=43002)
-    video.configure_transcoding(SimpleNamespace(data={}), "cancel-hold")
-    video.started, video._transcode_registered = True, True
-    video._maintain_nat = Mock()
-    entered, release = asyncio.Event(), asyncio.Event()
-    alive, peak, offers = set(), {"left": 0, "right": 0}, []
-
-    class Worker:
-        def __init__(self, side):
-            self.side = side
             alive.add(self)
-            peak[side] = max(peak[side], sum(worker.side == side for worker in alive))
         async def async_close(self):
-            entered.set()
-            await release.wait()
-            alive.discard(self)
-
-    async def build(_loop, new_left, new_right, *, directions=None, **_kwargs):
-        selected = video.transcode_directions_for(new_left, new_right) if directions is None else set(directions)
-        return vr._TranscodeGeneration(selected, {side: Worker(side) for side in selected}, {}, {})
-
-    video._transcode = await build(None, left, right)
-    wire = {"direction": "sendrecv"}
-    async def source_update(*_args, **kwargs):
-        previous = wire["direction"]
-        wire["direction"] = kwargs["video_direction"]
-        offers.append(wire["direction"])
-        async def restore(**_kwargs):
-            wire["direction"] = previous
-            return True
-        candidate = prepared_video_candidate(parking._video_peer_direction(left,
-            sdp.local_direction_for_remote(wire["direction"])), _args[1],
-            source_client=kwargs.get("source_client"))
-        return SimpleNamespace(candidate=candidate, commit=lambda: True, restore=restore)
-
-    session = SimpleNamespace(call_id="cancel-hold", generation=7, live=True)
-    owner = SimpleNamespace(video_relay=video)
-    registry = SimpleNamespace(resource_for=lambda *_: owner, is_generation_current=lambda *_: True,
-                               request_termination=Mock())
-    monkeypatch.setattr(parking, "call_registry", lambda _: registry)
-    monkeypatch.setattr(bridge_media_updates, "call_registry", lambda _: registry)
-    monkeypatch.setattr(bridge_media_updates, "prepare_source_video_update", source_update)
-    monkeypatch.setattr(video, "_build_transcode_generation", build)
-    monkeypatch.setattr(vr, "_register_transcoder", AsyncMock())
-    monkeypatch.setattr(vr, "_unregister_transcoder", AsyncMock())
-    try:
-        update = await parking.prepare_retained_video_handoff(object(), session, video,
-            parking._video_peer_direction(left, "inactive"), parking._video_peer_direction(right, "inactive"))
-        committing = asyncio.create_task(update.commit())
-        await asyncio.wait_for(entered.wait(), 1)
-        committing.cancel()
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await committing
-        await update.rollback()
-        assert wire["direction"] == "sendrecv"
-        assert video.left.video_format.direction == video.right.video_format.direction == "sendrecv"
-        assert set(video._transcode.transcoders) == {"left", "right"}
-        assert {worker.side for worker in alive} == {"left", "right"}
-        assert video._transcode_registered and not video._staged_peers
-        assert offers == ["inactive", "sendrecv"] and peak == {"left": 1, "right": 1}
-    finally:
-        release.set()
-        await video.stop()
+            alive.remove(self)
+    workers = {side: Worker(side) for side in ('left', 'right')}
+    state.video._transcode = _TranscodeGeneration({'left', 'right'}, workers, {}, {})
+    entered = asyncio.Event()
+    native = VideoHoldConnection.prepare
+    async def pause(hold):
+        await native(hold)
+        entered.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(VideoHoldConnection, 'prepare', pause)
+    source = application_source(state)
+    tokens = source.audio_leg.attachment, state.video.left_stream.attachment
+    pending = asyncio.create_task(prepare_source_application(source, lambda _reason: None))
+    await asyncio.wait_for(entered.wait(), 1)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+    assert alive == set(workers.values()) and state.video._transcode.transcoders == workers
+    assert (source.audio_leg.attachment, state.video.left_stream.attachment) == tokens
+    assert all(token.current for token in tokens) and state.original.live
+    await state.video.stop()
     assert not alive
 
 
-def test_video_owner_validation_precedes_audio_transport_cutover(monkeypatch):
-    from unittest.mock import Mock
-    from custom_components.voip_stack import local_media_bridge
-    original_protocol = object()
-    transport = SimpleNamespace(protocol=original_protocol, is_closing=lambda: False)
-    media = SimpleNamespace(adopt_transport=lambda stream: setattr(stream, "protocol", "application"))
-    monkeypatch.setattr(local_media_bridge, "LocalCallMedia", lambda *args, **kwargs: media)
-    peer = SimpleNamespace(port=41000, rx_ssrc=1, sequence=2, timestamp=3, ssrc=4, clock_rate=8000)
-    video = SimpleNamespace(transcoding=False,
-        left=SimpleNamespace(video_format=SimpleNamespace(direction="inactive")),
-        right=SimpleNamespace(video_format=SimpleNamespace(direction="inactive")),
-        reverse_held_sides=Mock(side_effect=RuntimeError("video owner changed")))
-    relay = SimpleNamespace(_stop_requested=False, _start_task=None, video_relay=video,
-        right=peer, right_encoder=None, right_transport=transport, right_port=42000)
-    with pytest.raises(RuntimeError, match="video owner changed"):
-        local_media_bridge.adopt_relay_for_application(None, relay, "right", object(), object(), lambda _: None)
-    assert transport.protocol is original_protocol
-    assert relay.right_transport is transport and relay.video_relay is video
-
-
+async def test_video_owner_validation_precedes_audio_consumer_cutover(av_transaction_owner):
+    from custom_components.voip_stack.media_connections import prepare_source_application
+    from custom_components.voip_stack.media_leg import StaleMediaConnection
+    state = av_transaction_owner
+    source = application_source(state, 'right')
+    previous_audio, previous_video = source.audio_leg.attachment, state.video.right_stream.attachment
+    prepared = await prepare_source_application(source, lambda _reason: None)
+    successor = state.video.right_stream.prepare_consumer(object(), lambda *_args: None).commit()
+    try:
+        with pytest.raises(StaleMediaConnection):
+            prepared.commit()
+        assert source.audio_leg.attachment is previous_audio and previous_audio.current
+        assert successor.current
+        await prepared.rollback()
+        assert successor.current
+    finally:
+        successor.restore_previous(previous_video)
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"video": ("transfer_a", "transfer_b", "transfer_c")}], indirect=True)
 @pytest.mark.parametrize("park_origin", ["callee", "caller"])
@@ -276,7 +257,7 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
     captured = defaultdict(list)
-    original_start = SipVideoRtpRelay.start
+    original_activate = SipVideoRtpRelay.activate
 
     class CaptureTransport:
         def __init__(self, transport, key):
@@ -290,13 +271,13 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
         def __getattr__(self, name):
             return getattr(self.transport, name)
 
-    async def observe_start(relay):
-        await original_start(relay)
+    def observe_activate(relay):
+        original_activate(relay)
         for key, transport in tuple(relay._transports.items()):
             if not key[1] and not isinstance(transport, CaptureTransport):
                 relay._transports[key] = CaptureTransport(transport, (id(relay), key[0]))
 
-    monkeypatch.setattr(SipVideoRtpRelay, "start", observe_start)
+    monkeypatch.setattr(SipVideoRtpRelay, "activate", observe_activate)
     caller, operator, picker = registered_phones
 
     async def wait_for(predicate):
@@ -317,8 +298,9 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
     retained = caller if park_origin == "callee" else operator
     parker_id = "transfer_b" if park_origin == "callee" else "transfer_a"
     source_audio = relay.left_transport if park_origin == "callee" else relay.right_transport
-    video_ports = ((video.left_port, video.right_port) if park_origin == "callee"
-                   else (video.right_port, video.left_port))
+    retained_video = video.left_stream if park_origin == 'callee' else video.right_stream
+    video_identity = (retained_video.rtp_socket, retained_video.rtcp_socket,
+        retained_video.rtp_transport, retained_video.rtcp_transport, retained_video.lease)
     runtime.runtime.endpoints.update(parker_id, device_id="operator-video-device")
     response = await runtime.hass.services.async_call("voip_stack", "park",
         {"device_id": "operator-video-device"}, blocking=True, return_response=True)
@@ -329,10 +311,11 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
     lot = get_parking_lot(runtime.hass)
     await wait_for(lambda: "701" in lot.calls and not runtime.runtime.endpoints.get(parker_id).active_call_id)
     parked_media = runtime.calls.resource_for(source_id, "relay")
-    assert parked_media.transport is source_audio and parked_media.video_relay is video
-    assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
-    assert all(transport.get_protocol().side == side
-               for (side, _rtcp), transport in video._transports.items())
+    held = parked_media.video_hold
+    assert parked_media.transport is source_audio and held.current and held.stream is retained_video
+    assert video.stopping
+    assert (retained_video.rtp_socket, retained_video.rtcp_socket,
+        retained_video.rtp_transport, retained_video.rtcp_transport, retained_video.lease) == video_identity
     assert retained.read().count("Call established") == 1
     await asyncio.to_thread(retained.command, "/hold")
     source_client = runtime.calls.source_sip_client_for(source_id)
@@ -340,52 +323,60 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
     # transaction before asking the same UA to originate its next offer.
     await wait_for(lambda: not parked_media.can_send and (
         source_client is None or source_client.snapshot()["pending_remote_invite_ack"] == 0))
-    assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+    assert held.current and held.stream is retained_video
     await asyncio.to_thread(retained.command, "/resume")
     await wait_for(lambda: parked_media.can_send)
-    assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+    assert held.current and held.stream is retained_video
 
     if pickup_fault:
-        original_set = source_audio.set_protocol
-        original_protocol = source_audio.get_protocol()
         failed = []
-
-        def fail_once(protocol):
-            if not failed:
+        def fail_once(candidate):
+            observe_activate(candidate)
+            if candidate.left_stream is retained_video and not failed:
                 failed.append(True)
-                raise RuntimeError("injected AV ownership failure")
-            original_set(protocol)
+                raise RuntimeError('injected AV consumer activation failure')
+        monkeypatch.setattr(SipVideoRtpRelay, 'activate', fail_once)
+        await asyncio.to_thread(picker.command, '/dial 701')
+        await wait_for(lambda: failed and lot.calls['701'].claim is None
+                       and not runtime.runtime.endpoints.get('transfer_c').active_call_id)
+        assert runtime.calls.resource_for(source_id, 'relay') is parked_media
+        assert parked_media.transport is source_audio
+        assert parked_media.video_hold is held and held.current
+        assert retained.read().count('Call established') == 1
 
-        monkeypatch.setattr(source_audio, "set_protocol", fail_once)
-        await asyncio.to_thread(picker.command, "/dial 701")
-        await wait_for(lambda: failed and lot.calls["701"].claim is None
-                       and not runtime.runtime.endpoints.get("transfer_c").active_call_id)
-        assert runtime.calls.resource_for(source_id, "relay") is parked_media
-        assert parked_media.transport is source_audio and source_audio.get_protocol() is original_protocol
-        assert parked_media.video_relay is video and not video._staged_peers
-        assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
-        assert retained.read().count("Call established") == 1
-
-    before = {side: len(captured[(id(video), side)]) for side in ("left", "right")}
     if pickup_method == "service":
         import socket
         from custom_components.voip_stack import media_ports
         from custom_components.voip_stack import sip_listener
         from custom_components.voip_stack.core import sip, sdp
-        from custom_components.voip_stack.local_media_bridge import LocalMediaBridge
+        from custom_components.voip_stack.media_connections import PreparedMediaConnection
         from custom_components.voip_stack.sip_client import SipCallClient
-        from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
-        bound, expected_first, received = [], [], []
+        from custom_components.voip_stack.audio_media_leg import AudioMediaLeg
+        bound, expected_first, received = {}, [], []
         resume_invites = {}
         application = runtime.calls.resource_for(source_id, "parking")
         source_wire_id = (application.source_client.dialog.call_id if application.source_client is not None else source_id)
+        from custom_components.voip_stack.runtime_data import sip_endpoint_manager
+        manager = sip_endpoint_manager(runtime.hass)
+        source_description = (application.source_client.dialog.local_sdp_body
+            if application.source_client is not None else manager.local_sdp_for_call(source_wire_id))
+        source_offer = (application.source_client.dialog.peer_offer_sdp
+            if application.source_client is not None else manager.peer_offer_for_call(source_wire_id))
+        assert sdp.parse_video_sdp(source_description)['direction'] == 'inactive'
+        assert sdp.parse_video_sdp(source_offer)['direction'] == 'sendrecv'
         native_send = sip_listener.send_sip_datagram
         native_client_send = SipCallClient._send_dialog_request
 
         def observe_offer(raw):
             message = sip.parse_message(raw)
             if message.method == "INVITE" and message.header("Call-ID") == source_wire_id:
-                resume_invites[message.header("CSeq")] = sdp.offered_video_formats(message.body)[0].direction
+                _connection, _direction, sections = sdp.parse_media_sections(message.body)
+                resume_invites[message.header("CSeq")] = {
+                    'direction': sdp.parse_video_sdp(message.body)['direction'],
+                    'audio_port': next(section['port'] for section in sections if section['media'] == 'audio'),
+                    'video_port': sdp.parse_video_sdp(message.body)['media_port'],
+                    'sdp': message.body.decode(),
+                }
 
         def observe_wire(transport, raw, address):
             result = native_send(transport, raw, address)
@@ -401,20 +392,20 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
         monkeypatch.setattr(SipCallClient, "_send_dialog_request", observe_client_wire)
         monkeypatch.setattr(sip_listener, "send_sip_datagram", observe_wire)
         native_bind, native_invite = media_ports.bind_sip_audio_socket, SipCallClient.invite
-        native_prepare, native_receive = LocalMediaBridge.prepare, SipRtpRelay.handle_packet
+        native_prepare, native_receive = PreparedMediaConnection.prepare, AudioMediaLeg.receive_rtp
 
         def bind_before_offer(port):
             sock = native_bind(port)
-            bound.append(sock)
+            bound[port] = sock
             return sock
 
         async def invite_after_bind(client, **kwargs):
-            assert len(bound) == 1 and bound[0].getsockname()[1] == client.local_rtp_port
+            assert set(bound) == {client.local_rtp_port, client.local_rtp_port + 1}
             return await native_invite(client, **kwargs)
 
         async def prepare_with_queued_first(cls, media, remote, **kwargs):
-            sock = kwargs["right_socket"]
-            assert sock is bound[0]
+            sock = kwargs['reservation'].audio_socket(kwargs['right_port'])
+            assert sock is bound[kwargs['right_port']]
             async with asyncio.timeout(1):
                 while True:
                     try:
@@ -424,15 +415,15 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
                         await asyncio.sleep(.001)
             return await native_prepare(media, remote, **kwargs)
 
-        def receive(relay, side, raw, addr):
-            if expected_first and side == "right" and len(received) < 2:
+        def receive(leg, raw, addr):
+            if expected_first and leg.local_port in bound and len(received) < 2:
                 received.append(bytes(raw))
-            return native_receive(relay, side, raw, addr)
+            return native_receive(leg, raw, addr)
 
         monkeypatch.setattr(media_ports, "bind_sip_audio_socket", bind_before_offer)
         monkeypatch.setattr(SipCallClient, "invite", invite_after_bind)
-        monkeypatch.setattr(LocalMediaBridge, "prepare", classmethod(prepare_with_queued_first))
-        monkeypatch.setattr(SipRtpRelay, "handle_packet", receive)
+        monkeypatch.setattr(PreparedMediaConnection, "prepare", classmethod(prepare_with_queued_first))
+        monkeypatch.setattr(AudioMediaLeg, "receive_rtp", receive)
         runtime.runtime.endpoints.update("transfer_c", device_id="pickup-video-device")
         await runtime.hass.services.async_call("voip_stack", "pickup", {
             "device_id": "pickup-video-device", "slot": "701", "answer_timeout": 3,
@@ -441,15 +432,31 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
         await asyncio.to_thread(picker.dial, "701")
     await wait_for(lambda: not lot.calls)
     resumed = runtime.calls.resource_for(source_id, "relay")
-    assert resumed.left_transport is source_audio and resumed.video_relay is video
-    if pickup_method == "service":
+    video = resumed.video_relay
+    assert resumed.left_transport is source_audio and video.left_stream is retained_video
+    if pickup_method == 'service':
         assert expected_first and received[0] == expected_first[0]
-        assert list(resume_invites.values()) == ["sendrecv"]
-    assert (video.left_port, video.right_port) == video_ports
+        # The application answered the peer's resume with inactive video.
+        # Returning to a video recipient requires one real direction change,
+        # on the very same source audio/video ports; a route change alone is
+        # still insufficient reason to renegotiate.
+        assert len(resume_invites) == 1
+        resume_offer = next(iter(resume_invites.values()))
+        assert resume_offer['direction'] == 'sendrecv'
+        assert resume_offer['audio_port'] == parked_media.audio_leg.local_port
+        assert resume_offer['video_port'] == retained_video.local_port
+        import json
+        (tmp_path / 'service-pickup-source-intent.json').write_text(json.dumps({
+            'previous_local_sdp': source_description,
+            'latest_peer_offer': source_offer.decode() if isinstance(source_offer, bytes) else source_offer,
+            'resume_offers': resume_invites,
+        }, indent=2))
+    assert (retained_video.rtp_socket, retained_video.rtcp_socket,
+        retained_video.rtp_transport, retained_video.rtcp_transport, retained_video.lease) == video_identity
     await wait_for(lambda: resumed.left_tx_packets > 20 and resumed.right_tx_packets > 20 and
-                   all(len(captured[(id(video), side)]) >= before[side] + 15 for side in before))
-    for side in before:
-        await asyncio.to_thread(assert_h264_color_bars, captured[(id(video), side)][before[side]:], tmp_path / f"pickup-{side}.h264")
+                   all(len(captured[(id(video), side)]) >= 15 for side in ('left', 'right')))
+    for side in ('left', 'right'):
+        await asyncio.to_thread(assert_h264_color_bars, captured[(id(video), side)], tmp_path / f'pickup-{side}.h264')
     assert retained.read().count("Call established") == 1
     await asyncio.to_thread(picker.command, "/hold")
     await wait_for(lambda: not resumed.right.can_receive)
@@ -464,7 +471,8 @@ async def test_established_video_parking_reuses_source_and_resumes_on_another_ph
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"video": ("transfer_a", "transfer_b", "transfer_c"),
-                                                "h264_profile_level_id": "42c01f"}], indirect=True)
+                                                "h264_profile_level_id": "42c01f",
+                                                "video_keyframe_interval": 1}], indirect=True)
 @pytest.mark.parametrize("camera_enabled", [False, True])
 @pytest.mark.parametrize("pickup_target", ["sip", "browser"])
 @pytest.mark.parametrize("source_role", ["uac", "uas"])
@@ -558,9 +566,7 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
         audio = audio_ws_view._active_softphone_media_session(runtime.hass, endpoint.endpoint_id)
         video = video_ws_view._active_video_session(runtime.hass, endpoint.endpoint_id)
         assert video is not None
-        if client is not None:
-            client.audio_rtp_socket = None
-        video_ws_view._detach_video_socket(runtime.hass, video)
+        video_ws_view._bind_video_stream(runtime.hass, video)
         audio_browser, video_browser = Browser(), Browser()
         tasks.append(asyncio.create_task(audio_ws_view._run_audio_session(runtime.hass, audio_browser, audio,
             endpoint_id=endpoint.endpoint_id)))
@@ -581,14 +587,35 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
         await asyncio.wait_for(asyncio.gather(*tasks), 3)
         assert audio_browser.closed and video_browser.closed
         application = runtime.calls.resource_for(call_id, "parking")
-        video_relay = application.media.video_relay
-        assert video_relay is not None and not video_relay.transcoding
-        assert video_relay.left.video_format.direction == video_relay.right.video_format.direction == "inactive"
+        held_video = application.media.video_hold
+        assert held_video is not None and held_video.current
+        source_video_stream = held_video.stream
+        video_identity = (source_video_stream.rtp_socket, source_video_stream.rtcp_socket,
+            source_video_stream.rtp_transport, source_video_stream.rtcp_transport, source_video_stream.lease)
         assert source_dialog().call_id == original_wire_id
         assert client is None or not client._closed
         if pickup_target == "browser":
+            from .test_retained_browser_video_handoff_ha import attach_recipient_audio
+            async def pickup_ready():
+                pending = asyncio.create_task(runtime.hass.services.async_call('voip_stack', 'call', {
+                    'device_id': endpoint.device_id, 'destination': '701', 'media_client_id': 'av-browser-client',
+                    'send_video': True,
+                }, blocking=True))
+                try:
+                    await wait_for(lambda: pending.done() or runtime.calls.resource_for(call_id,
+                        f'softphone_media_endpoint:{endpoint.endpoint_id}') is not None)
+                    active_audio = boundary = None
+                    if not pending.done():
+                        active_audio, boundary = await attach_recipient_audio(
+                            SimpleNamespace(lab=runtime, call_id=call_id, tasks=tasks), endpoint,
+                            client_id='av-browser-client')
+                    await pending
+                    return active_audio, boundary
+                finally:
+                    if not pending.done():
+                        pending.cancel()
+                        await asyncio.gather(pending, return_exceptions=True)
             if not camera_enabled:
-                from homeassistant.exceptions import ServiceValidationError
                 native_transition = runtime.calls.transition
                 old_media = application.media
                 old_ports = set(runtime.runtime.rtp_port_pool["used"])
@@ -602,22 +629,16 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
 
                 with monkeypatch.context() as fault:
                     fault.setattr(runtime.calls, "transition", reject_answer_claim)
-                    with pytest.raises(ServiceValidationError, match="changed before commit"):
-                        await runtime.hass.services.async_call("voip_stack", "call", {
-                            "device_id": endpoint.device_id, "destination": "701", "media_client_id": "av-browser-client",
-                        }, blocking=True)
+                    with pytest.raises(ParkingError, match='could not accept'):
+                        await pickup_ready()
                 assert rejected and application.media is old_media and not old_media.closed.is_set()
-                assert old_media.video_relay is video_relay and not video_relay.stopping
+                assert old_media.video_hold is held_video and held_video.current
                 assert runtime.calls.get_session(call_id).owner == "parking"
                 assert get_parking_lot(runtime.hass).calls["701"].claim is None
                 assert runtime.runtime.rtp_port_pool["used"] == old_ports
                 assert source_dialog().call_id == original_wire_id
-            await runtime.hass.services.async_call("voip_stack", "call", {
-                "device_id": endpoint.device_id, "destination": "701", "media_client_id": "av-browser-client",
-                "send_video": True,
-            }, blocking=True)
+            audio, audio_browser = await pickup_ready()
             assert not get_parking_lot(runtime.hass).calls
-            audio = audio_ws_view._active_softphone_media_session(runtime.hass, endpoint.endpoint_id)
             video = video_ws_view._active_video_session(runtime.hass, endpoint.endpoint_id)
             assert video is not None and video.local_direction == ("sendrecv" if camera_enabled else "recvonly")
             if client is not None:
@@ -640,12 +661,10 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
                 assert accepted is (response.status_code == 200)
                 assert response.header("Call-ID") == original_wire_id
                 assert info_responses[-1].header("CSeq").endswith(" INFO")
-            video_ws_view._detach_video_socket(runtime.hass, video)
-            audio_browser, video_browser = Browser(), Browser()
-            tasks.append(asyncio.create_task(audio_ws_view._run_audio_session(runtime.hass, audio_browser, audio,
-                endpoint_id=endpoint.endpoint_id)))
+            video_ws_view._bind_video_stream(runtime.hass, video)
+            video_browser = Browser()
             tasks.append(asyncio.create_task(run_video()))
-            await asyncio.wait_for(audio_browser.frames.get(), 2)
+            await asyncio.wait_for(audio_browser.audio.get(), 2)
             # Baresip 4.6 avcodec_keyint is seconds (gop_size = keyint * fps).
             # The existing peer fixture uses a five-second GOP.
             assert len(await asyncio.wait_for(video_browser.frames.get(), 6)) > 6
@@ -657,7 +676,10 @@ async def test_browser_parks_existing_video_and_another_sip_phone_picks_up(
         await asyncio.to_thread(registered_phones[1].dial, "701")
         await wait_for(lambda: not get_parking_lot(runtime.hass).calls)
         relay = runtime.calls.resource_for(call_id, "relay")
-        assert relay.video_relay is video_relay
+        video_relay = relay.video_relay
+        assert video_relay.left_stream is source_video_stream
+        assert (source_video_stream.rtp_socket, source_video_stream.rtcp_socket,
+            source_video_stream.rtp_transport, source_video_stream.rtcp_transport, source_video_stream.lease) == video_identity
         await wait_for(lambda: relay.left_tx_packets > 20 and relay.right_tx_packets > 20
                        and video_relay.right_tx_packets > 10
                        and video_relay.left_tx_packets > 10)
@@ -726,7 +748,13 @@ async def test_video_pickup_before_answer_failure_preserves_park_and_retry(regis
                                          blocking=True, return_response=True)
     lot = get_parking_lot(runtime.hass)
     media = runtime.calls.resource_for(session.call_id, "relay")
-    video, audio = media.video_relay, media.transport
+    held, audio = media.video_hold, media.transport
+    source_stream = held.stream
+    # Parking publishes the retained source before the former operator's BYE
+    # drains. Take the rollback baseline only after that terminal leg released
+    # its own leases, rather than expecting those leases to survive pickup.
+    await wait_for(lambda: runtime.runtime.rtp_port_pool["used"] == {
+        media.audio_leg.local_port, source_stream.local_port})
     ports = set(runtime.runtime.rtp_port_pool["used"])
     runtime.runtime.endpoints.update("transfer_c", device_id="parking-picker")
     pending = asyncio.create_task(runtime.hass.services.async_call("voip_stack", "pickup", {
@@ -748,12 +776,13 @@ async def test_video_pickup_before_answer_failure_preserves_park_and_retry(regis
         assert lot.calls["701"].claim is None
         assert runtime.calls.resource_for(session.call_id, "relay") is media
         assert media.transport is audio and not audio.is_closing()
-        assert media.video_relay is video and not video.stopping and not video._staged_peers
-        assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+        assert media.video_hold is held and held.current and held.stream is source_stream
         assert runtime.runtime.rtp_port_pool["used"] == ports
         await asyncio.to_thread(picker.dial, "701")
         await wait_for(lambda: not lot.calls)
         relay = runtime.calls.resource_for(session.call_id, "relay")
+        video = relay.video_relay
+        assert video.left_stream is source_stream
         await wait_for(lambda: relay.left_tx_packets > 20 and relay.right_tx_packets > 20
                        and video.left_tx_packets > 5 and video.right_tx_packets > 5)
         await asyncio.to_thread(picker.hangup)
@@ -852,8 +881,9 @@ async def test_parking_waits_for_remote_video_commit(
             result = await asyncio.wait_for(pending, 3)
             assert result.parked.slot == "701"
             assert lot.calls["701"].session is result.session
-            assert not video._staged_peers
-            assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+            assert not video._staged_peers and video.stopping
+            held = result.media.video_hold
+            assert held.current and held.stream is (video.right_stream if park_origin == 'caller' else video.left_stream)
         elif outcome == "terminated":
             with pytest.raises(ParkingError, match="changed"):
                 await pending
@@ -1054,9 +1084,13 @@ async def test_service_video_parking_adapts_to_audio_only_pickup(
         blocking=True, return_response=True)
     lot = get_parking_lot(runtime.hass)
     media = runtime.calls.resource_for(session.call_id, "relay")
-    video, audio = media.video_relay, media.transport
-    ports = set(runtime.runtime.rtp_port_pool["used"])
-    fds = {key: transport.get_extra_info("socket").fileno() for key, transport in video._transports.items()}
+    held, audio = media.video_hold, media.transport
+    stream = held.stream
+    await wait_for(lambda: runtime.runtime.rtp_port_pool["used"] == {
+        media.audio_leg.local_port, stream.local_port})
+    ports = set(runtime.runtime.rtp_port_pool['used'])
+    identity = (stream.rtp_socket.fileno(), stream.rtcp_socket.fileno(), stream.lease,
+        stream.rtp_transport, stream.rtcp_transport)
     runtime.runtime.endpoints.update("transfer_c", device_id="audio-pickup-picker")
     if unavailable == "known_audio_only":
         set_configured_video_policy(runtime, "transfer_c", False)
@@ -1068,23 +1102,25 @@ async def test_service_video_parking_adapts_to_audio_only_pickup(
         runtime.runtime.transport_config[CONF_SIP_VIDEO] = False
     # A parked video call can continue on an audio-only phone. Retained-source
     # and media-owner failures still roll back without losing the parked call.
-    held_counts = (video.left_tx_packets, video.right_tx_packets)
+    accepted_peer = held.leg.peer
     await runtime.hass.services.async_call("voip_stack", "pickup", {
         "device_id": "audio-pickup-picker", "slot": "701", "answer_timeout": 3,
     }, blocking=True)
     await wait_for(lambda: not lot.calls)
     resumed = runtime.calls.resource_for(session.call_id, "relay")
     assert runtime.calls.get_session(session.call_id) is session
-    assert resumed.video_relay is video and resumed.left_transport is audio
-    assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
-    assert set(runtime.runtime.rtp_port_pool["used"]) == ports
-    assert {key: transport.get_extra_info("socket").fileno()
-        for key, transport in video._transports.items()} == fds
+    assert resumed.video_relay is None and resumed.left_transport is audio
+    new_hold, = resumed.video_holds
+    assert new_hold.current and new_hold.stream is stream
+    assert new_hold.peer.video_format == accepted_peer.video_format
+    assert set(runtime.runtime.rtp_port_pool['used']) == ports | {resumed.right_media.local_port}
+    assert (stream.rtp_socket.fileno(), stream.rtcp_socket.fileno(), stream.lease,
+        stream.rtp_transport, stream.rtcp_transport) == identity
     destination = runtime.calls.sip_client_for(runtime.calls.bridge_link_for(session.call_id))
     assert destination.dialog is not None and destination.dialog.video_format is None
     assert "m=video" not in destination.dialog.local_sdp_body
     await wait_for(lambda: resumed.left_tx_packets > 60 and resumed.right_tx_packets > 60)
-    assert (video.left_tx_packets, video.right_tx_packets) == held_counts
+    assert new_hold.current and new_hold.received > 0
     assert caller.read().count("Call established") == 1
     await asyncio.to_thread(picker.hangup)
     await wait_for(lambda: not runtime.calls.sessions)

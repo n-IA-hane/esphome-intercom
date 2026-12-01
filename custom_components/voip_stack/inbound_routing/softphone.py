@@ -299,6 +299,17 @@ def answer_inbound_ha_softphone(
         endpoint_id=target.endpoint_id,
         session_device_id=target.device_id,
     )
+    if local_video_rtp_port:
+        from ..media_ports import acquire_media_stream, attach_leg_media
+        from ..sip_bridge import invite_video_rtp_peer
+        from ..sip_server_state import answered_media_contract
+        from ..video_media_leg import video_leg
+        accepted = answered_media_contract(invite, answer)
+        stream = acquire_media_stream(hass, local_video_rtp_port,
+            reservation=media_reservation, rtp_socket=video_rtp_socket, rtcp_socket=video_rtcp_socket)
+        attach_leg_media(hass, invite.call_id, invite.call_id, "video", stream)
+        softphone_media.update(invite=accepted, video_stream=stream, video_leg_id=invite.call_id)
+        video_leg(stream, invite_video_rtp_peer(accepted))
     registry.attach_media(invite.call_id, softphone_media)
     video_active = bool(
         invite.video_format is not None

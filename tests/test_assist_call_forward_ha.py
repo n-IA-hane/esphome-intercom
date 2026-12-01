@@ -270,26 +270,32 @@ async def test_assist_browser_ready_commits_duplex_audio_and_failed_bind_can_ret
             owner = MediaWebSocketOwner(websocket=browser, client_id="target-client")
             lab.runtime.media.owners_for("audio")[owner_key] = owner
             playback.attach(browser)
-            blocker = None
-            if fail_first and attempt == 0:
-                blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                blocker.bind(("0.0.0.0", live.local_rtp_port))
+            inject_failure = fail_first and attempt == 0
+            audio_owner = live.audio_leg
+            original_transport = audio_owner.transport
             async def run_browser():
                 try:
-                    await audio_ws_view._run_audio_session(lab.hass, browser, live, endpoint_id=endpoint.endpoint_id,
-                                                          playback=playback, handoff_requested=owner.handoff_requested)
+                    with monkeypatch.context() as patcher:
+                        if inject_failure:
+                            prepare = audio_owner.prepare_consumer
+                            def fail_new_reader(reader, **kwargs):
+                                if reader is live:
+                                    raise OSError("Injected browser consumer preparation failure")
+                                return prepare(reader, **kwargs)
+                            patcher.setattr(audio_owner, "prepare_consumer", fail_new_reader)
+                        await audio_ws_view._run_audio_session(lab.hass, browser, live, endpoint_id=endpoint.endpoint_id,
+                                                              playback=playback, handoff_requested=owner.handoff_requested)
                 finally:
                     playback.detach(browser)
                     await async_release_media_owner(lab.runtime.media.owners_for("audio"), lab.runtime.media.owner_lock_for("audio"), owner_key, owner)
             worker = asyncio.create_task(run_browser())
             workers.append(worker)
-            if blocker is not None:
-                try:
-                    assert await asyncio.wait_for(task, 2) == {"status": "not_answered", "resumed": True}
-                finally:
-                    blocker.close()
+            if inject_failure:
+                assert await asyncio.wait_for(task, 2) == {"status": "not_answered", "resumed": True}
                 assert session.owner == "assist" and app.media is media and not media.closed.is_set()
                 assert app.conversation.context is context and media._consumer_task is consumer and not consumer.done()
+                assert media.audio_leg is audio_owner and audio_owner.transport is original_transport
+                assert not audio_owner.closed and media._attachment.current
                 continue
             await wait_until(lambda: bool(browser.contracts))
             assert not task.done() and app.media is media and not media.closed.is_set()
@@ -297,8 +303,10 @@ async def test_assist_browser_ready_commits_duplex_audio_and_failed_bind_can_ret
             assert await asyncio.wait_for(task, 2) == {"status": "connected"}
             assert session.owner == "ha_softphone" and media.closed.is_set() and consumer.done()
             assert app.conversation.detached
-            # The original source RTP port remains the relay's left socket.
-            assert lab.calls.resource_for(session.call_id, "relay").left_port == media.local_rtp_port
+            connection = lab.calls.resource_for(session.call_id, "relay")
+            assert connection.audio_leg is media.audio_leg
+            assert connection.audio_leg.local_port == media.local_rtp_port
+            assert connection.audio_leg.transport is original_transport
             fmt = client.dialog.send_format
             samples = fmt.audio_format.nominal_frame_bytes // 2
             for index in range(8):
@@ -396,11 +404,16 @@ async def test_browser_assist_to_browser_keeps_the_original_socket_and_duplex_au
         browser.ready()
         return browser, live, owner
     try:
+        ports_before_assist = set(lab.runtime.rtp_port_pool.get("used", ()))
         initial = await lab.calls.forward_call(call_id=session.call_id, destination="Assistant", on_failure="resume")
         assert (await asyncio.wait_for(asyncio.shield(initial), 2)).status == "connected"
         await asyncio.wait_for(started.wait(), 2)
         source, _source_live, source_owner = await connect("source-browser", "source-client")
         application = lab.calls.resource_for(session.call_id, "assist_application")
+        owned_ports = {item.audio.local_port for item in lab.calls.media_legs.values()
+                       if item.audio is not None}
+        assert len(owned_ports) == 2  # The two real, persistent browser adapter endpoints.
+        assert set(lab.runtime.rtp_port_pool.get("used", ())) == ports_before_assist | owned_ports
         media, context = application.media, application.conversation.context
         original_transport = media.transport
         lab.runtime.directory = PhoneDirectory(lab.roster)
@@ -419,10 +432,13 @@ async def test_browser_assist_to_browser_keeps_the_original_socket_and_duplex_au
         assert application.media is media and media.transport is original_transport and not source_owner.released.is_set()
         await lab.hass.services.async_call("voip_stack", "answer", {"device_id": "device-target-browser", "call_id": session.call_id,
             "media_client_id": "target-client"}, blocking=True, context=Context())
-        await wait_until(lambda: lab.calls.resource_for(session.call_id, "softphone_media_endpoint:target-browser") is not None)
+        await wait_until(lambda: lab.calls.resource_for(session.call_id, "softphone_media_endpoint:target-browser") is not None or task.done())
+        if task.done():
+            assert await task == {"status": "connected"}
         target, _target_live, _target_owner = await connect("target-browser", "target-client")
         assert await asyncio.wait_for(task, 2) == {"status": "connected"}
-        assert lab.calls.resource_for(session.call_id, "relay").left_transport is original_transport
+        assert lab.calls.resource_for(session.call_id, "relay").audio_leg is media.audio_leg
+        assert media.audio_leg.transport is original_transport
         assert not source_owner.released.is_set() and browsers["source-browser"] is source
         for sender, receiver, sample in ((source, target, 2310), (target, source, -1230)):
             receiver.frames.clear()
@@ -443,6 +459,7 @@ async def test_browser_assist_to_browser_keeps_the_original_socket_and_duplex_au
         await asyncio.wait_for(session.terminated.wait(), 2)
         await asyncio.gather(*workers)
         assert not lab.calls.sessions and not lab.runtime.media.owners_for("audio")
+        assert not lab.runtime.rtp_port_pool.get("used")
     finally:
         if session.live:
             await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")

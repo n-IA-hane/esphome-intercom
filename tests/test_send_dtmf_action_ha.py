@@ -1,6 +1,7 @@
 """Public HA action sends through the real relay and browser RTP owners."""
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 from homeassistant.core import Context
@@ -39,8 +40,10 @@ async def test_service_uses_selected_phone_direction_and_negotiated_rtp_clock(la
     endpoint, session = active_call(lab, role=role)
     fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
     async with audio_path(fmt, events=True) as (relay, left, right, _observed):
-        target = relay.right if role == "source" else relay.left
-        target.send_dtmf_clock_rate = rate
+        side = "right" if role == "source" else "left"
+        target = getattr(relay, side)
+        relay.reconfigure_peer(side, replace(target, send_dtmf_clock_rate=rate,
+            outbound_dtmf_formats=(sdp.RtpDtmfFormat(110, rate),)))
         lab.calls.attach_relay(session.call_id, relay)
         peer = right if role == "source" else left
         action = asyncio.create_task(call_action(lab, endpoint, digits="5#a", gap_ms=50,
@@ -101,15 +104,16 @@ async def test_browser_and_service_share_one_sender_and_teardown_retires_the_com
         remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
         send_format=fmt, recv_format=fmt,
         send_dtmf_payload_type=111, send_dtmf_clock_rate=48000,
-        send_dtmf_events=frozenset(range(16)))
+        send_dtmf_events=frozenset(range(16)),
+        send_dtmf_formats=(sdp.RtpDtmfFormat(111, 48000),), call_token=session.token)
     ws = WebSocketBoundary()
     monkeypatch.setattr(audio_ws_view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
     worker = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, ws, media,
         endpoint_id=endpoint.endpoint_id))
     try:
-        async with asyncio.timeout(2):
-            while media.schedule_dtmf is None:
-                await asyncio.sleep(.001)
+        await asyncio.wait_for(ws.ready.wait(), 2)
+        assert media.prepared_attachment.attachment.current
+        assert media.audio_leg.transport is not None
         queued = media.schedule_dtmf("1", duration_ms=80)
         assert queued is not None
         action = asyncio.create_task(call_action(lab, endpoint, digits="2"))
@@ -482,7 +486,7 @@ async def test_automation_digits_reject_stale_cross_call_or_unauthorized_selecti
         with pytest.raises(expected):
             await lab.hass.services.async_call("voip_stack", "send_dtmf", data,
                 blocking=True, context=context)
-        assert app.session.live and not app.media._dtmf_tasks
+        assert app.session.live and not app.media.audio_leg._dtmf_tasks
         for phone in lab.phones:
             while not phone.audio.empty():
                 packet = rtp.parse_packet(phone.audio.get_nowait()[0])
@@ -524,7 +528,7 @@ async def test_automation_hangup_or_stop_cancels_digits_and_releases_existing_ow
         await asyncio.wait_for(phone.bye.wait(), 2)
     async with asyncio.timeout(2):
         await media._cleanup_done.wait()
-    assert transport.is_closing() and not media._dtmf_tasks
+    assert transport.is_closing() and not media.audio_leg._dtmf_tasks
     assert_call_resources_released(lab)
     while not phone.audio.empty():
         packet = rtp.parse_packet(phone.audio.get_nowait()[0])
@@ -548,7 +552,7 @@ async def test_automation_speech_and_digits_use_one_application_operation(lab, m
         with pytest.raises(ServiceValidationError, match="action is already running"):
             await lab.hass.services.async_call("voip_stack", "send_dtmf", {"digits": "5"},
                 blocking=True, context=context)
-        assert app.session.live and not app.media._dtmf_tasks and not speaking.done()
+        assert app.session.live and not app.media.audio_leg._dtmf_tasks and not speaking.done()
     finally:
         speaking.cancel()
         await asyncio.gather(speaking, return_exceptions=True)

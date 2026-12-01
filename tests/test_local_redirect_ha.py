@@ -159,16 +159,20 @@ async def test_local_302_follows_canonical_account_with_same_source_and_two_way_
             assert not second.answered.is_set()
         else:
             await _sip_pcm(lab, caller, second, audio)
+        websocket_owner = (lab.runtime.media.owners_for("audio").get(f"bedroom1|{source_id}")
+            if ws is not None else None)
+        assert ws is None or websocket_owner is not None
         assert caller.bye()
         await asyncio.wait_for(session.termination_started.wait(), 3)
         barrier = lab.calls.request_termination(source_id, session.termination_intent)
         if barrier is not None:
             await barrier
         assert not lab.calls.sessions
-        if ws is not None:
-            async with asyncio.timeout(3):
-                while (source_id, "bedroom1") in lab.runtime.media.sessions_for("audio"):
-                    await asyncio.sleep(.005)
+        if websocket_owner is not None:
+            # The worker withdraws its session before its outer WebSocket
+            # owner has finished releasing admission. Wait for that owner's
+            # actual barrier, then require the full resource snapshot empty.
+            await asyncio.wait_for(websocket_owner.released.wait(), 3)
         assert_call_resources_released(lab)
     finally:
         await caller.close()

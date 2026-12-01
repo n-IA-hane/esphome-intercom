@@ -23,7 +23,6 @@ from .endpoint_routing import (
 from .media_ports import (
     RtpPortReservation,
     release_sip_rtp_port_pair,
-    reserve_sip_video_relay_media,
 )
 from .outbound_attempts import BrowserLeg, OutboundLeg
 from .pbx_routing import roster_entry_for_target
@@ -32,8 +31,8 @@ from .runtime_data import preferred_browser_phone, sip_trunk
 from .trunk_signaling import reuse_registered_trunk_flow
 from .trunk_selection import trunk_destination_uri
 from .trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS, call_external_call_denied, is_any_trunk_uri
-from .core.sip import SipUri, parse_sip_uri
-from .sip_bridge import build_pending_invite_video_relay, video_bridge_offer_formats
+from .core.sip import SipUri, make_call_id, parse_sip_uri
+from .sip_bridge import prepare_pending_video_connection, video_bridge_offer_formats
 from .sip_client import SipCallClient
 
 if TYPE_CHECKING:
@@ -62,7 +61,6 @@ class OutboundLegPolicy:
     allow_video: bool = True
     trunk_id: str = ""
     retained_source_media: RetainedSourceMedia | None = None
-    prepared_audio_owner: ForwardOperation | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(slots=True)
@@ -155,7 +153,7 @@ class EndpointDialer:
         peers: list[Peer],
         roster_entries: list[RosterEntry],
         local_name: str,
-        local_rtp_port_index: int,
+        local_rtp_port_index: int | None = None,
         uri_override: str = "",
         endpoint_id_override: str = "",
         peer_user_agent_override: str = "",
@@ -217,19 +215,9 @@ class EndpointDialer:
         ports = port_reservation or RtpPortReservation.allocate(self.hass)
         video_relay = None
         try:
-            local_audio_port = ports.ports[local_rtp_port_index]
-            if policy.prepared_audio_owner is not None:
-                if policy.retained_source_media is not None:
-                    raise RuntimeError("Outbound audio has conflicting prepared owners")
-                owned_socket = policy.prepared_audio_owner.prepared_outbound_audio_socket()
-                local_audio_port = owned_socket.getsockname()[1]
-            elif policy.retained_source_media is not None:
-                from .endpoint_lifecycle import call_registry
-                policy.retained_source_media.validate(call_registry(self.hass))
-                if ports is not policy.retained_source_media.reservation:
-                    raise RuntimeError("retained caller reservation changed before dial")
-            else:
-                ports.bind_audio_sockets(ports=(ports.ports[local_rtp_port_index],))
+            local_audio_port = ports.ports[
+                (1 if invite is not None else 0) if local_rtp_port_index is None else local_rtp_port_index]
+            ports.bind_audio_sockets(ports=(local_audio_port,))
             rtp_audio_profile = sip_target_rtp_audio_profile(
                 member_entry,
                 codec_policy=codec_policy,
@@ -251,6 +239,8 @@ class EndpointDialer:
                 sip_trunk(self.hass, policy.trunk_id) if policy.trunk_id else sip_trunk(self.hass)
             ) if policy.use_trunk_flow else None
             trunk_allows_video = codec_policy.video != () and (trunk is None or trunk.config.video_codecs != ())
+            outgoing_call_id = policy.call_id or make_call_id("ha")
+            video_offer_direction = "inactive"
             if (
                 invite is not None
                 and invite.video_format is not None
@@ -259,31 +249,19 @@ class EndpointDialer:
                 and bool(self.config.get(CONF_SIP_VIDEO, False))
                 and target_video_codec != ""
             ):
-                video_reservation = None
-                sockets = ()
+                from .connection_negotiation import source_video_offer_direction
+
+                video_offer_direction = source_video_offer_direction(
+                    self.hass, invite, call_id=source_call_id or invite.call_id)
                 try:
-                    (
-                        video_reservation,
-                        sockets,
-                    ) = reserve_sip_video_relay_media(self.hass)
-                    source_video_port, destination_video_port = video_reservation.ports
-                    video_relay = build_pending_invite_video_relay(
+                    video_relay = prepare_pending_video_connection(
+                        self.hass,
                         invite,
                         remote_host=str(uri.host),
-                        left_port=source_video_port,
-                        right_port=destination_video_port,
-                        sockets=sockets,
-                        on_release=lambda reserved: release_sip_rtp_port_pair(
-                            self.hass,
-                            reserved,
-                        ),
+                        destination_leg_id=outgoing_call_id,
+                        call_id=source_call_id or invite.call_id,
                     )
-                    video_reservation.detach()
                 except (OSError, RuntimeError) as err:
-                    for sock in sockets:
-                        sock.close()
-                    if video_reservation is not None:
-                        video_reservation.release()
                     video_relay = None
                     video_failure_reason = "local_video_resources_unavailable"
                     _LOGGER.warning(
@@ -308,7 +286,7 @@ class EndpointDialer:
             client = SipCallClient(
                 audio_rtcp_min_interval=float(self.config["audio_rtcp_min_interval"]),
                 max_forwards=max(0, invite.max_forwards - 1) if invite is not None and invite.max_forwards is not None else 70,
-                **({"call_id": policy.call_id} if policy.call_id else {}),
+                call_id=outgoing_call_id,
                 codec_policy=codec_policy,
                 local_ip=self.local_ip,
                 local_name=identity.name if identity is not None else local_name,
@@ -346,7 +324,9 @@ class EndpointDialer:
                 ),
                 video_formats=(
                     video_bridge_offer_formats(
-                        invite.video_format,
+                        replace(invite.send_video_format, direction=video_offer_direction),
+                        source_receive=replace(invite.recv_video_format,
+                            direction=video_offer_direction),
                         enable_transcoding=bool(
                             self.config.get(CONF_VIDEO_TRANSCODING, False)
                         ),
@@ -358,7 +338,7 @@ class EndpointDialer:
                     else ()
                 ),
                 video_direction=(
-                    invite.video_format.direction
+                    video_offer_direction
                     if video_relay is not None and invite is not None
                     else "inactive"
                 ),

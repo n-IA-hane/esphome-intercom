@@ -54,7 +54,11 @@ class SipEndpointSnapshot:
 
 @dataclass(slots=True)
 class PreparedEndpointVideoReinvite:
-    """Locally accepted offer awaiting the bridge-wide commit decision."""
+    """Full accepted SDP awaiting its permanent media owner's commit.
+
+    A video intent may also negotiate audio, DTMF and RTCP. Compensation
+    therefore returns another complete staged answer for the same owner.
+    """
 
     endpoint: Any
     call_id: str | None
@@ -65,10 +69,99 @@ class PreparedEndpointVideoReinvite:
     video_offer_formats_for_restore: (
         Callable[[tuple[sdp.RtpVideoFormat, ...]], tuple[sdp.RtpVideoFormat, ...]] | None
     ) = None
+    previous_local_sdp: str = ""
+
+    @property
+    def owner_identity(self):
+        return (self.endpoint, self.call_id, self.previous.call_id)
+
+    def is_current(self, candidate) -> bool:
+        """Fence completion by the exact dialog object."""
+        if candidate is None:
+            return False
+        if self.call_id is None:
+            return (self.endpoint.dialog is candidate
+                and candidate.call_id == self.previous.call_id)
+        active = self.endpoint.active_dialogs.get(self.call_id)
+        return active is not None and active.invite is candidate
+
+    def validate(self) -> None:
+        """Require the exact accepted offer, baseline and live signaling owner."""
+        expected = self.candidate if self.committed else self.previous
+        if not self.is_current(expected):
+            raise RuntimeError("The prepared SIP dialog changed before publication")
+        if self.call_id is None:
+            if self.endpoint._closing:
+                raise RuntimeError("The prepared SIP dialog is closing")
+            if not self.committed:
+                identity = self.endpoint.prepared_reinvite_identity(self.candidate)
+                if (identity is None or identity.owner is not self.endpoint
+                        or identity.previous is not self.previous
+                        or identity.candidate is not self.candidate):
+                    raise RuntimeError("The prepared SIP offer was replaced")
+        else:
+            active = self.endpoint.active_dialogs.get(self.call_id)
+            if active is None or active.termination_task is not None:
+                raise RuntimeError("The prepared SIP dialog is closing")
+            pending = active.prepared_video_reinvite
+            if not self.committed and (pending is None or pending[0] is not self.previous
+                    or pending[1] is not self.candidate):
+                raise RuntimeError("The prepared SIP offer was replaced")
+
+    def abort(self) -> None:
+        """Retire only this pending offer; a successor cannot be aborted."""
+        if not self.is_current(self.previous):
+            return
+        if self.call_id is None:
+            identity = self.endpoint.prepared_reinvite_identity(self.candidate)
+            if (identity is None or identity.previous is not self.previous
+                    or identity.candidate is not self.candidate):
+                return
+            self.endpoint.abort_prepared_reinvite(self.previous, self.candidate)
+        else:
+            active = self.endpoint.active_dialogs.get(self.call_id)
+            pending = active.prepared_video_reinvite if active is not None else None
+            if pending is None or pending[0] is not self.previous or pending[1] is not self.candidate:
+                return
+            self.endpoint.abort_prepared_reinvite(self.call_id, self.previous, self.candidate)
+
+    async def compensate(self, current):
+        """Return the actual fresh answer without publishing its media."""
+        if not self.is_current(current):
+            return None
+        if current is self.previous:
+            # The peer already accepted candidate. Its signaling owner must
+            # adopt that baseline before offering compensation; the data
+            # plane remains the responsibility of the permanent media owner.
+            if not self.commit():
+                return None
+            current = self.candidate
+        if self.call_id is None:
+            local_description = current.local_sdp_body
+            kwargs = ({"video_offer_formats": self.video_offer_formats_for_restore}
+                if self.video_offer_formats_for_restore is not None else {})
+            restored = await self.endpoint.restore_prepared_reinvite(
+                self.previous, current, commit=False, **kwargs)
+        else:
+            active = self.endpoint.active_dialogs.get(self.call_id)
+            if active is None or active.invite is not current:
+                return None
+            local_description = active.local_sdp_body or active.answer_sdp
+            restored = await self.endpoint.restore_prepared_reinvite(
+                self.call_id, self.previous, current,
+                previous_local_sdp=self.previous_local_sdp,
+                video_offer_formats=self.video_offer_formats_for_restore,
+                commit=False)
+        if restored is None or not self.is_current(current):
+            return None
+        return PreparedEndpointVideoReinvite(
+            self.endpoint, self.call_id, current, restored,
+            previous_local_sdp=local_description,
+            video_offer_formats_for_restore=self.video_offer_formats_for_restore)
 
     def commit(self) -> bool:
         if self.committed:
-            return True
+            return self.is_current(self.candidate)
         args = (
             (self.previous, self.candidate) if self.call_id is None
             else (self.call_id, self.previous, self.candidate)
@@ -76,51 +169,6 @@ class PreparedEndpointVideoReinvite:
         self.committed = self.endpoint.commit_prepared_reinvite(*args)
         return self.committed
 
-    async def restore(
-        self,
-        *,
-        local_video_rtp_port: int,
-        video_formats: tuple[sdp.RtpVideoFormat, ...],
-        video_direction: str | None = None,
-    ) -> bool:
-        """Compensate an accepted offer with the previous video topology."""
-
-        if self.call_id is None:
-            kwargs = ({"video_offer_formats": self.video_offer_formats_for_restore}
-                if self.video_offer_formats_for_restore is not None else {})
-            restored = await self.endpoint.restore_prepared_reinvite(
-                self.previous, self.candidate, **kwargs,
-            )
-            return restored is not None
-        if not self.commit():
-            return False
-        active = self.endpoint.active_dialogs.get(self.call_id)
-        if active is None or active.invite is not self.candidate:
-            return False
-        restoring_video = self.previous.video_format is not None
-        if self.video_offer_formats_for_restore is not None:
-            video_formats = self.video_offer_formats_for_restore(video_formats)
-        restored = await self.endpoint.async_prepare_video_reinvite(
-            self.call_id,
-            local_video_rtp_port=(
-                int(local_video_rtp_port) if restoring_video else 0
-            ),
-            video_formats=video_formats,
-            video_direction=(
-                video_direction or self.previous_video_direction
-                or sdp.local_direction_for_remote(self.previous.video_format.direction)
-                if restoring_video
-                else "inactive"
-            ),
-        )
-        return bool(
-            restored is not None
-            and self.endpoint.commit_prepared_reinvite(
-                self.call_id,
-                self.candidate,
-                restored,
-            )
-        )
 
 
 class SipEndpointManager:
@@ -487,6 +535,7 @@ class SipEndpointManager:
             return PreparedEndpointVideoReinvite(
                 endpoint, call_id, previous, candidate,
                 previous_video_direction=(str(local_video["direction"]) if local_video else None),
+                previous_local_sdp=local_description,
             )
         return None
 
@@ -511,15 +560,21 @@ class SipEndpointManager:
         video_formats: tuple[sdp.RtpVideoFormat, ...],
         video_direction: str,
     ) -> bool:
-        """Negotiate and commit one local video direction change."""
+        """Apply the complete accepted answer through its permanent owner."""
+        from .sip_local_media import apply_endpoint_local_offer
 
-        prepared = await self.async_prepare_video_reinvite(
-            call_id,
-            local_video_rtp_port=local_video_rtp_port,
-            video_formats=video_formats,
-            video_direction=video_direction,
-        )
-        return bool(prepared is not None and prepared.commit())
+        for endpoint in self._dialog_endpoints():
+            dialog = endpoint.active_dialogs.get(call_id)
+            if dialog is None or dialog.invite is None:
+                continue
+
+            async def prepare():
+                return await endpoint.async_prepare_video_reinvite(call_id,
+                    local_video_rtp_port=local_video_rtp_port,
+                    video_formats=video_formats, video_direction=video_direction)
+
+            return await apply_endpoint_local_offer(endpoint, prepare, call_id=call_id)
+        return False
 
     async def async_request_video_keyframe(self, call_id: str) -> bool:
         """Ask the transport owning an inbound dialog for a decoder refresh."""

@@ -1,5 +1,7 @@
 """Independent witnesses for media contract continuity and RTP epochs."""
 
+from custom_components.voip_stack.media_leg import MediaStream
+
 from dataclasses import replace
 import math
 import struct
@@ -18,6 +20,9 @@ from custom_components.voip_stack.sip_listener import SipUdpEndpoint
 from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay, _PayloadRelayClock
 from custom_components.voip_stack.sip_server_state import SipInvite, SipInviteResult, _PendingInvite, answered_media_contract
 from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+from .permanent_media_support import (
+    make_memory_relay, close_relay, MemoryDatagramTransport, connect_memory_video,
+)
 
 pytestmark = pytest.mark.ha
 
@@ -63,32 +68,29 @@ def test_same_clock_alias_and_ten_twenty_ms_packets_do_not_rebase_the_timeline()
     assert clock.map(1320, 9999) == 5320
 
 
-def test_actual_native_48k_alias_copies_and_repacketizes_without_a_16k_roundtrip():
+async def test_actual_native_48k_alias_copies_and_repacketizes_without_a_16k_roundtrip():
     primary = sdp.RtpPcmFormat(97, "L16", 16000, 1, 20, max_frame_ms=20)
     native = sdp.RtpPcmFormat(110, "L16", 48000, 1, 20, max_frame_ms=20)
     target = replace(native, payload_type=96, frame_ms=10)
     left = RtpPeer("192.0.2.2", 40000, primary.payload_type, primary.audio_format,
         rtp_format=primary, inbound_rtp_formats=(primary, native))
     right = RtpPeer("192.0.2.3", 41000, target.payload_type, target.audio_format, rtp_format=target)
-    relay = SipRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
+    relay = make_memory_relay(left, right)
     sent = []
-    relay.right_transport = SimpleNamespace(sendto=lambda data, _addr: sent.append(rtp.parse_packet(data)))
+    relay.right_transport.sendto = lambda data, _addr: sent.append(rtp.parse_packet(data))
     samples = tuple(round(12000 * math.sin(2 * math.pi * 10000 * index / 48000)) for index in range(1440))
     # The independent peer may send 20 ms inside HA's negotiated receive bound;
     # HA's own packet builder has a separate, smaller transmit payload budget.
     first = struct.pack("!BBHII", 0x80, 110, 0, 0, 1) + struct.pack("!480h", *samples[:480])
     second = struct.pack("!BBHII", 0x80, 110, 1, 480, 1) + struct.pack("!960h", *samples[480:])
-    relay.handle_packet("left", first, (left.host, left.port))
+    relay.left_media.stream.receive(first, (left.host, left.port))
     assert len(sent) == 1 and sent[0].payload == struct.pack("!480h", *samples[:480])
-    relay.handle_packet("left", second, (left.host, left.port))
+    relay.left_media.stream.receive(second, (left.host, left.port))
     assert len(sent) == 3 and b"".join(value.payload for value in sent) == struct.pack("!1440h", *samples)
     assert [(value.timestamp - sent[0].timestamp) & 0xFFFFFFFF for value in sent] == [0, 480, 960]
-    relay.handle_packet("left", second, (left.host, left.port))
+    relay.left_media.stream.receive(second, (left.host, left.port))
     assert len(sent) == 3
-    for name in ("left_decoder", "right_decoder", "left_encoder", "right_encoder"):
-        owner = getattr(relay, name)
-        if owner is not None:
-            owner.close()
+    await close_relay(relay)
 
 
 def test_format_transition_retires_real_fragments_without_padding_or_dropping_samples():
@@ -260,20 +262,21 @@ def test_answer_serializes_local_opus_receiver_parameters_instead_of_peer_limits
     assert "maxaveragebitrate=28000" in answer and "64000" not in answer
 
 
-def test_explicit_keyframe_request_rearms_an_exhausted_bounded_budget(monkeypatch):
+async def test_explicit_keyframe_request_rearms_an_exhausted_bounded_budget(monkeypatch):
     fmt = sdp.RtpVideoFormat(payload_type=103, encoding="H264", rtcp_feedback=("nack pli",))
     left = VideoRtpPeer("192.0.2.2", 40000, 40001, fmt)
     right = VideoRtpPeer("192.0.2.3", 41000, 41001, fmt)
     left.rx_ssrc = 99
-    relay = SipVideoRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
-    sent = []
-    relay._transports[("left", True)] = SimpleNamespace(sendto=lambda data, addr: sent.append((data, addr)))
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(42000), right_stream=MediaStream(42002))
+    connect_memory_video(relay)
+    sent = relay.left_stream.rtcp_transport.sent
     relay._keyframe_attempts["left"] = (99, 3, 10.0)
     monkeypatch.setattr("custom_components.voip_stack.sip_video_relay.monotonic", lambda: 10.6)
     assert relay.request_keyframe("left")
     assert len(sent) == 1
     assert relay.request_keyframe("left")
     assert len(sent) == 1
+    await relay.stop()
 
 
 def test_browser_loopback_contract_and_info_duration_are_real_not_wire_codec_defaults():
@@ -286,7 +289,7 @@ def test_browser_loopback_contract_and_info_duration_are_real_not_wire_codec_def
     assert parse_sip_info_duration(b"Signal=5\r\n") == 160
 
 
-def test_media_control_info_and_unknown_compound_feedback_preserve_the_existing_video_owner():
+async def test_media_control_info_and_unknown_compound_feedback_preserve_the_existing_video_owner():
     assert sip.is_picture_fast_update("application/media_control+xml", sip.RFC5168_PICTURE_FAST_UPDATE_BODY)
     assert not sip.is_picture_fast_update("application/dtmf-relay", b"Signal=5\r\n")
     assert not sip.is_picture_fast_update("application/media_control+xml", b"<invalid/>")
@@ -294,11 +297,12 @@ def test_media_control_info_and_unknown_compound_feedback_preserve_the_existing_
     left = VideoRtpPeer("192.0.2.2", 40000, 40001, fmt)
     right = VideoRtpPeer("192.0.2.3", 41000, 41001, fmt)
     right.rx_ssrc = 77
-    relay = SipVideoRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
-    sent = []
-    relay._transports[("right", True)] = SimpleNamespace(sendto=lambda data, addr: sent.append((data, addr)))
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(42000), right_stream=MediaStream(42002))
+    connect_memory_video(relay)
+    sent = relay.right_stream.rtcp_transport.sent
     report = struct.pack("!BBHI", 0x80, 201, 1, 33)
     unknown = struct.pack("!BBHII", 0x8F, 205, 2, 33, 0)
     fir = struct.pack("!BBHIIIB3s", 0x84, 206, 4, 33, 0, 77, 1, b"\0\0\0")
     relay.handle_rtcp("left", report + unknown + fir, (left.host, left.rtcp_port))
     assert sent == [(report + fir, (right.host, right.rtcp_port))]
+    await relay.stop()

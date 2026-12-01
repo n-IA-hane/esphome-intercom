@@ -147,13 +147,14 @@ async def test_paging_actual_fanout_keeps_nat_source_guards(queue_lab, monkeypat
         assert media.invite.remote_rtp_host == "127.0.0.3"
         assert media.invite.source_host == "127.0.0.2"
         processed = asyncio.Queue()
-        original = media.handle_rtp
+        attachment = media.audio_leg.stream.attachment
+        original = attachment.on_rtp
 
         def observed(data, address):
             original(data, address)
             processed.put_nowait(data)
 
-        monkeypatch.setattr(media, "handle_rtp", observed)
+        monkeypatch.setattr(attachment, "on_rtp", observed)
         fmt = caller.dialog.send_format
         loop = asyncio.get_running_loop()
         for sequence in range(1, 7):
@@ -166,7 +167,8 @@ async def test_paging_actual_fanout_keeps_nat_source_guards(queue_lab, monkeypat
         assert endpoint() == nat.getsockname()
         await negative_packets(fmt, nat, wrong, media.local_rtp_port, processed, endpoint)
         # Local application TX must also use the learned host and port.
-        await media.tx_queue.put(struct.pack("<320h", *([2500] * 320)))
+        await media.tx_queue.put((struct.pack("<320h", *([2500] * 320)),
+            media.audio_leg.encoder.input_format))
         await nonzero(nat, lambda: media.counters)
         updated = media.invite
         media.prepare_media_update(updated)()
@@ -192,33 +194,31 @@ async def test_conference_actual_mixer_keeps_nat_source_guards(queue_lab, monkey
         ("127.0.0.2", "127.0.0.3", "127.0.0.4", "127.0.0.5"))
     room = ConferenceRoom(runtime.hass, name="VoIP QA NAT conference", local_ip="127.0.0.1")
     processed = asyncio.Queue()
-    original = room.handle_rtp
-
-    def observed(identity, data, address):
-        original(identity, data, address)
-        if identity == "nat-leg":
-            processed.put_nowait(data)
-
-    monkeypatch.setattr(room, "handle_rtp", observed)
     try:
         assert (await room.join(incoming(fmt, declared, "nat-leg"))).status == 200
         assert (await room.join(incoming(fmt, recipient, "other-leg", signal="127.0.0.5"))).status == 200
         leg, other = room.legs["nat-leg"], room.legs["other-leg"]
+        attachment = leg.media.stream.attachment
+        original = attachment.on_rtp
+        def observed(data, address):
+            original(data, address)
+            processed.put_nowait(data)
+        monkeypatch.setattr(attachment, "on_rtp", observed)
         loop = asyncio.get_running_loop()
         for sequence in range(1, 7):
-            await loop.sock_sendto(nat, packet(fmt, sequence), ("127.0.0.1", leg.local_ports[0]))
+            await loop.sock_sendto(nat, packet(fmt, sequence), ("127.0.0.1", leg.media.local_port))
         # The other participant hears actual mixed PCM; Source34 drops all NAT input.
-        received = await nonzero(recipient, lambda: {"rx": leg.rx_packets, "host": leg.remote_host})
+        received = await nonzero(recipient, lambda: {"rx": leg.rx_packets, "host": leg.media.remote_host})
         assert received.payload == struct.pack("!320h", *([2300] * 320))
         def endpoint():
-            return leg.remote_host, leg.remote_port
+            return leg.media.remote_host, leg.remote_port
         assert endpoint() == nat.getsockname()
-        await negative_packets(fmt, nat, wrong, leg.local_ports[0], processed, endpoint)
+        await negative_packets(fmt, nat, wrong, leg.media.local_port, processed, endpoint)
         for sequence in range(1, 7):
             await loop.sock_sendto(recipient, packet(fmt, sequence, ssrc=0x112233),
-                ("127.0.0.1", other.local_ports[0]))
+                ("127.0.0.1", other.media.local_port))
         # The mixer return path must reach .2, not merely accept input from it.
-        await nonzero(nat, lambda: {"rx": other.rx_packets, "return_host": leg.remote_host})
+        await nonzero(nat, lambda: {"rx": other.rx_packets, "return_host": leg.media.remote_host})
     finally:
         await room.close("nat_test_cleanup")
         for sock in (nat, declared, wrong, recipient):

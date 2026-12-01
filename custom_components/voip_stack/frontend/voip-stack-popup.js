@@ -390,7 +390,9 @@ export class VoipStackPopup extends HTMLElement {
   restoreMiniHost() {
     this._modal?.removeEventListener("close", this._modalClosed);
     this._modal = null;
-    if (!this._detached && this.parentNode !== this._root?.shadowRoot) this._root?.shadowRoot?.append(this);
+    // HA/Lit owns the range after its render marker. Keep this persistent
+    // presenter before that range, including when returning from a modal.
+    if (!this._detached && this.parentNode !== this._root?.shadowRoot) this._root?.shadowRoot?.prepend(this);
   }
   release() {
     this._unsubscribe?.(); this._unsubscribe = null;
@@ -478,7 +480,10 @@ async function bootstrap() {
     if (globalThis.__voipStackPopup) return globalThis.__voipStackPopup;
     if (!root.shadowRoot || typeof root.provideHass !== "function") throw new Error("The HA frontend context provider is unavailable.");
     const host = document.createElement("voip-stack-popup"); host._root = root;
-    globalThis.__voipStackPopup = host; root.shadowRoot.append(host); root.provideHass(host);
+    // updateComplete can resolve for the loading screen. A later HA render
+    // clears Lit's root part, so appending here silently detaches the popup
+    // and its incoming-call subscription. Prepend outside the managed range.
+    globalThis.__voipStackPopup = host; root.shadowRoot.prepend(host); root.provideHass(host);
     return host;
   };
   const root = document.querySelector("home-assistant");

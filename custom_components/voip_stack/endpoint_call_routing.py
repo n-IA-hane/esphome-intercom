@@ -171,6 +171,10 @@ class EndpointCallRouting:
 
         return UasDelayedOfferPlan(offer_sdp, accept_answer, rollback)
 
+    async def local_offer_admission(self, call_id):
+        from .sip_local_media import admit_local_offer
+        return await admit_local_offer(self.invite_runtime.hass, call_id)
+
     async def on_media_update(
         self,
         previous: SipInvite,

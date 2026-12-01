@@ -39,6 +39,10 @@ __pycache__/
 *.pyc
 *.pyo
 
+# Default examples installed by Home Assistant in the shared test config.
+/tests/testing_config/blueprints/automation/homeassistant/motion_light.yaml
+/tests/testing_config/blueprints/automation/homeassistant/notify_leaving_zone.yaml
+
 # Private/local YAML configs (not published)
 *-local.yaml
 *-local-*.yaml

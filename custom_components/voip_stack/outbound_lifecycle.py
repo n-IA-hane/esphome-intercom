@@ -84,7 +84,8 @@ def attach_outbound_connected_identity_state(
                     remote_uri=connected_uri, last_sip_event="UPDATE",
             )
 
-    client.on_connected_identity = _update
+    from .media_signaling import ensure_leg_signaling
+    ensure_leg_signaling(hass, client).identity_observer = _update
 
 
 def _ha_peer_name(hass: HomeAssistant) -> str:
@@ -96,8 +97,10 @@ def observe_outbound_call_result(registry, call_id: str, *, state: str, **metada
     """Observe the caller leg without reclaiming a local application's call."""
     session = registry.get_session(call_id)
     if session is not None and session.owner != "ha_softphone":
+        client = registry.sip_client_for(call_id)
+        leg = registry.client_leg_for(client) if client is not None else None
         registry.observe_leg(
-            call_id, call_id, role="ha_softphone", state=state,
+            call_id, leg.leg_id if leg is not None else call_id, role="ha_softphone", state=state,
             endpoint_id=str(metadata.get("endpoint_id") or ""),
             generation=session.generation,
         )
@@ -162,11 +165,13 @@ async def async_track_outbound_sip_client(
         target_device_id=target_device_id,
         sip_uri=sip_uri,
     )
+    client_leg = registry.client_leg_for(client)
     registry.add_leg(
         client.dialog_ids.call_id,
-        client.dialog_ids.call_id,
+        client_leg.leg_id if client_leg is not None else client.dialog_ids.call_id,
         role="ha_softphone",
         state=result,
+        sip_call_id=client.dialog_ids.call_id,
     )
     registry.attach_sip_client(
         client.dialog_ids.call_id,
@@ -175,6 +180,7 @@ async def async_track_outbound_sip_client(
         role="ha_softphone",
         state=result,
     )
+    client_leg = registry.client_leg_for(client)
 
     async def _watch_sip_lifecycle() -> None:
         try:
@@ -201,24 +207,37 @@ async def async_track_outbound_sip_client(
             # response must never resurrect a detached call in the HA store.
             return
         if public_final == CallState.IN_CALL.value and client.dialog is not None:
-            from .audio_rtcp import async_prepare_browser_rtcp
+            from .media_leg_updates import prepare_initial_client_media
             current_session = registry.get_session(client.dialog_ids.call_id)
             if current_session is None or not current_session.live:
                 return
+            prepared_media = None
+            applied = False
+            accepted = client.dialog
             try:
-                await async_prepare_browser_rtcp(hass, current_session, client.dialog, client=client)
-            except (OSError, RuntimeError):
-                await terminator.terminate(client.dialog_ids.call_id,
-                    TerminationIntent.bye("audio_rtcp_start_failed"))
+                try:
+                    prepared_media = await prepare_initial_client_media(hass, current_session, client,
+                        accepted, endpoint_id=endpoint_id)
+                    await prepared_media.commit()
+                    applied = True
+                    if prepared_media.on_committed is not None:
+                        prepared_media.on_committed(accepted)
+                finally:
+                    if prepared_media is not None and not applied:
+                        from .session_cleanup import async_wait_for_cleanup
+                        await async_wait_for_cleanup(asyncio.create_task(prepared_media.rollback(),
+                            name="voip-discard-initial-client-media"))
+            except (OSError, RuntimeError, ValueError):
+                _LOGGER.debug("Initial accepted media could not be applied call_id=%s",
+                    current_session.call_id, exc_info=True)
+                if (registry.get_session(current_session.call_id) is current_session
+                        and current_session.live and endpoint_id in current_session.endpoint_claims
+                        and registry.client_leg_for(client) is client_leg
+                        and registry.sip_client_for(client.dialog_ids.call_id) is client
+                        and client.dialog is accepted):
+                    await terminator.terminate(client.dialog_ids.call_id,
+                        TerminationIntent.bye("media_update_failed"))
                 return
-            from .runtime_data import require_runtime_data
-            from .media_session_updates import commit_audio_session_update
-            audio = require_runtime_data(hass).media.sessions_for("audio").get(
-                (client.dialog_ids.call_id, endpoint_id))
-            if audio is not None:
-                commit_audio_session_update(audio, client.dialog,
-                    dtmf_payload_type=client.dialog.dtmf_payload_type,
-                    dtmf_events=client.dialog.dtmf_events)
             video_active = bool(
                 client.dialog.video_format is not None
                 and client.dialog.local_video_direction != "inactive"
@@ -247,9 +266,10 @@ async def async_track_outbound_sip_client(
             )
             registry.add_leg(
                 client.dialog_ids.call_id,
-                client.dialog_ids.call_id,
+                client_leg.leg_id,
                 role="ha_softphone",
                 state=CallState.IN_CALL.value,
+                sip_call_id=client.dialog_ids.call_id,
             )
             publish_phone_projection(
                 hass,

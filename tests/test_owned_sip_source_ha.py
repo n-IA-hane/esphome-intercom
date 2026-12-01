@@ -15,18 +15,18 @@ from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
 from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.local_call_media import LocalCallMedia
-from custom_components.voip_stack.local_media_bridge import LocalMediaBridge
+from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia
+from custom_components.voip_stack.media_connections import PreparedMediaConnection
 from custom_components.voip_stack.owned_sip_source import OwnedSipSource
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.roster import RosterEntry
-from custom_components.voip_stack.rtp_audio_handoff import RtpAudioHandoff
 from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
 from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
-from .test_automation_call import application as application
 from .test_browser_pcm_edge_ha import WebSocketBoundary
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
+
+from .permanent_media_support import make_audio_leg
 
 pytestmark = pytest.mark.ha
 
@@ -65,70 +65,79 @@ def tone(fmt, *, offset=0):
 @pytest.mark.parametrize("fmt", [sdp.RtpPcmFormat(110, "L16", 16000, 1, 20),
     sdp.RtpPcmFormat(9, "G722", 8000, 1, 20), sdp.RtpPcmFormat(111, "OPUS", 48000, 2, 20)],
     ids=["L16", "G722", "Opus"])
-async def test_handoff_preserves_actual_stateful_codecs_and_retargets_pcm(application, fmt):
-    """The native codec continues the same samples; RTP clock is not PCM rate."""
-    app, _registry, peer, _released = application
+async def test_connection_preserves_actual_stateful_codecs_and_retargets_only_pcm_consumer(lab, fmt):
+    """The native codec and receive sequence continue while the PCM sink changes."""
+    peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    peer.bind(("127.0.0.1", 0))
+    peer.setblocking(False)
     browser_output = AudioFormat(48000, "s16le", 2, 10)
-    browser_input = AudioFormat(48000, "s16le", 1, 20)
-    capture = replace(browser_input, frame_ms=10)
-    receiver = RtpAudioReceiver(fmt, output_pcm=browser_output)
-    reference = RtpAudioReceiver(fmt)
-    remote = RtpPayloadEncoder(fmt)
-    encoder = RtpPayloadEncoder(fmt, input_format=browser_input)
-    tx_converter = PcmFrameConverter(capture, browser_input)
-    sender = rtp.AudioRtpSenderState(501, 123456, 0x102030, fmt.rtp_clock_rate)
-    media = LocalCallMedia(app.hass, invite=replace(app.invite,
-        send_format=fmt, recv_format=fmt, recv_formats=(fmt,), send_formats=(fmt,)),
-        local_rtp_port=app.invite.remote_rtp_port, reservation=media_ports.RtpPortReservation.allocate(app.hass),
+    capture = AudioFormat(48000, "s16le", 1, 10)
+    owner = make_audio_leg(RtpPeer("127.0.0.1", peer.getsockname()[1], fmt.payload_type,
+        fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt,
+        inbound_rtp_formats=(fmt,), outbound_rtp_formats=(fmt,)))
+    session = lab.calls.upsert(owner.contract.call_id, owner="ha_softphone", state="in_call",
+        caller="codec-peer", callee="application")
+    assert lab.calls.observe_leg(session.call_id, owner.contract.call_id,
+        role="caller", state="in_call")
+    canonical = lab.calls.attach_leg_media(session.call_id, owner.contract.call_id, "audio", owner)
+    descriptors = (owner.stream.rtp_socket.fileno(), owner.stream.rtcp_socket.fileno())
+    receiver, encoder = owner.receiver, owner.encoder
+    reference, remote = RtpAudioReceiver(fmt), RtpPayloadEncoder(fmt)
+    owner.sender.sequence, owner.sender.timestamp, owner.sender.ssrc = 501, 123456, 0x102030
+    media = LocalCallMedia(lab.hass, invite=owner.contract,
+        local_rtp_port=owner.local_port, reservation=None, audio_leg=owner,
         on_complete=lambda _reason: None)
+    old = owner.connect_pcm("browser", lambda *_: None, browser_output)
     try:
-        encoder.encode(tone(browser_input))
-        assert tx_converter.convert(tone(capture)) == []
+        encoder.encode(tone(encoder.input_format))
+        assert owner.send_pcm(tone(capture), capture) == 0
+        pending_input = owner.tx_inputs
+        assert owner.has_pending_pcm and owner.pending_native_pcm_bytes == len(tone(capture))
         for index in range(4):
             packet = rtp.RtpPacket(fmt.payload_type, 100 + index, index * fmt.rtp_timestamp_step,
                 0x998877, remote.encode(tone(fmt.audio_format, offset=index * fmt.audio_format.nominal_frame_samples)))
-            receiver.decode_rtp(packet, normalize_frames=True)
+            owner.receive_rtp(rtp.build_packet(packet), ("127.0.0.1", peer.getsockname()[1]))
             reference.decode_rtp(packet, normalize_frames=True)
-        native_decoder = receiver._decoders[fmt.payload_type]
-        native_encoder = encoder._codec
-        admission = receiver.receive_state
-        state = RtpAudioHandoff(receiver, encoder, None, sender, tx_converter,
-            "127.0.0.1", peer.getsockname()[1])
-        media.adopt_audio_state(state)
-        assert media.decoder is receiver and media.encoder is encoder
-        assert receiver._decoders[fmt.payload_type] is native_decoder
-        assert encoder._codec is native_encoder
+        native_decoder, native_encoder = receiver._decoders[fmt.payload_type], encoder._codec
+        admission, sender = receiver.receive_state, owner.sender
+        await media.prepare()
+        assert old.current
+        media.commit()
+        assert lab.calls.get_leg_media(session.call_id, owner.contract.call_id) is canonical
+        assert canonical.audio is owner
+        assert (owner.stream.rtp_socket.fileno(), owner.stream.rtcp_socket.fileno()) == descriptors
+        assert not old.current and media.decoder is receiver and media.encoder is encoder
+        assert receiver._decoders[fmt.payload_type] is native_decoder and encoder._codec is native_encoder
         assert receiver.receive_state is admission and receiver.source_ssrc == 0x998877
-        assert receiver.output_pcm == fmt.audio_format
-        assert encoder.input_format == fmt.audio_format
-        assert media.rx_converter.src == fmt.audio_format
-        assert media.tx_converter.dst == fmt.audio_format
+        assert receiver.output_pcm == fmt.audio_format and encoder.input_format == fmt.audio_format
+        assert media._attachment.converter.src == fmt.audio_format
+        assert media._attachment.converter.dst == AudioFormat(16000, "s16le", 1, 20)
         assert media.rtp_source is sender and sender.clock_rate == fmt.rtp_clock_rate
         assert (sender.sequence, sender.timestamp, sender.ssrc) == (501, 123456, 0x102030)
-        # The retired 10 ms capture remains a typed half-quantum before the
-        # application's next 20 ms frame, including stereo Opus and G.722.
-        frames = media.tx_converter.convert(tone(media.tx_converter.src))
-        assert len(frames) == 1 and len(frames[0]) == fmt.audio_format.nominal_frame_bytes
-        assert len(media.tx_converter.drain_pending_pcm()) == fmt.audio_format.nominal_frame_bytes // 2
+        # The retired browser's incomplete TX frame remains with that consumer;
+        # it cannot leak into the application's first outgoing audio quantum.
+        assert owner.tx_converter is None
+        assert not owner.has_pending_pcm and owner.tx_inputs is not pending_input
         for index in range(4, 8):
             packet = rtp.RtpPacket(fmt.payload_type, 100 + index, index * fmt.rtp_timestamp_step,
                 0x998877, remote.encode(tone(fmt.audio_format, offset=index * fmt.audio_format.nominal_frame_samples)))
             actual = receiver.decode_rtp(packet, normalize_frames=True)
             expected = reference.decode_rtp(packet, normalize_frames=True)
             assert actual == expected and any(any(frame) for frame in actual)
-        assert receiver._decoders[fmt.payload_type] is native_decoder
-        assert encoder._codec is native_encoder
+        assert receiver._decoders[fmt.payload_type] is native_decoder and encoder._codec is native_encoder
     finally:
-        media.release_reservation_on_stop = False
         await media.stop()
+        await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+        assert owner.stream.closed
         remote.close()
         reference.close()
+        peer.close()
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("incoming", [False, True], ids=["UAC", "UAS"])
 @pytest.mark.parametrize("attached", [False, True], ids=["noWS", "activeWS"])
-async def test_owned_source_stages_then_moves_same_udp_port_and_closes_once(queue_lab, incoming, attached):
+async def test_owned_source_stages_connections_on_same_udp_leg_and_closes_once(queue_lab, incoming, attached):
     """Actual SIP dialogs and UDP transport survive staged rollback and WS exit."""
     runtime = queue_lab
     card = PhoneEndpoint(endpoint_id="owned-source-card", username="owned-source-card", name="Source card",
@@ -161,13 +170,20 @@ async def test_owned_source_stages_then_moves_same_udp_port_and_closes_once(queu
         session = runtime.calls.get_session(call_id)
         if attached:
             connection = audio_ws_view._active_softphone_media_session(runtime.hass, card.endpoint_id)
-            client = runtime.calls.sip_client_for(connection.call_id)
-            if client is not None and client.audio_rtp_socket is connection.rtp_socket:
-                client.audio_rtp_socket = None  # Same boundary as the real HTTP handler.
+            from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner, async_release_media_owner
             browser = WebSocketBoundary()
-            worker = asyncio.create_task(audio_ws_view._run_audio_session(runtime.hass, browser,
-                connection, endpoint_id=card.endpoint_id))
-            await wait_until(lambda: connection.handoff_transport is not None)
+            owner_key = f"{card.endpoint_id}|{call_id}"
+            ws_owner = MediaWebSocketOwner(websocket=browser, client_id="owned-source-browser")
+            runtime.runtime.media.owners_for("audio")[owner_key] = ws_owner
+            async def run_browser():
+                try:
+                    await audio_ws_view._run_audio_session(runtime.hass, browser, connection,
+                        endpoint_id=card.endpoint_id, handoff_requested=ws_owner.handoff_requested)
+                finally:
+                    await async_release_media_owner(runtime.runtime.media.owners_for("audio"),
+                        runtime.runtime.media.owner_lock_for("audio"), owner_key, ws_owner)
+            worker = asyncio.create_task(run_browser())
+            await wait_until(lambda: connection.prepared_attachment is not None and connection.prepared_attachment.attachment.current)
         source = OwnedSipSource.capture(runtime.hass, session, card.endpoint_id)
         assert source is not None
         descriptor = runtime.calls.resource_for(call_id, "softphone_media")
@@ -179,29 +195,24 @@ async def test_owned_source_stages_then_moves_same_udp_port_and_closes_once(queu
         if attached:
             await runtime.hass.loop.sock_sendto(audio, packet(0), ("127.0.0.1", source.local_port))
             await asyncio.wait_for(browser.audio.get(), 2)
-            old_receiver, old_encoder = connection.audio_state.receiver, connection.audio_state.encoder
+            old_receiver, old_encoder = connection.audio_leg.receiver, connection.audio_leg.encoder
         target = replace(source.invite, call_id="independent-media-target", remote_rtp_host="127.0.0.1",
             remote_rtp_port=destination.getsockname()[1], source_host="127.0.0.1")
         abandoned = media_ports.RtpPortReservation.allocate(runtime.hass)
-        prepared = await LocalMediaBridge.prepare_owned_source(source, target, abandoned)
+        prepared = await PreparedMediaConnection.prepare_owned_source(source, target, abandoned)
         assert not source.adopted and card.endpoint_id in session.endpoint_claims
         assert runtime.calls.resource_for(call_id, "softphone_media") is descriptor
         if not attached:
-            from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner
-
             contested_ports = media_ports.RtpPortReservation.allocate(runtime.hass)
-            contested = await LocalMediaBridge.prepare_owned_source(source, target, contested_ports)
-            owner_key = f"{card.endpoint_id}|{call_id}"
-            late = MediaWebSocketOwner()
-            runtime.runtime.media.owners_for("audio")[owner_key] = late
+            contested = await PreparedMediaConnection.prepare_owned_source(source, target, contested_ports)
+            late = source.audio_leg.connect_pcm("late browser", lambda *_: None)
             try:
-                with pytest.raises(RuntimeError, match="connection started"):
+                with pytest.raises(RuntimeError, match="source changed"):
                     await contested.acquire_source()
                 assert not source.adopted and card.endpoint_id in session.endpoint_claims
                 assert runtime.calls.resource_for(call_id, "softphone_media") is descriptor
             finally:
-                runtime.runtime.media.owners_for("audio").pop(owner_key, None)
-                late.released.set()
+                assert late.restore_previous(source.source_attachment)
                 await contested.rollback()
                 contested_ports.release()
         await prepared.rollback()
@@ -209,10 +220,15 @@ async def test_owned_source_stages_then_moves_same_udp_port_and_closes_once(queu
         assert not source.adopted and card.endpoint_id in session.endpoint_claims
         assert runtime.calls.resource_for(call_id, "softphone_media") is descriptor
         staged = media_ports.RtpPortReservation.allocate(runtime.hass)
-        prepared = await LocalMediaBridge.prepare_owned_source(source, target, staged)
+        prepared = await PreparedMediaConnection.prepare_owned_source(source, target, staged)
         await prepared.acquire_source()
-        relay = prepared.commit()
-        runtime.calls.attach_relay(call_id, relay)
+        def publish(relay):
+            if source.source_connection is not None:
+                runtime.calls.release_resource(call_id, f"relay:{call_id}", value=source.source_connection)
+            runtime.calls.attach_relay(call_id, relay)
+        relay = prepared.commit(commit_owner=publish)
+        staged.release()
+        await prepared.retire_previous()
         source.release_to_session(relay)
         assert runtime.calls.resource_for(call_id, "owned_sip_source") is None
         await source.close("retired_capability")
@@ -277,63 +293,67 @@ def test_receiver_retarget_carries_partial_native_pcm_without_reinterpreting_48k
 
 @pytest.mark.parametrize("owner", ["application", "relay"])
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_failed_audio_preparation_does_not_acquire_or_close_source(application, monkeypatch, owner, cancel):
-    """A failure after receive preparation leaves the real source decoders usable."""
-    app, _registry, peer, _released = application
+async def test_failed_audio_preparation_does_not_acquire_or_close_source(hass, socket_enabled, monkeypatch, owner, cancel):
+    """A failing prepared consumer leaves the native decoder and current sink usable."""
+    from custom_components.voip_stack import audio_media_leg
+    peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    peer.bind(("127.0.0.1", 0))
+    peer.setblocking(False)
     fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
     output = AudioFormat(48000, "s16le", 1, 10)
-    receiver = RtpAudioReceiver(fmt, output_pcm=output)
-    reference = RtpAudioReceiver(fmt, output_pcm=output)
-    encoder = RtpPayloadEncoder(fmt, input_format=replace(output, frame_ms=20))
-    tx_converter = PcmFrameConverter(output, encoder.input_format)
-    assert tx_converter.convert(tone(output)) == []
+    permanent = make_audio_leg(RtpPeer("127.0.0.1", peer.getsockname()[1], fmt.payload_type,
+        fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt))
+    reference = RtpAudioReceiver(fmt)
+    receiver, encoder = permanent.receiver, permanent.encoder
     queue = asyncio.Queue()
+    current = permanent.connect_pcm("browser", lambda pcm, _fmt: queue.put_nowait(pcm), output)
     source = tone(fmt.audio_format)
-    packet = rtp.RtpPacket(96, 1, 0, 12345, b"".join(source[index:index + 2][::-1] for index in range(0, len(source), 2)))
-    decoded = receiver.decode_rtp(packet, normalize_frames=True)
-    assert reference.decode_rtp(packet, normalize_frames=True) == decoded
-    queued = (DeferredAudioFrames(receiver, tuple(decoded), 0), None)
-    queue.put_nowait(queued)
-    native_decoder = receiver._decoders[96]
-    sender = rtp.AudioRtpSenderState(100, 320, 67890, 16000)
-    state = RtpAudioHandoff(receiver, encoder, None, sender, tx_converter,
-        "127.0.0.1", peer.getsockname()[1], queue)
+    packet = rtp.RtpPacket(96, 1, 0, 12345,
+        b"".join(source[index:index + 2][::-1] for index in range(0, len(source), 2)))
+    permanent.receive_rtp(rtp.build_packet(packet), ("127.0.0.1", peer.getsockname()[1]))
+    reference.decode_rtp(packet, normalize_frames=True)
+    queued = tuple(queue._queue)
+    native_decoder, native_encoder = receiver._decoders[96], encoder._codec
+    other = None
     if owner == "application":
-        successor = LocalCallMedia(app.hass, invite=replace(app.invite, send_format=fmt,
-            recv_format=fmt, recv_formats=(fmt,), send_formats=(fmt,)), local_rtp_port=0,
-            reservation=media_ports.RtpPortReservation.allocate(app.hass), on_complete=lambda _reason: None)
+        successor = LocalCallMedia(hass, invite=permanent.contract,
+            local_rtp_port=permanent.local_port, reservation=None, audio_leg=permanent,
+            on_complete=lambda _reason: None)
+        def fail_conversion(*_args, **_kwargs):
+            if cancel:
+                raise asyncio.CancelledError()
+            raise RuntimeError("injected PCM preparation failure")
+        patch_target, attribute = audio_media_leg, "_consumer_converter"
     else:
         target = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
-        peers = [RtpPeer("127.0.0.1", peer.getsockname()[1], current.payload_type,
-            current.audio_format, rtp_format=current, send_rtp_format=current,
-            inbound_rtp_formats=(current,), outbound_rtp_formats=(current,)) for current in (fmt, target)]
-        successor = SipRtpRelay(left=peers[0], right=peers[1], left_port=0, right_port=0)
-    def fail_tx(_state, _input_pcm):
-        if cancel:
-            raise asyncio.CancelledError()
-        raise RuntimeError("injected TX preparation failure")
+        other = make_audio_leg(RtpPeer("127.0.0.1", peer.getsockname()[1], target.payload_type,
+            target.audio_format, rtp_format=target, send_rtp_format=target))
+        successor = SipRtpRelay(left_media=permanent, right_media=other)
+        def fail_conversion(*_args, **_kwargs):
+            if cancel:
+                raise asyncio.CancelledError()
+            raise RuntimeError("injected destination preparation failure")
+        patch_target, attribute = other, "prepare_consumer"
     try:
         with monkeypatch.context() as patcher:
-            patcher.setattr(RtpAudioHandoff, "prepare_converter_for", fail_tx)
+            patcher.setattr(patch_target, attribute, fail_conversion)
             with pytest.raises(asyncio.CancelledError if cancel else RuntimeError):
-                if owner == "application":
-                    successor.adopt_audio_state(state)
-                else:
-                    successor.adopt_audio_state("left", state)
+                await successor.prepare()
         await successor.stop()
-        assert receiver.output_pcm == output
-        assert receiver._decoders[96] is native_decoder
-        assert queue.qsize() == 1 and queue.get_nowait() is queued
-        assert encoder.input_format == replace(output, frame_ms=20)
-        assert tx_converter.has_pending_pcm and not state.transferred
+        assert current.current and receiver.output_pcm == fmt.audio_format
+        assert receiver._decoders[96] is native_decoder and encoder._codec is native_encoder
+        assert tuple(queue._queue) == queued
+        assert not permanent.transport.is_closing()
         packet = replace(packet, sequence=2, timestamp=320)
         assert receiver.decode_rtp(packet, normalize_frames=True) == reference.decode_rtp(packet, normalize_frames=True)
         assert encoder.encode(tone(encoder.input_format))
     finally:
         await successor.stop()
-        receiver.close()
+        await permanent.close()
+        if other is not None:
+            await other.close()
         reference.close()
-        encoder.close()
+        peer.close()
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -415,14 +435,14 @@ async def test_public_uac_transfer_to_browser_keeps_real_sip_peer_and_duplex_aud
         assert operator.endpoint_id not in session.endpoint_claims and recipient.endpoint_id in session.endpoint_claims
         assert runtime.calls.resource_for(call_id, "owned_sip_source") is None
         relay = runtime.calls.resource_for(call_id, "relay")
-        assert relay.left_port == original_port and not relay.left_transport.is_closing()
+        assert relay.audio_leg.local_port == original_port and not relay.audio_leg.transport.is_closing()
         wire = client.dialog.recv_format
         for index in range(12):
             count = wire.audio_format.nominal_frame_samples
             payload = struct.pack(f"!{count}h", *([2310] * count))
             await runtime.hass.loop.sock_sendto(phone.rtp_socket, rtp.build_packet(rtp.RtpPacket(
                 wire.payload_type, 200 + index, index * wire.rtp_timestamp_step, 0x810055, payload)),
-                ("127.0.0.1", relay.left_port))
+                ("127.0.0.1", relay.audio_leg.local_port))
             await asyncio.sleep(wire.frame_ms / 1000)
         await wait_until(lambda: any(any(frame) for frame in browser.frames))
         received = next(frame for frame in reversed(browser.frames) if any(frame))

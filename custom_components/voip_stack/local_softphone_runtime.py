@@ -19,7 +19,7 @@ from .core.audio_format import HA_SIP_PCM_FORMATS
 from .core.media.negotiator import browser_media_contract
 from .endpoint_lifecycle import call_registry
 from .endpoint_termination import EndpointTerminationHandler
-from .endpoint_session import TerminationInitiator, TerminationIntent
+from .endpoint_session import CleanupStage, TerminationInitiator, TerminationIntent
 from .fsm import TerminalReason
 from .local_softphone_bridge import (
     LocalBridgeEvent,
@@ -260,6 +260,40 @@ def _publish_leg(
     )
 
 
+def _retire_local_participant(registry, session, endpoint_id):
+    """Retire the exact departed participant after a synchronous cutover.
+
+    The session owns the detached leg until its closer finishes. A failed
+    SessionHandoff restores that leg and cancels this newly staged task before
+    it can run, leaving its permanent media and browser adapter untouched.
+    """
+    leg = registry.remove_leg(session.call_id, f"local:{endpoint_id}")
+    if leg is None:
+        return
+    browser = registry.get_leg_media(session.call_id, f"browser:{endpoint_id}")
+    name = f"retired_local_leg:{endpoint_id}:{id(leg)}"
+
+    async def close(reason):
+        try:
+            await leg.close(reason)
+        finally:
+            if browser is not None:
+                await browser.close()
+                if session.live:
+                    session.release_resource(f"media_leg:{browser.identity}", value=browser)
+
+    resource = session.add_resource(name, leg, close, stage=CleanupStage.LEG)
+
+    async def finish():
+        try:
+            await resource.close("forwarded")
+        finally:
+            if session.live:
+                session.release_resource(name, value=leg)
+
+    session.create_task(finish(), name=name)
+
+
 @callback
 def _bridge_event(hass: HomeAssistant, event: LocalBridgeEvent) -> None:
     snapshot = event.call
@@ -274,7 +308,7 @@ def _bridge_event(hass: HomeAssistant, event: LocalBridgeEvent) -> None:
             peer_name=_name(_endpoint(hass, snapshot.caller_endpoint_id), snapshot.caller_endpoint_id),
             direction="incoming", reason="forwarded", last_sip_event="ROUTE_FORWARD",
         )
-        registry.remove_leg(snapshot.call_id, f"local:{event.endpoint_id}")
+        _retire_local_participant(registry, session, event.endpoint_id)
         if event.endpoint_id not in {snapshot.caller_endpoint_id, snapshot.callee_endpoint_id}:
             registry.release_endpoint_claim(snapshot.call_id, event.endpoint_id)
     if event.event_type in {LocalBridgeEventType.STARTED, LocalBridgeEventType.REDIRECTED}:
@@ -444,6 +478,8 @@ class PendingLocalSource:
         self.snapshot = snapshot
         self.outgoing = snapshot is None
         self.retired = False
+        self._handoff_detach = None
+        self._handoff_state = None
         self.established = bool(retained_endpoint_id)
         session = self.registry.get_session(snapshot.call_id if snapshot else call_id)
         if self.established and not self.outgoing:
@@ -495,7 +531,8 @@ class PendingLocalSource:
             self.caller_video_receive = bool(snapshot.caller_video_receive
                 if self.call.caller_endpoint_id == snapshot.caller_endpoint_id else snapshot.video_enabled)
         self.token = session.token
-        self.media = self.registry.resource_for(session.call_id, "softphone_media")
+        from .browser_media_descriptor import browser_media_descriptor
+        self.media = browser_media_descriptor(self.registry, session.call_id, self.call.caller_endpoint_id)
         if self.outgoing and self.media is None:
             self.media = {}
         if not isinstance(self.media, dict):
@@ -505,11 +542,13 @@ class PendingLocalSource:
             "endpoint_id", "source_endpoint_id", "dest_endpoint_id", "target_endpoint_id", "local_bridge",
             "source_device_id", "dest_device_id", "target_device_id", "session_device_id",
             "media_client_id", "source_media_client_id", "bridge_dest_call_id", "outbound_trunk_id",
-        )} if self.established else {}
-        self.original_parties = (session.caller, session.callee) if self.established else ("", "")
+        )} if self.established or self.outgoing else {}
+        self.original_parties = (session.caller, session.callee) if self.established or self.outgoing else ("", "")
+        self.original_policy = session.owner, session.state, session.route_kind
+        self.original_leg = (self.registry.client_leg_for(self.previous_client, call_id=session.call_id)
+            if self.previous_client is not None else None)
         self.paused = False
         self.committed = False
-        self.video_media_owner = None
         caller = _endpoint(hass, self.call.caller_endpoint_id)
         callee = _endpoint(hass, self.call.callee_endpoint_id)
         if caller is None or (callee is None and not self.outgoing):
@@ -544,6 +583,31 @@ class PendingLocalSource:
             remote_video_rtp_host=local_ip if self.video_requested else "",
         )
 
+    def validate(self):
+        """Validate the existing browser participant without acquiring media."""
+        session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
+        if session is None or not session.live or self.committed:
+            raise RuntimeError("The browser source call has changed")
+        if self.outgoing:
+            if self.registry.sip_client_for(self.previous_client.dialog_ids.call_id) is not self.previous_client:
+                raise RuntimeError("The browser source dialog has changed")
+        else:
+            current = self.bridge.get_call(self.token.call_id)
+            if current is None or current != replace(self.snapshot,
+                    caller_media=current.caller_media, callee_media=current.callee_media):
+                raise RuntimeError("The browser source participant has changed")
+        return session
+
+    def validate_application_source(self):
+        """Keep the retained participant valid after its local bridge detached."""
+        session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
+        if (session is None or not session.live or not self.committed
+                or self.registry.resource_for(self.token.call_id, "browser_source") is not self
+                or session.metadata.get("source_endpoint_id") != self.call.caller_endpoint_id
+                or self.call.caller_endpoint_id not in session.endpoint_claims):
+            raise RuntimeError("The retained browser application source has changed")
+        return session
+
     def video_rtp_peer(self):
         """Describe this owner's local browser adapter, not its advertised SIP host."""
         if self.invite.video_format is None:
@@ -554,43 +618,47 @@ class PendingLocalSource:
                        advertised_host=LOCAL_RTP_HOST, signaling_host=LOCAL_RTP_HOST,
                        rtcp_host=LOCAL_RTP_HOST)
 
+    @property
+    def video_media_owner(self):
+        """Resolve the connection currently attached to this permanent leg."""
+        owner = self.registry.get_leg_media(self.token.call_id,
+            f"local:{self.call.caller_endpoint_id}")
+        stream = owner.video if owner is not None else None
+        if stream is None or stream.attachment is None:
+            return None
+        connection = self.registry.resource_for(self.token.call_id, "relay")
+        video = (getattr(connection, "video_relay", None)
+            or getattr(connection, "video_hold", None))
+        return video if stream.attachment.owner is video else None
+
     async def prepare_application_video(self, media):
-        """Prepare the existing browser RTP adapter before retiring local media."""
+        """Hold the permanent browser adapter on its existing RTP/RTCP pair."""
         if self.invite.video_format is None:
             return None
-        from types import SimpleNamespace
-        from .media_ports import reserve_sip_video_relay_media
-        from .sip_bridge import VideoBridgeAnswer
-        from .sip_video_relay import SipVideoRtpRelay
+        from .sip_bridge import acquire_leg_video
+        from .video_media_leg import VideoHoldConnection
 
-        source = self.video_offer_peer()
-        held = replace(source, video_format=replace(source.video_format, direction="inactive"),
-                       local_video_format=replace(source.recv_format, direction="inactive"))
-        reservation, sockets = reserve_sip_video_relay_media(self.hass)
-        video = SipVideoRtpRelay(left=held, right=replace(held, port=0, rtcp_port=0),
-            left_port=reservation.ports[0], right_port=reservation.ports[1],
-            left_socket=sockets[0], left_rtcp_socket=sockets[1],
-            right_socket=sockets[2], right_rtcp_socket=sockets[3], on_release=lambda _ports: reservation.release())
-        media.video_relay = video
-        self.video_media_owner = video
-        from .config import transport_config
-        from .const import CONF_VIDEO_TRANSCODING
-        if transport_config(self.hass).get(CONF_VIDEO_TRANSCODING, False):
-            video.configure_transcoding(self.hass, self.token.call_id)
-        descriptor = self.prepare_bridge_media(
-            SimpleNamespace(left_port=media.local_rtp_port, video_relay=video),
-            VideoBridgeAnswer(self.invite.video_format, "inactive"))
-        self.media.update((key, value) for key, value in descriptor.items()
-            if key.startswith("video_") or key in {"invite", "local_video_rtp_port", "camera_send_authorized"})
+        endpoint_id = self.call.caller_endpoint_id
+        stream = acquire_leg_video(self.hass, self.token.call_id, f"local:{endpoint_id}")
+        browser_stream = acquire_leg_video(self.hass, self.token.call_id, f"browser:{endpoint_id}")
+        source = replace(self.video_offer_peer(), port=browser_stream.local_port,
+                         advertised_port=browser_stream.local_port,
+                         rtcp_port=browser_stream.local_port + 1,
+                         advertised_rtcp_port=browser_stream.local_port + 1)
+        hold = VideoHoldConnection(stream, source)
+        media.video_hold = hold
+        self.media.update(video_stream=browser_stream, video_leg_id=f"browser:{endpoint_id}",
+            video_rtp_socket=browser_stream.rtp_socket, video_rtcp_socket=browser_stream.rtcp_socket,
+            local_video_rtp_port=browser_stream.local_port,
+            camera_send_authorized=self.caller_video_send, video_direction="inactive")
         self.invite = replace(self.invite, remote_video_rtp_host=LOCAL_RTP_HOST,
-            remote_video_rtp_port=video.left.port, remote_video_rtcp_host=LOCAL_RTP_HOST,
-            remote_video_rtcp_port=video.left.rtcp_port,
-            video_format=replace(self.invite.video_format, direction="inactive"))
-        media.invite = self.invite
+            remote_video_rtp_port=browser_stream.local_port, remote_video_rtcp_host=LOCAL_RTP_HOST,
+            remote_video_rtcp_port=browser_stream.local_port + 1)
+        media.update_source(self.invite)
         self.media["invite"] = replace(self.invite, remote_rtp_port=media.local_rtp_port,
-            remote_video_rtp_port=video.left_port, remote_video_rtcp_port=video.left_port + 1)
-        await video.start()
-        return replace(source, port=video.left.port, rtcp_port=video.left.rtcp_port)
+            remote_video_rtp_port=stream.local_port, remote_video_rtcp_port=stream.local_port + 1)
+        await hold.prepare()
+        return source
 
     def video_offer_peer(self):
         """Keep receive admission independent of the browser's camera switch."""
@@ -599,14 +667,16 @@ class PendingLocalSource:
         return replace(source, video_format=replace(source.video_format, direction=direction),
                        local_video_format=replace(source.recv_format, direction=direction))
 
-    async def prepare_video_update(self, *, local_video_rtp_port, video_formats, video_direction, **_kwargs):
+    async def prepare_video_update(self, *, local_video_rtp_port, video_formats, video_direction,
+                                   camera_authorization=None, **_kwargs):
         """Stage a descriptor update under this exact browser source capability."""
         from .local_video_source import PreparedLocalVideoUpdate
         from .core import sdp
 
         previous = self.invite
         direction = sdp.local_direction_for_remote(video_direction)
-        if direction in {"sendonly", "sendrecv"} and not self.caller_video_send:
+        camera_send = camera_authorization.allowed() if camera_authorization is not None else self.caller_video_send
+        if direction in {"sendonly", "sendrecv"} and not camera_send:
             direction = "recvonly" if direction == "sendrecv" else "inactive"
         if direction in {"recvonly", "sendrecv"} and not self.caller_video_receive:
             direction = "sendonly" if direction == "sendrecv" else "inactive"
@@ -616,45 +686,44 @@ class PendingLocalSource:
             return None
         candidate = replace(previous, video_format=replace(previous.video_format, direction=direction),
             local_video_format=replace(previous.recv_video_format, direction=direction))
-        return PreparedLocalVideoUpdate(self, previous, candidate, self.media.get("invite"),
-            local_video_rtp_port, direction, self.registry.resource_for(self.token.call_id, "relay"))
+        return await PreparedLocalVideoUpdate(self, previous, candidate, self.media.get("invite"),
+            local_video_rtp_port, direction, self.registry.resource_for(self.token.call_id, "relay"),
+            camera_authorization=camera_authorization).prepare()
 
-    def prepare_bridge_media(self, relay, video_answer=None) -> dict:
+    def prepare_bridge_media(self, relay, video_answer=None, *, video_relay=None) -> dict:
         """Reserve the existing browser RTP adapter for the negotiated handoff."""
         from .core import sdp
-        from .media_ports import reserve_sip_video_media
-        from .media_reservation import release_video_media_reservation
+        from .sip_bridge import acquire_leg_video
 
         descriptor = {
-            "rtp_loopback": True, "remote_rtp_host": LOCAL_RTP_HOST,
-            "remote_rtp_port": relay.left_port, "send_format": self.invite.recv_format,
-            "recv_format": self.invite.send_format,
-            "local_ssrc": secrets.randbelow(0xFFFFFFFF) + 1,
+            "audio_leg": relay.audio_leg,
+            "local_rtp_port": relay.audio_leg.local_port,
             "endpoint_id": self.call.caller_endpoint_id,
             "media_client_id": self.call.caller_media_owner_id,
             "video_direction": "inactive",
         }
-        if video_answer is None or relay.video_relay is None:
+        video = video_relay if video_relay is not None else getattr(relay, "video_relay", None)
+        if video_answer is None or video is None:
             return descriptor
-        reservation, rtp_socket, rtcp_socket = reserve_sip_video_media(self.hass)
-        descriptor.update(video_rtp_reservation=reservation,
-                          video_rtp_socket=rtp_socket, video_rtcp_socket=rtcp_socket)
-        try:
-            video = relay.video_relay
-            # The same reservation owns the browser socket and its relay peer.
-            video.left.port = reservation.ports[1]
-            video.left.rtcp_port = reservation.ports[1] + 1
-            descriptor.update(
-                invite=replace(self.invite, remote_video_rtp_host=LOCAL_RTP_HOST,
-                    remote_video_rtp_port=video.left_port, remote_video_rtcp_host=LOCAL_RTP_HOST,
-                    remote_video_rtcp_port=video.left_port + 1),
-                local_video_rtp_port=reservation.ports[1],
-                video_direction=sdp.local_direction_for_remote(video_answer.direction),
-                camera_send_authorized=self.caller_video_send,
-            )
-        except BaseException:
-            release_video_media_reservation(descriptor)
-            raise
+        stream = acquire_leg_video(self.hass, self.token.call_id,
+            f"browser:{self.call.caller_endpoint_id}")
+        descriptor.update(video_stream=stream, video_leg_id=f"browser:{self.call.caller_endpoint_id}", video_rtp_socket=stream.rtp_socket,
+                          video_rtcp_socket=stream.rtcp_socket)
+        video.left.port = stream.local_port
+        video.left.advertised_port = stream.local_port
+        video.left.rtcp_port = stream.local_port + 1
+        video.left.advertised_rtcp_port = stream.local_port + 1
+        browser_direction = sdp.local_direction_for_remote(video_answer.direction)
+        descriptor.update(
+            invite=replace(self.invite, remote_video_rtp_host=LOCAL_RTP_HOST,
+                remote_video_rtp_port=video.left_port, remote_video_rtcp_host=LOCAL_RTP_HOST,
+                remote_video_rtcp_port=video.left_port + 1,
+                video_format=replace(self.invite.video_format, direction=video_answer.direction),
+                local_video_format=replace(self.invite.recv_video_format, direction=video_answer.direction)),
+            local_video_rtp_port=stream.local_port,
+            video_direction=browser_direction,
+            camera_send_authorized=self.caller_video_send,
+        )
         return descriptor
 
     def pause(self) -> None:
@@ -701,23 +770,55 @@ class PendingLocalSource:
             last_sip_event="ROUTE_FORWARD",
         )
 
-    async def retire_destination(self) -> None:
-        """Close the old UAC leg through its owner before using a replacement."""
-        if not self.outgoing or self.retired:
-            return
-        try:
-            await self.registry.close_leg(self.token.call_id, self.previous_client.dialog_ids.call_id,
-                                          reason="forwarded")
-        finally:
-            self.retired = self.registry.sip_client_for(self.previous_client.dialog_ids.call_id) is not self.previous_client
-        if self.call.callee_endpoint_id:
-            self.registry.release_endpoint_claim(self.token.call_id, self.call.callee_endpoint_id)
+    def prepare_handoff(self, *, video_prepared=False):
+        """Prepare logical retirement without ending a queue, lease or SIP leg."""
+        if self._handoff_detach is not None or self.committed:
+            return self._handoff_detach
+        self.validate()
+        if self.outgoing:
+            if self.retired:
+                return None
+            from .pending_sip_destination import PreparedDestinationRetirement
+            session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
+            prepared = PreparedDestinationRetirement.capture(self.registry, session,
+                self.previous_client.dialog_ids.call_id, self.previous_client,
+                self.call.callee_endpoint_id)
+        else:
+            prepared = self.bridge.prepare_detach(self.token.call_id,
+                self.call.caller_endpoint_id, established=self.established,
+                video_prepared=video_prepared)
+        self._handoff_state = self.paused, self.committed, self.retired
+        self._handoff_detach = prepared
+        return prepared
+
+    def preserve_handoff(self, handoff):
+        handoff.preserve(self, "paused", "committed", "retired")
+        if self._handoff_detach is not None:
+            handoff.preserve(self._handoff_detach, "committed")
+            if not self.outgoing:
+                # The logical call map is the only bridge state mutated by
+                # the synchronous stage. Queue/lease finalization comes later.
+                handoff.preserve(self.bridge, "_calls")
+                self.bridge._calls = dict(self.bridge._calls)
+
+    def rollback_handoff(self):
+        stage = self._handoff_detach
+        if stage is None or not stage.rollback():
+            return False
+        self.paused, self.committed, self.retired = self._handoff_state
+        self._handoff_detach = self._handoff_state = None
+        return True
+
+    def finalize_handoff(self):
+        stage = self._handoff_detach
+        if stage is not None:
+            stage.finalize()
+            self._handoff_detach = self._handoff_state = None
 
     def stage_media(self, descriptor: dict) -> None:
-        self.media.clear()
-        self.media.update(descriptor)
-        if self.outgoing and self.registry.resource_for(self.token.call_id, "softphone_media") is not self.media:
-            self.registry.attach_media(self.token.call_id, self.media)
+        # Preparation must not rewrite a live browser descriptor. The common
+        # application transaction publishes this candidate with its consumers.
+        self.media = dict(descriptor)
 
     def stage_application_media(self, invite, source_port: int, browser_port: int):
         """Connect the existing browser RTP adapter to a local application."""
@@ -754,59 +855,102 @@ class PendingLocalSource:
         """Adopt a selected browser winner without replacing the caller media."""
         if not self.registry.is_generation_current(self.token.call_id, self.token.generation):
             raise RuntimeError("local source ended during forwarding")
-        if self.outgoing:
-            self.redirect_browser(endpoint_id, request_video=send_video)
-            self.bridge.answer(self.token.call_id, endpoint_id, media_owner_id,
-                               enable_video_send=send_video, accept_video=accept_video)
+        if self.outgoing or self.committed:
+            self.redirect_browser(endpoint_id, answered_owner_id=media_owner_id,
+                send_video=send_video, accept_video=accept_video)
             return
         current = self.bridge.require_call(self.token.call_id)
         if current.callee_state is not LocalCallState.RINGING:
             raise RuntimeError("local source was already answered")
-        self.registry.release_endpoint_claim(self.token.call_id, endpoint_id)
-        self.registry.take_pending_invite(self.token.call_id)
-        self.bridge.redirect_ringing(self.token.call_id, endpoint_id)
-        self.committed = True
-        self.bridge.answer(self.token.call_id, endpoint_id, media_owner_id,
-                           enable_video_send=send_video, accept_video=accept_video)
+        from .endpoint_session import SessionHandoff
 
-    def redirect_browser(self, endpoint_id: str, *, request_video: bool | None = None) -> None:
+        session = self.validate()
+        prepared = self.bridge.prepare_redirect(self.token.call_id, endpoint_id)
+        try:
+            with SessionHandoff(self.registry, session) as handoff:
+                handoff.preserve(self, "committed")
+                self.registry.release_endpoint_claim(self.token.call_id, endpoint_id)
+                self.registry.take_pending_invite(self.token.call_id)
+                prepared.commit()
+                self.bridge.answer(self.token.call_id, endpoint_id, media_owner_id,
+                    enable_video_send=send_video, accept_video=accept_video)
+                session.ensure_live(self.token)
+                if session.owner != "local_bridge" or session.metadata.get("dest_endpoint_id") != endpoint_id:
+                    raise RuntimeError("The local browser answer was not published")
+                self.committed = True
+        except BaseException:
+            prepared.rollback()
+            raise
+        prepared.finalize()
+
+    def redirect_browser(self, endpoint_id: str, *, request_video: bool | None = None,
+                         answered_owner_id: str | None = None, send_video: bool = False,
+                         accept_video: bool = True) -> None:
         """Continue the actual browser caller through the existing local bridge."""
-        if not self.committed and (not self.outgoing or not self.retired):
-            raise RuntimeError("previous destination has not been released")
+        if not self.committed and not self.outgoing:
+            raise RuntimeError("The preceding local connection has not committed")
+        from .endpoint_session import SessionHandoff
         from .media_reservation import release_media_reservation
         media = require_runtime_data(self.hass).media
-        audio_key = (self.token.call_id, self.call.caller_endpoint_id)
         owner_key = f"{self.call.caller_endpoint_id}|{self.token.call_id}"
-        previous_audio = media.sessions_for("audio").get(audio_key)
-        previous_owner = media.owners_for("audio").get(owner_key)
-        self.registry.take_pending_invite(self.token.call_id)
-        release_media_reservation(self.registry.take_media(self.token.call_id))
-        release_media_reservation(self.registry.take_media(self.token.call_id, provisional=True))
-        self.registry.release_endpoint_claim(self.token.call_id, endpoint_id)
-        # The local bridge acquires both endpoint claims synchronously below.
-        # Transfer the caller claim instead of leaving it owned by the old UAC.
-        self.registry.release_endpoint_claim(self.token.call_id, self.call.caller_endpoint_id)
-        start_local_softphone_call(
-            self.hass, self.call.caller_endpoint_id, endpoint_id, call_id=self.token.call_id,
-            caller_owner_id=self.call.caller_media_owner_id, preserve_controller=True,
-            request_video=self.caller_video_receive if request_video is None else request_video,
-            enable_caller_video_send=self.caller_video_send,
-        )
-        # The retained socket still belongs to its RTP worker. Reopen only
-        # that audio lease against the now-installed local backend/HELLO.
-        if (previous_audio is not None and previous_audio.call_token == self.token
-                and media.sessions_for("audio").get(audio_key) is previous_audio
-                and previous_owner is not None
-                and media.owners_for("audio").get(owner_key) is previous_owner
-                and previous_owner.client_id == self.call.caller_media_owner_id):
-            previous_owner.revoke()
-        self.committed = True
-        self.registry.release_resource(self.token.call_id, f"browser_source:{self.token.call_id}", value=self)
+        owners = {kind: media.owners_for(kind).get(owner_key) for kind in ("audio", "video")}
+        session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
+        if session is None or not session.live:
+            raise RuntimeError("The retained browser source has ended")
+        if not self.committed and not self.retired:
+            self.prepare_handoff(video_prepared=True)
+            if self._handoff_detach is None:
+                raise RuntimeError("The preceding SIP destination has no retirement owner")
+        # A local connection is a synchronous consumer change. Keep the old
+        # application descriptors and leases alive until both endpoint claims
+        # and the already accepted local answer have been published.
+        try:
+            with SessionHandoff(self.registry, session) as handoff:
+                self.preserve_handoff(handoff)
+                handoff.preserve(self.bridge, "_calls")
+                self.bridge._calls = dict(self.bridge._calls)
+                if not self.retired and self._handoff_detach is not None:
+                    self._handoff_detach.commit()
+                    self.retired = True
+                self.registry.take_pending_invite(self.token.call_id)
+                previous_media = self.registry.take_media(self.token.call_id)
+                previous_answer = self.registry.take_media(self.token.call_id, provisional=True)
+                self.registry.release_endpoint_claim(self.token.call_id, endpoint_id)
+                self.registry.release_endpoint_claim(self.token.call_id, self.call.caller_endpoint_id)
+                self.bridge.start_call(
+                    self.call.caller_endpoint_id, endpoint_id, call_id=self.token.call_id,
+                    caller_owner_id=self.call.caller_media_owner_id,
+                    answered_owner_id=answered_owner_id,
+                    request_video=bool(accept_video and (self.caller_video_receive
+                        if request_video is None else request_video)),
+                    enable_caller_video_send=bool(accept_video and self.caller_video_send),
+                    enable_callee_video_send=bool(accept_video and send_video),
+                )
+                session.ensure_live(self.token)
+                if session.owner != "local_bridge" or session.metadata.get("dest_endpoint_id") != endpoint_id:
+                    raise RuntimeError("The local browser connection was not published")
+                self.committed = True
+                self.registry.release_resource(self.token.call_id, f"browser_source:{self.token.call_id}", value=self)
+        except BaseException:
+            self.rollback_handoff()
+            raise
+        self.finalize_handoff()
+        for descriptor in (previous_media, previous_answer):
+            release_media_reservation(descriptor)
+        # Reconnect only the retained document to its now-authoritative local
+        # backend. The CallLeg still owns all RTP/RTCP descriptors and leases.
+        for kind, owner in owners.items():
+            if (owner is not None and media.owners_for(kind).get(owner_key) is owner
+                    and owner.client_id == self.call.caller_media_owner_id):
+                owner.revoke()
 
     def commit(self, *, keep_media: bool = False) -> None:
         if not self.registry.is_generation_current(self.token.call_id, self.token.generation):
             raise RuntimeError("local source ended during forwarding")
         if self.outgoing:
+            if not self.retired and self._handoff_detach is not None:
+                self._handoff_detach.commit()
+                self.retired = True
             if not self.retired:
                 raise RuntimeError("previous SIP destination is still active")
         else:
@@ -820,21 +964,15 @@ class PendingLocalSource:
                 raise RuntimeError("local media ownership changed before handoff")
         self.registry.claim_endpoint(self.token.call_id, self.call.caller_endpoint_id, role="source")
         if not self.outgoing:
-            if self.established:
-                prepared_video = (self.video_media_owner is not None and self.video_media_owner.started
-                    and not self.video_media_owner.stopping
-                    and getattr(self.registry.resource_for(self.token.call_id, "relay"), "video_relay", None) is self.video_media_owner
+            if self._handoff_detach is None:
+                prepared_video = (self.video_media_owner is not None and self.video_media_owner.current
                     and bool(self.media.get("local_video_rtp_port")))
-                self.bridge.detach_established(self.token.call_id, self.call.caller_endpoint_id,
-                                               video_prepared=prepared_video)
-            else:
-                self.bridge.detach_ringing(self.token.call_id)
+                self.prepare_handoff(video_prepared=prepared_video)
+            self._handoff_detach.commit()
         self.registry.release_endpoint_claim(self.token.call_id, self.call.callee_endpoint_id)
         self.committed = True
         if not keep_media:
             self.registry.take_media(self.token.call_id)
-        for endpoint in (self.call.caller_endpoint_id, self.call.callee_endpoint_id):
-            self.registry.remove_leg(self.token.call_id, f"local:{endpoint}")
         session = self.registry.get_session(self.token.call_id)
         session.metadata.update(
             local_bridge=False, endpoint_id=self.call.caller_endpoint_id,
@@ -845,7 +983,7 @@ class PendingLocalSource:
         )
         # Publish retirement after detaching the bridge and its endpoint claims.
         self._publish_retired_phone(session)
-        self.registry.remove_leg(self.token.call_id, f"local:{self.call.callee_endpoint_id}")
+        _retire_local_participant(self.registry, session, self.call.callee_endpoint_id)
 
     def resume(self, *, redial: bool = False, destination: str = "", trunk_id: str = "") -> None:
         if self.outgoing:
@@ -875,6 +1013,24 @@ class PendingLocalSource:
                     generation=self.token.generation,
                 )
             else:
+                session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
+                wire_id = self.previous_client.dialog_ids.call_id
+                if (session is not None and session.live and self.original_leg is not None
+                        and self.registry.client_leg_for(self.previous_client,
+                            call_id=session.call_id) is self.original_leg
+                        and not self.original_leg.closed
+                        and self.registry.sip_client_for(wire_id) is self.previous_client
+                        and self.previous_client.dialog is None):
+                    for key, value in self.original_identity.items():
+                        if value is None:
+                            session.metadata.pop(key, None)
+                        else:
+                            session.metadata[key] = value
+                    self.registry.transition(self.token.call_id,
+                        owner=self.original_policy[0], state=self.original_policy[1],
+                        caller=self.original_parties[0], callee=self.original_parties[1],
+                        route_kind=self.original_policy[2], expected_generation=self.token.generation)
+                    self.paused = False
                 if self.registry.artifact_for(self.token.call_id, "pending_invite") is self.invite:
                     self.registry.take_pending_invite(self.token.call_id)
                 self.registry.release_resource(self.token.call_id, f"browser_source:{self.token.call_id}", value=self)

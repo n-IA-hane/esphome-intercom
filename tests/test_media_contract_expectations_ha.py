@@ -11,6 +11,7 @@ from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadDecoder, RtpPayloadEncoder
 from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+from .permanent_media_support import make_relay, close_relay
 
 pytestmark = pytest.mark.ha
 
@@ -49,7 +50,7 @@ async def test_cc2_own_receiver_policy_and_g722_wire_clocks_are_independent(sock
     right=RtpPeer("127.0.0.1",phone_socket.getsockname()[1],9,selected.recv.audio_format,
                   rtp_format=selected.recv,send_rtp_format=selected.send,
                   send_audio_format=selected.send.audio_format)
-    relay=SipRtpRelay(left=left,right=right,left_port=0,right_port=0)
+    relay=make_relay(left,right)
     encoder=decoder=None
     try:
         await relay.start()
@@ -79,7 +80,7 @@ async def test_cc2_own_receiver_policy_and_g722_wire_clocks_are_independent(sock
             encoder.close()
         if decoder:
             decoder.close()
-        await relay.stop()
+        await close_relay(relay)
         pcm_socket.close()
         phone_socket.close()
 
@@ -116,7 +117,7 @@ async def test_cc4_negotiated_event_mapping_clock_and_identity_reach_real_udp(so
         dtmf_payload_type=events.recv.payload_type,dtmf_clock_rate=events.recv.sample_rate,
         send_dtmf_payload_type=events.send.payload_type,send_dtmf_clock_rate=events.send.sample_rate,
         send_dtmf_events=events.send.events,ssrc=91,timestamp=2400,sequence=10,clock_rate=48000)
-    relay=SipRtpRelay(left=left,right=right,left_port=0,right_port=0)
+    relay=make_relay(left,right)
     try:
         await relay.start()
         assert relay.relay_dtmf("left","5",duration_ms=40)
@@ -133,6 +134,6 @@ async def test_cc4_negotiated_event_mapping_clock_and_identity_reach_real_udp(so
         await asyncio.gather(*tuple(relay._dtmf_tasks))
         assert not relay._dtmf_tasks
     finally:
-        await relay.stop()
+        await close_relay(relay)
         source.close()
         destination.close()

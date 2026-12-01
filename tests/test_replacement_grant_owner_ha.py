@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from custom_components.voip_stack import call_transfer, media_renegotiation
+from custom_components.voip_stack import call_transfer, call_replaces
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones, establish_consultation
 from .test_trunk_calls_ha import lab as lab, trunks as trunks
 
@@ -21,12 +21,12 @@ async def test_refer_result_keeps_grant_until_real_replacement_media_commits(
     relay = lab.calls.resource_for(consultation.call_id, "relay")
     entered, finish_media = asyncio.Event(), asyncio.Event()
     refer_finished, return_to_referrer = asyncio.Event(), asyncio.Event()
-    prepare = media_renegotiation.async_prepare_media_update
+    prepare = call_replaces._prepare_replacement_locked
     transfer = call_transfer.async_transfer_target
 
     async def prepare_media(*args, **kwargs):
         result = await prepare(*args, **kwargs)
-        if args[3].replaces is None or result.commit is None:
+        if result.commit is None:
             return result
         async def commit():
             entered.set()
@@ -42,7 +42,7 @@ async def test_refer_result_keeps_grant_until_real_replacement_media_commits(
         await return_to_referrer.wait()
         return result
 
-    monkeypatch.setattr(media_renegotiation, "async_prepare_media_update", prepare_media)
+    monkeypatch.setattr(call_replaces, "_prepare_replacement_locked", prepare_media)
     monkeypatch.setattr(call_transfer, "async_transfer_target", relay_refer)
     try:
         await asyncio.to_thread(registered_phones[1].command, "/atransferexec")
@@ -57,7 +57,10 @@ async def test_refer_result_keeps_grant_until_real_replacement_media_commits(
             while not lab.calls.get_session(replacement_id).answer_committed:
                 await asyncio.sleep(.01)
         assert not grant.current()
-        assert lab.calls.resource_for(replacement_id, "relay") is relay
+        replacement = lab.calls.resource_for(replacement_id, "relay")
+        assert replacement is not relay
+        assert replacement.right_media is relay.right_media
+        assert replacement.right_transport is relay.right_transport
         return_to_referrer.set()
         async with asyncio.timeout(3):
             while len(lab.calls.sessions) != 1:

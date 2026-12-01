@@ -111,7 +111,7 @@ def _backend_sender(events, *, encoding="JPEG", wait_hook=None):
     """Run the production sender with a controlled WebSocket, packet output and clock."""
     frames = _load_intercom_module("video_ws_frames")
     clock = SimpleNamespace(now=10.0)
-    session = SimpleNamespace(media_generation=1, remote_connection_held=False, can_send=True, removed=False,
+    session = SimpleNamespace(media_generation=1, media_current=True, remote_connection_held=False, can_send=True, removed=False,
                               send_video_format=SimpleNamespace(encoding=encoding, max_framerate=10, payload_type=26))
     closed = asyncio.Event()
     ended = asyncio.Event()
@@ -130,6 +130,8 @@ def _backend_sender(events, *, encoding="JPEG", wait_hook=None):
             clock.now = max(clock.now, 10.0 + event["at"])
             if "generation" in event:
                 session.media_generation = event["generation"]
+            if "current" in event:
+                session.media_current = event["current"]
             session.send_video_format.max_framerate = event.get("fps", session.send_video_format.max_framerate)
             if "control" in event:
                 return SimpleNamespace(type=WSMsgType.TEXT, data=json.dumps({"type": event["control"]}))
@@ -173,6 +175,16 @@ def _backend_sender(events, *, encoding="JPEG", wait_hook=None):
                 store_counters=lambda: None, jpeg_normalizer=None)
 
     return task, sent, waits, counters
+
+
+async def test_retired_consumer_cannot_send_on_the_unchanged_leg_transport():
+    task, sent, _waits, _counters = _backend_sender([
+        {"id": 1, "at": 0},
+        {"id": 2, "at": .2, "current": False},
+        {"id": 3, "at": .4},
+    ])
+    await task()
+    assert [index for index, _ in sent] == [1]
 
 
 @pytest.mark.parametrize("vector", [v for v in VECTORS if v["name"] != "clock_restart"], ids=lambda item: item["name"])

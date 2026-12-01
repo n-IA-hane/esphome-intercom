@@ -36,13 +36,15 @@ Max-Forwards: 70
 Content-Length: 0
 
 ]]></send>
+  <nop><action><assignstr assign_to="invite_cseq" value="4"/></action></nop>
+  <label id="invite_auth"/>
   <send retrans="500"><![CDATA[
 INVITE sip:transfer_b@[remote_ip]:[remote_port] SIP/2.0
-Via: SIP/2.0/UDP [local_ip]:[local_port];branch=[branch]
+Via: SIP/2.0/UDP [local_ip]:[local_port];branch=[branch]-[$invite_cseq]
 From: <sip:legacy@[remote_ip]>;tag=legacy
 To: <sip:transfer_b@[remote_ip]>
 Call-ID: [call_id]
-CSeq: 4 INVITE
+CSeq: [$invite_cseq] INVITE
 Contact: <sip:legacy@[local_ip]:[local_port]>
 Max-Forwards: 70
 Allow: INVITE, ACK, CANCEL, BYE, OPTIONS, UPDATE
@@ -60,6 +62,12 @@ a=rtpmap:96 L16/16000/1
 a=ptime:20
 a=sendrecv
 ]]></send>
+  <!-- Separate SIPp processes can generate the same cnonce within one second.
+       Handle the server's stale challenge with a fresh transaction, preserving
+       replay protection rather than depending on process-launch timing. -->
+  <recv response="401" optional="true" auth="true" next="retry_auth">
+    <action><ereg regexp="stale=true" search_in="hdr" header="WWW-Authenticate:" check_it="true" assign_to="stale"/></action>
+  </recv>
   <recv response="100" optional="true"/>
   <recv response="180" optional="true"/>
   <recv response="200" rrs="true"/>
@@ -69,7 +77,7 @@ Via: SIP/2.0/UDP [local_ip]:[local_port];branch=[branch]
 From: <sip:legacy@[remote_ip]>;tag=legacy
 To: <sip:transfer_b@[remote_ip]>[peer_tag_param]
 Call-ID: [call_id]
-CSeq: 4 ACK
+CSeq: [$invite_cseq] ACK
 Max-Forwards: 70
 Content-Length: 0
 
@@ -90,7 +98,7 @@ Content-Length: 0
 ]]></send>
   <nop next="wait_end"/>
   <label id="end"/>
-  <send><![CDATA[
+  <send next="done"><![CDATA[
 SIP/2.0 200 OK
 [last_Via:]
 [last_From:]
@@ -100,4 +108,19 @@ SIP/2.0 200 OK
 Content-Length: 0
 
 ]]></send>
+  <label id="retry_auth"/>
+  <send><![CDATA[
+ACK sip:transfer_b@[remote_ip]:[remote_port] SIP/2.0
+[last_Via:]
+[last_From:]
+[last_To:]
+[last_Call-ID:]
+CSeq: [$invite_cseq] ACK
+Max-Forwards: 70
+Content-Length: 0
+
+]]></send>
+  <nop next="invite_auth"><action><assignstr assign_to="invite_cseq" value="5"/></action></nop>
+  <label id="done"/>
+  <Reference variables="stale"/>
 </scenario>

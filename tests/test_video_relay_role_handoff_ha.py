@@ -1,75 +1,87 @@
-"""An active relay reverses roles without replacing its sockets or conversion worker."""
+"""A new routing orientation keeps both real video legs and their RTP state."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack.core import rtp, sdp
-from custom_components.voip_stack.sip_video_relay import (
-    SipVideoRtpRelay, VideoRtpPeer, _VideoRelayProtocol, _TranscodedOutputProtocol,
-)
+from custom_components.voip_stack import media_ports
+from custom_components.voip_stack.core import rtp, sdp, video_rtcp
+from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+from custom_components.voip_stack.video_media_leg import video_leg
+from .sip_peer_sockets import bind_media_pair
 
 pytestmark = pytest.mark.ha
 
 
-class OwnedTransport:
-    def __init__(self, protocol):
-        self.protocol = protocol
-        self.packets = []
-        protocol.connection_made(self)
+async def test_new_video_role_connection_preserves_sockets_and_routes_both_directions(monkeypatch, socket_enabled):
+    runtime = SimpleNamespace(rtp_port_pool={})
+    monkeypatch.setattr(media_ports, "require_runtime_data", lambda _: runtime)
+    local = [bind_media_pair() for _ in range(2)]
+    remote = [bind_media_pair() for _ in range(2)]
+    streams = [media_ports.acquire_media_stream(object(), pair[0].getsockname()[1],
+        rtp_socket=pair[0], rtcp_socket=pair[1]) for pair in local]
+    formats = [sdp.RtpVideoFormat(payload_type=pt, encoding="H264", packetization_mode=1)
+        for pt in (103, 108)]
+    peers = [VideoRtpPeer("127.0.0.1", pair[0].getsockname()[1], pair[1].getsockname()[1], fmt)
+        for pair, fmt in zip(remote, formats)]
+    first = SipVideoRtpRelay(left=peers[0], right=peers[1],
+        left_stream=streams[0], right_stream=streams[1])
+    replacement = SipVideoRtpRelay(left=peers[1], right=peers[0],
+        left_stream=streams[1], right_stream=streams[0])
+    loop = asyncio.get_running_loop()
 
-    def get_protocol(self):
-        return self.protocol
+    async def verify(source, sequence):
+        destination = 1 - source
+        packet = rtp.RtpPacket(formats[source].payload_type, sequence, sequence * 9000,
+            0x11223344 + source, b"\x65\x88\x84\x21", marker=True)
+        await loop.sock_sendto(remote[source][0], rtp.build_packet(packet),
+            ("127.0.0.1", streams[source].local_port))
+        async with asyncio.timeout(1):
+            while True:
+                raw, sender = await loop.sock_recvfrom(remote[destination][0], 65535)
+                if len(raw) < 12 or raw[0] >> 6 != 2 or raw[1] & 127 != formats[destination].payload_type:
+                    continue
+                actual = rtp.parse_packet(raw)
+                if actual.sequence == sequence:
+                    break
+        assert actual.payload_type == formats[destination].payload_type
+        assert (actual.sequence, actual.timestamp, actual.ssrc, actual.payload) == (
+            packet.sequence, packet.timestamp, packet.ssrc, packet.payload)
+        assert sender[1] == streams[destination].local_port
 
-    def is_closing(self):
-        return False
-
-    def sendto(self, data, address):
-        self.packets.append((data, address))
-
-
-def test_active_video_role_handoff_preserves_worker_and_routes_both_directions():
-    h264 = sdp.RtpVideoFormat(payload_type=103, encoding="H264")
-    jpeg = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG")
-    left = VideoRtpPeer("192.0.2.1", 40000, 40001, h264)
-    right = VideoRtpPeer("192.0.2.2", 41000, 41001, jpeg,
-                         local_video_format=sdp.RtpVideoFormat(payload_type=108, encoding="H264"))
-    relay = SipVideoRtpRelay(left=left, right=right, left_port=42000, right_port=42002)
-    public = {(side, control): OwnedTransport(_VideoRelayProtocol(relay, side, rtcp=control))
-              for side in ("left", "right") for control in (False, True)}
-    relay._transports = dict(public)
-    relay._sockets = dict.fromkeys(public)
-    inputs = []
-    worker = SimpleNamespace(ready=True, stopping=False, send_rtp=inputs.append)
-    generation = relay._transcode
-    generation.directions = {"left"}
-    generation.transcoders = {"left": worker}
-    generation.transports = {("left", control): OwnedTransport(_TranscodedOutputProtocol(relay, "left", rtcp=control))
-                             for control in (False, True)}
-    generation.sockets = dict.fromkeys(generation.transports)
-    relay._transcoded_ssrc = {"left": 1234}
-    relay._transcode_registered = relay.started = True
-    relay.left_rx_packets, relay.right_rx_packets = 10, 20
-    relay.reverse_held_sides()
-    assert relay._transcode is generation and generation.transcoders == {"right": worker}
-    assert generation.directions == {"right"} and relay._transcode_registered
-    assert relay.left is right and relay.right is left
-    assert relay.left_rx_packets == 20 and relay.right_rx_packets == 10
-    assert generation.transports[("right", False)].get_protocol().source_side == "right"
-    assert relay._transports[("left", False)] is public[("right", False)]
-    packet = rtp.build_packet(rtp.RtpPacket(103, 1, 3000, 11, b"\x65\x88", marker=True))
-    relay.handle_rtp("right", packet, (left.host, left.port))
-    assert inputs == [packet]
-    output = rtp.build_packet(rtp.RtpPacket(26, 2, 3000, 1234, b"jpeg", marker=True))
-    generation.transports[("right", False)].get_protocol().datagram_received(output, ("127.0.0.1", 43000))
-    assert public[("right", False)].packets[-1] == (output, (right.host, right.port))
-    passthrough = rtp.build_packet(rtp.RtpPacket(108, 3, 3000, 22, b"\x65\x99", marker=True))
-    relay.handle_rtp("left", passthrough, (right.host, right.port))
-    actual, address = public[("left", False)].packets[-1]
-    assert address == (left.host, left.port) and rtp.parse_packet(actual).payload_type == 103
-    assert actual[2:] == passthrough[2:]
-    relay.reverse_held_sides()
-    assert relay.left is left and relay.right is right
-    assert generation.transcoders == {"left": worker} and generation.directions == {"left"}
-    assert all(transport.get_protocol().side == side for (side, _control), transport in public.items())
-    assert generation.transports[("left", False)].get_protocol().source_side == "left"
+    try:
+        await first.start()
+        identities = [(stream.rtp_socket, stream.rtcp_socket, stream.rtp_transport,
+            stream.rtcp_transport, stream.lease) for stream in streams]
+        await verify(0, 10)
+        await verify(1, 20)
+        receive_states = [video_leg(stream).peer.receive_state for stream in streams]
+        await replacement.prepare()
+        assert all(stream.attachment.owner is first for stream in streams)
+        await verify(0, 11)
+        replacement.commit()
+        await first.stop()
+        await verify(0, 12)
+        await verify(1, 21)
+        assert [(stream.rtp_socket, stream.rtcp_socket, stream.rtp_transport,
+            stream.rtcp_transport, stream.lease) for stream in streams] == identities
+        assert all(stream.attachment.owner is replacement for stream in streams)
+        assert [video_leg(stream).peer.receive_state for stream in streams] == receive_states
+        assert replacement.left_stream is streams[1] and replacement.right_stream is streams[0]
+        control = video_rtcp.build_receiver_compound(0x11223344, 0x11223345)
+        await loop.sock_sendto(remote[0][1], control, ("127.0.0.1", streams[0].local_port + 1))
+        async with asyncio.timeout(1):
+            while True:
+                actual, sender = await loop.sock_recvfrom(remote[1][1], 65535)
+                if actual == control:
+                    break
+        assert actual == control and sender[1] == streams[1].local_port + 1
+        assert len(runtime.rtp_port_pool["used"]) == 2
+    finally:
+        await asyncio.gather(first.stop(), replacement.stop())
+        await asyncio.gather(*(stream.close() for stream in streams))
+        for pair in (*local, *remote):
+            for sock in pair:
+                sock.close()
+    assert not runtime.rtp_port_pool["used"]

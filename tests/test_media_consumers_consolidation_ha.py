@@ -25,6 +25,7 @@ from custom_components.voip_stack.sip_registrar import SipAccount
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_sip_capabilities_ha import register_peer, wait_until
 from tests.test_trunk_calls_ha import trunks as trunks
+from .permanent_media_support import make_memory_audio_leg
 
 pytestmark = pytest.mark.ha
 
@@ -83,47 +84,53 @@ def test_browser_receiver_admits_new_source_after_probation_and_decodes_each_pac
 async def test_local_application_receiver_keeps_native_observers_and_new_source_proof():
     contract = LocalAudioContract("application", "192.0.2.2", 40000, FORMAT, FORMAT,
                                   local_audio_direction="recvonly")
-    media = LocalCallMedia(None, invite=contract, local_rtp_port=42000,
-        reservation=SimpleNamespace(release=lambda: None), on_complete=AsyncMock())
+    audio = make_memory_audio_leg(contract)
+    media = LocalCallMedia(None, invite=contract, local_rtp_port=audio.local_port,
+        reservation=None, on_complete=AsyncMock(), audio_leg=audio)
+    media._attachment = audio.connect_pcm(media, media._receive_pcm,
+        on_discontinuity=media._drain_rx)
     media._accepting_input = True
     observed = []
     media.decoder.add_pcm_observer(lambda pcm, audio: observed.append((pcm, audio)))
     try:
-        media.handle_rtp(packet(0), ("192.0.2.99", 40000))
+        audio.stream.receive(packet(0), ("192.0.2.99", 40000))
         assert media.remote_ssrc is None and media.decoder.source_ssrc is None
-        media.handle_rtp(packet(0), ("192.0.2.2", 40000))
-        media.handle_rtp(packet(0), ("192.0.2.2", 40001))
+        audio.stream.receive(packet(0), ("192.0.2.2", 40000))
+        audio.stream.receive(packet(0), ("192.0.2.2", 40001))
         assert media.remote_rtp_port == 40000
-        media.handle_rtp(packet(10, ssrc=8), ("192.0.2.2", 41000))
+        assert media.counters["drop_sequence"] == 1  # Exact duplicate.
+        audio.stream.receive(packet(10, ssrc=8), ("192.0.2.2", 41000))
         assert media.remote_ssrc == 7
-        media.handle_rtp(packet(11, ssrc=8, value=500), ("192.0.2.2", 41000))
+        assert media.counters["drop_sequence"] == 2  # New-source probation.
+        audio.stream.receive(packet(11, ssrc=8, value=500), ("192.0.2.2", 41000))
         assert media.remote_ssrc == 8 and media.remote_rtp_port == 41000
-        media.handle_rtp(packet(1), ("192.0.2.2", 40000))
+        audio.stream.receive(packet(1), ("192.0.2.2", 40000))
         assert len(observed) == media.counters["rtp_rx"] == 2
-        assert media.counters["drop_sequence"] == 1
+        assert media.counters["drop_sequence"] == 3  # Retired source is not revived by one packet.
     finally:
         await media.stop()
+        await audio.close()
 
 
-def test_conference_receiver_changes_source_without_joining_old_partial_pcm():
+async def test_conference_receiver_changes_source_without_joining_old_partial_pcm():
     room = ConferenceRoom(SimpleNamespace(), name="Room", local_ip="192.0.2.1")
-    receiver = RtpAudioReceiver(FORMAT)
+    audio = make_memory_audio_leg(LocalAudioContract("member", "192.0.2.2", 40000, FORMAT, FORMAT))
     leg = _ConferenceLeg(call_id="member", caller="Member", role="manual",
-        remote_host="192.0.2.2", remote_port=40000, decoder=receiver,
-        in_converter=PcmFrameConverter(FORMAT.audio_format, CONFERENCE_FORMAT),
-        out_converter=PcmFrameConverter(CONFERENCE_FORMAT, FORMAT.audio_format))
+        media=audio)
     room.legs["member"] = leg
+    leg.attachment = audio.connect_pcm(leg, lambda pcm, _fmt: room._receive_pcm(leg, pcm),
+        pcm_format=CONFERENCE_FORMAT, on_discontinuity=lambda: room._clear_input(leg))
     try:
         room.handle_rtp("member", packet(0), ("192.0.2.2", 40000))
         room.handle_rtp("member", packet(0), ("192.0.2.2", 40000))
         room.handle_rtp("member", packet(10, ssrc=8), ("192.0.2.2", 41000))
-        assert leg.rx_ssrc == 7
+        assert audio.receiver.source_ssrc == 7
         room.handle_rtp("member", packet(11, ssrc=8, value=500), ("192.0.2.2", 41000))
-        assert leg.rx_ssrc == 8 and leg.remote_port == 41000
+        assert audio.receiver.source_ssrc == 8 and leg.remote_port == 41000
         assert leg.rx_packets == 2 and len(leg.in_fifo) == 1
         assert set(struct.unpack("<320h", leg.in_fifo[0])) == {500}
     finally:
-        receiver.close()
+        await audio.close()
 
 
 class IndependentSipPeer(asyncio.DatagramProtocol):
@@ -172,9 +179,7 @@ async def test_caller_hangup_cancels_pending_conference_invite_and_cleans_late_2
     for call_id in ("conference-owner", "conference-resident"):
         lab.calls.upsert(call_id, state="in_call", owner="bridge", caller=call_id, callee=room.name)
         room.legs[call_id] = _ConferenceLeg(call_id=call_id, caller=call_id, role="manual",
-            remote_host="127.0.0.1", remote_port=0, local_out=asyncio.Queue(),
-            in_converter=PcmFrameConverter(CONFERENCE_FORMAT, CONFERENCE_FORMAT),
-            out_converter=PcmFrameConverter(CONFERENCE_FORMAT, CONFERENCE_FORMAT))
+            local_out=asyncio.Queue())
         assert manager._own_membership(room.name, call_id, ha_softphone=False)
     owner = lab.calls.get_session("conference-owner")
     owner.metadata["source_endpoint_id"] = "bedroom0"
@@ -246,9 +251,7 @@ async def test_answered_conference_member_moves_to_its_own_session_lifetime(trun
     owner = lab.calls.upsert("joined-owner", state="in_call", owner="bridge", caller="Owner", callee=room.name)
     owner.metadata["source_endpoint_id"] = "bedroom0"
     room.legs[owner.call_id] = _ConferenceLeg(call_id=owner.call_id, caller="Owner", role="owner",
-        remote_host="127.0.0.1", remote_port=0, local_out=asyncio.Queue(),
-        in_converter=PcmFrameConverter(CONFERENCE_FORMAT, CONFERENCE_FORMAT),
-        out_converter=PcmFrameConverter(CONFERENCE_FORMAT, CONFERENCE_FORMAT))
+        local_out=asyncio.Queue())
     assert manager._own_membership(room.name, owner.call_id, ha_softphone=False)
     transport, peer = await asyncio.get_running_loop().create_datagram_endpoint(
         IndependentSipPeer, local_addr=("127.0.0.1", 0))
@@ -286,15 +289,21 @@ async def test_answered_conference_member_moves_to_its_own_session_lifetime(trun
         await asyncio.wait_for(ringing, 2)
         member = lab.calls.get_session(client.dialog_ids.call_id)
         assert member is not None and member.live and "conference_dialog" in member.named_tasks
+        audio = lab.calls.get_leg_media(member.call_id, client.dialog_ids.call_id).audio
+        identity = (audio, audio.sender, audio.receiver, audio.encoder, audio.stream.rtp_socket.fileno(),
+            audio.stream.rtcp_socket.fileno(), audio.stream.lease)
         await owner.terminate(TerminationIntent("remote_hangup"))
         assert member.live and client.dialog is not None
         assert not room._closed and set(room.legs) == {member.call_id}
-        assert not ports.released
+        assert ports.released and not audio.stream.lease.released
+        assert (audio, audio.sender, audio.receiver, audio.encoder, audio.stream.rtp_socket.fileno(),
+            audio.stream.rtcp_socket.fileno(), audio.stream.lease) == identity
         cleanup = asyncio.create_task(manager.close(reason="local_hangup"))
         bye, address = await peer.receive("BYE")
         peer.answer(bye, address, 200)
         await asyncio.wait_for(cleanup, 5)
         assert ports.released
+        assert audio.closed and audio.stream.lease.released
     finally:
         if not ringing.done():
             ringing.cancel()
@@ -315,15 +324,18 @@ async def test_answered_conference_member_moves_to_its_own_session_lifetime(trun
 async def test_local_receiver_one_shot_delivers_the_last_packet_without_future_rtp():
     contract = LocalAudioContract("tail", "192.0.2.2", 40000, FORMAT, FORMAT,
                                   local_audio_direction="recvonly")
-    media = LocalCallMedia(None, invite=contract, local_rtp_port=42000,
-        reservation=SimpleNamespace(release=lambda: None), on_complete=AsyncMock())
+    audio = make_memory_audio_leg(contract)
+    media = LocalCallMedia(None, invite=contract, local_rtp_port=audio.local_port,
+        reservation=None, on_complete=AsyncMock(), audio_leg=audio)
+    media._attachment = audio.connect_pcm(media, media._receive_pcm,
+        on_discontinuity=media._drain_rx)
     media._accepting_input = True
     native = []
     media.decoder.add_pcm_observer(lambda pcm, _format: native.append(pcm))
     try:
-        media.handle_rtp(packet(0), ("192.0.2.2", 40000))
+        audio.stream.receive(packet(0), ("192.0.2.2", 40000))
         assert await asyncio.wait_for(media.rx_queue.get(), .5) == struct.pack("<320h", *([100] * 320))
-        media.handle_rtp(packet(2, value=500), ("192.0.2.2", 40000))
+        audio.stream.receive(packet(2, value=500), ("192.0.2.2", 40000))
         assert media.decoder.pending_reorder_deadline is not None
         tail = await asyncio.wait_for(media.rx_queue.get(), .5)
         assert set(struct.unpack("<320h", tail)) == {500}
@@ -331,3 +343,4 @@ async def test_local_receiver_one_shot_delivers_the_last_packet_without_future_r
         assert len(native) == media.counters["rtp_rx"] == 2
     finally:
         await media.stop()
+        await audio.close()

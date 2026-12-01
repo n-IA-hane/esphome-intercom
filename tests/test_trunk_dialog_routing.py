@@ -21,6 +21,7 @@ async def test_trunk_dialog_next_hop_and_registration_lease(scenario):
     incoming = []
     incoming_answer = asyncio.Event()
     dns_failure = scenario.endswith("_dns_fail")
+    dns_queries = []
     scenario = scenario.removesuffix("_fail")
     dns_target = scenario.endswith("_dns")
     scenario = scenario.removesuffix("_dns")
@@ -133,6 +134,7 @@ async def test_trunk_dialog_next_hop_and_registration_lease(scenario):
             from custom_components.voip_stack.core.sip_resolution import SipServerResolver
 
             async def unavailable(_host, _port, _transport):
+                dns_queries.append((_host, _port, _transport))
                 raise OSError("Diagnostic resolver unavailable")
 
             client.target_resolver = SipServerResolver(address_query=unavailable)
@@ -152,10 +154,30 @@ async def test_trunk_dialog_next_hop_and_registration_lease(scenario):
             refreshed = await client._send_session_refresh("INVITE")
             if dns_failure:
                 assert refreshed is None
-                assert client.dialog is previous
+                # The peer already accepted the target refresh. Its new
+                # Contact cannot be resolved, so neither its ACK nor a
+                # compensating offer can be routed. The former Python dialog
+                # cannot be republished as a still-working negotiation.
+                assert client.dialog is None and client._prepared_reinvite is None
                 assert (client._signaling_nominal, client._resolved_signaling_target) == selection
-                assert await client.terminate(timeout=1) == "remote_hangup"
+                await asyncio.gather(*tuple(client._exceptional_bye_tasks), return_exceptions=True)
+                assert dns_queries and all(query[:2] == ("localhost", b_address[1]) for query in dns_queries)
+                invites = [(label, request) for label, request, _address in wire if request.method == "INVITE"]
+                assert [label for label, _request in invites] == ["A", "A"]
+                assert sip.parse_cseq(invites[1][1].header("CSeq")).number > 1
+                acks = [(label, request.header("CSeq")) for label, request, _address in wire
+                        if request.method == "ACK"]
+                assert acks == [("A", "1 ACK")]
+                assert not any(request.method == "BYE" for _label, request, _address in wire)
                 assert not any(label == "B" for label, _request, _address in wire)
+                # Retiring this dialog must not revoke the shared registration
+                # socket or another call's ability to acquire a trunk lease.
+                await client.close()
+                assert not trunk._outbound_dialogs
+                assert trunk.registered and trunk.transport is socket_owner and not socket_owner.is_closing()
+                assert trunk.open_outbound_dialog("replacement-after-unreachable-contact") is not None
+                trunk.close_outbound_dialog("replacement-after-unreachable-contact")
+                assert trunk._receive_task is not None and not trunk._receive_task.done()
                 assert not failures
                 return
             assert refreshed is not None and refreshed.status_code == 200

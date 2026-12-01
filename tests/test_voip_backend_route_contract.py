@@ -218,8 +218,15 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         selection = next(node for node in ast.walk(methods["_dispatch"]) if isinstance(node, ast.If)
                          and ast.unparse(node.test) == "decision.action is RouteAction.ANSWER_HA")
         self.assertEqual([ast.unparse(node) for node in selection.body], ["return await self._answer_browser()"])
-        self.assertIn(ast.get_source_segment(self.forward_operation, selection),
-                      dispatch[:dispatch.index('get("rtp_reservation")')])
+        # Source selection is common to every route; destination allocation
+        # remains after the immediate browser return.
+        self.assertIn("CallMediaSource.capture(", dispatch)
+        self.assertLess(selection.lineno, next(node.lineno
+            for node in ast.walk(methods["_dispatch"]) if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute) and node.func.attr == "reserve_destination"))
+        for forbidden in ("rtp_reservation", "RtpPortReservation.allocate", "build_answer_directional",
+                          "transfer_audio_socket", "set_protocol"):
+            self.assertNotIn(forbidden, self.forward_operation)
         self.assertIn("await self._dispatch()", self.forward_operation)
         self.assertIn("self.runtime.route_resolver.logical_endpoint(", self.forward_admission)
         self.assertIn("cannot forward a call to itself", self.forward_admission)
@@ -385,10 +392,13 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             '"source_leg": "caller" if source_is_caller else "callee"',
             self.dtmf_events,
         )
-        self.assertIn(
-            'client.on_info_dtmf = lambda digit, duration_ms: _emit("right", digit, "sip_info", duration_ms=duration_ms)',
-            self.dtmf_events,
-        )
+        signaling = DTMF_EVENTS.with_name("media_signaling.py").read_text()
+        self.assertIn("class LegMediaSignaling:", signaling)
+        self.assertIn("client.on_info_dtmf = binding.info_dtmf", signaling)
+        self.assertIn("attachment is not None and attachment.current", signaling)
+        self.assertIn("return session, attachment, attachment.signaling", signaling)
+        self.assertIn("strategy.on_info_dtmf(digit, duration_ms)", signaling)
+        self.assertIn("strategy.on_info_dtmf, strategy.on_info_video = events[side]", signaling)
         # The behavioral INFO tests validate both native dialog roles. A
         # listener-owned callee must not be hardcoded as the caller side.
         self.assertIn("relay.relay_dtmf(side, digit, duration_ms=duration_ms)", self.dtmf_events)
@@ -401,12 +411,12 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             + self.call_forwarder.count("_attach_dtmf_event_bridge(")
             + self.ring_group.count("_attach_dtmf_event_bridge(")
             + self.outbound_bridge_commit.count("attach_dtmf_event_bridge("),
-            1,
+            0,
         )
         self.assertNotIn("attach_dtmf_event_bridge(", self.inbound_bridge)
-        self.assertEqual(
-            self.outbound_bridge_commit.count("attach_dtmf_event_bridge("), 1
-        )
+        self.assertEqual(signaling.count("events = attach_dtmf_event_bridge("), 1)
+        for route in (self.outbound_bridge_commit, self.ring_group, self.call_forwarder):
+            self.assertNotIn(".on_info_dtmf =", route)
         self.assertNotIn("dtmf_sequence", self.source)
 
     def test_logical_endpoint_busy_is_enforced_for_browser_and_sip_routes(self) -> None:
@@ -601,11 +611,11 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         self.assertTrue({"camera_send_enabled", "receive_video_enabled"} <= names)
         values = {node.value for node in ast.walk(direction) if isinstance(node, ast.Constant)}
         self.assertTrue({"sendrecv", "recvonly", "sendonly", "inactive"} <= values)
-        self.assertIn("allow_send=(", answer_service)
-        self.assertIn(
-            "camera_send_enabled\n                and browser_video_send_supported",
-            answer_service,
-        )
+        answer_media = SOFTPHONE_ANSWER.with_name("browser_answer_media.py").read_text()
+        self.assertIn("camera_send=camera_send_enabled", answer_service)
+        self.assertIn("allow_send=bool(camera_send and browser_video_send_supported(invite.video_format)", answer_media)
+        self.assertIn("and not invite.remote_video_connection_held", answer_media)
+        self.assertIn('if accept_video and invite.video_format is not None else "inactive"', answer_media)
         self.assertIn(
             "transport_config(hass).get(CONF_VIDEO_CAMERA_SEND, False)",
             answer_service,
@@ -687,14 +697,20 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             self.outbound_attempts,
         )
         self.assertIn("attempt.ports.release()", self.outbound_attempts)
-        self.assertIn(
-            "for reservation in data.detach_reservations:",
-            self.outbound_bridge_commit,
-        )
-        self.assertIn(
-            "detach_reservations=reservations",
-            self.inbound_bridge,
-        )
+        self.assertIn("allocations = _initial_allocations(registry, data)", self.outbound_bridge_commit)
+        self.assertIn("for reservation in allocations.values():", self.outbound_bridge_commit)
+        self.assertIn("for item in allocations.values():", self.outbound_bridge_commit)
+        self.assertNotIn("detach_reservations", self.outbound_bridge_commit + self.inbound_bridge)
+        self.assertNotIn("transfer_audio_socket", self.outbound_bridge_commit)
+        legs = OUTBOUND_BRIDGE_COMMIT.with_name("endpoint_session.py").read_text()
+        leg = next(node for node in ast.parse(legs).body if isinstance(node, ast.ClassDef)
+                   and node.name == "CallLeg")
+        close = next(node for node in leg.body if isinstance(node, ast.AsyncFunctionDef)
+                     and node.name == "close")
+        close_source = ast.get_source_segment(legs, close)
+        self.assertLess(close_source.index("self.media.quiesce()"), close_source.index("await _run_closer("))
+        self.assertLess(close_source.index("await _run_closer("), close_source.index("await self.media.close(reason)"))
+        self.assertIn("await async_wait_for_cleanup(self._close_task)", close_source)
         self.assertNotIn("bridge_ports.detach()", self.inbound_bridge)
         self.assertNotIn(
             "await client.close()\n            bridge_ports.release()", routing_sources
@@ -979,7 +995,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         self.assertIn("endpoint_id=endpoint_id", originate)
         self.assertIn('"conference_queue": queue', answer)
         self.assertIn('last_sip_event="LOCAL_CONFERENCE_JOIN"', originate)
-        self.assertIn('conference_queue = item.get("conference_queue")', audio_ws)
+        self.assertIn('conference_queue=item["conference_queue"]', audio_ws)
         self.assertIn("_run_conference_audio_session", audio_ws)
         self.assertIn("manager.push_ha_audio(session.call_id, pcm)", audio_ws)
         self.assertIn('f"conference_membership:{call_id}"', self.conference)
@@ -1137,7 +1153,14 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         )
         self.assertIn("DialCandidate(", ring_group)
         self.assertIn("_dial_control", ring_group)
-        self.assertIn("registry.attach_media(invite.call_id, media)", ring_group)
+        for source in (self.ring_group, SOFTPHONE_ANSWER.read_text()):
+            self.assertIn("await prepare_browser_answer_media(", source)
+            self.assertIn("prepared.commit(publish=", source)
+        common = SOFTPHONE_ANSWER.with_name("browser_answer_media.py").read_text()
+        self.assertIn("with SessionHandoff(self.registry, self.session):", common)
+        self.assertIn("self.registry.attach_media(self.session.call_id, self.media)", common)
+        self.assertIn("self.connection.commit()", common)
+        self.assertIn("self.connection._rollback_activation()", common)
 
 
     def test_initial_automation_can_select_the_default_ha_phone(self) -> None:
@@ -1219,7 +1242,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
 
     def test_ring_group_external_winner_publishes_connected_party(self) -> None:
         ring_group = self.ring_group
-        winner_start = ring_group.index("source_relay_port, dest_relay_port")
+        winner_start = ring_group.index("dialed_target = entry.display_name or invite.target")
         external_winner = ring_group[
             winner_start : ring_group.index("except asyncio.CancelledError:", winner_start)
         ]
@@ -1396,7 +1419,8 @@ class VoipBackendRouteContractTest(unittest.TestCase):
     def test_ha_origin_ring_group_uses_local_media_without_sip_answer(self) -> None:
         self.assertIn("local_source=ha_origin", self.ring_group)
         self.assertIn("if policy.local_source:", self.outbound_bridge_commit)
-        self.assertIn("build_local_client_relay(", self.outbound_bridge_commit)
+        self.assertIn("DirectBrowserConnection(hass, audio", self.outbound_bridge_commit)
+        self.assertNotIn("build_local_client_relay(", self.outbound_bridge_commit)
         self.assertIn("build_invite_client_relay(", self.outbound_bridge_commit)
         self.assertIn(
             "if not policy.response_already_sent and not policy.local_source:",
@@ -1596,7 +1620,13 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             start : media_update.index("return SipInviteResult(", start)
         ]
         self.assertIn("registry.clear_video_parameter_sets(call_id)", commit)
-        self.assertIn("commit_video_session_update(", commit)
+        self.assertIn("video_update = await prepare_video_session_update(", media_update)
+        self.assertIn("video_update.validate()", media_update)
+        self.assertIn("video_update.commit()", commit)
+        self.assertIn("await video_update.finalize()", commit)
+        self.assertIn("await video_update.rollback()", commit)
+        self.assertLess(commit.index("_validate_softphone_update()"), commit.index("audio_update.commit(notify=False)"))
+        self.assertIn("validate=_validate_softphone_update", media_update)
         self.assertIn(
             "[*parameter_sets, *_sdp_parameter_sets(browser_format)]",
             (ROOT / "custom_components" / "voip_stack" / "video_ws_frames.py").read_text()

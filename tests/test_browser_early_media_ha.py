@@ -42,6 +42,7 @@ async def test_browser_183_keeps_media_owner_and_releases(lab, monkeypatch, fina
     remove_listener = None
     ended = None
     active_key = None
+    worker = boundary = None
     try:
         await lab.hass.services.async_call('voip_stack','call',{
             'device_id':source.device_id,'destination':'bedroom0'},blocking=True)
@@ -71,7 +72,10 @@ async def test_browser_183_keeps_media_owner_and_releases(lab, monkeypatch, fina
         media=audio_ws_view._active_softphone_media_session(lab.hass,source.endpoint_id)
         assert media is not None, 'Actual provisional SDP must resolve the same browser RTP owner'
         assert media.remote_rtp_port==phone.rtp_socket.getsockname()[1]
-        assert media.rtp_socket is client.audio_rtp_socket
+        assert media.audio_leg is client.audio_media
+        transport = media.audio_leg.stream
+        identity = (transport.rtp_socket.fileno(), transport.rtcp_socket.fileno(),
+            transport.rtp_transport, transport.rtcp_transport, media.audio_leg.sender)
         from custom_components.voip_stack.media_call_lifetime import listen_for_media_call_end
         ended, remove_listener = listen_for_media_call_end(lab.hass, call_id, source.endpoint_id)
         assert not ended.is_set(), 'Ringing with negotiated SDP must preserve the media lifecycle'
@@ -83,9 +87,17 @@ async def test_browser_183_keeps_media_owner_and_releases(lab, monkeypatch, fina
         assert audio_ws_view._active_softphone_media_session(lab.hass,source.endpoint_id).remote_rtp_port == media.remote_rtp_port
         assert client.dialog is None
         if final_answer:
-            # Install the exact production session as the already attached owner.
+            # Run the production WS worker on the permanent early-media leg.
+            from tests.test_owned_video_hold_sequence_ha import BrowserBoundary
+            boundary = BrowserBoundary()
+            worker = asyncio.create_task(audio_ws_view._run_audio_session(
+                lab.hass, boundary, media, endpoint_id=source.endpoint_id))
+            await asyncio.wait_for(boundary.ready.wait(), 2)
             active_key = (call_id, source.endpoint_id)
-            lab.runtime.media.sessions_for('audio')[active_key] = media
+            assert lab.runtime.media.sessions_for('audio')[active_key] is media
+            assert media.audio_leg.attachment.current
+            assert boundary.json[0]['state'] == 'remote_ringing'
+            prior_generation = media.audio_leg.media_generation
             monkeypatch.setattr(phone, 'respond', original)
             phone.direction = 'sendonly'
             phone.answer()
@@ -99,16 +111,30 @@ async def test_browser_183_keeps_media_owner_and_releases(lab, monkeypatch, fina
             assert answered_state['connected_elapsed'] == pytest.approx(
                 time.monotonic() - context.connected_at, abs=0.1)
             assert lab.runtime.media.sessions_for('audio')[active_key] is media
-            assert media.rtp_socket is client.audio_rtp_socket
+            assert media.audio_leg is client.audio_media
+            assert (transport.rtp_socket.fileno(), transport.rtcp_socket.fileno(),
+                transport.rtp_transport, transport.rtcp_transport, media.audio_leg.sender) == identity
             assert media.local_audio_direction == 'recvonly'
-            assert media.media_generation == 1 and media.update_event.is_set()
+            assert media.audio_leg.media_generation == prior_generation + 1
+            async with asyncio.timeout(2):
+                while not any(item.get('type') == 'media_update' and item['state'] == 'in_call'
+                              for item in boundary.json):
+                    await asyncio.sleep(.01)
+            updates = [item for item in boundary.json if item.get('type') == 'media_update']
+            assert updates[-1]['state'] == 'in_call'
+            assert updates[-1]['audio_direction'] == 'recvonly'
+            assert not any(item['state'] == 'remote_ringing' and item['audio_direction'] == 'recvonly'
+                           for item in updates)
     finally:
         if call_id:
             await lab.hass.services.async_call('voip_stack','hangup',{
                 'device_id':source.device_id,'call_id':call_id},blocking=True)
             await lab.hass.async_block_till_done()
+        if worker is not None:
+            boundary.messages.put_nowait(None)
+            await asyncio.wait_for(worker, 2)
         if active_key is not None:
-            lab.runtime.media.sessions_for('audio').pop(active_key, None)
+            assert active_key not in lab.runtime.media.sessions_for('audio')
         if remove_listener is not None:
             remove_listener()
     assert ended is not None and ended.is_set()

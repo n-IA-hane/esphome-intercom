@@ -209,10 +209,21 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
         await until(lambda: bool(registry.sessions))
         original = registry.get_session(caller.dialog_ids.call_id)
         original_relay = registry.resource_for(original.call_id, "relay")
+        retained_side = "right" if transferor == "source" else "left"
+        retained_audio = getattr(original_relay, retained_side + "_media")
+        retained_audio_state = (retained_audio.receiver, retained_audio.encoder, retained_audio.sender)
+        retained_audio_transports = (retained_audio.stream.rtp_transport, retained_audio.stream.rtcp_transport)
+        retained_audio_fds = (retained_audio.stream.rtp_socket.fileno(), retained_audio.stream.rtcp_socket.fileno())
         original_video = original_relay.video_relay
         if video_case:
+            from custom_components.voip_stack.video_media_leg import video_leg
+
             assert original_video is not None
-            original_video_transports = {id(item) for item in original_video._transports.values()}
+            retained_video = getattr(original_video, retained_side + "_stream")
+            retained_video_owner = video_leg(retained_video)
+            retained_video_receive = retained_video_owner.peer.receive_state
+            retained_video_transports = (retained_video.rtp_transport, retained_video.rtcp_transport)
+            retained_video_fds = (retained_video.rtp_socket.fileno(), retained_video.rtcp_socket.fileno())
             original_workers = {id(item) for item in original_video._transcode.transcoders.values()}
             assert bool(original_workers) is (video_case == "transcoded")
         old_destination = registry.bridge_link_for(original.call_id)
@@ -295,21 +306,33 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
             # Final REFER success is the independent peer-visible commit barrier.
             await asyncio.wait_for(transfer_finished.wait(), 4)
             assert final_notify_statuses[-1] == 200
+        else:
+            # The retained source remains in_call throughout forwarding. Wait
+            # for the peer-visible REFER outcome before inspecting its graph.
+            assert (await asyncio.wait_for(transfer, 4)).accepted
         await until(lambda: any(session.live and session.state == "in_call" and registry.bridge_link_for(session.call_id)
             not in {"", old_destination} for session in registry.sessions.values()))
         current = next(session for session in registry.sessions.values()
             if session.live and session.state == "in_call" and registry.bridge_link_for(session.call_id) not in {"", old_destination})
         relay = registry.resource_for(current.call_id, "relay")
-        assert relay is original_relay
+        assert relay is not original_relay
+        assert relay.left_media is retained_audio
+        assert (retained_audio.receiver, retained_audio.encoder, retained_audio.sender) == retained_audio_state
+        assert (retained_audio.stream.rtp_transport, retained_audio.stream.rtcp_transport) == retained_audio_transports
+        assert (retained_audio.stream.rtp_socket.fileno(), retained_audio.stream.rtcp_socket.fileno()) == retained_audio_fds
+        retained_wire_id = old_destination if transferor == "source" else original.call_id
+        assert registry.get_leg_media(current.call_id, retained_wire_id).audio is retained_audio
         if video_case:
-            assert relay.video_relay is original_video
-            assert {id(item) for item in original_video._transports.values()} == original_video_transports
-            assert {id(item) for item in original_video._transcode.transcoders.values()} == original_workers
+            assert relay.video_relay is not original_video
+            assert relay.video_relay.left_stream is retained_video
+            assert video_leg(retained_video) is retained_video_owner
+            assert retained_video_owner.peer.receive_state is retained_video_receive
+            assert (retained_video.rtp_transport, retained_video.rtcp_transport) == retained_video_transports
+            assert (retained_video.rtp_socket.fileno(), retained_video.rtcp_socket.fileno()) == retained_video_fds
             assert not refused_refers, "Local forwarding must preserve the call without delegating REFER to the provider"
         if transferor == "source":
             assert current.call_id != original.call_id
             assert registry.source_sip_client_for(current.call_id) is retained_client
-            assert (await asyncio.wait_for(transfer, 4)).accepted
         else:
             assert current is original
             assert caller.dialog is not None

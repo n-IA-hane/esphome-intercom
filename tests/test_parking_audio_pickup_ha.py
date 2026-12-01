@@ -17,6 +17,7 @@ from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.endpoint_session import TerminationIntent
 from custom_components.voip_stack.parking import get_parking_lot
 from custom_components.voip_stack.sip_client import SipCallClient
+from custom_components.voip_stack.sip_local_media import same_media_contract
 from custom_components.voip_stack.store import config_entry
 from .test_automation_originate_ha import lab as lab, register_shared_phone
 from .test_trunk_calls_ha import sip_test_account
@@ -44,65 +45,41 @@ async def invite(client, runtime, target):
     return await client.wait_for_final(timeout=3) if result == "ringing" else result
 
 
-async def verify_browser_audio(lab, source, source_audio, endpoint_id):
+async def verify_browser_audio(lab, source, source_audio, browser):
     from aiohttp import WSMsgType
-    from custom_components.voip_stack import audio_ws_view
     from custom_components.voip_stack.audio_ws import encode_audio_frame, decode_audio_frame
-
-    class Browser:
-        def __init__(self):
-            self.ready, self.frames, self.messages = asyncio.Event(), asyncio.Queue(), asyncio.Queue()
-            self.closed = False
-        def __aiter__(self): return self
-        async def __anext__(self): return await self.messages.get()
-        async def send_json(self, value):
-            self.negotiation = value
-            self.ready.set()
-        async def send_bytes(self, value): self.frames.put_nowait(value)
-        async def close(self, **_kwargs): self.closed = True
-        def force_close(self):
-            self.closed = True
-            self.messages.put_nowait(SimpleNamespace(type=WSMsgType.CLOSE, data=None))
-
-    browser = Browser()
-    audio = audio_ws_view._active_softphone_media_session(lab.hass, endpoint_id)
-    assert audio is not None
-    running = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, browser, audio, endpoint_id=endpoint_id))
-    try:
-        await asyncio.wait_for(browser.ready.wait(), 2)
+    while True:
+        try:
+            source_audio.recv(65535)
+        except BlockingIOError:
+            break
+    while not browser.audio.empty():
+        browser.audio.get_nowait()
+    source_payload = struct.pack("!320h", *([1234] * 320))
+    rate, width, channels, frame_ms = browser.json[-1]["tx_format"].split(":")
+    assert width == "s16le"
+    sample_count = round(int(rate) * float(frame_ms) / 1000 * int(channels))
+    payload = encode_audio_frame(struct.pack(f"<{sample_count}h", *([-2345] * sample_count)))
+    for index in range(8):
+        await lab.hass.loop.sock_sendto(source_audio,
+            rtp.build_packet(rtp.RtpPacket(source.dialog.send_format.payload_type,
+                1000 + index, 320000 + 320 * index, 0x7878, source_payload)),
+            (source.dialog.remote_rtp_host, source.dialog.remote_rtp_port))
+        for _ in range(round(20 / float(frame_ms))):
+            browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=payload))
+        await asyncio.sleep(.02)
+    async with asyncio.timeout(2):
         while True:
-            try:
-                source_audio.recv(65535)
-            except BlockingIOError:
+            pcm = decode_audio_frame(await browser.audio.get())
+            values = struct.unpack(f"<{len(pcm)//2}h", pcm)
+            if values and abs(sum(values) / len(values) - 1234) < 20:
                 break
-        source_payload = struct.pack("!320h", *([1234] * 320))
-        rate, width, channels, frame_ms = browser.negotiation["tx_format"].split(":")
-        assert width == "s16le"
-        sample_count = round(int(rate) * float(frame_ms) / 1000 * int(channels))
-        browser_payload = encode_audio_frame(struct.pack(f"<{sample_count}h", *([-2345] * sample_count)))
-        for index in range(8):
-            await lab.hass.loop.sock_sendto(source_audio,
-                rtp.build_packet(rtp.RtpPacket(source.dialog.send_format.payload_type,
-                    1000 + index, 320000 + 320 * index, 0x7878, source_payload)),
-                (source.dialog.remote_rtp_host, source.dialog.remote_rtp_port))
-            for _ in range(round(20 / float(frame_ms))):
-                browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=browser_payload))
-            await asyncio.sleep(.02)
-        async with asyncio.timeout(2):
-            while True:
-                pcm = decode_audio_frame(await browser.frames.get())
-                values = struct.unpack(f"<{len(pcm)//2}h", pcm)
-                if values and abs(sum(values) / len(values) - 1234) < 20:
-                    break
-        async with asyncio.timeout(2):
-            while True:
-                packet = rtp.parse_packet(await lab.hass.loop.sock_recv(source_audio, 4096))
-                values = struct.unpack(f"!{len(packet.payload)//2}h", packet.payload)
-                if values and abs(sum(values) / len(values) + 2345) < 20:
-                    break
-    finally:
-        browser.messages.put_nowait(SimpleNamespace(type=WSMsgType.CLOSE, data=None))
-        await asyncio.wait_for(running, 2)
+    async with asyncio.timeout(2):
+        while True:
+            packet = rtp.parse_packet(await lab.hass.loop.sock_recv(source_audio, 4096))
+            values = struct.unpack(f"!{len(packet.payload)//2}h", packet.payload)
+            if values and abs(sum(values) / len(values) + 2345) < 20:
+                break
 
 
 async def verify_video_exchange(lab, video, left_socket, right_socket):
@@ -111,6 +88,8 @@ async def verify_video_exchange(lab, video, left_socket, right_socket):
     from .test_bridge_video_framerate_wire_ha import _jpeg_frame
 
     frame = await _jpeg_frame((8, 8))
+    sequence = getattr(lab, "parking_video_sequence", 500)
+    lab.parking_video_sequence = sequence + 100
     for sock in (left_socket, right_socket):
         while True:
             try:
@@ -121,8 +100,8 @@ async def verify_video_exchange(lab, video, left_socket, right_socket):
         (left_socket, right_socket, video.left_port, 0x9191),
         (right_socket, left_socket, video.right_port, 0x9292),
     ):
-        packets = video_rtp.packetize_jpeg(frame, payload_type=26, sequence=500,
-            timestamp=450000, ssrc=ssrc)
+        packets = video_rtp.packetize_jpeg(frame, payload_type=26, sequence=sequence,
+            timestamp=sequence * 900, ssrc=ssrc)
         for packet in packets:
             await lab.hass.loop.sock_sendto(incoming, rtp.build_packet(packet), ("127.0.0.1", port))
         for packet in packets:
@@ -244,56 +223,73 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
     route_key = object()
     if pickup_method == "sip_route":
         route_filters[route_key] = {"destination": "701"}
+    browser_state = SimpleNamespace(lab=lab, tasks=watchers)
     try:
+        from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg
         assert await invite(source, lab, "bedroom0") == "in_call"
         watchers.append(asyncio.create_task(source.wait_for_dialog_termination()))
         source_id = source.dialog_ids.call_id
+        browser_state.call_id = source_id
         await wait_for(lambda: lab.calls.resource_for(source_id, "relay") is not None)
         session = lab.calls.get_session(source_id)
         initial = lab.calls.resource_for(source_id, "relay")
-        video, original_transport = initial.video_relay, initial.left_transport
-        assert video is not None and source.dialog.video_format is not None
+        initial_video = initial.video_relay
+        assert initial_video is not None and source.dialog.video_format is not None
+        audio_leg, video_stream = initial.left_media, initial_video.left_stream
+        accepted_source = source.dialog
+        def retained_identity():
+            return (audio_leg, audio_leg.stream.lease, audio_leg.transport,
+                audio_leg.stream.rtp_socket.fileno(), audio_leg.stream.rtcp_socket.fileno(),
+                audio_leg.sender, video_stream, video_stream.lease,
+                video_stream.rtp_socket.fileno(), video_stream.rtcp_socket.fileno(),
+                video_stream.rtp_transport, video_stream.rtcp_transport)
+        identity = retained_identity()
         if pickup_method == "sip_video" or pickup_method.startswith("repark_"):
-            await verify_video_exchange(lab, video, source_video, operator_video)
+            await verify_video_exchange(lab, initial_video, source_video, operator_video)
+        source_offers = lambda: [item for item in wire if item["method"] == "INVITE"
+            and item["call_id"] == source_id]
+        offers_before = len(source_offers())
         result = await lab.hass.services.async_call("voip_stack", "park",
             {"device_id": "device-bedroom0"}, blocking=True, return_response=True)
         assert result["slot"] == "701" and result["call_id"] == source_id
         lot = get_parking_lot(lab.hass)
         await wait_for(lambda: "701" in lot.calls)
         parked_media = lab.calls.resource_for(source_id, "relay")
-        assert parked_media.transport is original_transport and parked_media.video_relay is video
-        assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+        assert parked_media.audio_leg is audio_leg and parked_media.transport is identity[2]
+        held = parked_media.video_hold
+        assert isinstance(held, VideoHoldConnection) and held.current and held.stream is video_stream
+        assert initial_video._stop_requested
+        assert same_media_contract(source.dialog, accepted_source) and retained_identity() == identity
+        assert len(source_offers()) == offers_before
+        # The former operator ends its signaling leg asynchronously after the
+        # park service returns. Snapshot only after both of its leases retire.
+        await wait_for(lambda: initial.right_media.closed and initial_video.right_stream.closed)
+        assert set(lab.runtime.rtp_port_pool["used"]) == {audio_leg.local_port, video_stream.local_port}
         evidence.update(source_id=source_id, parked_ports=sorted(lab.runtime.rtp_port_pool["used"]))
-        if pickup_failure:
-            original_offer = lab.calls.resource_for(source_id, "parking_video_offer")
-            original_source_offer = original_offer.source
-            if pickup_failure == "reject":
-                reject_source_update = True
-            else:
-                original_set_protocol = original_transport.set_protocol
-                failed = False
-                def set_protocol(protocol):
-                    nonlocal failed
-                    if not failed:
-                        failed = True
-                        raise RuntimeError("injected pickup ownership failure")
-                    return original_set_protocol(protocol)
-                monkeypatch.setattr(original_transport, "set_protocol", set_protocol)
-            failure = await invite(picker, lab, "701")
-            if pickup_failure == "reject":
-                assert failure != "in_call"
-            else:
-                await wait_for(lambda: failed and lot.calls["701"].claim is None)
-            assert lot.calls["701"].claim is None
+        if pickup_failure == "reject":
+            # This peer refuses any needless offer. A pure reconnection must
+            # still succeed: retained capability needs no port-move exchange.
+            reject_source_update = True
+        if pickup_failure == "commit":
+            native_attach = lab.calls.attach_relay
+            injected = []
+            def fail_after_publication(call_id, relay):
+                native_attach(call_id, relay)
+                if call_id == source_id and not injected:
+                    assert relay.connected
+                    injected.append(True)
+                    raise RuntimeError("injected policy publication failure after media commit")
+            with monkeypatch.context() as fault:
+                fault.setattr(lab.calls, "attach_relay", fail_after_publication)
+                await invite(picker, lab, "701")
+                await wait_for(lambda: injected and lot.calls["701"].claim is None)
+            assert injected == [True]
             assert session.live and session.owner == "parking"
             assert lab.calls.resource_for(source_id, "relay") is parked_media
-            assert parked_media.transport is original_transport and not original_transport.is_closing()
-            assert parked_media.video_relay is video and not video._staged_peers
-            assert video.left.video_format.direction == video.right.video_format.direction == "inactive"
+            assert held.current and video_stream.attachment.owner is held
+            assert parked_media._attachment.current and retained_identity() == identity
             assert sorted(lab.runtime.rtp_port_pool["used"]) == evidence["parked_ports"]
-            assert lab.calls.resource_for(source_id, "parking_video_offer") is original_offer
-            assert original_offer.source is original_source_offer
-            assert original_offer.held_peer is video.left
+            assert same_media_contract(source.dialog, accepted_source)
             evidence["rollback_preserved"] = True
             await picker.close()
             picker = SipCallClient(local_ip="127.0.0.1", local_name="Audio pickup retry",
@@ -302,44 +298,40 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         if pickup_method in {"browser", "browser_no_video", "browser_video"}:
             from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
             from custom_components.voip_stack.roster import RosterEntry
-            browser_endpoint = PhoneEndpoint(endpoint_id="audio-browser", device_id="audio-browser-device",
+            from .test_retained_browser_video_handoff_ha import attach_recipient_audio
+            endpoint = PhoneEndpoint(endpoint_id="audio-browser", device_id="audio-browser-device",
                 name="Audio browser", username="audio_browser", kind=EndpointKind.BROWSER, availability="available",
-                capabilities=frozenset({"audio", "dtmf", "video"} if pickup_method != "browser_no_video" else {"audio", "dtmf"}))
-            lab.runtime.endpoints.register(browser_endpoint)
-            lab.roster.append(RosterEntry(browser_endpoint.name,
-                metadata={"local_ha": True, "endpoint_id": browser_endpoint.endpoint_id}))
+                capabilities=frozenset({"audio", "dtmf", "video"} if pickup_method != "browser_no_video"
+                    else {"audio", "dtmf"}))
+            lab.runtime.endpoints.register(endpoint)
+            lab.roster.append(RosterEntry(endpoint.name,
+                metadata={"local_ha": True, "endpoint_id": endpoint.endpoint_id}))
             if pickup_method == "browser_video":
                 from custom_components.voip_stack.const import CONF_VIDEO_CAMERA_SEND
                 lab.runtime.transport_config[CONF_VIDEO_CAMERA_SEND] = True
-            try:
-                await lab.hass.services.async_call("voip_stack", "pickup", {
-                    "device_id": browser_endpoint.device_id, "slot": "701",
-                    "media_client_id": "audio-browser-owner",
-                    "answer_timeout": 3,
-                    **({"accept_video": False, "send_video": False} if pickup_method == "browser" else
-                       {"send_video": True} if pickup_method == "browser_video" else {}),
-                }, blocking=True)
-            except Exception as error:
-                evidence["pickup_error"] = str(error)
-                raise
-            await wait_for(lambda: not lot.calls)
+            pickup = asyncio.create_task(lab.hass.services.async_call("voip_stack", "pickup", {
+                "device_id": endpoint.device_id, "slot": "701", "media_client_id": "audio-browser-owner",
+                "answer_timeout": 3,
+                **({"accept_video": False, "send_video": False} if pickup_method == "browser" else
+                   {"send_video": True} if pickup_method == "browser_video" else {}),
+            }, blocking=True))
+            watchers.append(pickup)
+            await wait_for(lambda: pickup.done() or lab.calls.resource_for(source_id,
+                f"softphone_media_endpoint:{endpoint.endpoint_id}") is not None)
+            if pickup.done():
+                await pickup
+            _, boundary = await attach_recipient_audio(browser_state, endpoint, client_id="audio-browser-owner")
+            await pickup
+            assert not lot.calls and lab.calls.get_session(source_id) is session
             descriptor = lab.calls.resource_for(source_id, "softphone_media")
-            expected_video_direction = "sendrecv" if pickup_method == "browser_video" else "inactive"
-            assert descriptor["video_direction"] == expected_video_direction
-            assert source.dialog.local_video_direction == expected_video_direction
-            if pickup_method == "browser_video":
-                # This leg is UAS at the PBX. Independent wire observations
-                # require the same held-port transition as the outgoing case.
-                offers = [item for item in wire if item["method"] == "INVITE"
-                    and item["call_id"] == source_id and sdp.parse_video_sdp(item["body"])]
-                inactive, active = [sdp.parse_video_sdp(item["body"]) for item in offers[-2:]]
-                assert inactive["direction"] == "inactive" and active["direction"] == "sendrecv"
-                assert inactive["media_port"] == active["media_port"]
-            assert lab.calls.get_session(source_id) is session
-            await verify_browser_audio(lab, source, source_audio, browser_endpoint.endpoint_id)
+            assert descriptor["audio_leg"] is audio_leg
+            assert bool(descriptor.get("camera_send_authorized")) == (pickup_method == "browser_video")
+            assert same_media_contract(source.dialog, accepted_source) and len(source_offers()) == offers_before
+            assert retained_identity() == identity
+            await verify_browser_audio(lab, source, source_audio, boundary)
             evidence["audio_bidirectional"] = True
             await lab.hass.services.async_call("voip_stack", "hangup", {
-                "device_id": browser_endpoint.device_id}, blocking=True)
+                "device_id": endpoint.device_id}, blocking=True)
             await wait_for(lambda: not lab.calls.sessions)
             assert not lab.runtime.rtp_port_pool["used"]
             evidence["cleanup"] = True
@@ -348,152 +340,98 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
             from .test_video_originate_unknown_ha import set_configured_video_policy
             set_configured_video_policy(lab, "bedroom0", False)
             monkeypatch.setattr(operator, "answer", answer_audio)
-            try:
-                await lab.hass.services.async_call("voip_stack", "pickup",
-                    {"device_id": "device-bedroom0", "slot": "701", "answer_timeout": 3}, blocking=True)
-            except Exception as error:
-                evidence["pickup_error"] = str(error)
-                raise
-            pickup_result = "in_call"
+            await lab.hass.services.async_call("voip_stack", "pickup",
+                {"device_id": "device-bedroom0", "slot": "701", "answer_timeout": 3}, blocking=True)
         else:
-            pickup_result = await invite(picker, lab, "701")
-        evidence.update(pickup_result=pickup_result, pickup_status=picker.last_sip_status_code)
-        assert pickup_result == "in_call", evidence
-        if native_pickup:
+            assert await invite(picker, lab, "701") == "in_call"
             watchers.append(asyncio.create_task(picker.wait_for_dialog_termination()))
         await wait_for(lambda: not lot.calls)
         relay = lab.calls.resource_for(source_id, "relay")
-        assert lab.calls.get_session(source_id) is session
-        assert relay.left_transport is original_transport
-        destination_client = (picker if native_pickup else
-            lab.calls.sip_client_for(lab.calls.bridge_link_for(source_id)))
+        assert lab.calls.get_session(source_id) is session and relay.left_media is audio_leg
+        assert retained_identity() == identity
+        destination_client = picker if native_pickup else lab.calls.sip_client_for(lab.calls.bridge_link_for(source_id))
         assert (destination_client.dialog.video_format is not None) == (pickup_method == "sip_video")
-        assert relay.video_relay is video
-        expected_direction = "sendrecv" if pickup_method == "sip_video" else "inactive"
-        assert video.left.video_format.direction == video.right.video_format.direction == expected_direction
-        assert not video.transcoding and not video._staged_peers
-        pickup_answers = [item for item in wire if item["call_id"] == destination_client.dialog_ids.call_id
-            and item["status"] == 200 and item["cseq"].endswith(" INVITE")]
-        assert pickup_answers and pickup_answers[-1]["body"].count("m=") == (2 if pickup_method == "sip_video" else 1)
-        if pickup_method == "service":
-            await wait_for(lambda: any(request.method == "ACK" and
-                request.header("Call-ID") == destination_client.dialog_ids.call_id for request in operator.requests))
-        # Discard the parked application's already delivered silence before
-        # measuring the resumed conversation's independently packetized PCM.
+        assert same_media_contract(source.dialog, accepted_source) and len(source_offers()) == offers_before
         await wait_for(lambda: parked_media.closed.is_set())
-        for sock in (source_audio, picker_audio):
-            while True:
-                try:
-                    sock.recv(65535)
-                except BlockingIOError:
-                    break
-        source_payload = struct.pack("!320h", *([1234] * 320))
-        picker_payload = struct.pack("!320h", *([-2345] * 320))
-        if native_pickup:
-            picker_destination = (picker.dialog.remote_rtp_host, picker.dialog.remote_rtp_port)
-            picker_payload_type = picker.dialog.send_format.payload_type
-            def receive_picker():
-                return lab.hass.loop.sock_recv(picker_audio, 4096)
-            send_picker = picker_audio
-        else:
-            while not operator.audio.empty():
-                operator.audio.get_nowait()
-            picker_destination = ("127.0.0.1", int(re.search(rb"m=audio (\d+)", operator.last_request.body)[1]))
-            picker_payload_type = operator.payload_type
-            async def receive_picker():
-                raw, _time = await operator.audio.get()
-                return raw
-            send_picker = operator.rtp_socket
-        for index in range(8):
-            await lab.hass.loop.sock_sendto(source_audio,
-                rtp.build_packet(rtp.RtpPacket(source.dialog.send_format.payload_type,
-                    300 + index, 9600 + 320 * index, 0x1212, source_payload)),
-                (source.dialog.remote_rtp_host, source.dialog.remote_rtp_port))
-            await lab.hass.loop.sock_sendto(send_picker,
-                rtp.build_packet(rtp.RtpPacket(picker_payload_type,
-                    400 + index, 12800 + 320 * index, 0x3434, picker_payload)), picker_destination)
-        from .support.rtp_samples import receive_l16_samples
-        received_picker = await asyncio.wait_for(receive_l16_samples(receive_picker,
-            8 * len(source_payload), destination_client.dialog.recv_format.payload_type
-                if native_pickup else operator.payload_type), 2)
-        received_source = await asyncio.wait_for(receive_l16_samples(
-            lambda: lab.hass.loop.sock_recv(source_audio, 4096),
-            8 * len(picker_payload), source.dialog.recv_format.payload_type), 2)
-        assert received_picker == source_payload * 8
-        assert received_source == picker_payload * 8
-        evidence["audio_bidirectional"] = True
-        if pickup_method == "sip_video":
-            await verify_video_exchange(lab, video, source_video, operator_video)
-            evidence["video_bidirectional"] = True
-        else:
-            await verify_video_held(lab, video, source_video, operator_video)
-            evidence["video_remains_held"] = True
-        if pickup_method.startswith("repark_"):
-            offer = lab.calls.resource_for(source_id, "parking_video_offer")
-            evidence["pre_repark_offer"] = {"present": offer is not None,
-                "direction": offer.source.video_format.direction if offer is not None else "",
-                "held_peer_current": offer.held_peer is video.left if offer is not None else False,
-                "owner_type": type(offer.dialog_owner).__name__ if offer is not None else ""}
-            if pickup_method == "repark_other_wire":
-                # A retained offer from another wire identity must not supply
-                # video intent for this call, even on the same account.
-                offer.wire_id = "other-dialog"
-                offer.source = replace(offer.source, connection_held=True)
-                from custom_components.voip_stack.runtime_data import sip_endpoint_manager
-                owned_offer = sip_endpoint_manager(lab.hass).peer_offer_for_call(source_id)
-                assert sdp.parse_video_sdp(owned_offer)["direction"] == "sendrecv"
-            await lab.hass.services.async_call("voip_stack", "park", {
-                "device_id": "device-bedroom0"}, blocking=True)
-            await wait_for(lambda: "701" in lot.calls)
-            evidence["repark_offer_direction"] = lab.calls.resource_for(source_id, "parking").video_source.video_format.direction
-            await picker.close()
-            picker = SipCallClient(local_ip="127.0.0.1", local_name="Video pickup after audio",
-                username=picker_account.username, password=picker_account.password,
-                local_rtp_port=picker_audio.getsockname()[1], local_video_rtp_port=operator_video.getsockname()[1],
-                video_formats=(sdp.RtpVideoFormat(payload_type=26, encoding="JPEG"),), **common)
-            if pickup_method == "repark_reject":
-                original_offer = lab.calls.resource_for(source_id, "parking_video_offer")
-                original_source_offer = original_offer.source
-                reject_source_update = True
-                assert await invite(picker, lab, "701") != "in_call"
-                assert lot.calls["701"].claim is None
-                assert session.live and session.owner == "parking"
-                assert lab.calls.resource_for(source_id, "parking_video_offer") is original_offer
-                assert original_offer.source is original_source_offer
-                assert video.left.video_format.direction == "inactive"
-                await picker.close()
-                picker = SipCallClient(local_ip="127.0.0.1", local_name="Video retry after peer rejection",
-                    username=picker_account.username, password=picker_account.password,
-                    local_rtp_port=picker_audio.getsockname()[1], local_video_rtp_port=operator_video.getsockname()[1],
-                    video_formats=(sdp.RtpVideoFormat(payload_type=26, encoding="JPEG"),), **common)
-            assert await invite(picker, lab, "701") == "in_call"
-            watchers.append(asyncio.create_task(picker.wait_for_dialog_termination()))
-            await wait_for(lambda: not lot.calls)
-            resumed = lab.calls.resource_for(source_id, "relay")
-            evidence["repark_source_video_direction"] = source.dialog.local_video_direction
-            assert source.dialog.local_video_direction == "sendrecv"
-            assert resumed.video_relay is video
-            await verify_video_exchange(lab, video, source_video, operator_video)
-            evidence["repark_video_bidirectional"] = True
-            if pickup_method == "repark_other_wire":
-                evidence["different_wire_offer_ignored_current_peer_offer_used"] = True
+        async def duplex(left_value, right_value, sequence):
             for sock in (source_audio, picker_audio):
                 while True:
                     try:
                         sock.recv(65535)
                     except BlockingIOError:
                         break
-            for outgoing, incoming, dialog, sample in (
-                (source_audio, picker_audio, source.dialog, 4567),
-                (picker_audio, source_audio, picker.dialog, -5678),
-            ):
-                payload = struct.pack("!320h", *([sample] * 320))
-                await lab.hass.loop.sock_sendto(outgoing,
-                    rtp.build_packet(rtp.RtpPacket(dialog.send_format.payload_type, 800, 256000, 0x1212, payload)),
-                    (dialog.remote_rtp_host, dialog.remote_rtp_port))
-                received = rtp.parse_packet(await asyncio.wait_for(lab.hass.loop.sock_recv(incoming, 4096), 2))
-                assert received.payload == payload
-            evidence["repark_audio_bidirectional"] = True
+            if native_pickup:
+                target = (picker.dialog.remote_rtp_host, picker.dialog.remote_rtp_port)
+                target_pt = picker.dialog.send_format.payload_type
+                receive_target = lambda: lab.hass.loop.sock_recv(picker_audio, 4096)
+                send_target = picker_audio
+            else:
+                while not operator.audio.empty():
+                    operator.audio.get_nowait()
+                target = ("127.0.0.1", int(re.search(rb"m=audio (\d+)", operator.last_request.body)[1]))
+                target_pt, send_target = operator.payload_type, operator.rtp_socket
+                async def receive_target():
+                    raw, _time = await operator.audio.get()
+                    return raw
+            left_payload = struct.pack("!320h", *([left_value] * 320))
+            right_payload = struct.pack("!320h", *([right_value] * 320))
+            for index in range(8):
+                for sock, target_address, pt, payload, ssrc in (
+                    (source_audio, (source.dialog.remote_rtp_host, source.dialog.remote_rtp_port),
+                        source.dialog.send_format.payload_type, left_payload, 0x1212),
+                    (send_target, target, target_pt, right_payload, 0x3434)):
+                    await lab.hass.loop.sock_sendto(sock, rtp.build_packet(rtp.RtpPacket(pt,
+                        sequence + index, (sequence + index) * 320, ssrc, payload)), target_address)
+            from .support.rtp_samples import receive_l16_samples
+            outgoing = await asyncio.wait_for(receive_l16_samples(receive_target,
+                8 * len(left_payload), destination_client.dialog.recv_format.payload_type
+                    if native_pickup else operator.payload_type), 2)
+            incoming = await asyncio.wait_for(receive_l16_samples(lambda: lab.hass.loop.sock_recv(source_audio, 4096),
+                8 * len(right_payload), source.dialog.recv_format.payload_type), 2)
+            assert outgoing == left_payload * 8 and incoming == right_payload * 8
+        await duplex(1234, -2345, 300)
+        evidence["audio_bidirectional"] = True
+        if pickup_method == "sip_video":
+            assert relay.video_relay.left_stream is video_stream
+            await verify_video_exchange(lab, relay.video_relay, source_video, operator_video)
+            evidence["video_bidirectional"] = True
+        else:
+            assert relay.video_relay is None
+            current_hold = video_stream.attachment.owner
+            assert isinstance(current_hold, VideoHoldConnection) and current_hold.current
+            received = current_hold.received
+            await lab.hass.loop.sock_sendto(source_video,
+                rtp.build_packet(rtp.RtpPacket(26, 700, 630000, 0x9191, b"held-JPEG")),
+                ("127.0.0.1", video_stream.local_port))
+            await wait_for(lambda: current_hold.received == received + 1)
+            evidence["video_remains_held"] = True
+        if pickup_method.startswith("repark_"):
+            if pickup_method == "repark_other_wire":
+                # Obsolete feature-local hints cannot replace the exact live
+                # CallLeg contract. This is intentionally a foreign wire ID.
+                lab.calls.own_resource(source_id, "parking_video_offer:" + source_id,
+                    SimpleNamespace(wire_id="another-dialog", source=None), lambda _reason: None)
+            await lab.hass.services.async_call("voip_stack", "park", {"device_id": "device-bedroom0"}, blocking=True)
+            await wait_for(lambda: "701" in lot.calls)
+            assert retained_identity() == identity and same_media_contract(source.dialog, accepted_source)
+            await picker.close()
+            picker = SipCallClient(local_ip="127.0.0.1", local_name="Video pickup after audio",
+                username=picker_account.username, password=picker_account.password,
+                local_rtp_port=picker_audio.getsockname()[1], local_video_rtp_port=operator_video.getsockname()[1],
+                video_formats=(sdp.RtpVideoFormat(payload_type=26, encoding="JPEG"),), **common)
+            if pickup_method == "repark_reject":
+                reject_source_update = True
+            assert await invite(picker, lab, "701") == "in_call"
+            watchers.append(asyncio.create_task(picker.wait_for_dialog_termination()))
+            await wait_for(lambda: not lot.calls)
+            destination_client = picker
+            resumed = lab.calls.resource_for(source_id, "relay")
+            assert retained_identity() == identity and same_media_contract(source.dialog, accepted_source)
+            assert len(source_offers()) == offers_before
+            assert resumed.video_relay.left_stream is video_stream
+            await verify_video_exchange(lab, resumed.video_relay, source_video, operator_video)
+            await duplex(4567, -5678, 800)
+            evidence["repark_video_bidirectional"] = evidence["repark_audio_bidirectional"] = True
         await lab.hass.services.async_call("voip_stack", "hangup", {"device_id": "device-bedroom0"}, blocking=True)
         await wait_for(lambda: not lab.calls.sessions)
         assert not lot.calls and not lab.runtime.rtp_port_pool["used"]

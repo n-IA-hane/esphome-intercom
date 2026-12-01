@@ -12,6 +12,7 @@ import pytest
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_capabilities import AudioCapabilities, HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import AudioFormat, HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
+from .permanent_media_support import make_relay, close_relay
 
 pytestmark = pytest.mark.ha
 
@@ -202,7 +203,7 @@ async def test_duplex_l16_udp_preserves_large_receive_packets_and_bounded_transm
         rtp_format=replace(selected.recv, payload_type=payload),
         send_rtp_format=replace(selected.send, payload_type=payload),
         send_audio_format=selected.send.audio_format) for peer, payload in zip(peers, (96, 110))]
-    relay = SipRtpRelay(left=legs[0], right=legs[1], left_port=0, right_port=0)
+    relay = make_relay(legs[0], legs[1])
     evidence = {"rate": rate, "channels": channels, "rx_ms": 20, "tx_ms": transmit_ms,
                 "rx_budget": HA_AUDIO_CAPABILITIES.receive_payload_bytes,
                 "tx_budget": HA_AUDIO_CAPABILITIES.transmit_payload_bytes, "directions": []}
@@ -235,7 +236,7 @@ async def test_duplex_l16_udp_preserves_large_receive_packets_and_bounded_transm
                 "expected_pcm_sha256": hashlib.sha256(expected_pcm).hexdigest(),
                 "decoded_pcm_sha256": hashlib.sha256(decoded_pcm).hexdigest()})
     finally:
-        await relay.stop()
+        await close_relay(relay)
         for peer in peers:
             peer.close()
         (tmp_path / "wire-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")

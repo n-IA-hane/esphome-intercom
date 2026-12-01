@@ -74,6 +74,7 @@ def _load_runtime_module():
     endpoint_lifecycle.call_registry = lambda _hass: None
     sys.modules[endpoint_lifecycle.__name__] = endpoint_lifecycle
     endpoint_session = types.ModuleType(f"{package_name}.endpoint_session")
+    endpoint_session.CleanupStage = _load_module("endpoint_session").CleanupStage
     endpoint_session.TerminationInitiator = types.SimpleNamespace(RUNTIME="runtime")
     endpoint_session.TerminationIntent = lambda reason, **values: types.SimpleNamespace(
         reason=reason, **values
@@ -214,6 +215,43 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
             self.bridge.redirect_ringing("call-1", "hall")
         self.assertEqual(self.bridge.require_call("call-1"), original)
         self.assertEqual(self.registry.require("kitchen").active_call_id, "call-1")
+
+    def test_prepared_redirect_answer_failure_keeps_original_media_and_leases(self) -> None:
+        caller, callee = self.connect()
+        self.bridge.send_audio("call-1", "office", caller.token, b"accepted-audio")
+        self.bridge.send_video("call-1", "office", caller.token, b"accepted-video")
+        original = self.bridge._calls["call-1"]
+        released = original.callee_media.lease.released
+        prepared = self.bridge.prepare_redirect("call-1", "hall", retained_endpoint_id="office")
+        prepared.commit()
+        answer = self.bridge.answer("call-1", "hall", "hall-card")
+        candidate_release = prepared.candidate.callee_media.lease.released
+        self.assertFalse(released.is_set())
+        self.assertTrue(prepared.rollback())
+        self.assertIs(self.bridge._calls["call-1"], original)
+        self.assertFalse(released.is_set())
+        self.assertTrue(candidate_release.is_set())
+        self.assertTrue(self.bridge.validate_media_lease("call-1", "office", caller.token))
+        self.assertTrue(self.bridge.validate_media_lease("call-1", "kitchen", callee.token))
+        self.assertEqual(self.bridge.receive_audio_nowait("call-1", "kitchen", callee.token), b"accepted-audio")
+        self.assertEqual(self.bridge.receive_video_nowait("call-1", "kitchen", callee.token), b"accepted-video")
+        self.assertEqual(self.registry.require("hall").active_call_id, "")
+        self.assertEqual(self.registry.require("kitchen").active_call_id, "call-1")
+        self.assertFalse(self.bridge.validate_media_lease("call-1", "hall", answer.media_lease.token))
+
+    def test_prepared_same_receiver_answer_rollback_preserves_its_waiting_media(self) -> None:
+        self.start(caller_owner_id="caller-card", request_video=True)
+        original = self.bridge._calls["call-1"]
+        original.callee_media.audio.put_nowait(b"queued-before-answer")
+        prepared = self.bridge.prepare_redirect("call-1", "kitchen")
+        prepared.commit()
+        self.bridge.answer("call-1", "kitchen", "kitchen-card")
+        candidate_release = prepared.candidate.callee_media.lease.released
+        self.assertTrue(prepared.rollback())
+        self.assertIs(self.bridge._calls["call-1"], original)
+        self.assertIsNone(original.callee_media.lease)
+        self.assertTrue(candidate_release.is_set())
+        self.assertEqual(original.callee_media.audio.get_nowait(), b"queued-before-answer")
 
     def test_detach_ringing_preserves_caller_claim_without_terminal_event(self) -> None:
         self.start(caller_owner_id="caller-card")
@@ -461,6 +499,56 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
             self.bridge.receive_video_nowait(
                 "call-1", "kitchen", replacement.token
             )
+
+    def test_prepared_detach_restores_exact_queues_leases_and_observers(self) -> None:
+        caller, callee = self.connect()
+        ended = []
+        observed = []
+        self.bridge.observe_audio("call-1", lambda *frame: observed.append(frame), ended.append)
+        self.bridge.send_audio("call-1", "office", caller.token, b"accepted-audio")
+        self.bridge.send_video("call-1", "office", caller.token, b"accepted-video")
+        original = self.bridge.get_call("call-1")
+        prepared = self.bridge.prepare_detach("call-1", "office",
+            established=True, video_prepared=True)
+        released = (prepared.call.caller_media.lease.released,
+            prepared.call.callee_media.lease.released)
+        prepared.commit()
+        self.assertIsNone(self.bridge.get_call("call-1"))
+        self.assertFalse(any(event.is_set() for event in released))
+        self.assertEqual(ended, [])
+        self.assertTrue(prepared.rollback())
+        self.assertEqual(self.bridge.get_call("call-1"), original)
+        self.assertEqual(self.bridge.receive_audio_nowait("call-1", "kitchen", callee.token), b"accepted-audio")
+        self.assertEqual(self.bridge.receive_video_nowait("call-1", "kitchen", callee.token), b"accepted-video")
+        self.bridge.send_audio("call-1", "office", caller.token, b"continued-audio")
+        self.assertEqual(len(observed), 2)
+        self.assertEqual(self.bridge.receive_audio_nowait("call-1", "kitchen", callee.token), b"continued-audio")
+        prepared.commit()
+        prepared.finalize()
+        self.assertTrue(all(event.is_set() for event in released))
+        self.assertEqual(ended, ["media_ended"])
+        self.assertFalse(prepared.rollback())
+
+    def test_prepared_detach_rejects_an_answered_successor(self) -> None:
+        self.start()
+        prepared = self.bridge.prepare_detach("call-1", "office")
+        self.bridge.answer("call-1", "kitchen", "kitchen-card")
+        # A ringing snapshot cannot authorize withdrawing an answered call.
+        with self.assertRaises(bridge_module.LocalCallStateError):
+            prepared.commit()
+
+    def test_prepared_detach_rollback_does_not_reclaim_an_endpoint_successor(self) -> None:
+        self.connect()
+        prepared = self.bridge.prepare_detach("call-1", "office",
+            established=True, video_prepared=True)
+        prepared.commit()
+        successor = self.bridge.start_call("kitchen", "hall", call_id="call-2")
+        self.assertFalse(prepared.rollback())
+        self.assertIsNone(self.bridge.get_call("call-1"))
+        self.assertEqual(self.bridge.get_call("call-2"), successor)
+        self.assertEqual(self.registry.require("office").active_call_id, "call-1")
+        self.assertEqual(self.registry.require("kitchen").active_call_id, "call-2")
+        self.assertEqual(self.registry.require("hall").active_call_id, "call-2")
 
     def test_media_without_peer_lease_is_dropped_never_replayed(self) -> None:
         caller, callee = self.connect()

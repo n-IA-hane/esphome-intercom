@@ -10,9 +10,13 @@ def release_video_media_reservation(item: Any) -> None:
 
     if not isinstance(item, dict):
         return
-    for key in ("video_rtp_socket", "video_rtcp_socket"):
+    stream = item.get("video_stream")
+    for key, name in (("video_rtp_socket", "rtp_socket"), ("video_rtcp_socket", "rtcp_socket")):
         video_socket = item.pop(key, None)
-        if video_socket is not None and hasattr(video_socket, "close"):
+        # A published signaling leg owns these descriptors until its end.
+        # Descriptor retirement merely removes a consumer's borrowed handles.
+        if (video_socket is not None and hasattr(video_socket, "close")
+                and (stream is None or video_socket is not getattr(stream, name, None))):
             video_socket.close()
     reservation = item.pop("video_rtp_reservation", None)
     if reservation is not None and hasattr(reservation, "release"):

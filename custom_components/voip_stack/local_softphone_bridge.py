@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 import logging
 import secrets
@@ -343,6 +343,152 @@ def _positive_queue_size(value: object, field_name: str) -> int:
     return size
 
 
+@dataclass(slots=True)
+class PreparedLocalDetach:
+    """Reversible logical withdrawal before releasing local media leases."""
+
+    bridge: object
+    call: _LocalCall
+    retained_endpoint_id: str
+    committed: bool = False
+    finalized: bool = False
+    previous: object = field(init=False)
+    claims: dict = field(init=False)
+
+    def __post_init__(self):
+        self.previous = self.call.snapshot()
+        self.claims = {identity: self.bridge._registry.require(identity).active_call_id
+            for identity in (self.call.caller_endpoint_id, self.call.callee_endpoint_id)}
+
+    def validate(self):
+        current = self.bridge._calls.get(self.call.call_id)
+        if (self.finalized or self.call.closed.is_set()
+                or current is not (None if self.committed else self.call)):
+            raise LocalCallStateError("The local call changed during detachment")
+        observed = self.call.snapshot()
+        if observed != replace(self.previous, caller_media=observed.caller_media,
+                               callee_media=observed.callee_media):
+            raise LocalCallStateError("The local participants changed during detachment")
+
+    def commit(self):
+        self.validate()
+        if not self.committed:
+            self.bridge._calls.pop(self.call.call_id)
+            for identity in self.claims:
+                if identity != self.retained_endpoint_id:
+                    self.bridge._registry.release_call(identity, self.call.call_id)
+            self.committed = True
+
+    def rollback(self):
+        if self.finalized or self.call.closed.is_set():
+            return False
+        current = self.bridge._calls.get(self.call.call_id)
+        for identity, previous in self.claims.items():
+            endpoint = self.bridge._registry.get(identity)
+            if endpoint is None or endpoint.active_call_id not in {"", previous}:
+                return False
+        if self.committed:
+            if current is not None:
+                return False
+            self.bridge._calls[self.call.call_id] = self.call
+            self.committed = False
+        if self.bridge._calls.get(self.call.call_id) is not self.call:
+            return False
+        for identity, previous in self.claims.items():
+            if previous:
+                self.bridge._registry.claim_call(identity, previous)
+        return True
+
+    def finalize(self):
+        if self.finalized:
+            return
+        self.validate()
+        if not self.committed:
+            raise LocalCallStateError("The local withdrawal has not committed")
+        self.finalized = True
+        self.call.closed.set()
+        self.bridge._end_audio_observers(self.call)
+        for media in (self.call.caller_media, self.call.callee_media):
+            media.clear_queued_media()
+            if media.lease is not None:
+                media.lease.released.set()
+
+
+@dataclass(slots=True)
+class PreparedLocalRedirect:
+    """Publish a local receiver before retiring the preceding receiver's queues."""
+
+    bridge: object
+    original: _LocalCall
+    candidate: _LocalCall
+    previous_endpoint_id: str
+    claims: dict
+    previous: object
+    committed: bool = False
+    settled: bool = False
+
+    def validate(self):
+        expected = self.candidate if self.committed else self.original
+        if (self.settled or self.original.closed.is_set()
+                or self.bridge._calls.get(self.original.call_id) is not expected):
+            raise LocalCallStateError("The local receiver changed during redirection")
+        observed = self.original.snapshot()
+        if observed != replace(self.previous, caller_media=observed.caller_media,
+                               callee_media=observed.callee_media):
+            raise LocalCallStateError("The preceding local participant changed")
+
+    def commit(self):
+        self.validate()
+        if not self.committed:
+            self.bridge._registry.claim_call(self.candidate.callee_endpoint_id, self.original.call_id)
+            self.bridge._calls[self.original.call_id] = self.candidate
+            if self.previous_endpoint_id != self.candidate.callee_endpoint_id:
+                self.bridge._registry.release_call(self.previous_endpoint_id, self.original.call_id)
+            self.committed = True
+            self.bridge._emit(LocalBridgeEvent(LocalBridgeEventType.REDIRECTED,
+                self.candidate.snapshot(), self.previous_endpoint_id))
+        return self.candidate.snapshot()
+
+    def rollback(self):
+        if self.settled or self.original.closed.is_set():
+            return False
+        current = self.bridge._calls.get(self.original.call_id)
+        if current is not self.original and current is not self.candidate:
+            return False
+        for identity, previous in self.claims.items():
+            endpoint = self.bridge._registry.get(identity)
+            if endpoint is None or endpoint.active_call_id not in {"", previous, self.original.call_id}:
+                return False
+        self.bridge._calls[self.original.call_id] = self.original
+        for identity, previous in self.claims.items():
+            endpoint = self.bridge._registry.require(identity)
+            if previous:
+                if not endpoint.active_call_id:
+                    self.bridge._registry.claim_call(identity, previous)
+            else:
+                self.bridge._registry.release_call(identity, self.original.call_id)
+        original_media = self.original.media_for(self.previous_endpoint_id)
+        candidate_media = self.candidate.callee_media
+        if candidate_media.audio is not original_media.audio:
+            candidate_media.clear_queued_media()
+        if candidate_media.lease is not None and candidate_media.lease is not original_media.lease:
+            candidate_media.lease.released.set()
+        self.committed = False
+        self.settled = True
+        return True
+
+    def finalize(self):
+        self.validate()
+        if not self.committed:
+            raise LocalCallStateError("The local receiver has not committed")
+        previous_media = self.original.media_for(self.previous_endpoint_id)
+        if previous_media.audio is not self.candidate.callee_media.audio:
+            previous_media.clear_queued_media()
+        if previous_media.lease is not None and previous_media.lease is not self.candidate.callee_media.lease:
+            previous_media.lease.released.set()
+        self.settled = True
+
+
 class LocalSoftphoneBridge:
     """Own transport-neutral local calls between logical phone endpoints.
 
@@ -394,6 +540,7 @@ class LocalSoftphoneBridge:
         enable_caller_video_send: bool = False,
         caller_owner_id: object = "",
         answered_owner_id: object | None = None,
+        enable_callee_video_send: bool = False,
     ) -> LocalCallSnapshot:
         """Claim two idle endpoints and create calling/ringing logical legs.
 
@@ -454,7 +601,8 @@ class LocalSoftphoneBridge:
                     video_enabled and enable_caller_video_send
                 ),
                 caller_video_receive=bool(request_video),
-                callee_video_send=False,
+                callee_video_send=bool(video_enabled and request_video
+                    and answered_owner_id is not None and enable_callee_video_send),
                 answer_owner_id=str(answered_owner_id or ""),
                 caller_media=self._new_endpoint_media(caller.endpoint_id),
                 callee_media=self._new_endpoint_media(callee.endpoint_id),
@@ -495,6 +643,19 @@ class LocalSoftphoneBridge:
         An explicit retained participant permits an established-call transfer.
         Target validation and acquisition precede any destructive media change.
         """
+        prepared = self.prepare_redirect(call_id, endpoint_id, retained_endpoint_id=retained_endpoint_id)
+        if prepared.previous_endpoint_id == prepared.candidate.callee_endpoint_id:
+            return prepared.original.snapshot()
+        try:
+            result = prepared.commit()
+            prepared.finalize()
+            return result
+        except BaseException:
+            prepared.rollback()
+            raise
+
+    def prepare_redirect(self, call_id: object, endpoint_id: object, *, retained_endpoint_id: str = "") -> PreparedLocalRedirect:
+        """Prepare a receiver change whose answer/publication can still fail."""
         call = self._require_internal(call_id)
         established = bool(retained_endpoint_id)
         if established:
@@ -506,36 +667,27 @@ class LocalSoftphoneBridge:
         retained = retained_endpoint_id or call.caller_endpoint_id
         previous = call.callee_endpoint_id if retained == call.caller_endpoint_id else call.caller_endpoint_id
         target = self._registry.require(endpoint_id)
-        if target.endpoint_id == previous:
-            return call.snapshot()
         if target.endpoint_id == retained:
             raise LocalCallStateError("a call cannot be redirected to its retained participant")
+        # A prospective document gets private queues even when it answers the
+        # same endpoint. Its lease acquisition clears its own queues only; an
+        # aborted answer cannot discard the predecessor's waiting media.
         media = self._new_endpoint_media(target.endpoint_id)
-        self._registry.claim_call(target.endpoint_id, call.call_id)
-        old_media = call.media_for(previous)
         retained_media = call.media_for(retained)
         retained_video_send = call.caller_video_send if retained == call.caller_endpoint_id else call.callee_video_send
         retained_video_receive = call.caller_video_receive if retained == call.caller_endpoint_id else call.video_enabled
-        call.caller_endpoint_id = retained
-        call.caller_media = retained_media
-        call.callee_endpoint_id = target.endpoint_id
-        call.callee_media = media
-        call.caller_state = LocalCallState.CALLING
-        call.callee_state = LocalCallState.RINGING
-        call.answer_owner_id = ""
-        call.callee_video_send = False
-        call.caller_video_receive = retained_video_receive
-        call.video_requested = bool(retained_video_send or retained_video_receive)
-        call.video_enabled = bool(call.video_requested and self._registry.require(retained).supports(LocalMediaKind.VIDEO)
-                                  and target.supports(LocalMediaKind.VIDEO))
-        call.caller_video_send = bool(retained_video_send and call.video_enabled)
-        old_media.clear_queued_media()
-        if old_media.lease is not None:
-            old_media.lease.released.set()
-        self._registry.release_call(previous, call.call_id)
-        snapshot = call.snapshot()
-        self._emit(LocalBridgeEvent(LocalBridgeEventType.REDIRECTED, snapshot, previous))
-        return snapshot
+        requested = bool(retained_video_send or retained_video_receive)
+        enabled = bool(requested and self._registry.require(retained).supports(LocalMediaKind.VIDEO)
+            and target.supports(LocalMediaKind.VIDEO))
+        candidate = replace(call, caller_endpoint_id=retained, caller_media=retained_media,
+            callee_endpoint_id=target.endpoint_id, callee_media=media,
+            caller_state=LocalCallState.CALLING, callee_state=LocalCallState.RINGING,
+            answer_owner_id="", callee_video_send=False, caller_video_receive=retained_video_receive,
+            video_requested=requested, video_enabled=enabled,
+            caller_video_send=bool(retained_video_send and enabled))
+        claims = {identity: self._registry.require(identity).active_call_id
+            for identity in (retained, previous, target.endpoint_id)}
+        return PreparedLocalRedirect(self, call, candidate, previous, claims, call.snapshot())
 
     def require_call(self, call_id: object) -> LocalCallSnapshot:
         """Return an active call snapshot or raise a typed error."""
@@ -547,6 +699,21 @@ class LocalSoftphoneBridge:
         if call.callee_state is not LocalCallState.RINGING:
             raise LocalCallStateError("only an unanswered call can change media owners")
         return self._detach_media_owner(call, call.caller_endpoint_id)
+
+    def prepare_detach(self, call_id: str, retained_endpoint_id: str, *, established=False,
+                       video_prepared=False) -> PreparedLocalDetach:
+        """Select an exact call while its queues, leases and observers stay live."""
+        call = self._require_internal(call_id)
+        if retained_endpoint_id not in {call.caller_endpoint_id, call.callee_endpoint_id}:
+            raise LocalCallStateError("The retained phone does not belong to this call")
+        if established:
+            if (call.caller_state is not LocalCallState.IN_CALL
+                    or call.callee_state is not LocalCallState.IN_CALL
+                    or call.snapshot().video_active and not video_prepared):
+                raise LocalCallStateError("Handoff requires an established call with prepared media")
+        elif call.callee_state is not LocalCallState.RINGING:
+            raise LocalCallStateError("Only an unanswered call can change media owners")
+        return PreparedLocalDetach(self, call, retained_endpoint_id)
 
     def detach_established(self, call_id: str, retained_endpoint_id: str, *, video_prepared=False) -> LocalCallSnapshot:
         """Retain either participant while an application takes its media."""

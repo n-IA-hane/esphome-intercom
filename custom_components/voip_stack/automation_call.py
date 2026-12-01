@@ -398,8 +398,6 @@ async def take_over_ringing_phone(call: ServiceCall, call_id: str) -> Automation
     try:
         if native_destination is not None:
             await native_destination.retire()
-        if local_source is not None:
-            await local_source.retire_destination()
         application = attach_automation_application(
             call.hass, session, invite, contact, local_ip, controller=execution.controller,
             local_source=local_source,

@@ -242,14 +242,16 @@ async def test_video_pickup_requests_recovery_for_new_passthrough_receiver(lab, 
         assert producer.frames < 20  # The next periodic IDR is several seconds away.
         await lab.hass.services.async_call("voip_stack", "park", {"device_id": "device-bedroom0"},
             blocking=True, return_response=True)
-        video = lab.calls.resource_for(call_id, "relay").video_relay
-        assert not video.transcoding
+        held = lab.calls.resource_for(call_id, "relay").video_hold
+        assert held.current
+        source_stream = held.stream
         await new_receiver.start()
         started = asyncio.get_running_loop().time()
         assert await invite(picker, lab, "701") == "in_call"
         accepted = asyncio.get_running_loop().time()
         await wait_for(lambda: not get_parking_lot(lab.hass).calls)
-        assert lab.calls.resource_for(call_id, "relay").video_relay is video
+        video = lab.calls.resource_for(call_id, "relay").video_relay
+        assert video.left_stream is source_stream and not video.transcoding
         async with asyncio.timeout(1.5):
             while not new_receiver.frames:
                 await asyncio.sleep(.01)
@@ -288,75 +290,80 @@ async def test_video_pickup_requests_recovery_for_new_passthrough_receiver(lab, 
 
 
 @pytest.mark.parametrize("mode", ["picked_up", "forwarded", "uncommitted", "audio", "jpeg", "no_feedback", "held", "inactive", "cancelled", "parking", "replaced"])
-async def test_pickup_recovery_obeys_committed_media_contract(av_transaction_owner, monkeypatch, mode):
+async def test_connection_recovery_obeys_committed_media_contract(av_transaction_owner, monkeypatch, mode):
+    from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay
     state = av_transaction_owner
-    video = state.video
-    fmt = sdp.RtpVideoFormat(payload_type=103, encoding="H264", direction="sendonly",
-        rtcp_feedback=("nack pli",))
-    video.left = replace(video.left, video_format=fmt, local_video_format=fmt)
-    video.right = replace(video.right, video_format=replace(fmt, direction="recvonly"),
-        local_video_format=replace(fmt, direction="recvonly"))
-    call = ParkingCall(hass=object(), session=state.original, invite=None,
-        contact=RosterEntry("park.701"), local_ip="127.0.0.1", media=object())
-    if mode == "replaced":
-        state.owner.calls[state.original.call_id] = copy(state.original)
-    elif mode == "parking":
-        state.original.owner = "parking"
-    elif mode == "uncommitted":
-        call.media = state.relay
-    elif mode == "audio":
-        state.relay.video_relay = None
-    elif mode == "jpeg":
-        video.left = replace(video.left, local_video_format=replace(fmt, encoding="JPEG"))
-    elif mode == "no_feedback":
-        video.left = replace(video.left, local_video_format=replace(fmt, rtcp_feedback=()))
-    elif mode == "held":
-        video.right = replace(video.right, connection_held=True)
-    elif mode == "inactive":
-        video.left = replace(video.left, video_format=replace(fmt, direction="inactive"))
+    previous = state.video
+    fmt = sdp.RtpVideoFormat(payload_type=103, encoding='H264', direction='sendonly', rtcp_feedback=('nack pli',))
+    left = replace(previous.left, video_format=fmt, local_video_format=fmt)
+    right = replace(previous.right, video_format=replace(fmt, direction='recvonly'),
+        local_video_format=replace(fmt, direction='recvonly'))
+    if mode == 'jpeg':
+        left = replace(left, local_video_format=replace(fmt, encoding='JPEG'))
+    elif mode == 'no_feedback':
+        left = replace(left, local_video_format=replace(fmt, rtcp_feedback=()))
+    elif mode == 'held':
+        right = replace(right, connection_held=True)
+    elif mode == 'inactive':
+        left = replace(left, video_format=replace(fmt, direction='inactive'))
+    video = SipVideoRtpRelay(left=left, right=right,
+        left_stream=previous.left_stream, right_stream=previous.right_stream)
     request = Mock(wraps=video.request_keyframe)
-    monkeypatch.setattr(video, "request_keyframe", request)
+    monkeypatch.setattr(video, 'request_keyframe', request)
     opposite_state = video.right.receive_state
-    reason = "forwarded" if mode == "forwarded" else "cancelled" if mode == "cancelled" else "picked_up"
     try:
-        await call.close(reason)
-        await call.close(reason)
+        await video.prepare()
+        assert request.call_count == 0
+        if mode not in {'uncommitted', 'audio', 'cancelled', 'parking', 'replaced'}:
+            video.commit()
+            state.relay.video_relay = video
+        elif mode == 'cancelled':
+            await video.stop()
+        elif mode == 'replaced':
+            replacement = previous.left_stream.prepare_consumer(object(), lambda *_args: None).commit()
+            from custom_components.voip_stack.media_leg import StaleMediaConnection
+            with pytest.raises(StaleMediaConnection):
+                video.commit()
+            assert replacement.current
+        expected = mode in {'picked_up', 'forwarded'}
+        assert set(video._keyframe_requests) == ({'left'} if expected else set())
+        assert request.call_count == (1 if expected or mode == 'no_feedback' else 0)
+        assert video.right.receive_state is opposite_state and video.right.rx_ssrc is None
+        # Closing either old application is inert: only the current connection
+        # commit can request recovery on a physical media leg.
+        call = ParkingCall(hass=state.hass, session=state.original, invite=None,
+            contact=RosterEntry('park.701'), local_ip='127.0.0.1', media=object())
+        before = request.call_count
+        await call.close('picked_up')
+        await call.close('forwarded')
+        assert request.call_count == before and state.original.live
     finally:
-        state.owner.calls[state.original.call_id] = state.original
-    expected = mode in {"picked_up", "forwarded"}
-    assert set(video._keyframe_requests) == ({"left"} if expected else set())
-    assert request.call_count == (1 if expected or mode == "no_feedback" else 0)
-    assert video.right.receive_state is opposite_state and video.right.rx_ssrc is None
-    assert state.original.live and state.original.owner == ("parking" if mode == "parking" else "bridge")
-    assert state.owner.resource_for(state.original.call_id, "relay") is state.relay
+        await video.stop()
+        await previous.stop()
 
 
-async def test_pickup_recovery_error_cannot_drop_committed_rtp(av_transaction_owner, monkeypatch):
+async def test_connection_recovery_error_cannot_drop_committed_rtp(av_transaction_owner, monkeypatch):
     from custom_components.voip_stack import sip_video_relay
     from custom_components.voip_stack.core import rtp
-
     state = av_transaction_owner
     video = state.video
-    fmt = sdp.RtpVideoFormat(payload_type=103, encoding="H264", direction="sendonly",
-        rtcp_feedback=("nack pli",))
+    fmt = sdp.RtpVideoFormat(payload_type=103, encoding='H264', direction='sendonly', rtcp_feedback=('nack pli',))
     video.left = replace(video.left, video_format=fmt, rx_ssrc=123)
-    video.right = replace(video.right, video_format=replace(fmt, direction="recvonly"))
+    video.right = replace(video.right, video_format=replace(fmt, direction='recvonly'))
     control = Mock()
-    control.sendto.side_effect = OSError("RTCP transport closed")
+    control.sendto.side_effect = OSError('RTCP transport closed')
     output = Mock()
-    video._transports = {("left", True): control, ("right", False): output}
+    video._transports = {('left', True): control, ('right', False): output}
     clock = Mock(return_value=10.0)
-    monkeypatch.setattr(sip_video_relay, "monotonic", clock)
-    call = ParkingCall(hass=object(), session=state.original, invite=None,
-        contact=RosterEntry("park.701"), local_ip="127.0.0.1", media=object())
-    await call.close("picked_up")
+    monkeypatch.setattr(sip_video_relay, 'monotonic', clock)
+    video.request_connection_keyframes()
     assert control.sendto.call_count == 1
     for sequence, now in enumerate((10.0, 10.6, 11.2, 11.8), start=1):
         clock.return_value = now
-        raw = rtp.build_packet(rtp.RtpPacket(103, sequence, sequence * 9000, 123, b"\x65\x88\x84"))
-        video.handle_rtp("left", raw, (video.left.host, video.left.port))
+        raw = rtp.build_packet(rtp.RtpPacket(103, sequence, sequence * 9000, 123, b'\x65\x88\x84'))
+        video.handle_rtp('left', raw, (video.left.host, video.left.port))
         assert output.sendto.call_count == sequence
-    assert control.sendto.call_count == 3  # Existing budget and spacing apply even on failure.
+    assert control.sendto.call_count == 3
     assert video.rtcp_forwarded == 0 and video.dropped == 0 and video.forwarded == 4
-    assert state.original.live and state.original.owner == "bridge"
-    assert state.owner.resource_for(state.original.call_id, "relay") is state.relay
+    assert state.original.live and state.original.owner == 'bridge'
+    assert state.owner.resource_for(state.original.call_id, 'relay') is state.relay

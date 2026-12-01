@@ -11,7 +11,6 @@ re-INVITE fails.
 from __future__ import annotations
 
 import asyncio
-from contextlib import nullcontext
 from dataclasses import replace
 import logging
 
@@ -25,11 +24,9 @@ from .media_offer_answer import (
 )
 from .media_ports import (
     release_video_media_reservation as _release_video_media_reservation,
-    reserve_sip_video_media,
 )
 from .media_session_updates import (
     commit_audio_session_update,
-    commit_video_session_update,
     committed_video_format_state,
 )
 from .runtime_data import endpoint_directory, require_runtime_data
@@ -47,8 +44,11 @@ from .core.sdp import (
 from .sip_bridge import (
     invite_rtp_peer,
     invite_video_rtp_peer,
+    negotiated_audio_rtp_peer,
+    negotiated_video_rtp_peer,
 )
 from .sip_listener import SipInvite, SipInviteResult
+from .sip_client import SipDialog
 from .sip_rtp_bridge import discard_peer_reconfiguration
 from .session_cleanup import async_wait_for_cleanup
 from .call_events import fire_call_event as _fire_call_event
@@ -67,14 +67,10 @@ def _project_passthrough_receiver_framerate(
     receive = invite.recv_video_format
     if answer is None or receive is None:
         return invite
-    limits = tuple(
-        fmt.max_framerate
-        for fmt in (answer, receive, receiver)
-        if fmt.max_framerate is not None
-    )
-    if not limits:
-        return invite
-    limit = min(limits)
+    # The downstream decoder alone limits this sender. A prior answer and
+    # the offering camera's independent receive budget must not retain an
+    # obsolete bound when that decoder raises or removes its current limit.
+    limit = receiver.max_framerate
     if answer.max_framerate == receive.max_framerate == limit:
         return invite
     return replace(
@@ -84,23 +80,54 @@ def _project_passthrough_receiver_framerate(
     )
 
 
+
+def _remote_offer_sdp(contract):
+    return (contract.peer_offer_sdp or b"") if isinstance(contract, SipDialog) else contract.remote_sdp
+
+
+
+def _bridge_answer_contract(candidate, *, audio_direction, video_direction, video_port,
+                            video_answer=None):
+    """Publish the same directional contract that the SIP answer advertises."""
+    from .core.sdp import local_direction_for_remote
+    values = {"local_audio_direction": audio_direction}
+    if candidate.video_format is not None:
+        peer_direction = local_direction_for_remote(video_direction)
+        values.update(video_format=replace(candidate.video_format, direction=peer_direction),
+            local_video_format=replace(candidate.recv_video_format, direction=peer_direction))
+        if video_answer is not None:
+            values["video_answer_format"] = video_answer
+    if isinstance(candidate, SipDialog):
+        values.update(local_video_rtp_port=video_port, local_video_direction=video_direction)
+    return replace(candidate, **values)
+
+
+def _relay_side(registry, call_id, wire_id, relay):
+    """Resolve orientation from permanent ownership after any reparenting."""
+    owner = registry.get_leg_media(call_id, wire_id)
+    if owner is None or owner.audio is None:
+        return None
+    if owner.audio is getattr(relay, "left_media", None):
+        return "left"
+    if owner.audio is getattr(relay, "right_media", None):
+        return "right"
+    return None
+
+
 async def _prepare_bridge_video_contract_change(
     hass: HomeAssistant,
     local_ip: str,
-    previous: SipInvite,
-    updated: SipInvite,
+    previous: SipInvite | SipDialog,
+    updated: SipInvite | SipDialog,
     relay,
+    *, validate_owner=None, opposite_video_send_format=None, opposite_video_receive_format=None,
 ) -> SipInviteResult:
     """Stage one video add, remove or direction change on both dialogs."""
 
     from .config import transport_config
     from .const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
-    from .media_ports import (
-        release_sip_rtp_port_pair,
-        reserve_sip_video_relay_media,
-    )
     from .sip_bridge import (
-        build_pending_invite_video_relay,
+        prepare_pending_video_connection,
         configure_answered_invite_video_relay,
         dialog_rtp_peer,
         dialog_video_rtp_peer,
@@ -108,20 +135,38 @@ async def _prepare_bridge_video_contract_change(
         video_bridge_offer_formats,
     )
 
+    from .bridge_media_updates import prepare_source_video_update
+    from .runtime_data import sip_endpoint_manager
+
     registry = _call_registry(hass)
-    source_call_id, dest_call_id = registry.bridge_for(updated.call_id)
-    session = registry.sessions.get(registry.resolve_session_id(updated.call_id))
+    source_call_id = registry.resolve_session_id(updated.call_id)
+    session = registry.get_session(source_call_id)
+    source_side = _relay_side(registry, source_call_id, updated.call_id, relay)
+    if session is None or source_side is None:
+        return SipInviteResult(488, "Not Acceptable Here")
+    destination_side = "right" if source_side == "left" else "left"
+    source_audio = getattr(relay, f"{source_side}_media")
+    destination_audio = getattr(relay, f"{destination_side}_media")
+    destination_legs = [leg for leg in session.legs.values()
+        if (owner := registry.get_leg_media(source_call_id, leg.leg_id)) is not None
+        and owner.audio is destination_audio]
+    if len(destination_legs) != 1:
+        return SipInviteResult(488, "Not Acceptable Here")
+    destination_leg = destination_legs[0]
+    dest_call_id = destination_leg.leg_id
     client = registry.sip_client_for(dest_call_id)
+    manager = sip_endpoint_manager(hass) if client is None else None
+    def destination_current():
+        return client.dialog if client is not None else manager.invite_for_call(dest_call_id) if manager else None
+    destination_dialog = destination_current()
     cfg = transport_config(hass)
     current_video_relay = getattr(relay, "video_relay", None)
     adding_video = current_video_relay is None and updated.video_format is not None
     removing_video = current_video_relay is not None and updated.video_format is None
     retaining_video = current_video_relay is not None and updated.video_format is not None
     if (
-        source_call_id != updated.call_id
-        or session is None
-        or client is None
-        or client.dialog is None
+        destination_dialog is None
+        or registry.resource_for(source_call_id, "relay") is not relay
         or (
             adding_video
             and not bool(cfg.get(CONF_SIP_VIDEO, False))
@@ -129,23 +174,19 @@ async def _prepare_bridge_video_contract_change(
     ):
         return SipInviteResult(488, "Not Acceptable Here")
     call_generation = session.generation
-    destination_dialog = client.dialog
     enable_transcoding = bool(cfg.get(CONF_VIDEO_TRANSCODING, False))
     staged_video_relay = None
     if adding_video:
         if current_video_relay is not None:
             return SipInviteResult(488, "Not Acceptable Here")
         try:
-            reservation, sockets = reserve_sip_video_relay_media(hass)
-            staged_video_relay = build_pending_invite_video_relay(
+            staged_video_relay = prepare_pending_video_connection(
+                hass,
                 updated,
-                remote_host=destination_dialog.remote_host,
-                left_port=reservation.ports[0],
-                right_port=reservation.ports[1],
-                sockets=sockets,
-                on_release=lambda ports: release_sip_rtp_port_pair(hass, ports),
+                remote_host=(destination_dialog.remote_host if isinstance(destination_dialog, SipDialog) else destination_dialog.source_host),
+                destination_leg_id=dest_call_id, source_leg_id=updated.call_id,
+                call_id=source_call_id, source_side=source_side,
             )
-            reservation.detach()
         except (OSError, RuntimeError, ValueError) as err:
             _LOGGER.warning(
                 "SIP bridge video re-INVITE could not reserve media call_id=%s: %s",
@@ -154,10 +195,11 @@ async def _prepare_bridge_video_contract_change(
             )
             return SipInviteResult(488, "Not Acceptable Here")
         offered_video_formats = video_bridge_offer_formats(
-            updated.video_format,
+            opposite_video_send_format or updated.video_format,
+            source_receive=opposite_video_receive_format,
             enable_transcoding=enable_transcoding,
         )
-        destination_video_port = int(staged_video_relay.right_port)
+        destination_video_port = int(getattr(staged_video_relay, f"{destination_side}_port"))
         destination_video_direction = updated.video_format.direction
     elif removing_video or retaining_video:
         if current_video_relay is None:
@@ -195,7 +237,7 @@ async def _prepare_bridge_video_contract_change(
         if not offered_video_formats:
             return SipInviteResult(488, "Not Acceptable Here")
         destination_video_port = (
-            int(current_video_relay.right_port) if retaining_video else 0
+            int(getattr(current_video_relay, f"{destination_side}_port")) if retaining_video else 0
         )
         destination_video_direction = (
             (
@@ -210,22 +252,98 @@ async def _prepare_bridge_video_contract_change(
         return SipInviteResult(488, "Not Acceptable Here")
 
     candidate = None
+    destination_update = None
+    answer_media_endpoints = None
     result_transferred = False
     commit_left = commit_right = None
+    commit_video_generation = rollback_video_generation = None
+    video_connection = None
+    previous_source_contract = source_audio.contract
+    previous_holds = relay.video_holds
+
+    async def apply_restored_contract(compensation):
+        """Publish the actual compensation answer on both permanent legs."""
+        restored = compensation.candidate
+        from .bridge_media_updates import prepare_owned_video_generation
+        from .video_media_leg import video_leg
+
+        async with relay.media_reconfiguration_guard():
+            if (not registry.is_generation_current(source_call_id, call_generation)
+                    or registry.resource_for(source_call_id, "relay") is not relay
+                    or not compensation.is_current(compensation.previous)):
+                return
+            if validate_owner is not None and validate_owner() is False:
+                return
+            left_update = (source_audio.prepare_media_update(previous_source_contract)
+                if commit_left is not None and commit_left.applied
+                and source_audio.contract is commit_left.contract else None)
+            right_update = destination_audio.prepare_media_update(restored)
+            def publish():
+                compensation.validate()
+                if left_update is not None:
+                    left_update.validate()
+                right_update.validate()
+                if not compensation.commit():
+                    raise RuntimeError("The compensating SIP dialog changed")
+                if left_update is not None:
+                    left_update.commit(notify=False)
+                right_update.commit(notify=False)
+                relay.video_relay = current_video_relay
+                relay.video_holds = previous_holds
+            def finish_audio():
+                if left_update is not None:
+                    left_update.finish()
+                right_update.finish()
+            undo_generation = None
+            try:
+                if current_video_relay is not None:
+                    if previous.video_format is None or restored.video_format is None:
+                        raise RuntimeError("The restored peer did not accept the previous video route")
+                    source_peer, destination_peer = negotiated_video_rtp_peer(previous), negotiated_video_rtp_peer(restored)
+                    left_peer, right_peer = ((source_peer, destination_peer) if source_side == "left" else (destination_peer, source_peer))
+                    undos = []
+                    try:
+                        for side, peer in (("left", left_peer), ("right", right_peer)):
+                            _, undo = current_video_relay.stage_peer_reconfiguration(side, peer)
+                            undos.append(undo)
+                        publish_generation, undo_generation = await prepare_owned_video_generation(
+                            registry, session, current_video_relay, left=left_peer, right=right_peer,
+                            before_commit=publish, after_commit=finish_audio)
+                        await publish_generation()
+                    except BaseException:
+                        for undo in reversed(undos):
+                            undo()
+                        raise
+                else:
+                    publish()
+                    if staged_video_relay is not None:
+                        video_leg(getattr(staged_video_relay, f"{source_side}_stream")).accept(
+                            negotiated_video_rtp_peer(previous) if previous.video_format is not None else None)
+                        video_leg(getattr(staged_video_relay, f"{destination_side}_stream")).accept(
+                            negotiated_video_rtp_peer(restored) if restored.video_format is not None else None)
+                    finish_audio()
+            except BaseException:
+                if undo_generation is not None:
+                    await undo_generation()
+                raise
+            finally:
+                if left_update is not None:
+                    left_update.discard()
+                right_update.discard()
     try:
-        candidate = await client.async_prepare_video_reinvite(
+        destination_update = await prepare_source_video_update(hass, dest_call_id,
+            source_client=client,
             local_video_rtp_port=destination_video_port,
             video_formats=offered_video_formats,
             video_direction=destination_video_direction,
-            **({"media_sockets": staged_video_relay.pending_media_sockets("right")}
-               if staged_video_relay is not None and getattr(client, "media_endpoints", None) else {}),
+            **({"media_sockets": staged_video_relay.pending_media_sockets(destination_side)}
+               if staged_video_relay is not None and client is not None and getattr(client, "media_endpoints", None) else {}),
         )
-        if candidate is None:
+        if destination_update is None:
             return SipInviteResult(488, "Not Acceptable Here")
-        identity = client.prepared_reinvite_identity(candidate)
-        if identity is None:
-            return SipInviteResult(488, "Not Acceptable Here")
-        destination_dialog = identity.previous
+        destination_update.validate()
+        candidate = destination_update.candidate
+        destination_dialog = destination_update.previous
         answer_video_format = None
         answer_video_direction = "inactive"
         if adding_video:
@@ -234,17 +352,16 @@ async def _prepare_bridge_video_contract_change(
                 candidate,
                 staged_video_relay,
                 hass=hass,
-                enable_transcoding=enable_transcoding,
+                enable_transcoding=enable_transcoding, source_side=source_side,
             )
             if video_answer is None:
                 return SipInviteResult(488, "Not Acceptable Here")
             answer_video_format = video_answer.video_format
             answer_video_direction = video_answer.direction
-            await staged_video_relay.start()
         elif retaining_video:
             if candidate.video_format is None:
                 return SipInviteResult(488, "Not Acceptable Here")
-            candidate_video_peer = dialog_video_rtp_peer(candidate)
+            candidate_video_peer = negotiated_video_rtp_peer(candidate)
             video_offer = validate_bridged_video_reoffer(
                 previous.video_format,
                 updated.video_format,
@@ -254,16 +371,12 @@ async def _prepare_bridge_video_contract_change(
                 peer_direction=candidate_video_peer.video_format,
                 peer_held=candidate_video_peer.connection_held,
                 updated_held=updated.remote_video_connection_held,
-                caller_to_peer_transcoding=current_video_relay.transcodes_from(
-                    "left"
-                ),
-                peer_to_caller_transcoding=current_video_relay.transcodes_from(
-                    "right"
-                ),
+                caller_to_peer_transcoding=current_video_relay.transcodes_from(source_side),
+                peer_to_caller_transcoding=current_video_relay.transcodes_from(destination_side),
             )
             if not video_offer.accepted:
                 return SipInviteResult(488, "Not Acceptable Here")
-            if not current_video_relay.transcodes_from("left"):
+            if not current_video_relay.transcodes_from(source_side):
                 updated = _project_passthrough_receiver_framerate(
                     updated, candidate_video_peer.send_format
                 )
@@ -279,20 +392,46 @@ async def _prepare_bridge_video_contract_change(
                     connection_held=candidate.remote_video_connection_held,
                 ),
             )
-        next_left = invite_rtp_peer(updated)
-        next_right = dialog_rtp_peer(candidate)
-        previous_left = relay.left
-        previous_right = relay.right
-        commit_left = relay.prepare_peer_reconfiguration("left", next_left)
-        commit_right = relay.prepare_peer_reconfiguration("right", next_right)
+        next_right = negotiated_audio_rtp_peer(candidate)
+        audio_direction = constrained_media_direction(updated.remote_audio_direction,
+            allow_send=next_right.can_send and not updated.remote_audio_connection_held,
+            allow_receive=next_right.can_receive)
+        source_video_port = (int(getattr(staged_video_relay, f"{source_side}_port")) if adding_video
+            else int(getattr(current_video_relay, f"{source_side}_port")) if retaining_video else 0)
+        updated = _bridge_answer_contract(updated, audio_direction=audio_direction,
+            video_direction=answer_video_direction, video_port=source_video_port,
+            video_answer=answer_video_format)
+        if adding_video:
+            from .video_media_leg import video_leg
+            source_stream = getattr(staged_video_relay, f"{source_side}_stream")
+            setattr(staged_video_relay, source_side,
+                video_leg(source_stream).retained_peer(negotiated_video_rtp_peer(updated)))
+            source_client = registry.sip_client_for(updated.call_id)
+            if source_client is not None and source_client.media_endpoints:
+                if source_client.discover_media_sockets is None:
+                    raise ValueError("New video stream has no media discovery owner")
+                pending = staged_video_relay.pending_media_sockets(source_side)
+                async with asyncio.timeout(3):
+                    discovered = await source_client.discover_media_sockets(pending)
+                if (discovered.keys() != pending.keys() or any(
+                        discovered[kind].local_port != sock.getsockname()[1]
+                        for kind, sock in pending.items())):
+                    raise ValueError("Video discovery did not bind the permanent sockets")
+                answer_media_endpoints = {**source_client.media_endpoints, **discovered}
+            await staged_video_relay.prepare()
+        next_left = negotiated_audio_rtp_peer(updated)
+        previous_left = getattr(relay, source_side)
+        previous_right = getattr(relay, destination_side)
+        commit_left = source_audio.prepare_media_update(updated)
+        commit_right = destination_audio.prepare_media_update(candidate)
         answer = build_answer_directional(
             local_ip,
             local_ip,
-            int(relay.left_port),
+            source_audio.local_port,
             next_left.outbound_rtp_format,
             next_left.inbound_rtp_format,
             recv_formats=next_left.inbound_rtp_formats, send_formats=next_left.outbound_rtp_formats,
-            audio_rtcp=updated.audio_rtcp_min_interval > 0, remote_sdp=updated.remote_sdp, dtmf_direction=getattr(updated, "dtmf_direction", None),
+            audio_rtcp=updated.audio_rtcp_min_interval > 0, remote_sdp=_remote_offer_sdp(updated), dtmf_direction=getattr(updated, "dtmf_direction", None),
             audio_direction=constrained_media_direction(
                 updated.remote_audio_direction,
                 allow_send=(
@@ -302,9 +441,9 @@ async def _prepare_bridge_video_contract_change(
                 allow_receive=next_right.can_receive,
             ),
             video_port=(
-                int(staged_video_relay.left_port)
+                int(getattr(staged_video_relay, f"{source_side}_port"))
                 if adding_video
-                else int(current_video_relay.left_port)
+                else int(getattr(current_video_relay, f"{source_side}_port"))
                 if retaining_video
                 else 0
             ),
@@ -320,57 +459,93 @@ async def _prepare_bridge_video_contract_change(
         previous_video_right = (
             current_video_relay.right if retaining_video else None
         )
-        commit_video_left = (
-            current_video_relay.prepare_peer_reconfiguration(
-                "left", invite_video_rtp_peer(updated)
-            )
-            if retaining_video
-            else None
-        )
-        commit_video_right = (
-            current_video_relay.prepare_peer_reconfiguration(
-                "right", dialog_video_rtp_peer(candidate)
-            )
-            if retaining_video
-            else None
-        )
+        def require_current():
+            if validate_owner is not None and validate_owner() is False:
+                raise RuntimeError("The source media ownership changed")
+            current = {
+                "session generation": registry.is_generation_current(source_call_id, call_generation),
+                "relay": registry.resource_for(source_call_id, "relay") is relay,
+                "destination leg": session.legs.get(dest_call_id) is destination_leg,
+                "destination dialog": destination_current() is destination_dialog,
+                "source audio": getattr(relay, source_side) is previous_left,
+                "destination audio": getattr(relay, destination_side) is previous_right,
+                "video connection": relay.video_relay is current_video_relay,
+                "video peers": not retaining_video or (current_video_relay.left is previous_video_left
+                    and current_video_relay.right is previous_video_right),
+            }
+            if not all(current.values()):
+                raise RuntimeError("SIP bridge media owner changed before commit: "
+                    + ", ".join(name for name, valid in current.items() if not valid))
+
+        def validate():
+            require_current()
+            commit_left.validate()
+            commit_right.validate()
+            if video_connection is not None:
+                video_connection.validate()
+            if commit_video_generation is not None:
+                commit_video_generation.validate()
+            destination_update.validate()
+
+        def commit_contracts():
+            nonlocal committed
+            validate()
+            if not destination_update.commit():
+                raise RuntimeError("SIP destination re-INVITE owner changed")
+            commit_left.commit(notify=False)
+            commit_right.commit(notify=False)
+            if video_connection is not None:
+                video_connection.commit(flush=False)
+            if adding_video:
+                staged_video_relay.activate()
+                relay.attach_video_relay(staged_video_relay)
+                relay.video_holds = ()
+            elif removing_video:
+                from .video_media_leg import video_leg
+                for stream in (current_video_relay.left_stream, current_video_relay.right_stream):
+                    video_leg(stream).accept(None)
+                relay.video_relay = None
+            committed = True
+
+        def finish_contracts():
+            commit_left.finish()
+            commit_right.finish()
+            if video_connection is not None:
+                video_connection.flush()
+
+        if adding_video:
+            from .media_leg import MediaConnection
+            video_connection = MediaConnection(*staged_video_relay.prepared_attachments)
+        elif removing_video:
+            from .media_leg import MediaConnection
+            video_connection = MediaConnection(*(stream.prepare_disconnect(relay)
+                for stream in (current_video_relay.left_stream, current_video_relay.right_stream)))
+        elif retaining_video:
+            from .bridge_media_updates import prepare_owned_video_generation
+            source_video, destination_video = negotiated_video_rtp_peer(updated), negotiated_video_rtp_peer(candidate)
+            left_video, right_video = ((source_video, destination_video) if source_side == "left" else (destination_video, source_video))
+            undos = []
+            try:
+                for side, peer in (("left", left_video), ("right", right_video)):
+                    _, undo = current_video_relay.stage_peer_reconfiguration(side, peer)
+                    undos.append(undo)
+                commit_video_generation, rollback_video_generation = await prepare_owned_video_generation(
+                    registry, session, current_video_relay, left=left_video, right=right_video,
+                    compensate_committed=True, before_commit=commit_contracts,
+                    after_commit=finish_contracts)
+            except BaseException:
+                for undo in reversed(undos):
+                    undo()
+                raise
 
         async def commit() -> None:
-            nonlocal committed
-            async with getattr(relay, "media_reconfiguration_guard", nullcontext)():
-                if (
-                    not registry.is_generation_current(
-                        updated.call_id, call_generation
-                    )
-                    or registry.resource_for(updated.call_id, "relay") is not relay
-                    or registry.sip_client_for(dest_call_id) is not client
-                    or relay.left is not previous_left
-                    or relay.right is not previous_right
-                    or relay.video_relay is not current_video_relay
-                    or (
-                        retaining_video
-                        and (
-                            current_video_relay.left is not previous_video_left
-                            or current_video_relay.right is not previous_video_right
-                        )
-                    )
-                ):
-                    raise RuntimeError("SIP bridge media owner changed before commit")
-                if not client.commit_prepared_reinvite(
-                    destination_dialog, candidate
-                ):
-                    raise RuntimeError("SIP destination re-INVITE owner changed")
-                if adding_video:
-                    relay.attach_video_relay(staged_video_relay)
-                elif removing_video:
-                    relay.video_relay = None
-                commit_left()
-                commit_right()
-                if commit_video_left is not None:
-                    commit_video_left()
-                if commit_video_right is not None:
-                    commit_video_right()
-                committed = True
+            async with relay.media_reconfiguration_guard():
+                require_current()
+                if commit_video_generation is not None:
+                    await commit_video_generation()
+                else:
+                    commit_contracts()
+                    finish_contracts()
 
         async def finalize() -> None:
             nonlocal finalized
@@ -379,6 +554,8 @@ async def _prepare_bridge_video_contract_change(
             finalized = True
             if removing_video and current_video_relay is not None:
                 await current_video_relay.stop()
+            if adding_video:
+                await asyncio.gather(*(hold.stop() for hold in previous_holds))
 
         async def rollback() -> None:
             nonlocal rolled_back
@@ -388,23 +565,29 @@ async def _prepare_bridge_video_contract_change(
                 return
             rolled_back = True
             try:
-                if (registry.is_generation_current(updated.call_id, call_generation)
-                        and registry.resource_for(updated.call_id, "relay") is relay):
-                    restored = await client.restore_prepared_reinvite(destination_dialog, candidate)
-                    if restored is not None:
-                        async with getattr(relay, "media_reconfiguration_guard", nullcontext)():
-                            if (not registry.is_generation_current(updated.call_id, call_generation)
-                                    or registry.resource_for(updated.call_id, "relay") is not relay):
-                                return
-                            if committed:
-                                relay.prepare_peer_reconfiguration("left", previous_left)()
-                            relay.prepare_peer_reconfiguration("right", dialog_rtp_peer(restored))()
-                            relay.video_relay = current_video_relay
-                            if retaining_video and committed:
-                                current_video_relay.prepare_peer_reconfiguration("left", previous_video_left)()
-                                current_video_relay.prepare_peer_reconfiguration("right", previous_video_right)()
+                if committed and (destination_current() is not candidate
+                        or source_audio.contract is not commit_left.contract
+                        or destination_audio.contract is not commit_right.contract):
+                    # A later accepted dialog owns the live connection. The
+                    # old transaction may not restore even its exact tokens.
+                    return
+                if video_connection is not None:
+                    video_connection.rollback()
+                if rollback_video_generation is not None:
+                    await rollback_video_generation()
+                if (registry.is_generation_current(source_call_id, call_generation)
+                        and registry.resource_for(source_call_id, "relay") is relay):
+                    restored = await destination_update.compensate(destination_current())
+                    if restored is None:
+                        if destination_current() is not candidate and destination_current() is not destination_dialog:
+                            return
+                        from .endpoint_session import TerminationIntent
+                        registry.request_termination(source_call_id,
+                            TerminationIntent("media_contract_restore_failed"), generation=call_generation)
+                        raise RuntimeError("SIP destination could not compensate its accepted media contract")
+                    await apply_restored_contract(restored)
                 else:
-                    client.abort_prepared_reinvite(destination_dialog, candidate)
+                    destination_update.abort()
             finally:
                 # A superseding update may retain published video. Its relay
                 # owner remains responsible for releasing that resource.
@@ -415,10 +598,11 @@ async def _prepare_bridge_video_contract_change(
             200,
             "OK",
             answer_sdp=answer, media_contract=updated,
+            answer_media_endpoints=answer_media_endpoints,
             commit=commit,
             rollback=rollback,
-            dialog_identity=identity,
             finalize=finalize,
+            validate=validate,
         )
         result_transferred = True
         return result
@@ -429,11 +613,15 @@ async def _prepare_bridge_video_contract_change(
             discard_peer_reconfiguration(commit_left)
             discard_peer_reconfiguration(commit_right)
             try:
+                if rollback_video_generation is not None:
+                    await rollback_video_generation()
                 if candidate is not None:
-                    if registry.is_generation_current(updated.call_id, call_generation):
-                        await client.restore_prepared_reinvite(destination_dialog, candidate)
+                    if registry.is_generation_current(source_call_id, call_generation):
+                        restored = await destination_update.compensate(destination_current())
+                        if restored is not None:
+                            await apply_restored_contract(restored)
                     else:
-                        client.abort_prepared_reinvite(destination_dialog, candidate)
+                        destination_update.abort()
             finally:
                 if staged_video_relay is not None:
                     cleanup = asyncio.create_task(staged_video_relay.stop(), name=f"voip-video-reinvite-rollback-{updated.call_id}")
@@ -446,6 +634,19 @@ async def async_prepare_media_update(
     previous: SipInvite,
     updated: SipInvite,
     method: str,
+    *, validate_owner=None, opposite_video_send_format=None, opposite_video_receive_format=None,
+) -> SipInviteResult:
+    from .media_signaling import prepare_incoming_media_update
+    return await prepare_incoming_media_update(hass, local_ip, previous, updated, method)
+
+
+async def _prepare_route_media_update(
+    hass: HomeAssistant,
+    local_ip: str,
+    previous: SipInvite,
+    updated: SipInvite,
+    method: str,
+    *, validate_owner=None, opposite_video_send_format=None, opposite_video_receive_format=None,
 ) -> SipInviteResult:
     """Validate and stage one in-dialog offer without mutating live media."""
 
@@ -453,36 +654,71 @@ async def async_prepare_media_update(
     descriptor = registry.resource_for(registry.resolve_session_id(updated.call_id), "softphone_media")
     gateway = descriptor.get("gateway_video") if isinstance(descriptor, dict) else None
     if gateway is None:
-        return await _async_prepare_media_update(hass, local_ip, previous, updated, method)
+        # An answer to our own offer is already authoritative. Apply that leg
+        # directly; connected-offer policy must not send another peer offer.
+        from .sip_rtp_bridge import SipRtpRelay
+        if method == "LOCAL_OFFER" and isinstance(registry.resource_for(updated.call_id, "relay"), SipRtpRelay):
+            from .media_leg_updates import prepare_accepted_leg_update
+            prepared = await prepare_accepted_leg_update(hass, updated.call_id, previous, updated)
+            return SipInviteResult(200, "OK", media_contract=updated,
+                commit=prepared.commit, rollback=prepared.rollback,
+                on_committed=prepared.on_committed, validate=prepared.validate)
+        result = await _async_prepare_media_update(hass, local_ip, previous, updated, method,
+            validate_owner=validate_owner, opposite_video_send_format=opposite_video_send_format,
+            opposite_video_receive_format=opposite_video_receive_format)
+        relay = registry.resource_for(registry.resolve_session_id(updated.call_id), "relay")
+        if (result.status == 488 and method != "LOCAL_OFFER" and isinstance(relay, SipRtpRelay)
+                and (previous.video_format is not None or updated.video_format is not None)):
+            from .media_leg_updates import prepare_connected_audio_only_offer
+            prepared = await prepare_connected_audio_only_offer(hass, updated.call_id,
+                relay, previous, updated, validate_owner=validate_owner)
+            accepted = prepared.media_contract
+            owner = registry.get_leg_media(registry.resolve_session_id(updated.call_id), updated.call_id)
+            try:
+                answer = build_answer_directional(local_ip, local_ip, owner.audio.local_port,
+                    accepted.send_format, accepted.recv_format,
+                    recv_formats=accepted.recv_formats, send_formats=accepted.send_formats,
+                    audio_rtcp=accepted.audio_rtcp_min_interval > 0,
+                    remote_sdp=_remote_offer_sdp(accepted), dtmf_direction=accepted.dtmf_direction,
+                    audio_direction=accepted.local_audio_direction, video_port=0,
+                    video_format=updated.answer_video_format, video_direction="inactive")
+            except BaseException:
+                await async_wait_for_cleanup(asyncio.create_task(prepared.rollback(),
+                    name="voip-declined-video-answer-discard"))
+                raise
+            return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=accepted,
+                commit=prepared.commit, rollback=prepared.rollback,
+                on_committed=prepared.on_committed, validate=prepared.validate)
+        return result
     from .sip_client import SipMediaUpdatePending
     async def prepare_gateway():
-        prepared = await gateway.prepare_source_update(previous, updated)
+        prepared = await gateway.prepare_remote_source_update(previous, updated)
         if prepared is None:
             return SipInviteResult(488, "Not Acceptable Here")
-        peer = invite_rtp_peer(updated)
-        right = gateway.relay.right
-        audio_direction = constrained_media_direction(updated.remote_audio_direction,
-            allow_send=bool(right.can_send) and not updated.remote_audio_connection_held,
-            allow_receive=bool(right.can_receive))
-        video_direction = (constrained_video_direction(updated.video_format.direction,
+        admitted = prepared.media_contract
+        peer = invite_rtp_peer(admitted)
+        audio_direction = constrained_media_direction(admitted.remote_audio_direction,
+            allow_send=not admitted.remote_audio_connection_held, allow_receive=True)
+        video_direction = (constrained_video_direction(admitted.video_format.direction,
             allow_send=bool(descriptor["camera_send_authorized"]),
             allow_receive=bool(descriptor["video_receive_allowed"]))
-            if updated.video_format is not None else "inactive")
+            if admitted.video_format is not None else "inactive")
         try:
-            answer = build_answer_directional(local_ip, local_ip, gateway.relay.left_port,
+            answer = build_answer_directional(local_ip, local_ip, gateway.relay.audio_leg.local_port,
                 peer.outbound_rtp_format, peer.inbound_rtp_format,
                 recv_formats=peer.inbound_rtp_formats, send_formats=peer.outbound_rtp_formats,
-                audio_rtcp=updated.audio_rtcp_min_interval > 0, remote_sdp=updated.remote_sdp,
-                dtmf_direction=updated.dtmf_direction, audio_direction=audio_direction,
+                audio_rtcp=admitted.audio_rtcp_min_interval > 0, remote_sdp=admitted.remote_sdp,
+                dtmf_direction=admitted.dtmf_direction, audio_direction=audio_direction,
                 video_port=prepared.answer_video_rtp_port or 0,
-                video_format=updated.answer_video_format if prepared.answer_video_rtp_port else None,
+                video_format=admitted.answer_video_format if prepared.answer_video_rtp_port else None,
                 video_direction=video_direction)
         except BaseException:
             if prepared.rollback is not None:
                 await async_wait_for_cleanup(asyncio.create_task(prepared.rollback(), name="voip-gateway-answer-rollback"))
             raise
-        return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=updated,
-            commit=prepared.commit, rollback=prepared.rollback, on_committed=prepared.on_committed)
+        return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=admitted,
+            commit=prepared.commit, rollback=prepared.rollback, on_committed=prepared.on_committed,
+            validate=prepared.validate)
     try:
         return (await gateway.prepare_remote_update(prepare_gateway)) or SipInviteResult(488, "Not Acceptable Here")
     except SipMediaUpdatePending:
@@ -495,6 +731,7 @@ async def _async_prepare_media_update(
     previous: SipInvite,
     updated: SipInvite,
     method: str,
+    *, validate_owner=None, opposite_video_send_format=None, opposite_video_receive_format=None,
 ) -> SipInviteResult:
     """Validate and stage one in-dialog offer without mutating live media."""
 
@@ -503,16 +740,13 @@ async def _async_prepare_media_update(
     if wire_call_id != previous.call_id:
         return SipInviteResult(481, "Call/Transaction Does Not Exist")
     call_id = registry.resolve_session_id(wire_call_id)
-    side = "right" if call_id != wire_call_id else "left"
+    side = _relay_side(registry, call_id, wire_call_id, registry.resource_for(call_id, "relay"))
     opposite = "left" if side == "right" else "right"
 
     preanswered = registry.resource_for(call_id, "preanswered")
     current_media = registry.resource_for(call_id, "relay")
-    held_application_video = (
-        isinstance(current_media, LocalCallMedia)
-        and getattr(current_media, "video_relay", None) is not None
-    )
-    if isinstance(preanswered, dict) and not held_application_video:
+    descriptor = registry.resource_for(call_id, "softphone_media")
+    if isinstance(preanswered, dict) and current_media is None and descriptor is None:
         # The trunk dialog is already established while DTMF and the
         # bounded automation decision select its destination.  It still
         # owns real RTP/video reservations even though no browser or relay
@@ -522,6 +756,7 @@ async def _async_prepare_media_update(
         if session is None:
             return SipInviteResult(481, "Call/Transaction Does Not Exist")
         call_generation = session.generation
+        preparation_owner = session.owner
         previous_video = previous.video_format
         updated_video = updated.video_format
         video_offer = validate_direct_video_reoffer(
@@ -535,21 +770,27 @@ async def _async_prepare_media_update(
         local_rtp_port = int(preanswered.get("local_rtp_port") or 0)
         if not local_rtp_port:
             return SipInviteResult(488, "Not Acceptable Here")
+        from .sip_bridge import acquire_leg_audio
+        try:
+            audio_leg = acquire_leg_audio(hass, previous, local_rtp_port,
+                call_id=call_id, leg_id=wire_call_id,
+                reservation=preanswered.get("rtp_reservation"),
+                sender=preanswered.get("audio_rtp_source"))
+        except (RuntimeError, ValueError):
+            return SipInviteResult(488, "Not Acceptable Here")
+        local_rtp_port = audio_leg.local_port
         local_video_rtp_port = int(
             preanswered.get("local_video_rtp_port") or 0
         )
-        staged_video_reservation = None
-        staged_video_rtp_socket = None
-        staged_video_rtcp_socket = None
-        staged_video_committed = False
+        from .sip_bridge import acquire_leg_video
+        staged_video_stream = None
+        existing_video_stream = None
+        if local_video_rtp_port:
+            existing_video_stream = acquire_leg_video(hass, call_id, wire_call_id)
         if updated_video is not None and not local_video_rtp_port:
             try:
-                (
-                    staged_video_reservation,
-                    staged_video_rtp_socket,
-                    staged_video_rtcp_socket,
-                ) = reserve_sip_video_media(hass)
-                local_video_rtp_port = int(staged_video_reservation.ports[1])
+                staged_video_stream = acquire_leg_video(hass, call_id, wire_call_id)
+                local_video_rtp_port = staged_video_stream.local_port
             except (OSError, RuntimeError) as err:
                 _LOGGER.warning(
                     "SIP pre-answer video re-INVITE could not allocate RTP "
@@ -579,42 +820,65 @@ async def _async_prepare_media_update(
             video_direction=video_direction,
         )
 
-        def _release_staged_preanswer_video() -> None:
-            nonlocal staged_video_reservation
-            if staged_video_reservation is None or staged_video_committed:
-                return
-            for sock in (
-                staged_video_rtp_socket,
-                staged_video_rtcp_socket,
-            ):
-                if sock is not None:
-                    sock.close()
-            staged_video_reservation.release()
-            staged_video_reservation = None
+        prepared_owner = registry.get_leg_media(call_id, wire_call_id)
+        prepared_video_stream = (staged_video_stream or existing_video_stream
+            or (prepared_owner.video if prepared_owner is not None else None))
+        accepted_update = None
+        committed = False
 
-        async def _commit_preanswered_update() -> None:
-            nonlocal staged_video_committed
+        def _validate_preanswered_owner():
             if not registry.is_generation_current(call_id, call_generation):
                 raise RuntimeError(
                     "SIP pre-answer media update belongs to a terminated call"
                 )
             current = registry.resource_for(call_id, "preanswered")
-            if current is not preanswered:
+            if (current is not preanswered or session.owner != preparation_owner
+                    or registry.resource_for(call_id, "relay") is not None
+                    or registry.resource_for(call_id, "softphone_media") is not None):
                 raise RuntimeError("SIP pre-answer media owner changed")
-            if staged_video_reservation is not None:
-                current["video_rtp_reservation"] = staged_video_reservation
-                current["video_rtp_socket"] = staged_video_rtp_socket
-                current["video_rtcp_socket"] = staged_video_rtcp_socket
-                current["local_video_rtp_port"] = local_video_rtp_port
-                staged_video_committed = True
-            if updated_video is None:
-                _release_video_media_reservation(current)
-                current["local_video_rtp_port"] = 0
-            current["video_direction"] = video_direction
-            registry.set_pending_invite(call_id, updated)
+            if (registry.get_leg_media(call_id, wire_call_id) is not prepared_owner
+                    or prepared_owner is None or prepared_owner.audio is not audio_leg
+                    or prepared_owner.video is not prepared_video_stream):
+                raise RuntimeError("SIP pre-answer media leg changed")
+            audio_leg.stream.validate_binding(require_bound=True)
+            if prepared_video_stream is not None:
+                prepared_video_stream.validate_binding(require_bound=True)
 
         async def _rollback_preanswered_update() -> None:
-            _release_staged_preanswer_video()
+            if accepted_update is not None:
+                await accepted_update.rollback()
+            if staged_video_stream is not None and not committed:
+                from .media_connections import _discard_unused_local_streams
+                await _discard_unused_local_streams(registry, call_id,
+                    ((wire_call_id, prepared_owner, "video", staged_video_stream),))
+
+        from .media_leg_updates import prepare_accepted_leg_update
+        try:
+            accepted_update = await prepare_accepted_leg_update(hass, call_id,
+                previous, updated, validate_owner=_validate_preanswered_owner)
+        except (RuntimeError, ValueError, OSError):
+            await _rollback_preanswered_update()
+            return SipInviteResult(488, "Not Acceptable Here")
+        except BaseException:
+            await _rollback_preanswered_update()
+            raise
+
+        async def _commit_preanswered_update() -> None:
+            nonlocal committed
+            await accepted_update.commit()
+            # The common preparation publishes audio/video together. No await
+            # separates that commit from this descriptor's accepted revision.
+            committed = True
+            preanswered["audio_leg"] = audio_leg
+            preanswered["local_rtp_port"] = audio_leg.local_port
+            if prepared_video_stream is not None:
+                preanswered["video_stream"] = prepared_video_stream
+                preanswered["video_rtp_socket"] = prepared_video_stream.rtp_socket
+                preanswered["video_rtcp_socket"] = prepared_video_stream.rtcp_socket
+                preanswered["local_video_rtp_port"] = prepared_video_stream.local_port
+            preanswered["video_direction"] = video_direction
+            preanswered["invite"] = updated
+            registry.set_pending_invite(call_id, updated)
 
         return SipInviteResult(
             200,
@@ -622,7 +886,47 @@ async def _async_prepare_media_update(
             answer_sdp=answer, media_contract=updated,
             commit=_commit_preanswered_update,
             rollback=_rollback_preanswered_update,
+            validate=accepted_update.validate,
         )
+
+    if registry.resource_for(call_id, "conference_membership") is not None:
+        from .media_leg_updates import prepare_application_leg_update
+        session = registry.get_session(call_id)
+        owner = registry.get_leg_media(call_id, wire_call_id)
+        membership = registry.resource_for(call_id, "conference_membership")
+        if session is None or owner is None or owner.audio is None:
+            return SipInviteResult(481, "Call/Transaction Does Not Exist")
+        token = session.token
+
+        def validate():
+            if (registry.get_session(token.call_id, generation=token.generation) is not session
+                    or not session.live or registry.get_leg_media(call_id, wire_call_id) is not owner
+                    or registry.resource_for(call_id, "conference_membership") is not membership):
+                raise RuntimeError("The conference signaling leg ended during offer preparation")
+
+        prepared = None
+        try:
+            prepared = await prepare_application_leg_update(hass, call_id, previous, updated,
+                local_offer=method == "LOCAL_OFFER", validate_owner=validate)
+            accepted = prepared.media_contract
+            answer = build_answer_directional(local_ip, local_ip, owner.audio.local_port,
+                accepted.send_format, accepted.recv_format,
+                recv_formats=accepted.recv_formats, send_formats=accepted.send_formats,
+                audio_rtcp=accepted.audio_rtcp_min_interval > 0,
+                remote_sdp=accepted.remote_sdp, dtmf_direction=accepted.dtmf_direction,
+                audio_direction=accepted.local_audio_direction,
+                video_port=prepared.answer_video_rtp_port or 0,
+                video_format=accepted.answer_video_format or updated.answer_video_format,
+                video_direction="inactive")
+        except BaseException as error:
+            if prepared is not None:
+                await async_wait_for_cleanup(asyncio.create_task(prepared.rollback(), name="voip-conference-offer-discard"))
+            if isinstance(error, (RuntimeError, TypeError, ValueError)):
+                return SipInviteResult(488, "Not Acceptable Here")
+            raise
+        return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=accepted,
+            commit=prepared.commit, rollback=prepared.rollback, on_committed=prepared.on_committed,
+            validate=prepared.validate)
 
     media = registry.resource_for(call_id, "softphone_media")
     if isinstance(media, dict) and media.get("invite") is not None:
@@ -650,10 +954,10 @@ async def _async_prepare_media_update(
         previous_video = previous.video_format
         updated_video = updated.video_format
         video_session = browser_media.sessions_for("video").get((call_id, media_endpoint_id))
-        new_video_reservation = None
-        new_video_rtp_socket = None
-        new_video_rtcp_socket = None
-        new_video_media_committed = False
+        from .sip_bridge import acquire_leg_video
+        new_video_stream = None
+        if media.get("local_video_rtp_port"):
+            media["video_stream"] = acquire_leg_video(hass, call_id, call_id)
         video_offer = validate_direct_video_reoffer(
             previous_video,
             previous.recv_video_format,
@@ -699,12 +1003,8 @@ async def _async_prepare_media_update(
             and not local_video_rtp_port
         ):
             try:
-                (
-                    new_video_reservation,
-                    new_video_rtp_socket,
-                    new_video_rtcp_socket,
-                ) = reserve_sip_video_media(hass)
-                local_video_rtp_port = int(new_video_reservation.ports[1])
+                new_video_stream = acquire_leg_video(hass, call_id, call_id)
+                local_video_rtp_port = new_video_stream.local_port
             except (OSError, RuntimeError) as err:
                 _LOGGER.warning(
                     "SIP video re-INVITE could not allocate RTP call_id=%s: %s",
@@ -729,14 +1029,8 @@ async def _async_prepare_media_update(
         )
 
         def _release_staged_video() -> None:
-            nonlocal new_video_reservation
-            if new_video_reservation is None or new_video_media_committed:
-                return
-            for sock in (new_video_rtp_socket, new_video_rtcp_socket):
-                if sock is not None:
-                    sock.close()
-            new_video_reservation.release()
-            new_video_reservation = None
+            # Only the leg's terminal cleanup releases this stable allocation.
+            pass
 
         try:
             answer = build_answer_directional(
@@ -755,18 +1049,45 @@ async def _async_prepare_media_update(
             _release_staged_video()
             raise
 
-        async def _commit_softphone_update() -> None:
-            nonlocal new_video_media_committed
+        from .sip_bridge import acquire_leg_audio
+        audio_leg = media.get("audio_leg") or acquire_leg_audio(hass, previous, local_rtp_port,
+            call_id=call_id, reservation=media.get("rtp_reservation"))
+        media["audio_leg"] = audio_leg
+        try:
+            audio_update = audio_leg.prepare_media_update(updated)
+        except (ValueError, RuntimeError):
+            _release_staged_video()
+            return SipInviteResult(488, "Not Acceptable Here")
+        video_update = None
+        try:
+            if video_session is not None and not video_session.removed:
+                from .video_receive_generation import prepare_video_session_update
+                video_update = await prepare_video_session_update(video_session, updated,
+                    local_direction=video_direction)
+        except BaseException:
+            audio_update.discard()
+            _release_staged_video()
+            raise
+
+        def _validate_softphone_update():
             if not registry.is_generation_current(call_id, call_generation):
                 raise RuntimeError(
                     "SIP softphone media update belongs to a terminated call"
                 )
-            if new_video_reservation is not None:
+            if registry.resource_for(call_id, "softphone_media") is not media:
+                raise RuntimeError("The browser media connection changed during offer preparation")
+            audio_update.validate()
+            if video_update is not None:
+                video_update.validate()
+
+        async def _commit_softphone_update() -> None:
+            _validate_softphone_update()
+            audio_update.commit(notify=False)
+            if new_video_stream is not None:
                 media["local_video_rtp_port"] = local_video_rtp_port
-                media["video_rtp_reservation"] = new_video_reservation
-                media["video_rtp_socket"] = new_video_rtp_socket
-                media["video_rtcp_socket"] = new_video_rtcp_socket
-                new_video_media_committed = True
+                media["video_stream"] = new_video_stream
+                media["video_rtp_socket"] = new_video_stream.rtp_socket
+                media["video_rtcp_socket"] = new_video_stream.rtcp_socket
             media["invite"] = updated
             media["video_direction"] = video_direction
             if audio_session is not None:
@@ -781,28 +1102,18 @@ async def _async_prepare_media_update(
                         dtmf_format.events if dtmf_format is not None else frozenset()
                     ),
                 )
-            if video_session is not None and updated_video is not None:
+            if video_update is not None:
                 registry.clear_video_parameter_sets(call_id)
-                commit_video_session_update(
-                    video_session,
-                    updated,
-                    local_direction=video_direction,
-                )
-            elif video_session is not None:
-                # RFC 3264 section 8.2: a port-zero re-offer removes the
-                # stream.  Wake the media owner so RTP/RTCP and the video
-                # WebSocket are closed without ending the audio dialog.
-                video_session.removed = True
-                video_session.media_generation += 1
-                video_session.update_event.set()
+                video_update.commit()
+            else:
+                media_owner = registry.get_leg_media(call_id, previous.call_id)
+                if media_owner is not None and media_owner.video is not None:
+                    from .video_media_leg import video_leg
+                    video_leg(media_owner.video).accept(invite_video_rtp_peer(updated)
+                        if updated_video is not None else None)
+            audio_update.finish()
             if updated_video is None:
-                for key in ("video_rtp_socket", "video_rtcp_socket"):
-                    sock = media.pop(key, None)
-                    if sock is not None and video_session is None:
-                        sock.close()
-                reservation = media.pop("video_rtp_reservation", None)
-                if reservation is not None:
-                    reservation.release()
+                _release_video_media_reservation(media)
                 media["local_video_rtp_port"] = 0
             media["video_failure_reason"] = ""
             store = _ha_softphone_store(hass, media_endpoint_id)
@@ -843,16 +1154,22 @@ async def _async_prepare_media_update(
                     ),
                     "session",
                 )
+            if video_update is not None:
+                await video_update.finalize()
 
         async def _rollback_softphone_update() -> None:
+            if video_update is not None:
+                await video_update.rollback()
+            audio_update.discard()
             _release_staged_video()
 
         return SipInviteResult(
             200,
             "OK",
             answer_sdp=answer, media_contract=updated,
-            commit=_commit_softphone_update,
+            commit=audio_update.guarded(_commit_softphone_update),
             rollback=_rollback_softphone_update,
+            validate=_validate_softphone_update,
         )
 
     relay = registry.resource_for(call_id, "relay")
@@ -870,90 +1187,58 @@ async def _async_prepare_media_update(
         return SipInviteResult(481, "Call/Transaction Does Not Exist")
     call_generation = session.generation
     if isinstance(relay, LocalCallMedia):
-        # Local applications terminate media here; they are stored under
-        # the registry's generic media-owner slot for common teardown, but it
-        # is not a two-leg RTP relay. A retained parked video child keeps its
-        # port inactive; other applications still decline video with port zero.
-        video = getattr(relay, "video_relay", None)
-        video_update = source_peer = application = None
+        from .media_leg_updates import prepare_application_leg_update
+        from .video_media_leg import VideoHoldConnection
+        previous_source = relay.invite
+        application = registry.resource_for(call_id, "parking")
+
+        def validate():
+            if (not registry.is_generation_current(call_id, call_generation)
+                    or registry.resource_for(call_id, "relay") is not relay
+                    or relay.invite is not previous_source
+                    or application is not None and registry.resource_for(call_id, "parking") is not application):
+                raise RuntimeError("The local application media owner changed")
+
+        prepared = None
         try:
-            previous_media_invite = getattr(relay, "invite", None)
-            commit_assist = relay.prepare_media_update(updated)
-            if video is not None:
-                from .local_application import prepare_held_application_video_update
-                if updated.video_format is None:
-                    raise ValueError("A held application retains its existing video stream")
-                source_peer = invite_video_rtp_peer(updated)
-                video_update = await prepare_held_application_video_update(relay, source_peer)
-                application = registry.resource_for(call_id, "parking")
-            answer = build_answer_directional(
-                local_ip,
-                local_ip,
-                int(relay.local_rtp_port),
-                updated.send_format,
-                updated.recv_format,
-                recv_formats=updated.recv_formats, send_formats=updated.send_formats,
-                audio_rtcp=updated.audio_rtcp_min_interval > 0, remote_sdp=updated.remote_sdp, dtmf_direction=getattr(updated, "dtmf_direction", None),
-                audio_direction=updated.local_audio_direction,
-                video_port=(video_update.answer_video_rtp_port if video_update is not None else 0),
-                video_format=updated.answer_video_format,
-                video_direction="inactive",
-            )
-        except (RuntimeError, TypeError, ValueError) as err:
-            if video_update is not None:
-                await async_wait_for_cleanup(asyncio.create_task(video_update.rollback(), name="voip-held-video-rollback"))
-            _LOGGER.warning(
-                "SIP local application media update rejected call_id=%s reason=%s",
-                call_id,
-                err,
-            )
+            prepared = await prepare_application_leg_update(hass, call_id, previous, updated,
+                local_offer=method == "LOCAL_OFFER", validate_owner=validate)
+            accepted = prepared.media_contract
+            answer = build_answer_directional(local_ip, local_ip, relay.local_rtp_port,
+                accepted.send_format, accepted.recv_format,
+                recv_formats=accepted.recv_formats, send_formats=accepted.send_formats,
+                audio_rtcp=accepted.audio_rtcp_min_interval > 0, remote_sdp=accepted.remote_sdp,
+                dtmf_direction=accepted.dtmf_direction, audio_direction=accepted.local_audio_direction,
+                video_port=prepared.answer_video_rtp_port or 0,
+                video_format=accepted.answer_video_format or updated.answer_video_format,
+                video_direction="inactive")
+        except (RuntimeError, TypeError, ValueError):
+            if prepared is not None:
+                await async_wait_for_cleanup(asyncio.create_task(prepared.rollback(), name="voip-application-offer-discard"))
             return SipInviteResult(488, "Not Acceptable Here")
+        except BaseException:
+            if prepared is not None:
+                await async_wait_for_cleanup(asyncio.create_task(prepared.rollback(), name="voip-application-offer-discard"))
+            raise
 
-        def _require_assist_current() -> None:
-            if not registry.is_generation_current(call_id, call_generation):
-                raise RuntimeError(
-                    "SIP local application media update belongs to a terminated call"
-                )
-            if registry.resource_for(call_id, "relay") is not relay:
-                raise RuntimeError("SIP local application media owner changed before commit")
-            if getattr(relay, "invite", None) is not previous_media_invite:
-                raise RuntimeError("SIP local application media revision changed before commit")
-            if getattr(relay, "video_relay", None) is not video:
-                raise RuntimeError("SIP held application video child changed before commit")
-            if application is not None and registry.resource_for(call_id, "parking") is not application:
-                raise RuntimeError("SIP parked application owner changed before commit")
+        async def commit():
+            await prepared.commit()
+            relay.update_source(accepted)
+            owner = registry.get_leg_media(call_id, previous.call_id)
+            stream = owner.video if owner is not None else None
+            consumer = stream.attachment.owner if stream is not None and stream.attachment is not None else None
+            relay.video_hold = consumer if isinstance(consumer, VideoHoldConnection) else None
+            if application is not None:
+                application.invite = accepted
+            if registry.artifact_for(call_id, "pending_invite") is not None:
+                registry.set_pending_invite(call_id, accepted)
 
-        async def _commit_assist_update() -> None:
-            _require_assist_current()
-            if video_update is not None:
-                await video_update.commit()
-                _require_assist_current()
-            commit_assist()
-            if video_update is not None:
-                if application is not None:
-                    application.video_source = source_peer
-                    application.invite = updated
-                if registry.artifact_for(call_id, "pending_invite") is not None:
-                    registry.set_pending_invite(call_id, updated)
-            _LOGGER.info(
-                "SIP local application %s committed call_id=%s remote_rtp=%s:%s "
-                "audio_direction=%s video=%s",
-                method,
-                call_id,
-                updated.remote_rtp_host,
-                updated.remote_rtp_port,
-                updated.remote_audio_direction,
-                "held" if video_update is not None else "declined",
-            )
+        return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=accepted,
+            commit=commit, rollback=prepared.rollback, on_committed=prepared.on_committed,
+            validate=prepared.validate)
 
-        return SipInviteResult(
-            200,
-            "OK",
-            answer_sdp=answer, media_contract=updated,
-            commit=_commit_assist_update,
-            rollback=(video_update.rollback if video_update is not None else None),
-        )
-
+    if side is None:
+        return SipInviteResult(488, "Not Acceptable Here")
     right_peer = getattr(relay, opposite)
     audio_direction = constrained_media_direction(
         updated.remote_audio_direction,
@@ -978,16 +1263,27 @@ async def _async_prepare_media_update(
         )
     )
     video_relay_missing = updated.video_format is not None and video_relay is None
-    stage_right_direction = side == "right" and video_direction_changed and not video_presence_changed and not video_relay_missing
-    if video_presence_changed or video_relay_missing or (video_direction_changed and side != "right"):
-        if side == "right":
-            return SipInviteResult(488, "Not Acceptable Here")
+    stage_direction = video_direction_changed and not video_presence_changed and not video_relay_missing
+    needs_peer_direction = False
+    if updated.video_format is not None and video_relay is not None:
+        peer = getattr(video_relay, opposite)
+        needs_peer_direction = (
+            remote_can_send(updated.video_format) and not updated.remote_video_connection_held
+            and not remote_can_receive(peer.video_format, connection_held=peer.connection_held)
+            or remote_can_receive(updated.video_format, connection_held=updated.remote_video_connection_held)
+            and not remote_can_send(peer.video_format)
+            or video_direction_changed and video_relay.transcoding
+                and (updated.video_format.direction == "inactive" or updated.remote_video_connection_held)
+        )
+    if video_presence_changed or video_relay_missing or needs_peer_direction:
         return await _prepare_bridge_video_contract_change(
             hass,
             local_ip,
             previous,
             updated,
-            relay,
+            relay, validate_owner=validate_owner,
+            opposite_video_send_format=opposite_video_send_format,
+            opposite_video_receive_format=opposite_video_receive_format,
         )
     if updated.video_format is not None:
         if video_relay is None:
@@ -997,9 +1293,12 @@ async def _async_prepare_media_update(
             )
             return SipInviteResult(488, "Not Acceptable Here")
         planned_directions = None
-        if stage_right_direction:
+        if stage_direction:
             try:
-                planned_directions = video_relay.transcode_directions_for(video_relay.left, invite_video_rtp_peer(updated))
+                proposed = negotiated_video_rtp_peer(updated)
+                planned_directions = video_relay.transcode_directions_for(
+                    proposed if side == "left" else video_relay.left,
+                    proposed if side == "right" else video_relay.right)
             except (TypeError, ValueError):
                 return SipInviteResult(488, "Not Acceptable Here")
             if planned_directions and video_relay._transcode_hass is None:
@@ -1048,7 +1347,10 @@ async def _async_prepare_media_update(
         local_video_port = int(getattr(video_relay, f"{side}_port"))
     # Retention and changed receiver bounds were resolved by the leg engine.
     previous_audio_peer = getattr(relay, side)
-    next_audio_peer = invite_rtp_peer(updated)
+    updated = _bridge_answer_contract(updated, audio_direction=audio_direction,
+        video_direction=video_direction, video_port=local_video_port,
+        video_answer=updated.answer_video_format)
+    next_audio_peer = negotiated_audio_rtp_peer(updated)
     answer = build_answer_directional(
         local_ip,
         local_ip,
@@ -1056,34 +1358,61 @@ async def _async_prepare_media_update(
         next_audio_peer.outbound_rtp_format,
         next_audio_peer.inbound_rtp_format,
         recv_formats=next_audio_peer.inbound_rtp_formats, send_formats=next_audio_peer.outbound_rtp_formats,
-        audio_rtcp=updated.audio_rtcp_min_interval > 0, remote_sdp=updated.remote_sdp, dtmf_direction=getattr(updated, "dtmf_direction", None),
+        audio_rtcp=updated.audio_rtcp_min_interval > 0, remote_sdp=_remote_offer_sdp(updated), dtmf_direction=getattr(updated, "dtmf_direction", None),
         audio_direction=audio_direction,
         video_port=local_video_port,
         video_format=updated.answer_video_format,
         video_direction=video_direction,
     )
-    commit_video_generation = rollback_video_generation = None
+    audio_leg = getattr(relay, f"{side}_media")
+    previous_audio_contract = audio_leg.contract
+    previous_video_left = video_relay.left if video_relay is not None else None
+    previous_video_right = video_relay.right if video_relay is not None else None
+    next_video_peer = (negotiated_video_rtp_peer(updated)
+        if video_relay is not None and updated.video_format is not None else None)
+    next_video_left = next_video_peer if side == "left" else previous_video_left
+    next_video_right = next_video_peer if side == "right" else previous_video_right
     commit_audio = None
+    commit_video_generation = rollback_video_generation = None
+
+    def _require_relay_current():
+        if validate_owner is not None and validate_owner() is False:
+            raise RuntimeError("The source media ownership changed")
+        if (not registry.is_generation_current(call_id, call_generation)
+                or registry.resource_for(call_id, "relay") is not relay
+                or getattr(relay, f"{side}_media") is not audio_leg
+                or audio_leg.contract is not previous_audio_contract
+                or relay.video_relay is not video_relay
+                or video_relay is not None and (
+                    video_relay.left is not previous_video_left
+                    or video_relay.right is not previous_video_right)):
+            raise RuntimeError("SIP relay media owner changed before commit")
+
+    def validate():
+        _require_relay_current()
+        commit_audio.validate()
+        if commit_video_generation is not None:
+            commit_video_generation.validate()
+
+    def publish_audio():
+        validate()
+        commit_audio.commit(notify=False)
+
     try:
-        commit_audio = relay.prepare_peer_reconfiguration(side, next_audio_peer)
-        next_video_peer = invite_video_rtp_peer(updated) if video_relay is not None and updated.video_format is not None else None
-        previous_video_peer = getattr(video_relay, side) if video_relay is not None else None
-        commit_video = (
-            video_relay.prepare_peer_reconfiguration(
-                side, next_video_peer
-            )
-            if video_relay is not None and updated.video_format is not None
-            else None
-        )
-        if stage_right_direction:
+        commit_audio = audio_leg.prepare_media_update(updated)
+        if next_video_peer is not None:
             from .bridge_media_updates import prepare_owned_video_generation
-            _commit_stage, undo_stage = video_relay.stage_peer_reconfiguration("right", next_video_peer)
+            undos = []
             try:
+                for peer_side, peer in (("left", next_video_left), ("right", next_video_right)):
+                    _, undo = video_relay.stage_peer_reconfiguration(peer_side, peer)
+                    undos.append(undo)
                 commit_video_generation, rollback_video_generation = await prepare_owned_video_generation(
-                    registry, session, video_relay, left=video_relay.left, right=next_video_peer,
-                    compensate_committed=True)
+                    registry, session, video_relay, left=next_video_left, right=next_video_right,
+                    before_commit=publish_audio, after_commit=commit_audio.finish)
             except BaseException:
-                undo_stage()
+                for undo in reversed(undos):
+                    undo()
                 raise
     except BaseException as error:
         discard_peer_reconfiguration(commit_audio)
@@ -1091,53 +1420,58 @@ async def _async_prepare_media_update(
             return SipInviteResult(488, "Not Acceptable Here")
         raise
 
-    audio_committed = video_committed = False
-
-    def _require_relay_current(*, video_committed=False) -> None:
-        if not registry.is_generation_current(call_id, call_generation):
-            raise RuntimeError(
-                "SIP relay media update belongs to a terminated call"
-            )
-        if registry.resource_for(call_id, "relay") is not relay or getattr(relay, side) is not previous_audio_peer or (
-            video_relay is not None
-            and previous_video_peer is not None
-            and (getattr(relay, "video_relay", None) is not video_relay
-                or getattr(video_relay, side) is not (next_video_peer if video_committed else previous_video_peer))
-        ):
-            raise RuntimeError("SIP relay media owner changed before commit")
-
     async def _commit_relay_update() -> None:
-        nonlocal audio_committed, video_committed
-        async with getattr(relay, "media_reconfiguration_guard", nullcontext)():
-            _require_relay_current()
+        async with relay.media_reconfiguration_guard():
+            validate()
             if commit_video_generation is not None:
                 await commit_video_generation()
-                video_committed = True
-                _require_relay_current(video_committed=True)
-            elif commit_video is not None:
-                commit_video()
-                video_committed = True
-            commit_audio()
-            audio_committed = True
+            else:
+                publish_audio()
+                commit_audio.finish()
 
     async def _rollback_relay_update() -> None:
-        nonlocal audio_committed, video_committed
-        discard_peer_reconfiguration(commit_audio)
+        commit_audio.discard()
         if rollback_video_generation is not None:
             await rollback_video_generation()
-        if not audio_committed and not video_committed:
+        if not commit_audio.applied:
             return
-        async with getattr(relay, "media_reconfiguration_guard", nullcontext)():
+        async with relay.media_reconfiguration_guard():
             if (not registry.is_generation_current(call_id, call_generation)
-                    or registry.resource_for(call_id, "relay") is not relay):
+                    or registry.resource_for(call_id, "relay") is not relay
+                    or audio_leg.contract is not commit_audio.contract
+                    or relay.video_relay is not video_relay):
                 return
-            if video_committed and rollback_video_generation is None and getattr(video_relay, side) is next_video_peer:
-                video_relay.prepare_peer_reconfiguration(side, previous_video_peer)()
-                video_committed = False
-            if audio_committed and getattr(relay, side) is next_audio_peer:
-                relay.prepare_peer_reconfiguration(side, previous_audio_peer)()
-                audio_committed = False
+            restore_audio = audio_leg.prepare_media_update(previous_audio_contract)
+            restore_video = None
+            undos = []
+            try:
+                video_changed = (video_relay is not None
+                    and video_relay.left is next_video_left and video_relay.right is next_video_right)
+                if video_changed:
+                    from .bridge_media_updates import prepare_owned_video_generation
+                    for peer_side, peer in (("left", previous_video_left), ("right", previous_video_right)):
+                        _, undo = video_relay.stage_peer_reconfiguration(peer_side, peer)
+                        undos.append(undo)
+                    def publish_restore():
+                        if (audio_leg.contract is not commit_audio.contract
+                                or registry.resource_for(call_id, "relay") is not relay):
+                            raise RuntimeError("The accepted media revision was superseded during rollback")
+                        restore_audio.commit(notify=False)
+                    publish_video, restore_video = await prepare_owned_video_generation(
+                        registry, session, video_relay, left=previous_video_left, right=previous_video_right,
+                        before_commit=publish_restore, after_commit=restore_audio.finish)
+                    await publish_video()
+                elif (video_relay is None or video_relay.left is previous_video_left
+                        and video_relay.right is previous_video_right):
+                    restore_audio.commit()
+            except BaseException:
+                if restore_video is not None:
+                    await restore_video()
+                raise
+            finally:
+                for undo in reversed(undos):
+                    undo()
+                restore_audio.discard()
 
-    return SipInviteResult(
-        200, "OK", answer_sdp=answer, media_contract=updated, commit=_commit_relay_update, rollback=_rollback_relay_update
-    )
+    return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=updated,
+        commit=_commit_relay_update, rollback=_rollback_relay_update, validate=validate)

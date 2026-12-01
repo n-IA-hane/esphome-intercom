@@ -1,5 +1,7 @@
 """Actual UDP witnesses for shared sequences and retained media continuity."""
 
+from custom_components.voip_stack.media_leg import MediaStream
+
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -13,10 +15,11 @@ from custom_components.voip_stack.core import rtp, sdp, video_rtcp
 from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
 from custom_components.voip_stack.core.sip_stun import is_stun_message
-from custom_components.voip_stack.rtp_audio_handoff import RtpAudioHandoff
 from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
 from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay, audio_reconfiguration_guard
 from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
+
+from .permanent_media_support import make_relay, close_relay
 
 pytestmark = [pytest.mark.ha, pytest.mark.usefixtures("socket_enabled")]
 
@@ -30,21 +33,19 @@ def udp_socket():
 
 @asynccontextmanager
 async def audio_path(fmt, *, events=False):
-    left, right, left_bound, right_bound = (udp_socket() for _ in range(4))
+    left, right = udp_socket(), udp_socket()
     peers = [RtpPeer("127.0.0.1", sock.getsockname()[1], fmt.payload_type,
         fmt.audio_format, rtp_format=fmt, send_rtp_format=fmt, inbound_rtp_formats=(fmt,), outbound_rtp_formats=(fmt,),
         dtmf_payload_type=101 if events else None, dtmf_clock_rate=8000,
         send_dtmf_payload_type=110 if events else None) for sock in (left, right)]
     observed = []
-    relay = SipRtpRelay(left=peers[0], right=peers[1],
-        left_port=left_bound.getsockname()[1], right_port=right_bound.getsockname()[1],
+    relay = make_relay(peers[0], peers[1],
         on_dtmf=lambda side, digit, transport: observed.append((side, digit, transport)))
-    relay.adopt_audio_sockets((left_bound, right_bound))
     try:
         await relay.start()
         yield relay, left, right, observed
     finally:
-        await relay.stop()
+        await close_relay(relay)
         left.close()
         right.close()
 
@@ -77,7 +78,7 @@ async def test_rx_counts_each_admitted_packet_while_resampling_accumulates_a_fra
             0x1234, payload)) for number in range(2)]
         await loop.sock_sendto(left, packets[0], ("127.0.0.1", relay.left_port))
         async with asyncio.timeout(1):
-            while relay._receive_states["left"].highest != 1:
+            while relay.left_media.receiver.receive_state.highest != 1:
                 await asyncio.sleep(0)
         assert relay.left_rx_packets == 1
         assert relay.left_rx_bytes == len(packets[0])
@@ -106,8 +107,8 @@ async def test_first_different_clock_dtmf_after_four_thousand_audio_packets(rate
             assert forwarded.payload == payload
         await exchange(left, event(4002, 400000, 2), relay.left_port, right)
         assert [row[1] for row in observed] == ["1", "2"]
-        assert relay._receive_states["left"].highest == 4002
-        decoder = relay._dtmf_decoders["left"]
+        assert relay.left_media.receiver.receive_state.highest == 4002
+        decoder = relay.left_media.dtmf_decoder
         assert decoder.decode_report(event(4002, 400000, 2)) is None
         ended = decoder.decode_report(event(4003, 400000, 2, flags=138, duration=160))
         assert ended is not None and ended.end and not ended.first
@@ -119,19 +120,20 @@ async def test_retired_pcm_debt_drains_then_udp_payload_relay_is_bit_exact():
     old = list(range(240))
     fresh = list(range(240, 480))
     async with audio_path(fmt) as (relay, left, right, _observed):
-        converter = PcmFrameConverter(fmt.audio_format, fmt.audio_format)
-        assert converter.convert(struct.pack("<240h", *old)) == []
-        state = RtpAudioHandoff(RtpAudioReceiver(fmt), RtpPayloadEncoder(fmt), None,
-            rtp.AudioRtpSenderState(501, 123456, 0xBEEF, 48000), converter,
-            "127.0.0.1", left.getsockname()[1])
-        async with audio_reconfiguration_guard(relay):
-            relay.adopt_audio_state("left", state)
+        # Prime the actual peer source, then retain a half quantum on this
+        # same leg. No route changes and no codec or socket ownership move.
+        await exchange(right, rtp.build_packet(rtp.RtpPacket(96, 9, 9520, 0xAABB,
+            struct.pack("!480h", *([500] * 480)))), relay.right_port, left)
+        target = relay.left_media
+        target.sender.sequence, target.sender.timestamp, target.sender.ssrc = 501, 123456, 0xBEEF
+        assert target.send_pcm(struct.pack("<240h", *old), fmt.audio_format) == 0
+        assert target.has_pending_pcm and target.pending_native_pcm_bytes == 480
         first = rtp.build_packet(rtp.RtpPacket(96, 10, 10000, 0xAABB,
             struct.pack("!240h", *fresh)))
         forwarded = await exchange(right, first, relay.right_port, left)
         assert forwarded.payload == struct.pack("!480h", *(old + fresh))
         assert (forwarded.sequence, forwarded.timestamp, forwarded.ssrc) == (501, 123456, 0xBEEF)
-        assert not relay.right_to_left.has_pending_pcm
+        assert not relay.left_media.has_pending_pcm
         raw = struct.pack("!480h", *([4321] * 480))
         packet = rtp.build_packet(rtp.RtpPacket(96, 11, 10240, 0xAABB, raw))
         with patch.object(relay.right_decoder, "decode_rtp", wraps=relay.right_decoder.decode_rtp) as decode:
@@ -145,14 +147,20 @@ async def test_retired_pcm_debt_drains_then_udp_payload_relay_is_bit_exact():
 async def test_adopted_compatible_encoded_payload_is_not_decoded_again(encoding, pt, rate, channels):
     fmt = sdp.RtpPcmFormat(pt, encoding, rate, channels, 20, max_frame_ms=20)
     async with audio_path(fmt) as (relay, left, right, _observed):
-        sender = rtp.AudioRtpSenderState(31, 48000, 0xABCD, fmt.rtp_clock_rate)
-        retained_encoder = RtpPayloadEncoder(fmt)
-        state = RtpAudioHandoff(RtpAudioReceiver(fmt), retained_encoder, None, sender,
-            PcmFrameConverter(fmt.audio_format, fmt.audio_format), "127.0.0.1", left.getsockname()[1])
+        owner = relay.left_media
+        sender = owner.sender
+        sender.sequence, sender.timestamp, sender.ssrc = 31, 48000, 0xABCD
+        retained_encoder, retained_receiver = owner.encoder, owner.receiver
+        # Switching the consumer preserves both native codec objects.
+        browser = owner.connect_pcm("browser", lambda *_: None)
+        resumed = SipRtpRelay(left_media=owner, right_media=relay.right_media)
         remote = RtpPayloadEncoder(fmt)
         try:
-            async with audio_reconfiguration_guard(relay):
-                relay.adopt_audio_state("left", state)
+            await resumed.start()
+            await relay.stop()
+            assert not browser.current
+            assert owner.receiver is retained_receiver and owner.encoder is retained_encoder
+            relay = resumed
             pcm = struct.pack(f"<{fmt.audio_format.nominal_frame_bytes // 2}h",
                               *([2400] * (fmt.audio_format.nominal_frame_bytes // 2)))
             payload = remote.encode(pcm)
@@ -163,6 +171,7 @@ async def test_adopted_compatible_encoded_payload_is_not_decoded_again(encoding,
             assert received.payload == payload and relay.right_to_left_passthrough
             assert received.ssrc == 0xABCD and received.sequence == 31
         finally:
+            await resumed.stop()
             remote.close()
 
 
@@ -174,8 +183,8 @@ async def test_pure_video_udp_has_no_startup_feedback_and_forwards_receiver_pli(
     relay = SipVideoRtpRelay(left=VideoRtpPeer("127.0.0.1", peers[0].getsockname()[1],
         peers[1].getsockname()[1], formats[0]), right=VideoRtpPeer("127.0.0.1",
         peers[2].getsockname()[1], peers[3].getsockname()[1], formats[1]),
-        left_port=bound[0].getsockname()[1], right_port=bound[2].getsockname()[1],
-        left_socket=bound[0], left_rtcp_socket=bound[1], right_socket=bound[2], right_rtcp_socket=bound[3])
+        left_stream=MediaStream(bound[0].getsockname()[1], rtp_socket=bound[0], rtcp_socket=bound[1]), right_stream=MediaStream(bound[2].getsockname()[1], rtp_socket=bound[2], rtcp_socket=bound[3]),
+           )
     right_rtcp_port = bound[3].getsockname()[1]
     try:
         await relay.start()
@@ -199,5 +208,6 @@ async def test_pure_video_udp_has_no_startup_feedback_and_forwards_receiver_pli(
         assert relay.rtcp_forwarded == 1
     finally:
         await relay.stop()
+        await asyncio.gather(relay.left_stream.close(), relay.right_stream.close())
         for sock in peers:
             sock.close()

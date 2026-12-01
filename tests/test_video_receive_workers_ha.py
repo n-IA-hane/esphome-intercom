@@ -1,7 +1,7 @@
 """Run the extracted receive processors through their production interfaces."""
 
 import asyncio
-from dataclasses import fields
+from dataclasses import fields, replace
 import struct
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from custom_components.voip_stack.core import rtp, sdp, video_rtcp
-from custom_components.voip_stack.core.video_rtp import RtpSenderState, VideoAccessUnit
+from custom_components.voip_stack.core.video_rtp import JpegDepacketizer, RtpSenderState, VideoAccessUnit
 from custom_components.voip_stack.video_receive import VideoReceiveHooks, VideoReceiveWorkers
 from custom_components.voip_stack.video_receive_diagnostics import VideoDiagnosticHooks, VideoReceiveDiagnostics
 from custom_components.voip_stack.video_receive_generation import VideoGenerationHooks, VideoGenerationUpdates
@@ -52,6 +52,9 @@ async def processing():
         remote_rtp_host="192.0.2.1", remote_rtp_port=40000,
         remote_rtcp_host="198.51.100.2", remote_rtcp_port=45000, remote_rtcp_mux=False,
         signaling_host="192.0.2.1", video_format=sdp.RtpVideoFormat(payload_type=103, encoding="VP8"), local_direction="sendrecv")
+    from custom_components.voip_stack.media_leg import MediaStream
+    session.media_stream = MediaStream(session.local_rtp_port)
+    session.media_attachment = session.media_stream.prepare_consumer(session, lambda *_args: None).commit()
     source = RtpSenderState.create(clock_rate=90000, now=asyncio.get_running_loop().time())
     state = VideoReceiveState(VideoReceiveRoute.from_session(session), session.browser_receive_format,
         view._make_video_depacketizer(session.call_id, session.browser_receive_format, None, ()),
@@ -66,6 +69,109 @@ def generation(lab):
         lab.access_units, lab.ws, lab.send_lock, lab.rtp_lock, lab.source.clock, lab.closed,
         lab.updated, lab.stored, VideoGenerationHooks(view._video_pipeline_signature,
             view._video_negotiation_payload, view._make_video_depacketizer))
+
+
+def accepted_video(session, **changes):
+    values = dict(video_format=session.send_video_format, send_video_format=session.send_video_format,
+        recv_video_format=session.recv_video_format, remote_video_rtp_host=session.remote_rtp_host,
+        remote_video_rtp_port=session.remote_rtp_port, remote_video_rtcp_host=session.remote_rtcp_host,
+        remote_video_rtcp_port=session.remote_rtcp_port, remote_video_rtcp_mux=session.remote_rtcp_mux,
+        remote_video_payload_types=session.remote_video_payload_types,
+        remote_video_connection_held=session.remote_connection_held, source_host=session.signaling_host)
+    values.update(changes)
+    return SimpleNamespace(**values)
+
+
+async def test_refresh_rechecks_generation_after_waiting_for_rtp_writer(processing):
+    lab = processing
+    updates = generation(lab)
+    await lab.rtp_lock.acquire()
+    lab.session.media_generation = 1
+    lab.session.remote_rtp_port = 42000
+    applying = asyncio.create_task(updates.refresh(1))
+    try:
+        await until(updates.media_reset_lock.locked)
+        lab.session.media_generation = 2
+        lab.session.remote_rtp_port = 43000
+        lab.rtp_lock.release()
+        assert await applying
+        assert lab.state.applied_media_generation == lab.session.media_generation == 2
+        assert lab.state.route.rtp_destination() == ("192.0.2.1", 43000)
+    finally:
+        if lab.rtp_lock.locked():
+            lab.rtp_lock.release()
+        if not applying.done():
+            applying.cancel()
+        await asyncio.gather(applying, return_exceptions=True)
+
+
+async def test_prepared_decoder_and_route_commit_in_the_same_worker_generation(processing):
+    lab = processing
+    updates = lab.session.generation_updates = generation(lab)
+    jpeg = sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", max_framerate=7)
+    candidate = accepted_video(lab.session, video_format=jpeg, send_video_format=jpeg,
+        recv_video_format=jpeg, remote_video_rtp_port=43000, remote_video_rtcp_port=44000)
+    before = lab.session.video_format, lab.state.depacketizer, lab.state.applied_media_generation
+    await lab.rtp_lock.acquire()
+    preparing = asyncio.create_task(updates.prepare(candidate, local_direction="recvonly"))
+    try:
+        await until(updates.media_reset_lock.locked)
+        assert (lab.session.video_format, lab.state.depacketizer, lab.state.applied_media_generation) == before
+        lab.rtp_lock.release()
+        prepared = await preparing
+        assert (lab.session.video_format, lab.state.depacketizer, lab.state.applied_media_generation) == before
+        prepared.validate()
+        prepared.commit()
+        assert lab.session.video_format is jpeg and lab.session.local_direction == "recvonly"
+        assert lab.state.applied_media_generation == lab.session.media_generation == 1
+        assert lab.state.route.rtp_destination() == ("192.0.2.1", 43000)
+        assert lab.state.route.remote_rtcp_port == 44000
+        assert isinstance(lab.state.depacketizer, JpegDepacketizer)
+        assert not lab.rtp_lock.locked() and not updates.media_reset_lock.locked()
+        await prepared.finalize()
+    finally:
+        if lab.rtp_lock.locked():
+            lab.rtp_lock.release()
+        if not preparing.done():
+            preparing.cancel()
+        await asyncio.gather(preparing, return_exceptions=True)
+
+
+async def test_prepared_worker_rejects_replaced_consumer_without_closing_its_leg(processing):
+    lab = processing
+    updates = lab.session.generation_updates = generation(lab)
+    prepared = await updates.prepare(accepted_video(lab.session), local_direction="recvonly")
+    replacement = lab.session.media_stream.prepare_consumer(object(), lambda *_args: None).commit()
+    try:
+        with pytest.raises(RuntimeError, match="generation changed"):
+            prepared.commit()
+        assert replacement.current and not lab.session.media_stream.closed
+        assert lab.session.media_generation == lab.state.applied_media_generation == 0
+    finally:
+        await prepared.rollback()
+    assert not lab.rtp_lock.locked() and not updates.media_reset_lock.locked()
+
+
+async def test_failed_candidate_decoder_keeps_previous_worker_usable(processing):
+    lab = processing
+    updates = lab.session.generation_updates = generation(lab)
+    lab.session.transcoding_enabled = True
+    started = asyncio.Event()
+    async def unavailable(_candidate):
+        started.set()
+        await asyncio.sleep(0)
+        raise RuntimeError("injected decoder preparation failure")
+    updates.hooks = replace(updates.hooks, prepare_pipeline=unavailable)
+    incompatible = sdp.RtpVideoFormat(payload_type=96, encoding="H263")
+    previous = lab.session.video_format, lab.state.depacketizer
+    with pytest.raises(RuntimeError, match="decoder preparation"):
+        await updates.prepare(accepted_video(lab.session, recv_video_format=incompatible),
+            local_direction="sendrecv")
+    assert started.is_set()
+    assert (lab.session.video_format, lab.state.depacketizer) == previous
+    assert lab.session.media_generation == lab.state.applied_media_generation == 0
+    assert lab.session.media_attachment.current
+    assert not lab.rtp_lock.locked() and not updates.media_reset_lock.locked()
 
 
 def feedback(lab):
@@ -318,7 +424,7 @@ async def test_nonfatal_keepalive_failure_is_counted_and_keeps_the_shared_source
     lab = processing
     transport = DatagramBoundary()
     transport.failures = 2
-    sender = SimpleNamespace(sequence=lab.source.sequence, last_regular_rtp_tx_at=0)
+    sender = SimpleNamespace(sequence=lab.source.sequence, last_regular_rtp_tx_at=0, source=lab.source, transport=transport)
     observations = []
     def store():
         observations.append(lab.state.counters["video_keepalive_task_errors"])

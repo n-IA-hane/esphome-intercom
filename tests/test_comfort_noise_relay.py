@@ -5,6 +5,8 @@ import socket
 
 import pytest
 
+from .permanent_media_support import make_relay, close_relay
+
 from .voip_phase1_support import _load_intercom_module, rtp, sdp, sip_rtp_bridge
 
 Receiver = _load_intercom_module("rtp_audio_receiver").RtpAudioReceiver
@@ -42,7 +44,6 @@ async def test_real_udp_cn_period_stops_on_primary_and_teardown_then_second_call
     for sock in (source, destination):
         sock.bind(("127.0.0.1", 0))
         sock.setblocking(False)
-    released = []
     relay_ports = (0, 0)
     try:
         for call in range(2):
@@ -50,8 +51,8 @@ async def test_real_udp_cn_period_stops_on_primary_and_teardown_then_second_call
                 rtp_format=primary, send_rtp_format=primary, inbound_rtp_formats=(primary, cn))
             right = sip_rtp_bridge.RtpPeer("127.0.0.1", destination.getsockname()[1], 0, primary.audio_format,
                 rtp_format=primary, send_rtp_format=primary)
-            relay = sip_rtp_bridge.SipRtpRelay(left=left, right=right, left_port=relay_ports[0],
-                right_port=relay_ports[1], on_release=released.append)
+            relay = make_relay(left=left, right=right, left_port=relay_ports[0],
+                right_port=relay_ports[1])
             await relay.start()
             ingress = relay.left_transport.get_extra_info("sockname")
             relay_ports = (ingress[1], relay.right_transport.get_extra_info("sockname")[1])
@@ -88,9 +89,10 @@ async def test_real_udp_cn_period_stops_on_primary_and_teardown_then_second_call
             relay._comfort_noise_tick("left", owner, current_generation)
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(loop.sock_recvfrom(destination, 2048), .07)
-            await relay.stop()
+            assert not relay.left_media.closed and not relay.right_media.closed
+            await close_relay(relay)
+            assert relay.left_media.closed and relay.right_media.closed
             await asyncio.sleep(0)
-        assert len(released) == 2
     finally:
         source.close()
         destination.close()

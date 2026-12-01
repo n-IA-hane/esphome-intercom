@@ -294,6 +294,12 @@ class _ForwardAdmission:
         local_source = registry.resource_for(call_id, "browser_source")
         application = self.current_application()
         invite = registry.artifact_for(call_id, "pending_invite")
+        if local_source is not None:
+            if local_source.committed:
+                local_source.validate_application_source()
+            else:
+                local_source.validate()
+            invite = local_source.invite
         from .owned_sip_source import OwnedSipSource
 
         owned_sip_source = None
@@ -550,6 +556,16 @@ class _ForwardAdmission:
         target_browser_endpoint = None
         if source.owned_sip_source is not None:
             source.owned_sip_source.validate()
+        elif source.local is not None:
+            if (registry.resource_for(call_id, "browser_source") is not source.local
+                    or source.local.invite is not source.invite):
+                raise _service_error(
+                    f"call_id {call_id} changed while the route was being resolved",
+                    "call_changed_during_operation", call_id=call_id)
+            if source.local.committed:
+                source.local.validate_application_source()
+            else:
+                source.local.validate()
         elif registry.artifact_for(call_id, "pending_invite") is not source.invite:
             raise _service_error(
                 f"call_id {call_id} changed while the route was being resolved",
@@ -906,7 +922,6 @@ class _ForwardAdmission:
         if source.native_destination is not None:
             await source.native_destination.retire()
         if local_source is not None:
-            await local_source.retire_destination()
             local_source.pause()
         elif source.application is None and not source.native_caller and receiver_id:
             _release_ha_softphone_claim(

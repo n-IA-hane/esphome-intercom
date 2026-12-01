@@ -11,14 +11,11 @@ from .config import (
     trunk_config as _get_trunk_config,
 )
 from .const import (
-    CONF_SIP_VIDEO,
     CONF_TRUNK_AUTH_USERNAME,
     CONF_TRUNK_OUTBOUND_PROXY,
     CONF_TRUNK_PASSWORD,
     CONF_TRUNK_USERNAME,
-    CONF_VIDEO_TRANSCODING,
 )
-from .core.sdp import build_answer_directional
 from .core.sip import sip_default_port
 from .endpoint_dialing import OutboundLegPolicy
 from .endpoint_session import TerminationIntent
@@ -38,7 +35,6 @@ from .inbound_answer import (
     AnswerCommitResult,
     async_commit_runtime_answer,
 )
-from .media_ports import RtpPortReservation
 from .media_reservation import release_video_media_reservation
 from .outbound_bridge_commit import (
     BridgeCommitData,
@@ -120,15 +116,12 @@ class ForwardOperation:
         self.client = None
         self.reservation = None
         self.borrowed_reservation = False
-        self.video_relay = None
+        self.outbound_leg = None
         self.destination_call_id = ""
         self.claimed_endpoint_id = ""
         self.prepared_media = None
-        self.parked_audio_socket = None
         self.parked_media = None
         self.retained_media = None
-        self.retained_video_update = None
-        self.retained_video_answer = None
         self.preanswered = None
         self.failure_sip_status = 0
         self.failure_sip_reason = ""
@@ -201,15 +194,6 @@ class ForwardOperation:
         registry = self.registry
         session = self.source.session
         call_id = self.source.call_id
-        if self.owned_sip_source is not None and not self.owned_sip_source.adopted:
-            await self.owned_sip_source.rollback_video()
-        if self.retained_video_update is not None:
-            if self.retained_video_update.rollback is not None:
-                await self.retained_video_update.rollback()
-            self.retained_video_update = None
-        if self.parked_audio_socket is not None:
-            self.parked_audio_socket.close()
-            self.parked_audio_socket = None
         if self.prepared_media is not None:
             await self.prepared_media.rollback()
             if self.prepared_media.committed and self.parked_media is not None:
@@ -233,9 +217,9 @@ class ForwardOperation:
                 session.update_metadata(dest_endpoint_id="", target_endpoint_id="")
         if self.reservation is not None and not self.borrowed_reservation:
             self.reservation.release()
-        if self.video_relay is not None:
-            await self.video_relay.stop()
-            self.video_relay = None
+        if self.outbound_leg is not None:
+            from .outbound_attempts import async_discard_outbound_media
+            await async_discard_outbound_media(self.outbound_leg)
         if self.client is not None and not attached_client:
             await async_cleanup_sip_runtime(
                 client=self.client,
@@ -277,7 +261,6 @@ class ForwardOperation:
         if (
             application is not None
             and application.media is not None
-            and not self.local_answer_authorized(endpoint.endpoint_id)
         ):
             from .browser_application_handoff import forward_application_to_browser
 
@@ -289,6 +272,9 @@ class ForwardOperation:
                 endpoint,
                 application,
                 timeout=self.plan.ring_timeout,
+                accepted_decision=(self.plan.decision.entry.metadata.get("accepted_browser_answer")
+                    if self.local_answer_authorized(endpoint.endpoint_id)
+                    and self.plan.decision.entry is not None else None),
             )
             return TransferResult("connected", destination)
         if local_source is not None and (
@@ -532,67 +518,56 @@ class ForwardOperation:
             if claimed_assist is None:
                 raise RuntimeError("Assist route ownership changed")
         assist_invite = invite
-        existing_media = application.media if application and application.media else None
-        if self.owned_sip_source is not None:
-            async def complete(reason):
-                registry.request_termination(call_id, TerminationIntent(reason), generation=current.generation)
-            existing_media = await self.owned_sip_source.adopt_application(complete, staged=self.reservation,
-                                                                          connected_party=current.callee)
-            self.reservation = existing_media.reservation
+        existing_media = None
+
+        async def complete(reason):
+            registry.request_termination(call_id, TerminationIntent(reason),
+                generation=self.source.session.generation)
+
+        from .media_connections import connect_existing_application, prepare_local_application
+        prepared_connection = None
+        if local_source is not None:
+            prepared_connection = await prepare_local_application(local_source, complete)
+            existing_media = prepared_connection.media
+        else:
+            existing_media = await connect_existing_application(self.runtime.hass,
+                self.source.session, complete)
+        if existing_media is not None:
             assist_invite = existing_media.invite
-        if local_source is not None:
-            assist_invite = local_source.stage_application_media(
-                invite, self.reservation.ports[0], self.reservation.ports[1]
+        try:
+            media = await self.runtime.start_local_assist_bridge(
+                assist_invite,
+                reservation=self.reservation,
+                roster_entries=self.plan.roster_entries,
+                source="browser" if local_source is not None
+                    else "trunk" if self.preanswered is not None else "sip",
+                called_extension=str((decision.entry.extension if decision.entry is not None else "")
+                    or destination),
+                release_reservation_on_failure=self.preanswered is None,
+                **({"existing_media": existing_media} if existing_media is not None else {}),
+                **({"prepared_connection": prepared_connection}
+                    if prepared_connection is not None else {}),
             )
-        await self.runtime.start_local_assist_bridge(
-            assist_invite,
-            reservation=self.reservation,
-            local_rtp_port=self.reservation.ports[0],
-            roster_entries=self.plan.roster_entries,
-            source="browser"
-            if local_source is not None
-            else "trunk"
-            if self.preanswered is not None
-            else "sip",
-            called_extension=str(
-                (decision.entry.extension if decision.entry is not None else "")
-                or destination
-            ),
-            release_reservation_on_failure=self.preanswered is None,
-            **(
-                {"existing_media": existing_media}
-                if existing_media is not None
-                else {}
-            ),
-        )
-        if local_source is not None:
-            local_source.commit(keep_media=True)
-        response_already_sent = source_dialog_is_answered(self.preanswered)
-        answer = ""
-        if not response_already_sent:
-            answer = build_answer_directional(
-                self.runtime.local_ip,
-                self.runtime.local_ip,
-                self.reservation.ports[0],
-                invite.send_format,
-                invite.recv_format,
-                recv_formats=invite.recv_formats, send_formats=invite.send_formats,
-                audio_rtcp=invite.audio_rtcp_min_interval > 0, remote_sdp=invite.remote_sdp, dtmf_direction=getattr(invite, "dtmf_direction", None),
-            )
-        registry.take_pending_invite(call_id)
-        transferred_media = registry.take_media(call_id, provisional=True)
-        if application is not None and application.media is not None:
-            application.media.release_reservation_on_stop = True
-        release_video_media_reservation(transferred_media)
-        answer_result = await self.commit_source_answer(
-            answer,
-            owner="assist",
-            callee=destination,
-            route_kind=decision.action.value,
-            response_already_sent=response_already_sent,
-        )
-        if not answer_result.committed:
-            raise RuntimeError(answer_result.reason)
+        except BaseException:
+            if prepared_connection is not None and not prepared_connection.prepared.committed:
+                await prepared_connection.rollback()
+            raise
+        if prepared_connection is None:
+            response_already_sent = source_dialog_is_answered(self.preanswered)
+            answer = ""
+            if not response_already_sent:
+                from .media_connections import application_answer_sdp
+                answer = application_answer_sdp(media, self.runtime.local_ip)
+            registry.take_pending_invite(call_id)
+            transferred_media = registry.take_media(call_id, provisional=True)
+            release_video_media_reservation(transferred_media)
+            answer_result = await self.commit_source_answer(answer, owner="assist",
+                callee=destination, route_kind=decision.action.value,
+                response_already_sent=response_already_sent)
+            if not answer_result.committed:
+                raise RuntimeError(answer_result.reason)
+        if application is not None:
+            await application.release_media_for_forward()
         await self.retire_application()
         if local_source is not None:
             local_source.connected(destination, decision.action.value)
@@ -639,16 +614,6 @@ class ForwardOperation:
             if target_route_endpoint is not None
             else ""
         )
-        forward_video_enabled = bool(
-            (self.preanswered is None or self.parked_media is not None or self.retained_media is not None
-             or self.owned_sip_source is not None)
-            and self.runtime.config.get(CONF_SIP_VIDEO, False)
-            and invite.video_format is not None
-        )
-        video_transcoding_enabled = bool(
-            forward_video_enabled
-            and self.runtime.config.get(CONF_VIDEO_TRANSCODING, False)
-        )
         selected_trunk_id = getattr(decision, "trunk_id", "")
         trunk_cfg = (
             (
@@ -664,7 +629,6 @@ class ForwardOperation:
             peers=self.plan.peers,
             roster_entries=self.plan.roster_entries,
             local_name=invite.caller or _ha_peer_name(hass),
-            local_rtp_port_index=1,
             uri_override=uri_override,
             peer_user_agent_override=str(
                 (
@@ -686,7 +650,6 @@ class ForwardOperation:
                 reuse_registered_flow=not bridge_to_trunk,
                 use_trunk_flow=bridge_to_trunk,
                 trunk_id=selected_trunk_id if bridge_to_trunk else "",
-                allow_video=forward_video_enabled,
                 retained_source_media=self.retained_media,
             ),
         )
@@ -738,55 +701,22 @@ class ForwardOperation:
             )
         if session is not None and bridge_to_trunk:
             session.update_metadata(outbound_trunk_id=selected_trunk_id)
-        self.video_relay = direct_winner.video_relay
+        self.outbound_leg = direct_winner
         return (
             direct_winner,
             source_route_endpoint_id,
-            forward_video_enabled,
-            video_transcoding_enabled,
         )
 
-    def _prepare_parked_audio_socket(self):
-        """Keep the one spare receive fd under this forward operation."""
-        if self.parked_audio_socket is None:
-            self.parked_audio_socket = self.reservation.take_audio_socket(self.reservation.ports[1])
-            if self.parked_audio_socket is None:
-                from .media_ports import bind_sip_audio_socket
-
-                self.parked_audio_socket = bind_sip_audio_socket(self.reservation.ports[1])
-
-    def prepared_outbound_audio_socket(self):
-        """Read the still-owned parked receive socket without transferring it."""
-        if (self.parked_media is None or self.reservation is None or self.reservation.released
-                or self.registry.resource_for(self.source.call_id, "relay") is not self.parked_media
-                or self.parked_audio_socket is None or self.parked_audio_socket.fileno() < 0
-                or self.parked_audio_socket.getsockname()[1] != self.reservation.ports[1]):
-            raise RuntimeError("The prepared parked audio owner changed before dialing")
-        return self.parked_audio_socket
-
-    async def _prepare_parked_socket(self, candidate):
-        """Prepare a candidate against the single retained media reservation."""
-        client, video = candidate.client, candidate.video_relay
-        if self.retained_media is not None and self.retained_media.video_relay is not None:
+    async def _validate_source_for_destination(self, candidate):
+        """Destination legs allocate their own media; routing checks the source."""
+        if self.owned_sip_source is not None:
+            self.owned_sip_source.validate()
+        if self.retained_media is not None:
             self.retained_media.validate(self.registry)
-            if video is None:
-                return False
-            # The new SIP leg uses the existing destination sockets. Its
-            # unused reservation remains local until the answer is planned.
-            client.local_video_rtp_port = self.retained_media.video_relay.right_port
-        if self.parked_media is not None:
-            if video is not None:
-                # The held relay owns its video sockets. Retire only the
-                # unused candidate before advertising the retained port.
-                await video.stop()
-                candidate.video_relay = None
-                if self.video_relay is video:
-                    self.video_relay = None
-                client.local_video_rtp_port = self.parked_media.video_relay.right_port
-            # Audio-only pickup keeps the retained video held through the
-            # same application handoff. Bind audio before its first INVITE.
-            client.local_rtp_port = self.reservation.ports[1]
-            self._prepare_parked_audio_socket()
+        if self.parked_media is not None and (
+                self.parked_media.closed.is_set()
+                or self.registry.resource_for(self.source.call_id, "relay") is not self.parked_media):
+            raise RuntimeError("The source application changed before dialing")
         return True
 
     async def _invite_sip_target(self, direct_winner):
@@ -848,64 +778,23 @@ class ForwardOperation:
         return result
 
     async def _prepare_destination_media(self, direct_winner):
+        from .media_connections import PreparedMediaConnection
+
+        if self.source.local is not None:
+            # The browser connection prepares and publishes its retained
+            # source together with the answered destination in the core.
+            return
         application = self.source.application
-        if self.retained_media is not None and self.retained_media.video_relay is not None:
-            from .bridge_media_updates import prepare_retained_video_handoff
-            from .sip_bridge import configure_answered_invite_video_relay
-
-            self.retained_media.validate(self.registry)
-            planned_video = direct_winner.video_relay
-            if planned_video is None or self.client.dialog is None:
-                raise RuntimeError("The transfer destination did not negotiate video")
-            self.retained_video_answer = configure_answered_invite_video_relay(
-                self.invite, self.client.dialog, planned_video, hass=self.runtime.hass,
-                enable_transcoding=bool(self.runtime.config.get(CONF_VIDEO_TRANSCODING, False)))
-            if self.retained_video_answer is None:
-                raise RuntimeError("The transfer destination has no usable video contract")
-            source_peer, destination_peer = planned_video.left, planned_video.right
-            await planned_video.stop()
-            self.video_relay = direct_winner.video_relay = None
-            self.retained_video_update = await prepare_retained_video_handoff(
-                self.runtime.hass, self.source.session, self.retained_media.video_relay,
-                source_peer, destination_peer, source_client=self.retained_media.source_client)
-        elif self.owned_sip_source is not None:
-            from .local_call_media import ApplicationCallSource
-            from .local_media_bridge import LocalMediaBridge
-
-            destination = ApplicationCallSource.from_client(self.client,
-                call_id=self.destination_call_id, caller=self.plan.destination, allow_video=True)
-            self.prepared_media = await LocalMediaBridge.prepare_owned_source(
-                self.owned_sip_source, destination, direct_winner.ports)
-        elif self.parked_media is not None:
-            from .local_call_media import ApplicationCallSource
-            from .local_media_bridge import LocalMediaBridge
-
-            destination_source = ApplicationCallSource.from_client(
-                self.client,
-                call_id=self.destination_call_id,
-                caller=self.plan.destination,
-                allow_video=True,
-            )
-            update = await application.prepare_video_pickup(destination_source)
-            self.prepared_media = await LocalMediaBridge.prepare(
-                self.parked_media,
-                destination_source,
-                video_update=update,
-                right_socket=self.parked_audio_socket,
-            )
-            self.parked_audio_socket = None
-            self.prepared_media.validate()
+        source = self.owned_sip_source or self.parked_media or self.retained_media
+        if source is not None:
+            self.prepared_media = await PreparedMediaConnection.prepare_outbound(source, direct_winner)
         elif application is not None:
             await application.release_media_for_forward()
-        if self.source.local is not None:
-            self.source.local.commit()
 
     async def commit_sip(
         self,
         direct_winner,
         source_route_endpoint_id,
-        forward_video_enabled,
-        video_transcoding_enabled,
         result,
     ):
         session = self.source.session
@@ -915,7 +804,6 @@ class ForwardOperation:
         local_source = self.source.local
         invite = self.invite
         bridge_uri = direct_winner.uri
-        video_failure_reason = direct_winner.video_failure_reason
         response_already_sent = source_dialog_is_answered(self.preanswered)
         committed = await async_commit_outbound_bridge(
             self.runtime.hass,
@@ -923,13 +811,8 @@ class ForwardOperation:
             BridgeCommitData(
                 invite=invite,
                 winner=direct_winner,
-                source_relay_port=self.owned_sip_source.local_port if self.owned_sip_source is not None
-                else self.reservation.ports[0],
-                dest_relay_port=self.reservation.ports[1],
                 local_ip=self.runtime.local_ip,
-                release_port_pairs=(self.reservation.ports,),
-                detach_reservations=(self.reservation,),
-                enable_video_transcoding=video_transcoding_enabled,
+                source_allocation=self.reservation,
                 local_endpoint_id=local_source.call.caller_endpoint_id
                 if local_source is not None
                 else "",
@@ -938,8 +821,6 @@ class ForwardOperation:
                 else self.retained_media.source_client if self.retained_media is not None else None,
                 prepared_media=self.prepared_media,
                 retained_media=self.retained_media,
-                retained_video_update=self.retained_video_update,
-                retained_video_answer=self.retained_video_answer,
             ),
             BridgeCommitPolicy(
                 route_kind=decision.action.value,
@@ -976,13 +857,11 @@ class ForwardOperation:
         )
         if committed is None:
             raise RuntimeError(TerminalReason.CANCELLED.value)
-        self.retained_video_update = None
         if self.parked_media is not None:
             await application.release_media_for_forward()
         await self.retire_application()
         if local_source is not None:
             local_source.connected(destination, decision.action.value)
-        failure = committed.video_failure_reason or video_failure_reason
         if session is not None:
             publish_bridge_projection(
                 self.runtime.hass,
@@ -991,27 +870,20 @@ class ForwardOperation:
                 direction="outgoing" if local_source is not None else "incoming",
                 route_source="automation",
                 answered_by=destination,
-                selected_tx_format=invite.send_format.audio_format.wire_token(),
-                selected_rx_format=invite.recv_format.audio_format.wire_token(),
-                selected_tx_rtp_format=invite.send_format.wire_token(),
-                selected_rx_rtp_format=invite.recv_format.wire_token(),
                 sip_status_code=200,
                 last_sip_event="SIP_RESPONSE",
                 route_kind=decision.action.value,
                 sip_uri=str(bridge_uri),
-                video_active=bool(committed.relay.video_relay),
-                video_requested=forward_video_enabled,
-                video_negotiated=bool(committed.relay.video_relay),
-                video_failure_reason=failure,
+                **committed.media_projection,
             )
 
     async def forward_sip(self):
-        winner, source_id, wants_video, transcode = self.prepare_sip_target()
-        if await self._prepare_parked_socket(winner) is False:
+        winner, source_id = self.prepare_sip_target()
+        if await self._validate_source_for_destination(winner) is False:
             raise RuntimeError("The destination cannot retain the existing video")
         result = await self._invite_sip_target(winner)
         await self._prepare_destination_media(winner)
-        await self.commit_sip(winner, source_id, wants_video, transcode, result)
+        await self.commit_sip(winner, source_id, result)
         return TransferResult(
             "connected"
             if self.source.session is not None and self.source.session.live
@@ -1023,27 +895,11 @@ class ForwardOperation:
         registry = self.registry
         decision = self.plan.decision
         application = self.source.application
-        from .local_call_media import LocalCallMedia
-        from .parking import ParkingCall
-
-        # Audio-only parking retains the same RTP/RTCP owners as video.
-        # The existing application handoff adopts both before retiring media.
-        self.parked_media = (
-            application.media
-            if isinstance(application, ParkingCall)
-            and isinstance(application.media, LocalCallMedia)
-            and registry.resource_for(self.source.call_id, "relay") is application.media
-            else None
-        )
-        self.preanswered = registry.resource_for(self.source.call_id, "preanswered")
-        if self.owned_sip_source is not None:
-            self.owned_sip_source.validate()
-            self.preanswered = {"final_response_sent": True,
-                "rtp_reservation": self.owned_sip_source.reservation}
-        self.retained_media = (self.preanswered or {}).get("retained_source_media")
-        if self.retained_media is not None:
-            self.retained_media.validate(registry)
-            self.invite = self.retained_media.caller_invite
+        from .media_connections import CallMediaSource
+        source = CallMediaSource.capture(self.runtime.hass, self.source.session, self.invite,
+            application=application, owned=self.owned_sip_source)
+        self.parked_media, self.retained_media = source.application, source.retained
+        self.preanswered, self.invite = source.preanswered, source.invite
         if decision.action is RouteAction.ANSWER_HA:
             return await self._answer_browser()
         if decision.action in {
@@ -1054,11 +910,8 @@ class ForwardOperation:
             RouteAction.PAGING,
         }:
             return await self._route_application()
-        self.reservation = (None if self.owned_sip_source is not None
-                            else (self.preanswered or {}).get("rtp_reservation"))
-        self.borrowed_reservation = self.reservation is not None
-        if self.reservation is None:
-            self.reservation = RtpPortReservation.allocate(self.runtime.hass)
+        self.reservation, self.borrowed_reservation = source.reserve_destination(
+            application=decision.action is RouteAction.ASSIST, local_source=self.source.local)
         if decision.action is RouteAction.GROUP:
             return await ForwardGroup(self).run()
         if decision.action is RouteAction.ASSIST:
@@ -1084,6 +937,9 @@ class ForwardOperation:
                                   owner=session.owner, generation=session.generation, call_id=session.call_id)
         except asyncio.CancelledError:
             await self.cleanup_failed_route(TerminalReason.CANCELLED.value)
+            if self.source.local is not None and not self.source.local.committed and session.live:
+                if await async_abort_route(self.abort, RouteAbortIntent(TerminalReason.CANCELLED.value, "resume")):
+                    return TransferResult("failed_resumed", destination, "cancelled")
             if self.owned_sip_source is not None and not self.owned_sip_source.adopted and session.live:
                 if await async_abort_route(self.abort, RouteAbortIntent(TerminalReason.CANCELLED.value, "resume")):
                     return TransferResult("failed_resumed", destination, "cancelled")

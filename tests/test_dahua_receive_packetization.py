@@ -22,6 +22,7 @@ from .voip_phase1_support import (
     audio_format, rtp, sdp, sip, sip_client,
 )
 from custom_components.voip_stack.peer_media_profile import legacy_pcm_compatibility
+from .permanent_media_support import attach_runtime
 
 
 async def _factory_arguments(module, local_port):
@@ -145,7 +146,8 @@ async def test_dahua_factory_sip_to_browser_accepts_receive_packetization(
         assert maximum >= 40
         hass.store["call_id"] = client.dialog.call_id
         registry = _owned_sip_client_registry(client)
-        runtime_state.sip = registry
+        runtime_state = attach_runtime(hass, registry)
+        sessions = runtime_state.media.sessions_for("audio")
         monkeypatch.setattr(view, "active_media_call", lambda *_: SimpleNamespace(
             call_id=client.dialog.call_id, registry=registry,
         ))

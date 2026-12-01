@@ -146,15 +146,48 @@ class CallRuntimeApi:
 
     def sip_client_for(self, call_id: str) -> Any | None:
         session = self.get_session(self.resolve_session_id(call_id))
-        if session is None:
+        if session is not None:
+            leg = session.legs.get(call_id)
+            if leg is not None and leg.dialog is not None:
+                return leg.dialog
+            client = next((leg.dialog for leg in session.legs.values()
+                if leg.sip_call_id == call_id and leg.dialog is not None), None)
+            if client is not None:
+                return client
+        # A self-call's UAC can move while its UAS still owns the wire ID.
+        # The reserved UAC identity already has its own current parent index.
+        uac_id = f"uac:{call_id}"
+        parent = self.get_session(self.resolve_session_id(uac_id))
+        leg = parent.legs.get(uac_id) if parent is not None else None
+        return leg.dialog if leg is not None and leg.sip_call_id == call_id else None
+
+    def client_leg_for(self, client: Any, *, call_id: str = "") -> CallLeg | None:
+        """Resolve one exact UAC owner independently of its SIP wire Call-ID.
+
+        A call to our own listener has a UAC and a UAS with the same wire
+        identifier. They retain separate CallLegs, transports and contracts.
+        The client object identifies its side without guessing from the
+        current application owner or from the incoming leg's media.
+        """
+        if client is None:
             return None
-        leg = session.legs.get(call_id)
-        if leg is not None:
-            return leg.dialog
-        return next(
-            (leg.dialog for leg in session.legs.values() if leg.sip_call_id == call_id),
-            None,
-        )
+        if not call_id:
+            binding = getattr(client, "_media_signaling", None)
+            bound_leg = getattr(binding, "leg", None)
+            if bound_leg is not None and getattr(binding, "registry", None) is self:
+                parent = self.get_session(self.resolve_session_id(bound_leg.leg_id))
+                if (parent is not None and parent.legs.get(bound_leg.leg_id) is bound_leg
+                        and bound_leg.dialog is client):
+                    return bound_leg
+        wire_id = str(getattr(getattr(client, "dialog_ids", None), "call_id", ""))
+        identities = (call_id,) if call_id else (wire_id, f"uac:{wire_id}")
+        for identity in identities:
+            session = self.get_session(self.resolve_session_id(identity))
+            if session is not None:
+                leg = next((leg for leg in session.legs.values() if leg.dialog is client), None)
+                if leg is not None:
+                    return leg
+        return None
 
     def sip_client_items(self) -> Iterator[tuple[str, Any]]:
         return (
@@ -785,7 +818,9 @@ class CallRuntimeApi:
         session = self.sessions.get(session_id)
         if session is None or not session.live:
             return False
-        watcher = session.named_tasks.get(f"client_watcher:{leg_id}")
+        current_leg = session.legs.get(leg_id)
+        watcher = (session.named_tasks.get(f"client_watcher:{current_leg.sip_call_id or leg_id}")
+                   if current_leg is not None and current_leg.dialog is not None else None)
         if watcher is not None:
             session.release_task(watcher)
             if watcher is not asyncio.current_task() and not watcher.done():
@@ -812,19 +847,24 @@ class CallRuntimeApi:
         session = self.sessions.get(session_id)
         if session is None:
             raise RuntimeError(f"call session {source_call_id!r} is unavailable")
+        # Reattaching the watcher must retain a separately identified UAC;
+        # its wire Call-ID can also name an incoming leg in this same call.
+        existing_leg = self.client_leg_for(client, call_id=session_id)
+        leg_id = existing_leg.leg_id if existing_leg is not None else dest_call_id
+        wire_id = str(getattr(getattr(client, "dialog_ids", None), "call_id", "") or dest_call_id)
 
         async def _relay_refer(target: Any) -> int:
             current = self.get_session(session_id)
             if current is not session or not current.live:
                 return 503
-            current_leg = current.legs.get(dest_call_id)
+            current_leg = current.legs.get(leg_id)
             if current_leg is None or current_leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}:
                 return 481
             handler = self.refer_call
             if handler is None:
                 return 503
             try:
-                return await handler(dest_call_id, target, source_client=client)
+                return await handler(wire_id, target, source_client=client)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -845,26 +885,34 @@ class CallRuntimeApi:
 
         self.observe_leg(
             session_id,
-            dest_call_id,
+            leg_id,
             role=role,
             state=state,
-            sip_call_id=dest_call_id,
+            sip_call_id=wire_id,
             dialog=client,
             closer=_close_client,
             generation=session.generation,
         )
+        self.leg_index[leg_id] = session_id
         if trunk_id is not None:
-            session.legs[dest_call_id].trunk_id = trunk_id
+            session.legs[leg_id].trunk_id = trunk_id
+        if self.media_signaling_factory is not None and hasattr(client, "on_media_update"):
+            self.media_signaling_factory(client)
+        elif (binding := getattr(client, "_media_signaling", None)) is not None:
+            binding.leg = session.legs[leg_id]
+            binding.leg.signaling = binding
 
     def attach_client_watcher(self, call_id: str, task: Any) -> None:
-        session_id = self.resolve_session_id(str(call_id or "").strip())
+        client = self.sip_client_for(call_id)
+        leg = self.client_leg_for(client)
+        session_id = self.resolve_session_id(leg.leg_id if leg is not None else str(call_id or "").strip())
         session = self.sessions.get(session_id)
         if session is None:
             raise RuntimeError(f"call session {call_id!r} is unavailable")
         self.own_task(
             session_id,
             task,
-            name=f"client_watcher:{call_id}",
+            name=f"client_watcher:{leg.sip_call_id if leg is not None else call_id}",
             generation=session.generation,
         )
 
@@ -1209,13 +1257,16 @@ class CallRuntimeApi:
             state=source_state or state,
             endpoint_id=str(session.metadata.get("source_endpoint_id") or ""),
         )
+        destination = self.client_leg_for(client, call_id=source_call_id)
+        destination_id = destination.leg_id if destination is not None else dest_call_id
         self.add_leg(
-            source_call_id, dest_call_id, role=dest_role, state=dest_state or state,
+            source_call_id, destination_id, role=dest_role, state=dest_state or state,
+            sip_call_id=str(getattr(getattr(client, "dialog_ids", None), "call_id", "") or dest_call_id),
             endpoint_id=str(session.metadata.get("dest_endpoint_id") or session.metadata.get("target_endpoint_id") or ""),
         )
         self.attach_sip_client(
             source_call_id,
-            dest_call_id,
+            destination_id,
             client,
             role=dest_role,
             state=dest_state or state,

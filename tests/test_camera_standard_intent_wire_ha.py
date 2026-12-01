@@ -5,6 +5,7 @@ import json
 import errno
 import re
 import socket
+import struct
 from unittest.mock import AsyncMock
 
 import pytest
@@ -12,7 +13,9 @@ import pytest
 from custom_components import voip_stack
 from custom_components.voip_stack import endpoint_runtime, invite_router, peer_snapshot
 from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
-from custom_components.voip_stack.core import sdp, sip
+from custom_components.voip_stack.core import rtp, sdp, sip
+from custom_components.voip_stack.core.audio_format import AudioFormat
+from custom_components.voip_stack.media_leg import MediaConnection
 from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
@@ -66,6 +69,9 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
     requests = []
     peer_errors = []
     flags = {"reject_next_video": False}
+    peer_media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    peer_media.bind(("127.0.0.1", 0))
+    peer_media.setblocking(False)
 
     class Receiver(asyncio.DatagramProtocol):
         def connection_made(self, transport):
@@ -103,12 +109,12 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
                         assert b"a=x-voip-stack-flow:" not in message.body
                         video_offer = message.body.partition(b"m=video")[2]
                         video = (("m=video 35002 RTP/AVP 26\r\na=rtpmap:26 JPEG/90000\r\na=recvonly\r\n"
-                            if b"a=sendrecv" in video_offer else
-                            "m=video 0 RTP/AVP 26\r\na=rtpmap:26 JPEG/90000\r\na=inactive\r\n")
+                            if b"a=sendrecv" in video_offer or b"a=sendonly" in video_offer else
+                            "m=video 35002 RTP/AVP 26\r\na=rtpmap:26 JPEG/90000\r\na=inactive\r\n")
                             if video_offer else "")
                         body = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Wire receiver\r\n"
                             "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
-                            f"m=audio 35000 RTP/AVP {receive}\r\n"
+                            f"m=audio {peer_media.getsockname()[1]} RTP/AVP {receive}\r\n"
                             f"a=rtpmap:{receive} L16/16000/1\r\n"
                             f"a=ptime:20\r\na=sendrecv\r\n{video}").encode()
                         port = self.transport.get_extra_info("sockname")[1]
@@ -180,48 +186,84 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
             audio_port = client.local_rtp_port
             audio_formats = (client.dialog.send_format, client.dialog.recv_format)
             if cycle == 0:
-                audio_fd = client.audio_rtp_socket.fileno()
-                initial_reservation = client.media_reservation
-                if initial_video_capable:
-                    assert initial_reservation is not None and initial_reservation.ports[0] == audio_port
-                else:
-                    assert initial_reservation is None
+                audio = client.audio_media
+                assert audio is lab.calls.get_leg_media(call_id, client.dialog_ids.call_id).audio
+                fixed = (audio, audio.stream.lease, audio.stream.rtp_socket,
+                    audio.stream.rtcp_socket, audio.sender,
+                    audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno())
+                bound_transport = audio.transport
+                decoded = asyncio.Queue()
+                pcm_format = AudioFormat(16000, frame_ms=20)
+                prepared_audio = audio.prepare_consumer(decoded,
+                    on_pcm=lambda pcm, fmt: decoded.put_nowait((pcm, fmt)), pcm_format=pcm_format)
+                from custom_components.voip_stack.media_signaling import prepare_browser_audio_strategy
+                prepare_browser_audio_strategy(lab.hass, call_id, source.endpoint_id, prepared_audio)
+                connection = MediaConnection(prepared_audio)
+                connection.commit()
                 lab.runtime.endpoints.update(source.endpoint_id, capabilities=frozenset({"audio", "dtmf", "video"}))
+                sequence = 0
+
                 def queue_audio(marker):
+                    nonlocal sequence
                     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
                         with pytest.raises(OSError) as error:
                             probe.bind(("0.0.0.0", audio_port))
                         assert error.value.errno == errno.EADDRINUSE
-                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as producer:
-                        producer.sendto(marker, ("127.0.0.1", audio_port))
-                def retained_audio(marker):
-                    assert client.audio_rtp_socket.fileno() == audio_fd
-                    assert client.audio_rtp_socket.getsockname()[1] == audio_port
-                    assert client.audio_rtp_socket.recvfrom(2048)[0] == marker
-                previous, reservation = client.dialog, client.media_reservation
+                    sequence += 1
+                    payload = struct.pack("!320h", *([sum(marker)] * 320))
+                    peer_media.sendto(rtp.build_packet(rtp.RtpPacket(
+                        client.dialog.recv_format.payload_type, sequence, sequence * 320,
+                        0xACED1234, payload)), ("127.0.0.1", audio_port))
+
+                async def retained_audio(marker):
+                    nonlocal bound_transport
+                    assert (audio, audio.stream.lease, audio.stream.rtp_socket,
+                        audio.stream.rtcp_socket, audio.sender,
+                        audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno()) == fixed
+                    pcm, fmt = await asyncio.wait_for(decoded.get(), 2)
+                    assert pcm == struct.pack("<320h", *([sum(marker)] * 320))
+                    assert fmt == pcm_format and decoded.empty()
+                    if bound_transport is None:
+                        bound_transport = audio.transport
+                    assert audio.transport is bound_transport and not bound_transport.is_closing()
+
+                previous = client.dialog
+                previous_ports = set(lab.runtime.rtp_port_pool["used"])
                 flags["reject_next_video"] = True
                 queue_audio(b"queued-before-rejected-video")
                 await action("set_send_video", send_video=True)
                 await asyncio.wait_for(acks.get(), 2)
-                assert client.dialog is previous and client.media_reservation is reservation
-                retained_audio(b"queued-before-rejected-video")
-                for enabled, direction in ((True, "sendonly"), (False, "inactive"), (True, "sendonly")):
-                    # The first independent ACK was received before this public action.
+                assert client.dialog is previous
+                # The stream advertised in the rejected offer remains owned
+                # by this exact live leg for its next offer; it is not leaked
+                # or returned to the allocator while the dialog can reuse it.
+                rejected_video = lab.calls.get_leg_media(call_id, client.dialog_ids.call_id).video
+                assert rejected_video is not None and not rejected_video.closed
+                rejected_video.validate_binding(require_bound=True)
+                assert set(lab.runtime.rtp_port_pool["used"]) == previous_ports | {rejected_video.local_port}
+                await retained_audio(b"queued-before-rejected-video")
+                video_stream = rejected_video
+                for enabled in (True, False, True):
                     marker = b"queued-before-video-toggle:" + str(enabled).encode()
                     queue_audio(marker)
-                    previous_reservation = client.media_reservation
                     await action("set_send_video", send_video=enabled)
-                    retained_audio(marker)
+                    await retained_audio(marker)
                     ack = await asyncio.wait_for(acks.get(), 2)
                     assert ack.header("Call-ID") == call_id
-                    assert client.dialog.call_id == call_id and client.dialog.local_video_direction == direction
+                    assert client.dialog.call_id == call_id
+                    assert client.dialog.local_video_direction == ("sendonly" if enabled else "inactive")
+                    from custom_components.voip_stack.video_ws_view import _active_video_session
+                    effective = _active_video_session(lab.hass, source.endpoint_id)
+                    assert effective is not None and effective.can_send is enabled
+                    assert not effective.can_receive
                     assert client.local_rtp_port == audio_port
                     assert (client.dialog.send_format, client.dialog.recv_format) == audio_formats
-                    assert client.media_reservation.ports[0] == audio_port
-                    if previous_reservation is not None and client.media_reservation is not previous_reservation:
-                        assert previous_reservation.released
-                        assert not (set(previous_reservation.ports) - set(client.media_reservation.ports)) & lab.runtime.rtp_port_pool["used"]
-                    assert set(lab.runtime.rtp_port_pool["used"]) == set(client.media_reservation.ports)
+                    media = lab.calls.get_leg_media(call_id, client.dialog_ids.call_id)
+                    assert media.audio is audio and media.video is not None
+                    if video_stream is not None:
+                        assert media.video is video_stream
+                    video_stream = media.video
+                    assert set(lab.runtime.rtp_port_pool["used"]) == {audio.local_port, media.video.local_port}
             await action("hangup", call_id=call_id)
             assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
             assert not peer_errors
@@ -252,4 +294,5 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
         for session in tuple(lab.calls.sessions.values()):
             await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
         transport.close()
+        peer_media.close()
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)

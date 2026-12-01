@@ -8,6 +8,8 @@ import asyncio
 from dataclasses import dataclass, field, replace
 import secrets
 from typing import Any, Awaitable, Callable, Protocol
+from collections.abc import Mapping
+from .core.media_address import MediaEndpoint
 from .sip_listener_request import SipRequestResult
 from .core.audio_format import AudioFormat
 from .core.audio_capabilities import AudioCapabilities
@@ -254,6 +256,8 @@ class SipInviteResult:
     on_committed: Callable[[SipInvite], None] | None = None
     media_contract: SipInvite | None = None
     _is_obsolete: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
+    validate: Callable[[], None] | None = None
+    answer_media_endpoints: Mapping[str, MediaEndpoint] | None = None
 
     def __post_init__(self):
         if self.media_contract is not None and self.answer_sdp:

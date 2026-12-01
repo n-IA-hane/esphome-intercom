@@ -10,7 +10,7 @@ from custom_components.voip_stack.core import sip, sdp, rtp, video_rtp
 from custom_components.voip_stack.browser_phone_data import _ha_softphone_store
 from custom_components.voip_stack.media_ws_session import async_media_websocket_session
 from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner
-from .test_parked_camera_resume_ha import configured_picker, verify_pcm_only
+from .test_parked_camera_resume_ha import configured_picker, verify_pcm_only, audio_identity, remote_video_contract
 from .test_owned_video_hold_sequence_ha import (
     source_call as source_call,
     lab as lab,
@@ -64,7 +64,9 @@ async def test_remote_camera_resume_readmits_receive_only_video_after_both_off(s
     state = source_call
     picker = await retained_both_off(state, monkeypatch)
     media = state.lab.calls.resource_for(state.call_id, 'softphone_media')
-    lease, clock = media['rtp_reservation'], media['audio_rtp_source']
+    identity = audio_identity(state)
+    source_video = media['gateway_video'].source_stream
+    video_fds = (source_video.rtp_socket.fileno(), source_video.rtcp_socket.fileno())
     audio = state.lab.runtime.media.sessions_for('audio')[(state.call_id, picker.endpoint_id)]
     await verify_pcm_only(state)
     used_before_add = set(state.lab.runtime.rtp_port_pool['used'])
@@ -77,8 +79,7 @@ async def test_remote_camera_resume_readmits_receive_only_video_after_both_off(s
         'client_local_video_port': state.client.local_video_rtp_port}, indent=2))
     assert reply.status_code == 200
     await verify_pcm_only(state)
-    assert media['rtp_reservation'] is lease and not lease.released
-    assert media['audio_rtp_source'] is clock
+    assert audio_identity(state) == identity and not identity[-1].released
     assert state.lab.runtime.media.sessions_for('audio')[(state.call_id, picker.endpoint_id)] is audio
     answer_video = sdp.parse_video_sdp(reply.body)
     assert answer_video is not None and answer_video['media_port'] > 0, reply.body.decode()
@@ -86,42 +87,29 @@ async def test_remote_camera_resume_readmits_receive_only_video_after_both_off(s
     answer_format = sdp.offered_video_formats(reply.body)[0]
     receiver = answer_format.image_attributes.recv.sets[0]
     assert receiver.x.minimum == receiver.x.maximum == receiver.y.minimum == receiver.y.maximum == 800
-    assert set(state.lab.runtime.rtp_port_pool['used']) - used_before_add == {int(answer_video['media_port'])}
-    assert media['video_rtp_reservation'].ports == (int(answer_video['media_port']),)
+    assert set(state.lab.runtime.rtp_port_pool['used']) == used_before_add
+    assert int(answer_video['media_port']) == source_video.local_port
+    assert (source_video.rtp_socket.fileno(), source_video.rtcp_socket.fileno()) == video_fds
+    assert not source_video.lease.released
     assert state.client.dialog.local_video_direction == media['video_direction'] == 'recvonly'
-    from custom_components.voip_stack.local_call_media import ApplicationCallSource
     accepted = state.client.dialog
     assert accepted.remote_rtp_host == accepted.remote_video_rtp_host == '127.0.0.1'
     assert accepted.remote_target_uri == f"sip:resumed-peer@{media_host}:{state.peer.phone.transport.get_extra_info('sockname')[1]}"
-    source = media['invite']
-    assert source == ApplicationCallSource.from_peer_dialog(accepted, call_id=state.call_id,
-        caller=source.caller, target=source.target, trunk_id=source.trunk_id, allow_video=True,
-        max_forwards=source.max_forwards, outbound_trunk_id=source.outbound_trunk_id)
-    assert source.remote_rtp_host == source.remote_video_rtp_host == '127.0.0.1'
-    assert int(sdp.parse_video_sdp(accepted.local_sdp_body)['media_port']) == media['local_video_rtp_port']
+    assert identity[0].contract.remote_rtp_port == accepted.remote_rtp_port
     assert media['camera_send_authorized'] is False
     assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['send_video'] is False
-    active = video_ws_view._active_video_session(state.lab.hass, picker.endpoint_id)
-    assert active is not None and active.local_rtp_port == int(answer_video['media_port'])
+    active = state.lab.runtime.media.sessions_for('video')[(state.call_id, picker.endpoint_id)]
+    assert active is not None and active.media_stream is media['video_stream']
     assert active.can_receive and not active.can_send
-    await wait_until(lambda: (state.call_id, picker.endpoint_id) not in state.lab.runtime.media.sessions_for('video'))
-    boundary = BrowserBoundary()
-    video_ws_view._detach_video_socket(state.lab.hass, active)
-    async def run_video():
-        owner = MediaWebSocketOwner(websocket=boundary, client_id='new-browser-owner')
-        async with async_media_websocket_session(state.lab.runtime.media, state.lab.calls, state.call_id,
-                picker.endpoint_id, owner, channel='video', timeout=2, shutdown_event=None,
-                pin_client_identity=True, local_bridge=None, publish_state=lambda: None):
-            await video_ws_view._run_video_session(state.lab.hass, boundary, active, endpoint_id=picker.endpoint_id)
-    state.tasks.append(asyncio.create_task(run_video()))
-    await asyncio.wait_for(boundary.ready.wait(), 2)
+    assert active.generation_updates.state.applied_media_generation == active.media_generation
+    boundary = state.video_boundary
     jpeg = await _jpeg_frame((800, 800))
     for packet in video_rtp.packetize_jpeg(jpeg, payload_type=26, sequence=1000, timestamp=900000, ssrc=0x4567):
         await state.lab.hass.loop.sock_sendto(state.peer.video_socket, rtp.build_packet(packet),
             ('127.0.0.1', int(answer_video['media_port'])))
     received = await asyncio.wait_for(boundary.audio.get(), 2)
     assert Image.open(BytesIO(received[6:])).convert('RGB').tobytes() == Image.open(BytesIO(jpeg)).convert('RGB').tobytes()
-    video_lease = media['video_rtp_reservation']
+    video_lease = media['video_stream'].lease
     video_sockets = (media['video_rtp_socket'], media['video_rtcp_socket'])
     await state.lab.hass.services.async_call('voip_stack', 'hangup', {
         'device_id': picker.device_id, 'call_id': state.call_id}, blocking=True)
@@ -132,54 +120,58 @@ async def test_remote_camera_resume_readmits_receive_only_video_after_both_off(s
 
 async def retained_both_off(state, monkeypatch):
     picker = await configured_picker(state)
-    native_respond = state.peer.phone.respond
-    def reject_browser_video(request, remote, status, body=b''):
-        native_respond(request, remote, status,
-            body.replace(f'm=video {state.peer.video_socket.getsockname()[1]}'.encode(), b'm=video 0'))
-    with monkeypatch.context() as off:
-        off.setattr(state.peer.phone, 'respond', reject_browser_video)
-        await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
-            'device_id': picker.device_id, 'send_video': False}, blocking=True)
+    before = len(state.peer.events)
+    await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
+        'device_id': picker.device_id, 'send_video': False}, blocking=True)
+    assert len(state.peer.events) == before
+    # The independent peer withdraws its own stream. Local camera consent
+    # alone does not erase the already accepted SIP capability.
+    await remote_video_contract(state, monkeypatch, video=False)
     assert state.client.dialog.video_format is None
-    assert state.client.local_video_rtp_port == 0 and not state.client.video_formats
+    stream = state.lab.calls.get_leg_media(state.call_id, state.client.dialog.call_id).video
+    assert state.client.local_video_rtp_port == stream.local_port
+    assert stream.rtp_socket.fileno() >= 0 and stream.rtcp_socket.fileno() >= 0
+    assert not stream.lease.released
+    assert "m=video 0 " in state.client.dialog.local_sdp_body
     return picker
 
 
 @pytest.mark.parametrize('failure', ['budget', 'owner', 'descriptor'])
 async def test_remote_video_admission_failure_keeps_audio_and_releases_only_staged_video(source_call, monkeypatch, failure):
-    from custom_components.voip_stack import browser_dialog_updates
+    from custom_components.voip_stack.browser_gateway_video import BrowserGatewayVideo
     state = source_call
     await retained_both_off(state, monkeypatch)
     registry = state.lab.calls
     media = registry.resource_for(state.call_id, 'softphone_media')
-    original_invite, lease, clock = media['invite'], media['rtp_reservation'], media['audio_rtp_source']
+    original_invite, identity = media['invite'], audio_identity(state)
     previous = state.client.dialog
     used = set(state.lab.runtime.rtp_port_pool['used'])
-    native = browser_dialog_updates.reserve_sip_video_media
+    gateway = media['gateway_video']
+    native = BrowserGatewayVideo.prepare_browser_update
     staged = []
-    def reserve(hass, **kwargs):
+
+    async def prepare(self, *args, **kwargs):
         if failure == 'budget':
-            raise OSError('video budget exhausted')
-        result = native(hass, **kwargs)
+            raise ValueError('video processing budget exhausted')
+        result = await native(self, *args, **kwargs)
         staged.append(result)
-        # Deliberately bypass legal admission to test the preparation guard.
-        # Public source adoption itself obeys this session's intent lock.
         if failure == 'owner':
             registry.transition(state.call_id, owner='successor', state='in_call')
         else:
             registry.take_media(state.call_id)
             registry.attach_media(state.call_id, dict(media))
         return result
-    monkeypatch.setattr(browser_dialog_updates, 'reserve_sip_video_media', reserve)
+
+    monkeypatch.setattr(BrowserGatewayVideo, 'prepare_browser_update', prepare)
     reply = await remote_video_offer(state, monkeypatch, direction='sendrecv')
     assert reply.status_code == 488
     assert state.client.dialog is previous
-    assert media['invite'] is original_invite and media['rtp_reservation'] is lease and not lease.released
-    assert media['audio_rtp_source'] is clock
+    assert media['invite'] is original_invite
+    assert audio_identity(state) == identity and not identity[-1].released
     assert set(state.lab.runtime.rtp_port_pool['used']) == used
     assert not registry.get_session(state.call_id).video_intent_lock.locked()
-    assert all(reservation.released and rtp_socket.fileno() == rtcp_socket.fileno() == -1
-        for reservation, rtp_socket, rtcp_socket in staged)
+    assert all(plan[2] is None or plan[2].released for plan in staged)
+    assert not gateway.source_stream.closed and not media['video_stream'].closed
     assert not any(request.method == 'BYE' for request in state.peer.phone.requests)
     await verify_pcm_only(state)
 
@@ -223,11 +215,14 @@ async def test_direct_client_keeps_constructed_receive_permission_and_audio_leas
     def decline_video(request, remote, status, body=b''):
         native_respond(request, remote, status,
             body.replace(f'm=video {state.peer.video_socket.getsockname()[1]}'.encode(), b'm=video 0'))
-    lease, audio = state.client.media_reservation, state.audio
+    identity, audio = audio_identity(state), state.audio
+    initial_audio = identity[0].contract
     with monkeypatch.context() as off:
         off.setattr(state.peer.phone, 'respond', decline_video)
         await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
             'device_id': state.endpoint.device_id, 'send_video': False}, blocking=True)
+    assert identity[0].contract == initial_audio
+    assert audio_identity(state) == identity
     assert not state.client.video_formats and state.client.video_offer_formats
     assert state.client.video_receive_allowed is receive
     reply = await remote_video_offer(state, monkeypatch, direction='sendrecv')
@@ -239,35 +234,43 @@ async def test_direct_client_keeps_constructed_receive_permission_and_audio_leas
         assert active.can_receive and not active.can_send
     else:
         assert video is None
-    assert state.client.media_reservation is lease and not lease.released
+    # The independent offer changes the maximum receive packet duration.
+    # Its decoder must adopt that contract while retaining the leg, encoder,
+    # sender, transport pair and lease. A camera-only update above retained
+    # the receiver too because its complete audio contract was unchanged.
+    from custom_components.voip_stack.local_call_media import LocalAudioContract
+    accepted_audio = LocalAudioContract.from_dialog(state.client.dialog)
+    current = audio_identity(state)
+    assert current[0] is identity[0] and current[2:] == identity[2:]
+    assert current[1] is not identity[1] and not identity[-1].released
+    assert current[0].contract == accepted_audio
+    assert current[1].selected_format == accepted_audio.recv_format
+    assert current[1].accepted_formats == accepted_audio.recv_formats
+    assert accepted_audio.recv_format.max_frame_ms == 384
+    assert initial_audio.recv_format.max_frame_ms == 64
     assert state.lab.runtime.media.sessions_for('audio')[(state.call_id, state.endpoint.endpoint_id)] is audio
     await verify_pcm_only(state)
 
 
 @pytest.mark.parametrize('change', ['cancel', 'hangup', 'different_generation'])
 async def test_staged_remote_video_cleanup_cannot_keep_intent_lock_or_audio_lease_hostage(source_call, monkeypatch, change):
-    from custom_components.voip_stack import browser_dialog_updates
-    from custom_components.voip_stack.core.media_address import MediaEndpoint
+    from custom_components.voip_stack.browser_gateway_video import BrowserGatewayVideo
     state = source_call
     picker = await retained_both_off(state, monkeypatch)
     session = state.lab.calls.get_session(state.call_id)
     used = set(state.lab.runtime.rtp_port_pool['used'])
+    identity = audio_identity(state)
     ready, release = asyncio.Event(), asyncio.Event()
-    staged, tasks = [], []
-    native_reserve = browser_dialog_updates.reserve_sip_video_media
-    def reserve(hass, **kwargs):
-        result = native_reserve(hass, **kwargs)
-        staged.append(result)
-        return result
-    async def discover(sockets):
+    tasks = []
+    native_prepare = BrowserGatewayVideo.prepare_browser_update
+
+    async def prepare(self, *args, **kwargs):
         tasks.append(asyncio.current_task())
         ready.set()
         await release.wait()
-        return {name: MediaEndpoint(sock.getsockname()[1], '127.0.0.1', sock.getsockname()[1])
-            for name, sock in sockets.items()}
-    state.client.media_endpoints = {'audio': MediaEndpoint(state.client.local_rtp_port, '127.0.0.1', state.client.local_rtp_port)}
-    monkeypatch.setattr(browser_dialog_updates, 'reserve_sip_video_media', reserve)
-    monkeypatch.setattr(state.client, 'discover_media_sockets', discover)
+        return await native_prepare(self, *args, **kwargs)
+
+    monkeypatch.setattr(BrowserGatewayVideo, 'prepare_browser_update', prepare)
     request = asyncio.create_task(remote_video_offer(state, monkeypatch, direction='sendrecv'))
     try:
         await asyncio.wait_for(ready.wait(), 2)
@@ -298,8 +301,10 @@ async def test_staged_remote_video_cleanup_cannot_keep_intent_lock_or_audio_leas
                 assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['call_id'] == successor_id
                 assert state.client.dialog is None
         assert not session.video_intent_lock.locked()
-        assert all(reservation.released and rtp_socket.fileno() == rtcp_socket.fileno() == -1
-            for reservation, rtp_socket, rtcp_socket in staged)
+        if change == 'cancel':
+            assert audio_identity(state) == identity
+        else:
+            assert identity[0].closed and identity[-1].released
     finally:
         release.set()
         request.cancel()
@@ -369,9 +374,9 @@ async def test_initial_audio_only_policy_never_gains_video_from_remote_offer(sou
         state.audio, endpoint_id=state.endpoint.endpoint_id)))
     await asyncio.wait_for(state.boundary.ready.wait(), 2)
     used = set(state.lab.runtime.rtp_port_pool['used'])
-    def forbidden(_hass):
+    def forbidden(*_args, **_kwargs):
         pytest.fail('Disabled initial media policy must not allocate video')
-    monkeypatch.setattr(browser_dialog_updates, 'reserve_sip_video_media', forbidden)
+    monkeypatch.setattr(browser_dialog_updates, 'acquire_leg_video', forbidden)
     reply = await remote_video_offer(state, monkeypatch, direction='sendrecv')
     assert reply.status_code == 200 and sdp.parse_video_sdp(reply.body) is None
     assert state.client.dialog.video_format is None
@@ -421,7 +426,7 @@ async def test_public_local_camera_cycle_never_grants_initially_disabled_receive
         subentry_type='phone', title=state.endpoint.name, unique_id='phone:' + state.endpoint.endpoint_id,
         data={'kind': 'browser', 'name': state.endpoint.name, 'username': state.endpoint.endpoint_id, 'video_enabled': True}))
     state.lab.hass.services.async_register('voip_stack', 'set_send_video', voip_stack._handle_set_send_video_service)
-    original_clock, original_transport = state.audio.rtp_source, state.audio.handoff_transport
+    original_clock, original_transport = state.audio.rtp_source, state.audio.audio_leg.stream.rtp_transport
     native_respond = state.peer.phone.respond
     def respond(request, remote, status, body=b''):
         if reject_off:
@@ -438,7 +443,7 @@ async def test_public_local_camera_cycle_never_grants_initially_disabled_receive
         observations.append((state.peer.events[-1]['direction'], state.client.dialog.local_video_direction,
             active.can_receive if active is not None else False))
         assert state.client.video_receive_allowed is False
-        assert state.audio.rtp_source is original_clock and state.audio.handoff_transport is original_transport
+        assert state.audio.rtp_source is original_clock and state.audio.audio_leg.stream.rtp_transport is original_transport
         await verify_pcm_only(state)
         if reject_off and not enabled:
             # Port-zero removed the UA stream; its old endpoint is no longer

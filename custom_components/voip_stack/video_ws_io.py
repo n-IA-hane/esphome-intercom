@@ -109,29 +109,28 @@ class _RtpVideoProtocol(asyncio.DatagramProtocol):
 
 
 
-def close_detached_video_sockets(session) -> None:
-    """Close sockets still retained by the existing session, clearing references."""
-    for name in ("rtp_socket", "rtcp_socket"):
-        sock = getattr(session, name)
-        if sock is not None:
-            sock.close()
-            setattr(session, name, None)
+def detach_video_consumer(session) -> None:
+    """Release the WebSocket reader without touching its signaling leg."""
+    attachment, session.media_attachment = session.media_attachment, None
+    if attachment is not None:
+        if attachment.current:
+            from .video_media_leg import video_leg
+            video_leg(attachment.stream).capture_browser()
+        attachment.detach()
 
 
-async def async_open_video_receiver(session, protocol) -> asyncio.DatagramTransport:
-    """Acquire one RTP reader or release the detached sockets on any failure."""
-    loop = asyncio.get_running_loop()
-    try:
-        if session.rtp_socket is not None:
-            transport, _ = await loop.create_datagram_endpoint(lambda: protocol, sock=session.rtp_socket)
-        else:
-            transport, _ = await loop.create_datagram_endpoint(
-                lambda: protocol, local_addr=("0.0.0.0", int(session.local_rtp_port))
-            )
-    except BaseException:
-        close_detached_video_sockets(session)
-        raise
-    return transport
+async def async_open_video_receiver(session, protocol, rtcp_protocol) -> asyncio.DatagramTransport:
+    """Connect both video readers to the leg's existing RTP/RTCP transport."""
+    stream = session.media_stream
+    if stream is None or stream.local_port != int(session.local_rtp_port):
+        raise RuntimeError("The video session has no matching media leg")
+    session.receiver_protocols = (protocol, rtcp_protocol)
+    prepared = stream.prepare_consumer(
+        session, protocol.datagram_received, rtcp_protocol.datagram_received
+    )
+    await stream.start()
+    session.media_attachment = prepared.commit()
+    return stream.rtp_transport
 
 
 @dataclass(frozen=True, slots=True)

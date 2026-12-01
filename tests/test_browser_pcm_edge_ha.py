@@ -14,6 +14,8 @@ from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.media.bridge import plan_browser_audio
 from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
 from tests.test_automation_originate_ha import lab as lab
+from .permanent_media_support import make_audio_leg
+from custom_components.voip_stack.sip_rtp_bridge import RtpPeer
 
 pytestmark = pytest.mark.ha
 
@@ -101,6 +103,9 @@ async def test_ten_ms_browser_capture_preserves_sixty_ms_wire_payload_and_tone(l
         local_rtp_port=bound.getsockname()[1], rtp_socket=bound,
         remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
         send_format=wire, recv_format=wire, local_audio_direction="sendrecv")
+    session.audio_leg = make_audio_leg(RtpPeer("127.0.0.1", peer.getsockname()[1], wire.payload_type,
+        wire.audio_format, rtp_format=wire, send_rtp_format=wire), rtp_socket=bound)
+    session.call_token = lab.calls.upsert(session.call_id, owner="ha_softphone", state="in_call").token
     ws, store = WebSocketBoundary(), {"call_id": session.call_id}
     monkeypatch.setattr(audio_ws_view, "_ha_softphone_store", lambda *_args: store)
     monkeypatch.setattr(audio_ws_view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
@@ -142,6 +147,7 @@ async def test_ten_ms_browser_capture_preserves_sixty_ms_wire_payload_and_tone(l
     finally:
         ws.messages.put_nowait(None)
         await asyncio.wait_for(task, 2)
+        await session.audio_leg.close()
         peer.close()
         bound.close()
 
@@ -160,6 +166,10 @@ async def test_actual_ws_microphone_and_speaker_keep_a_10khz_tone_with_selected_
         rtp_socket=bound, remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
         send_format=wide, recv_format=selected, recv_formats=(selected, wide),
         send_formats=(wide,), local_audio_direction="sendrecv")
+    session.audio_leg = make_audio_leg(RtpPeer("127.0.0.1", peer.getsockname()[1], selected.payload_type,
+        selected.audio_format, rtp_format=selected, send_rtp_format=wide,
+        inbound_rtp_formats=(selected, wide), outbound_rtp_formats=(wide,)), rtp_socket=bound)
+    session.call_token = lab.calls.upsert(session.call_id, owner="ha_softphone", state="in_call").token
     ws = WebSocketBoundary()
     store = {"call_id": session.call_id}
     ended = asyncio.Event()
@@ -195,5 +205,6 @@ async def test_actual_ws_microphone_and_speaker_keep_a_10khz_tone_with_selected_
     finally:
         ws.messages.put_nowait(None)
         await asyncio.wait_for(task, 2)
+        await session.audio_leg.close()
         peer.close()
         bound.close()

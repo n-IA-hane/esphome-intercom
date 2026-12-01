@@ -1,5 +1,7 @@
 """Real UDP and FFmpeg retain one active direction across an SDP direction change."""
 
+from custom_components.voip_stack.media_leg import MediaStream
+
 import asyncio
 from dataclasses import replace
 import socket
@@ -27,9 +29,9 @@ async def test_direction_change_retains_real_decoder_pid_fd_and_rtp(lab, outcome
     right = VideoRtpPeer("127.0.0.1", right_socket.getsockname()[1], right_socket.getsockname()[1],
         sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", max_framerate=10))
     left_pair, right_pair = (SipVideoRtpRelay._loopback_socket_pair() for _ in range(2))
-    relay = SipVideoRtpRelay(left=left, right=right, left_port=left_pair[0].getsockname()[1],
-        right_port=right_pair[0].getsockname()[1], left_socket=left_pair[0],
-        right_socket=right_pair[0], left_rtcp_socket=left_pair[1], right_rtcp_socket=right_pair[1])
+    relay = SipVideoRtpRelay(left=left, right=right, left_stream=MediaStream(left_pair[0].getsockname()[1], rtp_socket=left_pair[0], rtcp_socket=left_pair[1]),
+        right_stream=MediaStream(right_pair[0].getsockname()[1], rtp_socket=right_pair[0], rtcp_socket=right_pair[1]),
+          )
     relay.configure_transcoding(lab.hass, "direction-real")
     sender = None
     process = await asyncio.create_subprocess_exec("ffmpeg", "-hide_banner", "-loglevel", "error",
@@ -107,6 +109,8 @@ async def test_direction_change_retains_real_decoder_pid_fd_and_rtp(lab, outcome
             await asyncio.gather(sender, return_exceptions=True)
         workers = list(relay._transcode.transcoders.values())
         await relay.stop()
+        await relay.left_stream.close()
+        await relay.right_stream.close()
         assert all(worker.process is None for worker in workers)
         assert not relay._transports and not relay._transcode.transcoders
         assert not lab.runtime.media.transcoders

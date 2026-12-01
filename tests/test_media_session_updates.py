@@ -31,6 +31,9 @@ def test_audio_update_commits_full_contract_before_waking_owner() -> None:
         remote_rtp_host="192.0.2.10",
         remote_rtp_port="41000",
         audio_rtcp_allowed=False,
+        audio_rtcp_min_interval=7.5,
+        remote_audio_rtcp_host="192.0.2.11",
+        remote_audio_rtcp_port=41003,
         local_audio_direction="recvonly",
         remote_audio_connection_held=True,
         send_dtmf_payload_type=126,
@@ -52,6 +55,8 @@ def test_audio_update_commits_full_contract_before_waking_owner() -> None:
         41000,
     )
     assert session.audio_rtcp_allowed is False
+    assert session.audio_rtcp_min_interval == 7.5
+    assert (session.remote_audio_rtcp_host, session.remote_audio_rtcp_port) == ("192.0.2.11", 41003)
     assert session.local_audio_direction == "recvonly"
     assert session.remote_audio_connection_held is True
     assert session.dtmf_payload_type == 101

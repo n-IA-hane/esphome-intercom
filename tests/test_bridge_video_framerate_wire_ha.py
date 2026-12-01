@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import struct
 from unittest.mock import AsyncMock
 
 import pytest
@@ -491,6 +492,7 @@ async def test_unknown_jpeg_size_changes_keep_one_dialog_and_restore_passthrough
     pytest.param("sendrecv", 2, 2, id="direction-only-unchanged-receiver"),
     pytest.param("sendonly", 2, 1, id="unchanged-direction"),
     pytest.param("sendrecv", 5, 2, id="fresh-receiver-budget"),
+    pytest.param("sendrecv", None, 2, id="removed-receiver-budget"),
 ])
 async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, direction, receiver_limit, expected_invites, caller_fps):
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
@@ -508,6 +510,13 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
     assert await endpoint_runtime.async_start_sip_endpoint(lab.hass)
     lab.runtime.endpoints.update("bedroom0", availability="available")
     receiver = lab.phones[0]
+    sockets = []
+    for host in ("127.0.0.2", "127.0.0.2", "127.0.0.1"):
+        media_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        media_socket.bind((host, 0))
+        media_socket.setblocking(False)
+        sockets.append(media_socket)
+    caller_audio, caller_video, receiver_video = sockets
 
     def answer():
         request = receiver.last_request
@@ -518,7 +527,7 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
         limit = 2 if len(receiver.invites) == 1 else receiver_limit
         body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1",
             receiver.rtp_socket.getsockname()[1], audio, audio, remote_sdp=request.body,
-            video_port=35002, video_format=replace(video, max_framerate=limit),
+            video_port=receiver_video.getsockname()[1], video_format=replace(video, max_framerate=limit),
             video_direction="recvonly").encode()
         receiver.respond(request, receiver.remote, 200, body)
         receiver.answered.set()
@@ -527,8 +536,9 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
     account = sip_test_account(lab, "bedroom1")
     caller = SipCallClient(local_ip="127.0.0.2", local_name="Independent camera caller",
         username=account.username, password=account.password,
-        local_sip_port=0, local_rtp_port=35000, supported_formats=[AudioFormat(16000, frame_ms=10)],
-        local_video_rtp_port=35004,
+        local_sip_port=0, local_rtp_port=caller_audio.getsockname()[1],
+        supported_formats=[AudioFormat(16000, frame_ms=10)],
+        local_video_rtp_port=caller_video.getsockname()[1],
         video_formats=(sdp.RtpVideoFormat(payload_type=26, encoding="JPEG", max_framerate=caller_fps),))
     answers = []
     read_response = caller._read_response
@@ -558,8 +568,66 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
         # while the distinct local receive contract still comes from our offer.
         assert destination.dialog.send_video_format.max_framerate == 2
         assert destination.dialog.recv_video_format.max_framerate == caller_fps
+        audio_contract = (caller.dialog.send_format, caller.dialog.recv_format,
+                          destination.dialog.send_format, destination.dialog.recv_format)
+        ports = (relay.left_port, relay.right_port,
+                 relay.video_relay.left_port, relay.video_relay.right_port)
+        picture = await _jpeg_frame((160, 120))
 
-        candidate = await caller.async_prepare_video_reinvite(local_video_rtp_port=35004,
+        async def assert_media(phase):
+            # Independent native sources exercise both audio directions. The
+            # fixture's receiver already owns its UDP read loop; consume its
+            # queue rather than starting a second reader on the same socket.
+            markers = {"left": 1234 + phase, "right": -2345 - phase}
+            for side, sock in (("left", caller_audio), ("right", receiver.rtp_socket)):
+                fmt = getattr(relay, side).rtp_format
+                assert fmt.encoding == "L16" and fmt.sample_rate == 16000
+                samples = int(fmt.sample_rate * fmt.frame_ms / 1000)
+                for index in range(4):
+                    packet = rtp.RtpPacket(payload_type=fmt.payload_type,
+                        sequence=phase * 4 + index, timestamp=(phase * 4 + index) * samples,
+                        ssrc=0x11220000 + (side == "right"),
+                        payload=struct.pack(">h", markers[side]) * samples)
+                    await lab.hass.loop.sock_sendto(sock, rtp.build_packet(packet),
+                        ("127.0.0.1", getattr(relay, f"{side}_port")))
+            for side in ("left", "right"):
+                fmt = getattr(relay, side).outbound_rtp_format
+                wanted = markers["right" if side == "left" else "left"]
+                async with asyncio.timeout(2):
+                    while True:
+                        raw = ((await receiver.audio.get())[0] if side == "right"
+                               else await lab.hass.loop.sock_recv(caller_audio, 8192))
+                        if len(raw) < 12 or raw[0] >> 6 != 2:
+                            continue
+                        packet = rtp.parse_packet(raw)
+                        if (packet.payload_type == fmt.payload_type and packet.payload
+                                and packet.payload == struct.pack(">h", wanted) * (len(packet.payload) // 2)):
+                            break
+            # The peer remains receive-only. Its real RTP/JPEG input must
+            # survive both the old and newly acknowledged receive budget.
+            sent = video_rtp.packetize_jpeg(picture, payload_type=26, sequence=phase * 100,
+                timestamp=(phase + 1) * 90000, ssrc=0x55667788)
+            for packet in sent:
+                await lab.hass.loop.sock_sendto(caller_video, rtp.build_packet(packet),
+                    ("127.0.0.1", relay.video_relay.left_port))
+            decoder = video_rtp.JpegDepacketizer()
+            received = []
+            async with asyncio.timeout(2):
+                while True:
+                    raw = await lab.hass.loop.sock_recv(receiver_video, 65535)
+                    if len(raw) < 12 or raw[0] >> 6 != 2:
+                        continue
+                    packet = rtp.parse_packet(raw)
+                    received.append(packet.payload)
+                    frame = decoder.push(packet)
+                    if frame is not None:
+                        assert video_rtp.jpeg_dimensions(frame.data) == (160, 120)
+                        assert received == [packet.payload for packet in sent]
+                        break
+
+        await assert_media(0)
+
+        candidate = await caller.async_prepare_video_reinvite(local_video_rtp_port=caller_video.getsockname()[1],
             video_formats=caller.video_formats, video_direction=direction)
         assert candidate is not None
         assert len(answers) == 2
@@ -574,6 +642,13 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
         assert destination.dialog.send_video_format.max_framerate == receiver_limit
         assert destination.dialog.recv_video_format.max_framerate == caller_fps
         assert len(receiver.invites) == expected_invites
+        assert (caller.dialog.send_format, caller.dialog.recv_format,
+                destination.dialog.send_format, destination.dialog.recv_format) == audio_contract
+        assert (relay.left_port, relay.right_port,
+                relay.video_relay.left_port, relay.video_relay.right_port) == ports
+        assert relay.video_relay.left.send_format.max_framerate == caller_fps
+        assert relay.video_relay.right.recv_format.max_framerate == caller_fps
+        await assert_media(1)
         assert caller.bye()
         session = lab.calls.get_session(call_id)
         await asyncio.wait_for(session.termination_started.wait(), 3)
@@ -586,3 +661,5 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
         for session in tuple(lab.calls.sessions.values()):
             await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
+        for media_socket in sockets:
+            media_socket.close()

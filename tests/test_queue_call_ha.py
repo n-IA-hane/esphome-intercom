@@ -196,6 +196,14 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
         via = sip.parse_via(invite.header("Via"))
         assert address == wire.listener and (via.host, via.port) == wire.listener
         assert not wire.registrar.registered_contacts("outbound-phone")[0].outbound
+        source_client = lab.calls.sip_client_for(call_id)
+        assert source_client is not None
+        source_leg = lab.calls.client_leg_for(source_client, call_id=call_id)
+        # The candidate's UDP 180 and the caller's TCP final response are
+        # independent deliveries. Confirm the real UAC answer before reading
+        # its projection, while the candidate still has no final response.
+        await wait_until(lambda: source_client.dialog is not None
+            and source_leg.phase.value == "answered")
         snapshot = phone_states(lab.hass)
         caller = phone_state_dto(snapshot[source.endpoint_id], peer_readable=lambda _identity: True)
         recipient = phone_state_dto(snapshot[peer.endpoint_id], peer_readable=lambda _identity: True)
@@ -254,6 +262,8 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
     caller = None
     source = None
     session = None
+    loopback_legs = ()
+    loopback_owners = ()
     updates = []
     unsubscribe = phone_state_observer(lab.hass).subscribe(updates.append, kind="projection")
     try:
@@ -278,8 +288,7 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
             assert source_client is not None
             source_answered = asyncio.Event()
             def observe_source_answer(_snapshot):
-                current = lab.calls.get_session(call_id)
-                leg = current.legs.get(source_client.dialog_ids.call_id) if current else None
+                leg = lab.calls.client_leg_for(source_client, call_id=call_id)
                 if source_client.dialog is not None and leg is not None and leg.phase.value == "answered":
                     source_answered.set()
             detach_source = lab.calls.subscribe_state(observe_source_answer)
@@ -290,6 +299,47 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
                 detach_source()
         session = lab.calls.get_session(call_id)
         await asyncio.wait_for(prepared.wait(), 2)
+        if source_kind == "browser":
+            from custom_components.voip_stack.audio_ws_view import _active_softphone_media_session
+            from custom_components.voip_stack.media_leg import MediaConnection
+            from custom_components.voip_stack.media_signaling import prepare_browser_audio_strategy
+
+            # The self-call's incoming application and outgoing browser share
+            # a SIP Call-ID, but own distinct sockets and negotiated contracts.
+            outgoing = lab.calls.client_leg_for(source_client, call_id=call_id)
+            incoming_media = lab.calls.get_leg_media(call_id, source_client.dialog_ids.call_id)
+            loopback_owners = (outgoing.media, incoming_media)
+            assert outgoing.dialog is source_client and outgoing.media is not incoming_media
+            assert outgoing.sip_call_id == source_client.dialog_ids.call_id
+            uac, uas = outgoing.media.audio, incoming_media.audio
+            assert uac is source_client.audio_media and uac is not uas
+            assert uac.local_port != uas.local_port
+            assert uac.contract.remote_rtp_port == uas.local_port
+            assert uas.contract.remote_rtp_port == uac.local_port
+            assert _active_softphone_media_session(lab.hass, source.endpoint_id).audio_leg is uac
+            browser = uac.prepare_consumer(object(), on_pcm=lambda *_: None)
+            prepare_browser_audio_strategy(lab.hass, call_id, source.endpoint_id, browser)
+            MediaConnection(browser).commit()
+            # Exercise both real UDP directions through the permanent owners,
+            # without changing either side's application consumer.
+            for sender, receiver, value in ((uac, uas, 1700), (uas, uac, 2300)):
+                received = []
+                unsubscribe_pcm = receiver.observe_pcm(lambda pcm, *_: received.append(pcm))
+                try:
+                    fmt = sender.encoder.input_format
+                    pcm = struct.pack(f"<{fmt.nominal_frame_bytes // 2}h",
+                        *([value] * (fmt.nominal_frame_bytes // 2)))
+                    for _ in range(3):
+                        assert sender.send_pcm(pcm, fmt) == 1
+                    try:
+                        await wait_until(lambda: any(frame and all(sample == value for sample in
+                            struct.unpack(f"<{len(frame) // 2}h", frame)) for frame in received))
+                    except TimeoutError:
+                        pytest.fail(f"No loopback tone {value}: sender_port={sender.local_port}, "
+                            f"receiver_port={receiver.local_port}, counters={receiver.counters}, "
+                            f"frames={len(received)}")
+                finally:
+                    unsubscribe_pcm()
         assert session.answer_committed and session.state == "in_call"
         assert "bedroom0" in session.endpoint_claims
         assert not any(leg.endpoint_id == "bedroom0" for leg in session.legs.values())
@@ -316,6 +366,14 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
         assert leg.dialog.dialog is None and leg.dialog.last_sip_status_code == 180
         lab.phones[0].answer()
         await wait_for_bridge(lab, call_id)
+        if loopback_owners:
+            assert lab.calls.client_leg_for(source_client, call_id=call_id) is outgoing
+            incoming = session.legs[source_client.dialog_ids.call_id]
+            loopback_legs = (outgoing, incoming)
+            assert incoming is not outgoing and incoming.dialog is None
+            assert incoming.sip_call_id == outgoing.sip_call_id
+            assert tuple(leg.media for leg in loopback_legs) == loopback_owners
+            assert all(not leg.media.audio.closed for leg in loopback_legs)
         projected = phone_state_dto(phone_states(lab.hass)["bedroom0"], peer_readable=lambda _identity: True)
         assert projected["calls"][0]["state"] == "confirmed" and leg.dialog.dialog is not None
     finally:
@@ -332,6 +390,8 @@ async def test_answered_queue_caller_never_confirms_an_unanswered_sip_candidate(
             await asyncio.wait_for(session.terminated.wait(), 2)
         unsubscribe()
     assert not lab.calls.sessions and not lab.manager.waiting and not lab.manager.reservations
+    assert all(leg.closed and leg.media.closed and leg.media.audio.closed for leg in loopback_legs)
+    assert all(owner.closed and owner.audio.closed for owner in loopback_owners)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
@@ -26,6 +26,110 @@ class VideoGenerationHooks:
     negotiation_payload: Callable[..., dict[str, Any]]
     make_depacketizer: Callable[[str, sdp.RtpVideoFormat, SipEndpointRuntime | None,
         tuple[bytes, ...]], VideoDepacketizer | None]
+    prepare_pipeline: Callable | None = None
+
+
+async def close_receive_pipeline(pipeline):
+    pipeline.transport.close()
+    await pipeline.transcoder.async_close()
+
+
+async def prepare_video_session_update(session, negotiated, *, local_direction):
+    """Prepare the live worker before an accepted AV revision is published."""
+    worker = session.generation_updates
+    if worker is None or worker.closed.is_set():
+        raise RuntimeError("The browser video worker is no longer available")
+    return await worker.prepare(negotiated, local_direction=local_direction)
+
+
+@dataclass(slots=True)
+class PreparedVideoSessionUpdate:
+    worker: Any
+    negotiated: Any
+    direction: str
+    candidate: Any
+    generation: int
+    stream: Any
+    attachment: Any
+    connection_generation: int
+    stream_generation: int
+    depacketizer: Any = None
+    pipeline: Any = None
+    pipeline_signature: tuple = ()
+    restart_required: bool = False
+    committed: bool = False
+    released: bool = False
+    retired_pipelines: list = field(default_factory=list)
+
+    def validate(self):
+        session = self.worker.session
+        self.stream.validate_binding()
+        if (self.committed or self.released or self.worker.closed.is_set()
+                or session.generation_updates is not self.worker
+                or session.media_generation != self.generation
+                or session.media_stream is not self.stream
+                or session.media_attachment is not self.attachment
+                or not self.attachment.current
+                or self.stream.connection_generation != self.connection_generation
+                or self.stream.media_generation != self.stream_generation):
+            raise RuntimeError("The prepared browser video generation changed")
+
+    def discard(self):
+        if not self.released:
+            self.released = True
+            self.worker.rtp_send_lock.release()
+            self.worker.media_reset_lock.release()
+
+    def commit(self, *, connection_attachment=None):
+        session = self.worker.session
+        if connection_attachment is None:
+            self.validate()
+        elif (self.committed or self.released or self.worker.closed.is_set()
+                or session.generation_updates is not self.worker
+                or session.media_generation != self.generation
+                or not connection_attachment.current
+                or (self.negotiated.video_format is not None and connection_attachment.owner is not session)
+                or session.media_stream is not connection_attachment.stream):
+            raise RuntimeError("The committed browser connection changed before video publication")
+        from .media_session_updates import commit_video_session_update
+        try:
+            if self.negotiated.video_format is None:
+                from .video_media_leg import video_leg
+                video_leg(session.media_stream).accept(None)
+                session.removed = True
+                session.media_generation += 1
+                session.update_event.set()
+            else:
+                commit_video_session_update(session, self.negotiated, local_direction=self.direction)
+                if self.restart_required:
+                    # The next WS adopts this already-started decoder. The old
+                    # worker explicitly acknowledges a restart, never processes
+                    # the newly accepted format through its retired pipeline.
+                    if self.pipeline is not None:
+                        current = session.media_stream.resources.pop("browser_video_pipeline", None)
+                        if current is not None:
+                            self.retired_pipelines.append(current[0])
+                        pipeline, self.pipeline = self.pipeline, None
+                        session.media_stream.state["browser_video_pipeline"] = (self.pipeline_signature, pipeline)
+                        session.media_stream.add_resource("browser_video_pipeline", pipeline,
+                            lambda: close_receive_pipeline(pipeline))
+                else:
+                    self.worker.apply_processing(session, session.media_generation, self.depacketizer)
+            self.committed = True
+        finally:
+            self.discard()
+
+    async def finalize(self):
+        for pipeline in self.retired_pipelines:
+            await close_receive_pipeline(pipeline)
+        self.retired_pipelines.clear()
+
+    async def rollback(self):
+        self.discard()
+        if self.pipeline is not None:
+            pipeline, self.pipeline = self.pipeline, None
+            await close_receive_pipeline(pipeline)
+        await self.finalize()
 
 
 @dataclass(slots=True)
@@ -47,63 +151,111 @@ class VideoGenerationUpdates:
     hooks: VideoGenerationHooks
     media_reset_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
+    async def prepare(self, negotiated, *, local_direction):
+        session = self.session
+        if session.media_attachment is None or not session.media_attachment.current:
+            raise RuntimeError("The browser video worker has no current consumer")
+        from .media_session_updates import video_session_contract_fields
+        fields = (video_session_contract_fields(negotiated, local_direction=local_direction)
+            if negotiated.video_format is not None else {})
+        candidate = replace(session, **fields)
+        signature = self.hooks.pipeline_signature(candidate)
+        restart = negotiated.video_format is not None and signature != self.state.active_pipeline_signature
+        plan = PreparedVideoSessionUpdate(self, negotiated, local_direction, candidate,
+            session.media_generation, session.media_stream, session.media_attachment,
+            session.media_stream.connection_generation, session.media_stream.media_generation,
+            pipeline_signature=signature, restart_required=restart)
+        reset_locked = send_locked = False
+        try:
+            if restart and candidate.requires_receive_transcoding:
+                if not candidate.transcoding_enabled or self.hooks.prepare_pipeline is None:
+                    raise RuntimeError("The accepted video codec has no receive decoder")
+                plan.pipeline = await self.hooks.prepare_pipeline(candidate)
+            await self.media_reset_lock.acquire()
+            reset_locked = True
+            await self.rtp_send_lock.acquire()
+            send_locked = True
+            plan.validate()
+            if negotiated.video_format is not None and not restart:
+                plan.depacketizer = self.hooks.make_depacketizer(session.call_id,
+                    candidate.browser_receive_format, self.registry, self.cached_parameter_sets)
+                if plan.depacketizer is None:
+                    raise RuntimeError("The accepted browser video format has no depacketizer")
+            return plan
+        except BaseException:
+            if send_locked:
+                self.rtp_send_lock.release()
+            if reset_locked:
+                self.media_reset_lock.release()
+            plan.released = True
+            if plan.pipeline is not None:
+                await close_receive_pipeline(plan.pipeline)
+            raise
+
+    def apply_processing(self, session, generation, depacketizer):
+        """Publish a prepared receive revision while both worker locks are held."""
+        self.state.browser_format = session.browser_receive_format
+        self.state.route.remote_host = str(session.remote_rtp_host)
+        self.state.route.remote_port = int(session.remote_rtp_port)
+        self.state.route.remote_rtcp_host = str(session.remote_rtcp_host or session.remote_rtp_host)
+        self.state.route.remote_rtcp_port = int(session.remote_rtcp_port)
+        self.state.route.remote_rtcp_host_explicit = bool(session.remote_rtcp_host
+            and session.remote_rtcp_host != session.remote_rtp_host)
+        self.state.route.remote_rtcp_offset = (0 if session.remote_rtcp_mux
+            else int(session.remote_rtcp_port) - int(session.remote_rtp_port))
+        self.state.route.latched_source = self.state.route.latched_ssrc = self.state.route.latched_rtcp_source = None
+        self.state.depacketizer = depacketizer
+        self.state.reorder, self.state.input_reorder = RtpReorderBuffer(), RtpReorderBuffer()
+        self.state.admission_duplicates = 0
+        drain_queue(self.queue)
+        if self.media_queue is not self.queue:
+            drain_queue(self.media_queue)
+        drain_queue(self.access_units)
+        self.state.needs_key_frame = True
+        self.state.extended_sequence.reset()
+        self.state.highest_sequence = 0
+        self.state.last_keyframe_feedback = 0.0
+        self.outbound_clock.reset_browser()
+        self.state.applied_media_generation = generation
+
     async def refresh(self, generation: int) -> bool:
         """Atomically discard packets and codec state from an older SDP generation."""
 
-        if generation == self.state.applied_media_generation:
+        if self.session.media_generation == self.state.applied_media_generation:
             return True
         async with self.media_reset_lock:
-            if generation == self.state.applied_media_generation:
-                return True
-            if self.hooks.pipeline_signature(self.session) != self.state.active_pipeline_signature:
-                if self.state.restart_notified_generation != generation:
-                    payload = self.hooks.negotiation_payload(
-                        self.session, message_type="media_update"
-                    )
-                    payload["restart_required"] = True
-                    payload["restart_reason"] = "video_pipeline_changed"
+            while not self.closed.is_set():
+                generation = int(self.session.media_generation)
+                if generation == self.state.applied_media_generation:
+                    return True
+                if self.hooks.pipeline_signature(self.session) != self.state.active_pipeline_signature:
+                    if self.state.restart_notified_generation == generation:
+                        return False
                     async with self.ws_send_lock:
+                        generation = int(self.session.media_generation)
+                        if self.hooks.pipeline_signature(self.session) == self.state.active_pipeline_signature:
+                            continue
+                        payload = self.hooks.negotiation_payload(self.session, message_type="media_update")
+                        payload["restart_required"] = True
+                        payload["restart_reason"] = "video_pipeline_changed"
                         await self.ws.send_json(payload)
                     self.state.restart_notified_generation = generation
                     self.state.counters["video_pipeline_restarts"] += 1
                     self.store_counters()
-                return False
-            self.state.browser_format = self.session.browser_receive_format
-            self.state.route.remote_host = str(self.session.remote_rtp_host)
-            self.state.route.remote_port = int(self.session.remote_rtp_port)
-            self.state.route.remote_rtcp_host = str(self.session.remote_rtcp_host or self.state.route.remote_host)
-            self.state.route.remote_rtcp_port = int(self.session.remote_rtcp_port)
-            self.state.route.remote_rtcp_host_explicit = bool(
-                self.session.remote_rtcp_host
-                and self.session.remote_rtcp_host != self.session.remote_rtp_host
-            )
-            self.state.route.remote_rtcp_offset = (
-                0 if self.session.remote_rtcp_mux else self.state.route.remote_rtcp_port - self.state.route.remote_port
-            )
-            self.state.route.latched_source = None
-            self.state.route.latched_ssrc = None
-            self.state.route.latched_rtcp_source = None
-            self.state.depacketizer = self.hooks.make_depacketizer(
-                self.session.call_id,
-                self.state.browser_format,
-                self.registry,
-                self.cached_parameter_sets,
-            )
-            self.state.reorder = RtpReorderBuffer()
-            self.state.input_reorder = RtpReorderBuffer()
-            self.state.admission_duplicates = 0
-            drain_queue(self.queue)
-            if self.media_queue is not self.queue:
-                drain_queue(self.media_queue)
-            drain_queue(self.access_units)
-            self.state.needs_key_frame = True
-            self.state.extended_sequence.reset()
-            self.state.highest_sequence = 0
-            self.state.last_keyframe_feedback = 0.0
-            async with self.rtp_send_lock:
-                self.outbound_clock.reset_browser()
-            self.state.applied_media_generation = generation
-            return True
+                    if generation != self.session.media_generation:
+                        continue
+                    return False
+                async with self.rtp_send_lock:
+                    generation = int(self.session.media_generation)
+                    if self.hooks.pipeline_signature(self.session) != self.state.active_pipeline_signature:
+                        continue
+                    depacketizer = self.hooks.make_depacketizer(self.session.call_id,
+                        self.session.browser_receive_format, self.registry, self.cached_parameter_sets)
+                    if depacketizer is None:
+                        raise RuntimeError("The accepted browser video format has no depacketizer")
+                    self.apply_processing(self.session, generation, depacketizer)
+                    return True
+            return False
 
     async def run(self) -> None:
         """Apply committed re-INVITEs and notify the attached browser."""
@@ -119,7 +271,7 @@ class VideoGenerationUpdates:
                 return
             if not await self.refresh(generation):
                 return
-            observed_generation = generation
+            observed_generation = self.state.applied_media_generation
             self.keepalive_updated.set()
             async with self.ws_send_lock:
                 await self.ws.send_json(

@@ -32,6 +32,9 @@ CORE_MODULES = {
 def _install_runtime_data_ha_fakes() -> None:
     """Keep pure protocol tests independent from a Home Assistant install."""
 
+    existing_core = sys.modules.get("homeassistant.core")
+    if existing_core is not None and not hasattr(existing_core, "Context"):
+        existing_core.Context = type("Context", (), {})
     if "homeassistant.config_entries" in sys.modules:
         return
     package = types.ModuleType("homeassistant")
@@ -46,6 +49,7 @@ def _install_runtime_data_ha_fakes() -> None:
 
     config_entries.ConfigEntry = ConfigEntry
     core.HomeAssistant = object
+    core.Context = type("Context", (), {})
     sys.modules.setdefault("homeassistant", package)
     sys.modules["homeassistant.config_entries"] = config_entries
     sys.modules.setdefault("homeassistant.core", core)
@@ -78,7 +82,12 @@ def _load_intercom_module(name: str):
         raise RuntimeError(f"cannot load {full_name}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[full_name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        # A failed isolated import must never be reused as a half-built module.
+        sys.modules.pop(full_name, None)
+        raise
     return module
 
 
@@ -110,6 +119,12 @@ dtmf = _load_intercom_module("dtmf")
 
 def _alias_canonical_media_core(package_name):
     """Keep one set of production media values beneath isolated HA adapters."""
+    # Isolating the HTTP adapters must not create another runtime dataclass,
+    # port registry, or media owner under a second Python package identity.
+    for name in ("runtime_data", "media_leg", "media_ports", "audio_media_leg",
+                 "local_call_media", "media_session_updates", "pbx_runtime",
+                 "endpoint_session"):
+        sys.modules[f"{package_name}.{name}"] = _load_intercom_module(name)
     canonical = f"{PKG_NAME}.core"
     for name, module in tuple(sys.modules.items()):
         if name == canonical or name.startswith(canonical + "."):

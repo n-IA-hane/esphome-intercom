@@ -71,10 +71,13 @@ async def test_rtcp_precedes_browser_connection_and_reuses_same_call_resource(
         await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("early_media")
             if provisional else _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
         session = lab.calls.get_session(call_id)
-        await wait_for(lambda: any(item.name == f"audio_rtcp:{client.local_rtp_port}" for item in session.resources))
-        owner = next(item.value for item in session.resources if item.name == f"audio_rtcp:{client.local_rtp_port}")
+        await wait_for(lambda: client.audio_media is not None and client.audio_media.rtcp is not None)
+        leg = lab.calls.get_leg_media(call_id, client.dialog_ids.call_id).audio
+        assert leg is client.audio_media
+        owner = leg.rtcp
+        assert leg.stream.resources["audio-rtcp"][0] is owner
         timer = owner.task
-        rtp_source = client.audio_rtp_source
+        rtp_source = leg.sender
         assert owner.transport is not None and timer is not None
         assert client.audio_rtcp_socket is None
         assert (call_id, endpoint.endpoint_id) not in lab.runtime.media.sessions_for("audio")
@@ -88,8 +91,8 @@ async def test_rtcp_precedes_browser_connection_and_reuses_same_call_resource(
         await ws.send_json({"type": "audio_ready"})
         await wait_for(lambda: (call_id, endpoint.endpoint_id) in lab.runtime.media.sessions_for("audio"))
         media = lab.runtime.media.sessions_for("audio")[(call_id, endpoint.endpoint_id)]
-        await wait_for(lambda: media.audio_rtcp is not None)
-        assert media.audio_rtcp is owner and owner.task is timer
+        await wait_for(lambda: media.audio_leg.rtcp is not None)
+        assert media.audio_leg.rtcp is owner and owner.task is timer
         assert media.rtp_source is rtp_source
     finally:
         if call_id:

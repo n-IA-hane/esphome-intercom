@@ -94,9 +94,14 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
         response(183)
         await wait_for(lambda: _ha_softphone_state(lab.hass,endpoint.endpoint_id).get('early_media'))
         assert client.dialog is None and not lab.calls.get_session(call_id).answer_committed
-        rtp_socket = client.audio_rtp_socket
-        assert rtp_socket is not None
-        rtp_fd = rtp_socket.fileno()
+        permanent = lab.calls.get_leg_media(call_id, client.dialog_ids.call_id)
+        assert permanent is not None and permanent.audio is client.audio_media
+        audio_leg = permanent.audio
+        rtp_socket = audio_leg.stream.rtp_socket
+        rtcp_socket = audio_leg.stream.rtcp_socket
+        rtp_fd, rtcp_fd = rtp_socket.fileno(), rtcp_socket.fileno()
+        original_identity = (audio_leg, audio_leg.receiver, audio_leg.sender,
+            audio_leg.stream.rtp_transport, audio_leg.stream.rtcp_transport, audio_leg.stream.lease)
         ws = await http.ws_connect('/api/voip_stack/ws?endpoint_id='+endpoint.endpoint_id+
             '&call_id='+call_id+'&client_id='+media_client)
         initial = await control()
@@ -147,9 +152,9 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
             assert version_count == 0x81 and packet_type == 201 and length == 7
             assert struct.unpack_from('!I', report, 8)[0] == 0x11223344
             assert sender[1] == selected.local_rtp_port + 1
-            rtcp_owner = next((resource.value for resource in lab.calls.get_session(call_id).resources
-                if resource.name == f'audio_rtcp:{selected.local_rtp_port}'), None)
-            assert rtcp_owner is not None and owned.audio_rtcp is rtcp_owner
+            rtcp_owner = audio_leg.rtcp
+            assert rtcp_owner is not None and owned.audio_leg is audio_leg
+            assert rtcp_owner.bound_socket is rtcp_socket
 
         if final_answer:
             response(200,direction='sendrecv')
@@ -159,11 +164,22 @@ async def test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
             assert lab.runtime.media.sessions_for('audio')[(call_id,endpoint.endpoint_id)] is owned
             assert rtp_socket.fileno()==rtp_fd
             assert rtp_socket.getsockname()[1]==owned.local_rtp_port
-            assert client.audio_rtp_socket is None, 'The existing WS transport retains the original socket'
+            assert client.audio_media is owned.audio_leg is audio_leg
+            assert lab.calls.get_leg_media(call_id, client.dialog_ids.call_id) is permanent
+            assert (audio_leg, audio_leg.receiver, audio_leg.sender,
+                audio_leg.stream.rtp_transport, audio_leg.stream.rtcp_transport,
+                audio_leg.stream.lease) == original_identity
+            assert rtcp_socket.fileno() == rtcp_fd and not audio_leg.stream.lease.released
+            # The final peer adds its receive capability; its accepted send
+            # codec can now be PCMA even if the early send-only answer did not
+            # select HA's transmit codec. This revises the encoder on the same
+            # permanent leg, clock and RTP/RTCP descriptors.
+            assert audio_leg.encoder.fmt == client.dialog.send_format
+            assert audio_leg.contract.local_audio_direction == "sendrecv"
             assert lab.runtime.media.owners_for('audio')[endpoint.endpoint_id+'|'+call_id] is owner
             assert owned.media_generation==1
             if check_rtcp:
-                assert owned.audio_rtcp is rtcp_owner
+                assert owned.audio_leg.rtcp is rtcp_owner
                 async with asyncio.timeout(8):
                     while True:
                         report, _sender = await lab.hass.loop.sock_recvfrom(peer_rtcp, 65535)

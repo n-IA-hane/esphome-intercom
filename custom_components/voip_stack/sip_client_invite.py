@@ -7,6 +7,7 @@ import errno
 from .sip_invite_exchange import InviteExchange
 from .core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from .core import sdp, sip
+from .core.sip_reliable import next_reliable_provisional
 from .core.sip_transport import SIP_UDP_MAX_REQUEST_BYTES
 from .core.sip_auth import DigestChallengeTracker
 from .core.sip_dialog import apply_remote_offer_media, build_dialog_request
@@ -100,29 +101,16 @@ class SipInviteTransactions:
         addr: tuple[str, int],
         *,
         process_early_media: bool = True,
+        timeout: float = SIP_TIMER_B,
     ) -> bool:
         """Acknowledge one in-order RFC 3262 provisional response."""
 
-        if not (
-            101 <= int(response.status_code or 0) < 200
-            and "100rel" in sip.option_tags(response, "Require")
-        ):
-            return True
         try:
-            rseq = int(response.header("RSeq"))
-            invite_cseq = sip.parse_cseq(response.header("CSeq"))
-            remote_tag = sip.extract_tag(response.header("To"))
-            if not 1 <= rseq <= 0xFFFFFFFF or not remote_tag:
-                return False
-            sequence_key = (remote_tag, invite_cseq.number)
-            previous = self._reliable_rseq.get(sequence_key)
-            if previous is not None:
-                if rseq == previous:
-                    return True
-                if rseq != previous + 1:
-                    # RFC 3262: ignore an out-of-order reliable response.
-                    # It is not a failed PRACK transaction or a call failure.
-                    return True
+            reliable = next_reliable_provisional(response, self._reliable_rseq)
+            if reliable is None:
+                return True
+            rseq, invite_cseq, remote_tag = reliable.rseq, reliable.invite_cseq, reliable.remote_tag
+            sequence_key = reliable.key
             if process_early_media and response.body and not await self._commit_200_ok(
                 response,
                 self._pending_target,
@@ -147,13 +135,19 @@ class SipInviteTransactions:
             remote_uri = (
                 current.remote_uri if current is not None else self._pending_remote_uri
             )
-            remote_target = sip.contact_target_uri(response) or (
-                current.remote_target_uri if current is not None else remote_uri
-            )
-            route_set = (
-                sip.record_route_set(response, reverse=True)
-                or self._preloaded_route_set()
-            )
+            if current is not None and not process_early_media:
+                # PRACK inside a confirmed dialog retains its established route.
+                # A provisional Contact is not a successful target refresh.
+                remote_target = current.remote_target_uri or remote_uri
+                route_set = current.route_set
+            else:
+                remote_target = sip.contact_target_uri(response) or (
+                    current.remote_target_uri if current is not None else remote_uri
+                )
+                route_set = (
+                    sip.record_route_set(response, reverse=True)
+                    or self._preloaded_route_set()
+                )
             request = build_dialog_request(
                 "PRACK",
                 call_id=self.dialog_ids.call_id,
@@ -188,7 +182,7 @@ class SipInviteTransactions:
         try:
             if self._dialog_dispatcher is not None:
                 prack_response = await self._run_built_dialog_request(
-                    request, next_host, next_port, method="PRACK", timeout=SIP_TIMER_B,
+                    request, next_host, next_port, method="PRACK", timeout=timeout,
                     active=lambda: not self._closing and not self._closed,
                 )
             else:
@@ -205,7 +199,7 @@ class SipInviteTransactions:
                     ),
                     active=lambda: not self._closing and not self._closed,
                     transport=self.signaling_transport,
-                    timeout=SIP_TIMER_B,
+                    timeout=timeout,
                     on_unmatched=lambda message, source: self._deferred_signaling.append(
                         (message, source)
                     ),
@@ -642,7 +636,7 @@ class SipInviteTransactions:
         if self._cancel_requested:
             await self._terminate_confirmed_dialog()
             return "cancelled"
-        await self._complete_imageattr_fallback()
+        await self._complete_imageattr_fallback(initial=True)
         return "in_call" if self.dialog is not None else "timeout"
 
 
