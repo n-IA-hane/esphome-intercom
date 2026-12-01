@@ -587,6 +587,17 @@ export function buildMainCardSkeleton(cardVersion) {
       }
       /* The Dashboard owns its header and navigation. Keep native actions
        * available to that owner without drawing a second toolbar. */
+      .card.dashboard-inline-controls {
+        height: auto;
+      }
+      .card.dashboard-inline-controls > :not(.runtime-controls),
+      .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-keypad-panel"],
+      .card.dashboard-inline-controls .runtime-controls [aria-controls="voip-settings-panel"] {
+        display: none !important;
+      }
+      .card.dashboard-inline-controls .runtime-controls {
+        margin-top: 0;
+      }
       .card.dashboard-inline-options {
         border: 0;
         box-shadow: none;

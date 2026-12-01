@@ -32,7 +32,7 @@ class VoipStackDashboardCard extends HTMLElement {
     this._ownerSelector = "";
     this._syncKey = "";
     this._syncPending = false;
-    this._phonePresentation = {video:false,settings:false,keypad:false,keypadAvailable:false,optionsAvailable:false};
+    this._phonePresentation = {video:false,settings:false,keypad:false,transfer:false,controls:false,keypadAvailable:false,optionsAvailable:false};
     this._videoFocusCallId = "";
     this._connectionReady = () => {
       if (!this.isConnected) return;
@@ -61,7 +61,7 @@ class VoipStackDashboardCard extends HTMLElement {
       this._epoch++;
       this._releaseOwner();
       this._ownerSnapshot = null;
-      this._phonePresentation = {video:false,settings:false,keypad:false,keypadAvailable:false,optionsAvailable:false};
+      this._phonePresentation = {video:false,settings:false,keypad:false,transfer:false,controls:false,keypadAvailable:false,optionsAvailable:false};
       this._videoFocusCallId = "";
       this._pending = "";
       this._error = "";
@@ -327,9 +327,10 @@ class VoipStackDashboardCard extends HTMLElement {
 
   _renderPhoneSurface() {
     if (!this._els) return;
-    const {video,settings,keypad,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
-    this._els.phoneHost.hidden = !(video || settings || keypad);
-    this._els.scroller.hidden = !!(video || settings || keypad);
+    const {video,settings,keypad,transfer,controls,keypadAvailable,optionsAvailable} = this._owner() ? this._phonePresentation : {};
+    this._els.phoneHost.hidden = !(video || settings || keypad || transfer || controls);
+    this._els.card.classList.toggle("controls-mode", !!controls && !(video || settings || keypad || transfer));
+    this._els.scroller.hidden = !!(video || settings || keypad || transfer);
     this._els.card.classList.toggle("video-mode", !!video && !settings);
     this._els.card.classList.toggle("options-mode", !!settings);
     this._els.options.disabled = !this._phoneView || !optionsAvailable;

@@ -2176,6 +2176,9 @@ class VoipStackCard extends HTMLElement {
     const showSettingsPanel = showRuntimeOptions && this._settingsOpen;
     els.card.classList.toggle("settings-open", showSettingsPanel);
     els.card.classList.toggle("dashboard-inline-options", !!this._dashboardEmbedded && showSettingsPanel);
+    const activeControls = showRuntimeOptions && ["in_call", "held"].includes(espState);
+    els.card.classList.toggle("dashboard-inline-controls", !!this._dashboardEmbedded && activeControls &&
+      !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
     const canUseKeypad = transferring || softphoneMode || !!this._startCallService;
     els.runtimeControls.hidden = !showRuntimeOptions;
     const canMuteMicrophone = softphoneMode && voipStackEngine.canMuteMicrophone(
@@ -2324,7 +2327,7 @@ class VoipStackCard extends HTMLElement {
     els.err.textContent = this._t(this._errorMsg);
     if (this._dashboardEmbedded) {
       const presentation = {
-        video: visualMediaVisible, settings: showSettingsPanel,
+        video: visualMediaVisible, settings: showSettingsPanel, transfer: transferring, controls: activeControls,
         keypad: !showSettingsPanel && !els.keypadPanel.hidden,
         keypadAvailable: !els.keypadBtn.hidden, optionsAvailable: !els.settingsBtn.hidden,
       };

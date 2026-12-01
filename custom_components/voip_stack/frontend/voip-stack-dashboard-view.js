@@ -36,6 +36,8 @@ const STYLES = `
   ha-card.options-mode { min-height:0; overflow-y:auto; }
   ha-card.options-mode .phone-view { flex:0 0 auto; overflow:visible; }
   ha-card.options-mode .phone-view voip-stack-card { height:auto; }
+  ha-card.controls-mode .phone-view { flex:0 0 auto; }
+  ha-card.controls-mode .phone-view voip-stack-card { height:auto; }
   .header-tools { margin-left:auto; flex:none; display:flex; align-items:center; gap:8px; }
   .header-tools .action { width:44px; height:44px; padding:0; gap:0; }
   .header-tools .action > span:empty { display:none; }

@@ -1,0 +1,100 @@
+"""The real card keeps its transfer form usable inside the Dashboard."""
+
+import pytest
+
+from .test_frontend_popup_browser import popup_page as popup_page
+
+pytestmark = [pytest.mark.js_runtime, pytest.mark.browser_real]
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+@pytest.mark.parametrize("finish", ["cancel", "submit", "terminated", "park"])
+def test_transfer_form_survives_visible_control_click(popup_page, tmp_path, embedded, finish):
+    from playwright.sync_api import expect
+
+    page = popup_page
+    page.evaluate("""async embedded => {
+      phone={...phone,kind:'sip_account',state:'in_call',availability:'available',
+        calls:[{id:'active-call',generation:7,state:'confirmed',direction:'outgoing',peer_name:'Peer'}]};
+      current={...current,state:'in_call',call_id:'active-call',generation:7,
+        can_control:true,can_attach_media:false,peer_name:'Peer',parking:{enabled:true,video_supported:true}};
+      window.transfers=[];window.parks=[];
+      const send=hass.connection.sendMessagePromise;
+      hass.connection.sendMessagePromise=async request=>{
+        if(request.type==='voip_stack/resolve_device')return phone;
+        if(request.type==='call_service'&&request.service==='park'){
+          parks.push(request);return {response:{slot:'701'}};
+        }
+        if(request.type==='call_service'&&request.service==='transfer'){
+          transfers.push(request);return {response:{success:true,status:200}};
+        }
+        return send(request);
+      };
+      const subscribe=hass.connection.subscribeMessage;
+      hass.connection.subscribeMessage=async(callback,request)=>{
+        if(request.type!=='voip_stack/subscribe_phone_states')return subscribe(callback,request);
+        const record={callback,request,active:true};streams.push(record);
+        queueMicrotask(()=>callback({kind:'snapshot',revision:1,phones:[phone]}));
+        return()=>{record.active=false;};
+      };
+      await import('/voip-stack-card.js');await import('/voip-stack-dashboard-card.js');
+      window.host=document.createElement(embedded?'voip-stack-dashboard-card':'voip-stack-card');
+      host.setConfig({mode:'ha_softphone',device_id:phone.device_id});
+      document.body.append(host);root.provideHass(host);
+      window.embedded=embedded;
+    }""", embedded)
+    page.wait_for_function("(embedded?host._phoneView:host)?._softphoneSnapshot?.call_id==='active-call'")
+    page.evaluate("""() => {
+      window.card=embedded?host._phoneView:host;
+      card._softphoneTargets=()=>[{id:'other',username:'other',endpoint_kind:'sip_account',
+        device_id:'other-device',name:'Other'}];card._render();
+    }""")
+    card = page.locator("voip-stack-card")
+    if finish == "park":
+        expect(card.get_by_role("button", name="Park call", exact=True)).to_be_visible()
+        if embedded:
+            expect(page.get_by_role("region", name="Extensions (0)", exact=True)).to_be_visible()
+            expect(card.get_by_role("button", name="Hang up call", exact=True)).to_be_hidden()
+            expect(page.get_by_role("button", name="Hang up", exact=True)).to_have_count(1)
+            expect(page.get_by_role("button", name="Call", exact=True)).to_have_count(0)
+        box=card.get_by_role("button", name="Park call", exact=True).bounding_box()
+        assert 0 <= box["x"] < 420 and box["x"] + box["width"] <= 420
+        assert 0 <= box["y"] < 800 and box["y"] + box["height"] <= 800
+        page.screenshot(path=str(tmp_path / "audio-call-controls-portrait.png"))
+        card.get_by_role("button", name="Park call", exact=True).click()
+        page.wait_for_function("parks.length===1")
+        assert page.evaluate("parks[0].service_data") == {
+            "device_id": "desk-device", "call_id": "active-call", "expected_generation": 7}
+        return
+    if embedded:
+        page.locator("voip-stack-dashboard-card").get_by_role("button", name="Keypad", exact=True).first.click()
+    card.get_by_role("button", name="Transfer call", exact=True).click()
+    # Opening the form must preserve visibility before any transfer is sent.
+    assert page.evaluate("transfers") == []
+    expect(card.get_by_role("button", name="Transfer", exact=True)).to_be_visible()
+    expect(card.get_by_role("combobox", name="Destination", exact=True)).to_be_visible()
+    card.get_by_role("combobox", name="Destination", exact=True).select_option("other")
+    if finish == "submit":
+        card.get_by_role("button", name="Transfer", exact=True).click()
+        page.wait_for_function("transfers.length===1&&!card._transferDraft")
+        assert page.evaluate("transfers[0].service_data") == {
+            "device_id": "desk-device", "call_id": "active-call", "destination": "other"}
+    elif finish == "cancel":
+        card.get_by_role("button", name="Cancel transfer", exact=True).click()
+        assert page.evaluate("card._transferDraft") is None
+        assert page.evaluate("transfers") == []
+    else:
+        page.evaluate("""() => {
+          card._applySoftphoneSnapshot({...card._softphoneSnapshot,state:'idle',
+            sequence:card._softphoneSnapshot.sequence+1});card._render();
+        }""")
+        page.wait_for_function("!card._transferDraft")
+        expect(card.get_by_role("button", name="Transfer", exact=True)).to_be_hidden()
+        assert page.evaluate("transfers") == []
+    if embedded:
+        assert page.evaluate("host._phonePresentation.transfer") is False
+        if page.evaluate("host._phonePresentation.keypad"):
+            page.locator("voip-stack-dashboard-card").get_by_role("button", name="Keypad", exact=True).first.click()
+        assert page.evaluate("host._els.phoneHost.hidden") is (finish == "terminated")
+        assert page.evaluate("host._els.scroller.hidden") is False
+    assert page.evaluate("mics") == 0
