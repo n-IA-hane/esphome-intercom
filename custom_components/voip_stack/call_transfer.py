@@ -447,6 +447,16 @@ async def async_transfer_target(
 
     client = _client_for_call(runtime, call_id)
     server = None
+    if source_client is None and client is None and hass is not None:
+        calls = runtime.sip
+        session = calls.get_session(calls.resolve_session_id(call_id)) if calls else None
+        server, _remote = _inbound_server(runtime, call_id)
+        endpoint = runtime.endpoints.get(str(session.metadata.get("endpoint_id") or "")) if session else None
+        if (server is not None and session is not None and session.live
+                and session.owner == "ha_softphone" and endpoint is not None
+                and endpoint.supports_ha_client and endpoint.endpoint_id in session.endpoint_claims):
+            from .browser_transfer import transfer_browser_target
+            return await transfer_browser_target(hass, runtime, session, None, target, server=server)
     if source_client is not None:
         calls = runtime.sip
         session = calls.get_session(calls.resolve_session_id(call_id)) if calls else None

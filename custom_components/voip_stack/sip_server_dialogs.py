@@ -1140,6 +1140,12 @@ class SipServerDialogs:
             return await asyncio.wait_for(asyncio.shield(owner), timeout=max(0.0, timeout))
         except TimeoutError:
             return True
+        except asyncio.CancelledError:
+            if (not asyncio.current_task().cancelling() and owner.cancelled()
+                    and self.active_dialogs.get(call_id) is not dialog):
+                # A crossed peer BYE already completed this dialog's terminal owner.
+                return True
+            raise
 
 
     async def _finish_local_bye(self, call_id: str, dialog: _ActiveDialog) -> bool:

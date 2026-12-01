@@ -6170,6 +6170,93 @@ class SipProtocolBugFixAsyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(sent)
 
 
+    async def _confirmed_inbound_bye_fixture(self):
+        sent = []
+        pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
+        async def answer(invite):
+            body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", 41000,
+                invite.send_format, invite.recv_format, remote_sdp=invite.remote_sdp,
+                recv_formats=invite.recv_formats, send_formats=invite.send_formats,
+                dtmf_direction=invite.dtmf_direction)
+            return sip_listener.SipInviteResult(200, "OK", answer_sdp=body)
+        endpoint = sip_listener.SipUdpEndpoint(local_ip="127.0.0.1", local_sip_port=5060,
+            local_rtp_port=41000, supported_formats=[pcm], on_invite=answer,
+            send_override=lambda raw, _addr: not sent.append(sip.parse_message(raw)))
+        call_id = "crossed-bye"
+        local_tag = ""
+        def request(method, sequence, body=b"", *, remote_tag="peer", target_tag=None):
+            tag = local_tag if target_tag is None else target_tag
+            headers = [("Via", f"SIP/2.0/UDP 127.0.0.2:5060;branch=z9hG4bK{method}{remote_tag}"),
+                ("From", f"<sip:peer@127.0.0.2>;tag={remote_tag}"),
+                ("To", "<sip:HA@127.0.0.1>" + (";tag=" + tag if tag else "")),
+                ("Contact", "<sip:peer@127.0.0.2:5060>"), ("Call-ID", call_id),
+                ("CSeq", f"{sequence} {method}")]
+            if body:
+                headers.append(("Content-Type", "application/sdp"))
+            return sip.build_request(method, "sip:HA@127.0.0.1:5060", headers, body)
+        offer = sdp.build_offer_directional("127.0.0.2", "127.0.0.2", 42000, [pcm], [pcm])
+        await endpoint._handle_datagram(request("INVITE", 1, offer.encode()), ("127.0.0.2", 5060))
+        final = next(message for message in sent if message.status_code == 200)
+        local_tag = sip.extract_tag(final.header("To"))
+        await endpoint._handle_datagram(request("ACK", 1), ("127.0.0.2", 5060))
+        return endpoint, request, sent
+
+    async def test_crossed_bye_completes_existing_terminal_owner(self):
+        endpoint, request, sent = await self._confirmed_inbound_bye_fixture()
+        operation = asyncio.create_task(endpoint.async_send_bye("crossed-bye"))
+        try:
+            async with asyncio.timeout(1):
+                while not any(message.method == "BYE" for message in sent):
+                    await asyncio.sleep(0)
+            await endpoint._handle_datagram(request("BYE", 2), ("127.0.0.2", 5060))
+            self.assertTrue(await operation)
+            self.assertNotIn("crossed-bye", endpoint.active_dialogs)
+            self.assertEqual(sent[-1].status_code, 200)
+        finally:
+            await asyncio.gather(operation, return_exceptions=True)
+            await endpoint.wait_closed()
+
+    async def test_external_bye_wait_cancellation_still_propagates(self):
+        endpoint, _request, sent = await self._confirmed_inbound_bye_fixture()
+        operation = asyncio.create_task(endpoint.async_send_bye("crossed-bye"))
+        try:
+            async with asyncio.timeout(1):
+                while not any(message.method == "BYE" for message in sent):
+                    await asyncio.sleep(0)
+            operation.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await operation
+            dialog = endpoint.active_dialogs["crossed-bye"]
+            self.assertFalse(dialog.termination_task.cancelled())
+            bye = next(message for message in sent if message.method == "BYE")
+            headers = [(key, bye.header(key)) for key in ("Via", "From", "To", "Call-ID", "CSeq")]
+            await endpoint._handle_datagram(sip.build_response(200, "OK", headers), ("127.0.0.2", 5060))
+        finally:
+            await endpoint.wait_closed()
+
+
+    async def test_old_bye_tags_cannot_end_next_dialog_with_reused_call_id(self):
+        previous, old_request, _sent = await self._confirmed_inbound_bye_fixture()
+        delayed_bye = old_request("BYE", 2)
+        await previous._handle_datagram(delayed_bye, ("127.0.0.2", 5060))
+        await previous.wait_closed()
+        endpoint, current_request, sent = await self._confirmed_inbound_bye_fixture()
+        notifications = []
+        async def terminated(call_id, reason):
+            notifications.append((call_id, reason))
+        endpoint.on_terminated = terminated
+        current = endpoint.active_dialogs["crossed-bye"]
+        try:
+            await endpoint._handle_datagram(delayed_bye, ("127.0.0.2", 5060))
+            self.assertEqual(sent[-1].status_code, 481)
+            self.assertIs(endpoint.active_dialogs["crossed-bye"], current)
+            self.assertEqual(notifications, [])
+            await endpoint._handle_datagram(current_request("BYE", 2), ("127.0.0.2", 5060))
+            self.assertEqual(notifications, [("crossed-bye", "remote_hangup")])
+        finally:
+            await endpoint.wait_closed()
+
+
 class ReferSubscriptionTest(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def notification(status, *, event="refer", content_type="message/sipfrag"):

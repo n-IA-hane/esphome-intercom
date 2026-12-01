@@ -43,6 +43,11 @@ class _EndpointTerminationHandler:
         leg = session.legs.get(call_id) if session is not None else None
         if session is not None and call_id != session.call_id and leg is None:
             return
+        retired = next((resource.value for resource in getattr(session, "resources", ())
+            if resource.name == f"retired_destination:{call_id}"), None)
+        owns_retirement = getattr(retired, "owns_retired_uas", None)
+        if callable(owns_retirement) and owns_retirement(session, call_id):
+            return
         # A second inbound dialog may be the callee of a joined call. Its BYE
         # retires that dialog at the listener, but the original caller still
         # needs its own BYE from the session's normal signaling owner.

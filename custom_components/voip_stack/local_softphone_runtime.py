@@ -467,7 +467,7 @@ class PendingLocalSource:
     def __init__(
         self, hass: HomeAssistant, snapshot: LocalCallSnapshot | None,
         local_ip: str, sip_port: int, *, call_id: str = "", retained_endpoint_id: str = "",
-        video_peer_format=None, established_client=None, established_dialog=None,
+        video_peer_format=None, established_client=None, established_dialog=None, established_server=None,
     ) -> None:
         from .core import sdp, sip
         from .sip_listener import SipInvite
@@ -501,13 +501,28 @@ class PendingLocalSource:
                          and (established_client.dialog is not None or (established_dialog is not None
                               and established_client.incoming_refer_dialog is established_dialog))
                          and self.registry.sip_client_for(established_client.dialog_ids.call_id) is established_client)
-            if not valid:
+            if not valid and established_server is None:
                 raise RuntimeError("outgoing browser call is no longer ringing")
-            self.call = BrowserSourceIdentity(
-                session.call_id, str(session.metadata.get("source_endpoint_id") or ""),
-                str(session.metadata.get("target_endpoint_id") or ""),
-                str(session.metadata.get("source_media_client_id") or session.metadata.get("media_client_id") or ""),
-            )
+            if established_server is not None:
+                from .browser_media_descriptor import browser_media_descriptor
+                descriptor = browser_media_descriptor(self.registry, call_id, retained_endpoint_id)
+                valid = (self.established and session.live and session.owner == "ha_softphone"
+                    and session.state in {"in_call", "held"}
+                    and session.metadata.get("endpoint_id") == retained_endpoint_id
+                    and retained_endpoint_id in session.endpoint_claims
+                    and isinstance(descriptor, dict) and established_dialog is not None
+                    and established_server.invite_for_call(call_id) is established_dialog)
+                if not valid:
+                    raise RuntimeError("The inbound browser source has changed")
+                self.call = BrowserSourceIdentity(session.call_id, retained_endpoint_id,
+                    str(session.metadata.get("source_endpoint_id") or ""),
+                    str(descriptor.get("media_client_id") or ""))
+            else:
+                self.call = BrowserSourceIdentity(
+                    session.call_id, str(session.metadata.get("source_endpoint_id") or ""),
+                    str(session.metadata.get("target_endpoint_id") or ""),
+                    str(session.metadata.get("source_media_client_id") or session.metadata.get("media_client_id") or ""),
+                )
         else:
             self.previous_client = None
             if retained_endpoint_id == snapshot.callee_endpoint_id:
@@ -519,12 +534,14 @@ class PendingLocalSource:
         accepted_dialog = established_dialog or (self.previous_client.dialog if self.outgoing else None)
         self.video_requested = (accepted_dialog.video_format is not None if accepted_dialog is not None
                                 else bool(self.previous_client.video_formats)) if self.outgoing else snapshot.video_requested
-        local_video_direction = (accepted_dialog.local_video_direction if accepted_dialog is not None
+        local_video_direction = (getattr(accepted_dialog, "local_video_direction", "inactive") if accepted_dialog is not None
                                  else self.previous_client.video_direction) if self.outgoing else (
             snapshot.video_direction_for(self.call.caller_endpoint_id) if self.established
             else "sendrecv" if snapshot.caller_video_send and snapshot.caller_video_receive
             else "sendonly" if snapshot.caller_video_send
             else "recvonly" if snapshot.caller_video_receive else "inactive")
+        if established_server is not None:
+            local_video_direction = str(descriptor.get("video_direction") or "inactive")
         self.caller_video_send = self.video_requested and local_video_direction in {"sendonly", "sendrecv"}
         self.caller_video_receive = self.video_requested and local_video_direction in {"recvonly", "sendrecv"}
         if not self.outgoing and self.established:
@@ -578,7 +595,7 @@ class PendingLocalSource:
             video_format=(replace(accepted_dialog.send_video_format, direction=local_video_direction)
                           if self.outgoing and accepted_dialog is not None and accepted_dialog.send_video_format is not None
                           else replace(self.previous_client.video_format, direction=local_video_direction)
-                          if self.outgoing and self.previous_client.video_format is not None else local_video_offer),
+                          if self.outgoing and self.previous_client is not None and self.previous_client.video_format is not None else local_video_offer),
             local_video_format=accepted_dialog.recv_video_format if self.outgoing and accepted_dialog is not None else None,
             remote_video_rtp_host=local_ip if self.video_requested else "",
         )

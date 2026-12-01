@@ -132,6 +132,7 @@ path_mode=$(
 
 pytest_args=(tests -q --tb=short)
 ha_tests=(
+  tests/test_direct_uas_attended_transfer_ha.py
   tests/test_camera_h264_direction_contract_ha.py
   tests/test_inbound_camera_contract_ha.py
   tests/test_voicemail_forward_preflight_ha.py
