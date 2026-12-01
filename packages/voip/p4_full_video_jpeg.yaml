@@ -33,6 +33,11 @@ p4_video_renderer:
   - script.execute: hide_call_video_page
 voip_stack:
   id: phone
+  on_peer_changed:
+  - lambda: |-
+      if (!id(phone).is_active()) return;
+      lv_label_set_text(id(call_video_peer_label),
+                        peer.empty() ? "Video call" : peer.c_str());
   video:
     codec: jpeg
     source: p4_jpeg_video
