@@ -218,7 +218,14 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
 
     maximum = min((receive_limit(fmt) for fmt in active_receive), default=0)
     receiver = capabilities or HA_AUDIO_CAPABILITIES
-    preferred = active_receive[0].frame_ms if active_receive else 0
+    # Codec ordering ranks mappings, not the local receiver's packet duration.
+    # Explicit RTP rows and complete peer sender evidence remain authoritative.
+    if recv_rtp_formats is not None:
+        preferred = tuple(fmt.frame_ms for fmt in recv_rtp_formats if _key(fmt) in ordered)
+    elif known_send:
+        preferred = (active_receive[0].frame_ms,) if active_receive else ()
+    else:
+        preferred = tuple(fmt.frame_ms for fmt in receive_formats)
 
     def supports_time(fmt, packet_ms, *, receive):
         if evidence is not None and evidence.complete and not receive:
@@ -246,7 +253,7 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
     # preset even though every receiver implements the primary duration.
     common_order = (policy.default_packet_ms, *sorted(common_times))
     common_candidates = [value for value in common_order if value in common_times]
-    candidates = dict.fromkeys((preferred, *common_candidates, policy.default_packet_ms,
+    candidates = dict.fromkeys((*preferred, *common_candidates, policy.default_packet_ms,
         *(fmt.frame_ms for fmt in active_receive), *STANDARD_LADDER_MS))
     packet_ms = (sends[0].frame_ms if direction == "sendonly" else
                  next((value for value in candidates if compatible(value)), 0))
