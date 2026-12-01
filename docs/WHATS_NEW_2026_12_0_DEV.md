@@ -192,6 +192,20 @@ qualification from a physical phone's implementation. The
 [office automation examples](OFFICE_AUTOMATIONS.md) cover on-call routing and
 door-command ownership without creating another dialplan engine.
 
+## Keep the conversation when its destination changes
+
+Parking, retrieval and transfers keep each phone's negotiated audio and video
+contract. The two sides can use different codecs, sample rates and packet times;
+choosing a preferred codec does not force its packet time onto another format.
+Browser recipients wait for their own media connection to become ready before
+the handoff completes. Completing a transfer with consultation preserves the
+answered cards' audio ownership and microphone setting.
+
+Turning the local camera off preserves the accepted incoming video format.
+Turning it on selects a format the browser can actually transmit, including
+when the phone's initial H.264 format was suitable only for reception. The
+Dashboard's transfer form remains accessible during audio and video calls.
+
 ## Upgrade and preview limits
 
 Update both the HA integration and ESP VoIP component for the new firmware

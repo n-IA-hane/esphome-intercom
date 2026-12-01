@@ -6,7 +6,7 @@ from .bridge_manager import async_watch_owned_sip_dialog
 from .browser_media_connection import reserve_retained_browser_connection
 from .call_projection import publish_bridge_projection
 from .core.sip_transfer import SipTransferResult
-from .endpoint_session import SessionHandoff, TerminationIntent
+from .endpoint_session import LegKind, SessionHandoff, TerminationIntent
 
 
 async def adopt_consultation(hass, runtime, source, grant):
@@ -23,6 +23,17 @@ async def adopt_consultation(hass, runtime, source, grant):
         with SessionHandoff(calls, original, consultation):
             calls.transfer_endpoint_claim(consultation.call_id, original.call_id, target)
             source.connect_answered_browser(target, str(existing.get("media_client_id") or ""))
+            # This answered browser now belongs to the retained conversation.
+            # Its predecessor must not publish a terminal state for this owner.
+            for leg in tuple(consultation.legs.values()):
+                if leg.endpoint_id == target and leg.kind is LegKind.BROWSER:
+                    calls.remove_leg(consultation.call_id, leg.leg_id)
+            if consultation.metadata.get("endpoint_id") == target:
+                consultation.metadata.pop("endpoint_id")
+            calls.update_media(original.call_id, media_handoffs={target: {
+                "previous_call_id": consultation.call_id, "endpoint_id": target,
+                "media_client_id": str(existing.get("media_client_id") or ""),
+            }})
         owner = runtime.media.owners_for("audio").get(f"{target}|{consultation.call_id}")
         if owner is not None:
             owner.revoke()

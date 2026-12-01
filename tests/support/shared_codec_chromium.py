@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
 
-base, wav, output, user_id = sys.argv[1:]
+base, wav, output, user_id = sys.argv[1:5]
+device_id = sys.argv[5] if len(sys.argv) > 5 else "browser-casa"
 assert urlsplit(base).hostname in {"127.0.0.1", "localhost"}
 output = Path(output)
 with sync_playwright() as runner:
@@ -29,11 +30,13 @@ with sync_playwright() as runner:
         permissions=["microphone"], viewport={"width": 480, "height": 900}
     )
     page = context.new_page()
+    page.add_init_script("window.__voipTestDeviceId=" + json.dumps(device_id))
     errors = []
     messages = []
     formats = {}
     audio = {}
     media = set()
+    closed_media = set()
     calls = {}
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on(
@@ -73,6 +76,7 @@ with sync_playwright() as runner:
             assert value[0] == 1
             audio.setdefault((request, direction), bytearray()).extend(value[1:])
 
+    cdp.on("Network.webSocketClosed", lambda event: closed_media.add(event["requestId"]))
     cdp.on("Network.webSocketFrameReceived", lambda event: frame(event, "rx"))
     cdp.on("Network.webSocketFrameSent", lambda event: frame(event, "tx"))
     try:
@@ -102,7 +106,7 @@ with sync_playwright() as runner:
             callWS:command=>call(command),callService:(domain,service,service_data)=>call({type:'call_service',domain,service,service_data}),localize:key=>key};
           await import('/voip-stack/voip-stack-card.js');
           const card=window.card=document.createElement('voip-stack-card');
-          card.setConfig({mode:'ha_softphone',device_id:'browser-casa',name:'Home reception'});
+          card.setConfig({mode:'ha_softphone',device_id:window.__voipTestDeviceId,name:'Home reception'});
           card.hass=hass;document.getElementById('card').append(card);
           window.engine=(await import('/voip-stack/voip-stack-engine.js?v=dev')).voipStackEngine;
         }""",
@@ -118,12 +122,14 @@ with sync_playwright() as runner:
                 capture:!!engine._audioSession.captureNode, stream:!!engine._audioSession.mediaStream});
               for (const name of ['_adoptSoftphoneReplacement','resumeSession','_resumeSessionLocked',
                   '_setupAudioOrAbort','_setupAudio','_reconcileAudioMedia',
-                  '_connect','close','_mediaAttachState','_waitForMediaCleanup']) {
+                  '_connect','close','releaseSoftphoneSession','_mediaAttachState','_waitForMediaCleanup']) {
                 const original = engine[name];
                 engine[name] = function(...args) {
                   const id = ++count;
                   if (id < 300) console.log('ENGINE_TRACE', JSON.stringify({id,name,event:'enter',
                     wanted:args.find(x=>x && typeof x==='object' && x.call_id)?.call_id,
+                    closeReason:name==='close'?args[0]:undefined,
+                    releasedCall:name==='releaseSoftphoneSession'?args[0]:undefined,
                     inputDirection:args.find(x=>x && typeof x==='object' && x.audio_direction)?.audio_direction,
                     inputMode:args.find(x=>x && typeof x==='object' && x.audio_mode)?.audio_mode,...snapshot()}));
                   const result = original.apply(this,args);
@@ -158,6 +164,13 @@ with sync_playwright() as runner:
                         box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
                     )
                     result = True
+                elif action == "microphone":
+                    label = "Mute microphone" if command["muted"] else "Unmute microphone"
+                    button = page.get_by_role("button", name=label, exact=True)
+                    button.scroll_into_view_if_needed()
+                    box = button.bounding_box()
+                    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+                    result = True
                 elif action == "hangup":
                     box = page.get_by_role(
                         "button", name="Hang up call", exact=True
@@ -175,6 +188,12 @@ with sync_playwright() as runner:
                     result = True
                 elif action == "screenshot":
                     page.screenshot(path=command["path"])
+                    result = True
+                elif action == "snapshot":
+                    result = page.evaluate("""()=>hass.callWS({type:'voip_stack/ha_softphone_state',
+                        device_id:window.__voipTestDeviceId,media_client_id:engine.mediaClientId})""")
+                elif action == "reset-audio":
+                    audio.clear()
                     result = True
                 elif action == "stats":
                     page.wait_for_timeout(10)
@@ -199,11 +218,12 @@ with sync_playwright() as runner:
                         "messages": messages,
                         "errors": errors,
                         "media_connections": len(media),
+                        "active_media": list(media - closed_media),
                         "control_events": page.evaluate(
                             "()=>controlEvents.filter(message=>message.type==='event'||message.success===false)"
                         ),
                         "card": page.evaluate(
-                            "()=>({state:card._softphoneSnapshot?.state,callId:engine._callId,ownedCallId:engine.softphoneCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive})"
+                            "()=>({state:card._softphoneSnapshot?.state,mediaHandoff:card._softphoneSnapshot?.media_handoff,active:engine.active,microphoneMuted:engine.microphoneMuted,callId:engine._callId,ownedCallId:engine.softphoneCallIdFor(card._softphoneSnapshot?.endpoint_id),mediaClientId:engine.mediaClientId,caller:card._softphoneSnapshot?.caller,callee:card._softphoneSnapshot?.callee,audioReady:engine._audioSession.ready,contextState:engine._audioSession.audioContext?.state,tracks:engine._audioSession.mediaStream?.getTracks().map(t=>t.readyState)||[],stats:engine._stats,video:engine.stats.video,videoActive:engine.videoActive})"
                         ),
                     }
                 elif action == "close":

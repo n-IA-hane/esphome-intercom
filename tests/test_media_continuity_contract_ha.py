@@ -238,11 +238,12 @@ def test_local_video_projection_disables_rejected_sections_without_changing_audi
         "m=video 40002 RTP/AVP 26\r\na=rtpmap:26 JPEG/90000\r\na=sendrecv\r\n")
     original = SipInvite("192.0.2.2", 5060, sip.parse_sip_uri("sip:ha@192.0.2.1"), None,
         "ha", "peer", "video", "1 INVITE", offer.encode(), fmt, fmt, "192.0.2.2", 40000,
-        video_format=video, send_formats=(fmt,), recv_formats=(fmt,))
+        video_format=video, send_formats=(fmt,), recv_formats=(fmt,), remote_video_payload_types=(26,))
     answer = sdp.build_answer_directional("192.0.2.1", "192.0.2.1", 42000,
         fmt, fmt, recv_formats=(fmt,), remote_sdp=offer)
     chosen = SipInviteResult(200, "OK", answer_sdp=answer, media_contract=original).media_contract
     assert "m=video 0 RTP/AVP 26" in answer and chosen.video_format is None
+    assert chosen.remote_video_payload_types == ()
     assert chosen.send_format is original.send_format and chosen.recv_format is original.recv_format
     assert chosen.send_formats is original.send_formats and chosen.recv_formats is original.recv_formats
     enabled = sdp.build_answer_directional("192.0.2.1", "192.0.2.1", 42000,
@@ -251,6 +252,7 @@ def test_local_video_projection_disables_rejected_sections_without_changing_audi
     active = answered_media_contract(original, enabled)
     assert active.video_answer_format.direction == "recvonly"
     assert active.recv_video_format.direction == "sendonly"
+    assert active.remote_video_payload_types == (26,)
 
 
 def test_answer_serializes_local_opus_receiver_parameters_instead_of_peer_limits():

@@ -27,7 +27,7 @@ class Card:
         self.process = self.server = None
 
     async def start(
-        self, lab, hass_ws_client, directory, identity, *, browser_python=None, driver_path=None
+        self, lab, hass_ws_client, directory, identity, *, browser_python=None, driver_path=None, device_id="browser-casa", microphone_hz=650
     ):
         browser_python = browser_python or os.environ.get("VOIP_BROWSER_PYTHON")
         if not browser_python:
@@ -127,12 +127,12 @@ class Card:
         app.router.add_get("/", index)
         self.server = TestServer(app)
         await self.server.start_server()
-        wav = directory / "microphone-650.wav"
+        wav = directory / f"microphone-{microphone_hz:g}.wav"
         with wave.open(str(wav), "wb") as writer:
             writer.setnchannels(1)
             writer.setsampwidth(2)
             writer.setframerate(48000)
-            writer.writeframes(tone_pcm(48000, 650))
+            writer.writeframes(tone_pcm(48000, microphone_hz))
         driver = driver_path or Path(__file__).with_name("shared_codec_chromium.py")
         self.process = await asyncio.create_subprocess_exec(
             browser_python,
@@ -141,6 +141,7 @@ class Card:
             str(wav),
             str(directory),
             identity.id,
+            *([device_id] if device_id != "browser-casa" else []),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             limit=4 * 1024 * 1024,

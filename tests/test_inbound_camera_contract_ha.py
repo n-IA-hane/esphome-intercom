@@ -21,12 +21,15 @@ async def ffmpeg(*args, data=None):
     return output
 
 
-async def test_inbound_camera_off_preserves_peer_h264_and_duplex_audio(hass, socket_enabled, monkeypatch):
+@pytest.mark.parametrize("dual_offer", [True, False], ids=["mode0-mode1-offer", "selected-only-offer"])
+async def test_inbound_camera_off_preserves_peer_h264_and_duplex_audio(hass, socket_enabled, monkeypatch, dual_offer):
     accepted = replace(sdp.DEFAULT_VIDEO_FORMATS[1], payload_type=97,
         profile_level_id='42e01f', level_asymmetry_allowed=False)
-    async with camera_context(hass, monkeypatch, outgoing=False, peer_video_formats=(accepted,)) as lab:
+    offered = (replace(accepted, payload_type=96, packetization_mode=0), accepted) if dual_offer else (accepted,)
+    async with camera_context(hass, monkeypatch, outgoing=False, peer_video_formats=offered) as lab:
         owner = owner_snapshot(lab)
         assert lab.current.video_format.profile_level_id == '42e01f'
+        assert lab.current.remote_video_payload_types == (97,), 'The local answer accepts mode1 only'
         frame = await ffmpeg('-f', 'lavfi', '-i', 'color=red:s=160x120:r=1', '-frames:v', '1',
             '-c:v', 'libx264', '-profile:v', 'baseline', '-level:v', '3.1',
             '-tune', 'zerolatency', '-threads', '1', '-f', 'h264', 'pipe:1')

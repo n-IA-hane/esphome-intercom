@@ -1797,7 +1797,7 @@
       "message": "Nessuna cifra disponibile per questa chiamata. Aggiungi prima Attendi input tastiera e gestisci l'input vuoto in un ramo separato."
     },
     "collected_external_destination_denied": {
-      "message": "Le cifre raccolte selezionano un trunk in uscita. Scegli un interno locale oppure attiva Consenti numeri esterni in questa azione solo se vuoi permettere a chi chiama di telefonare all’esterno."
+      "message": "Le cifre raccolte selezionano un trunk in uscita. Scegli un interno locale oppure attiva Consenti numeri esterni in questa azione solo se vuoi permettere a chi chiama di telefonare all'esterno."
     }
   },
   "entity": {

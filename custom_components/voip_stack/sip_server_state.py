@@ -164,9 +164,10 @@ def answered_media_contract(invite: SipInvite, answer_sdp: str | bytes) -> SipIn
     _connection, _direction, sections = sdp.parse_media_sections(answer_sdp)
     section = next((value for value in sections if value["media"] == "video"), None)
     if section is None or not section["port"]:
-        if invite.video_format is None and invite.local_video_format is None:
+        if invite.video_format is None and invite.local_video_format is None and not invite.remote_video_payload_types:
             return invite
-        return replace(invite, video_format=None, local_video_format=None, video_answer_format=None)
+        return replace(invite, video_format=None, local_video_format=None, video_answer_format=None,
+            remote_video_payload_types=())
     selected = invite.answer_video_format
     if selected is None:
         raise sdp.SdpError("active video answer requires its chosen media contract")
@@ -178,7 +179,8 @@ def answered_media_contract(invite: SipInvite, answer_sdp: str | bytes) -> SipIn
     remote_direction = sdp.local_direction_for_remote(section["direction"])
     send = replace(invite.send_video_format, direction=remote_direction) if invite.send_video_format else None
     receive = replace(actual, direction=remote_direction)
-    return replace(invite, video_format=send, local_video_format=receive, video_answer_format=actual)
+    return replace(invite, video_format=send, local_video_format=receive, video_answer_format=actual,
+        remote_video_payload_types=tuple(value.payload_type for value in sdp.offered_video_formats(answer_sdp)))
 
 
 @dataclass(frozen=True, slots=True)
