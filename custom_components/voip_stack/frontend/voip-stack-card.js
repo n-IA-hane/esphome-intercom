@@ -542,14 +542,11 @@ class VoipStackCard extends HTMLElement {
     const endpointId = this._getSoftphoneEndpointId();
     const ownedCallId = String(voipStackEngine.softphoneCallIdFor(endpointId) || "");
     // A delayed initial-state read from a card that HA is replacing must not
-    // tear down a newer call owned by the page-level engine.
-    if (ownedCallId && terminalCallId && terminalCallId !== ownedCallId) {
-      const activelyAttached = voipStackEngine.active &&
-        voipStackEngine.endpointId === endpointId &&
-        voipStackEngine.callId === ownedCallId;
-      if (activelyAttached) return;
-      voipStackEngine.releaseSoftphoneSession("", endpointId);
-    }
+    // tear down a newer claim, even before its media socket becomes active.
+    if (ownedCallId && terminalCallId && terminalCallId !== ownedCallId) return;
+    // The WebSocket may have closed first, leaving an inactive engine with the
+    // terminal call identity. An anonymous idle cannot identify a new setup.
+    if (!voipStackEngine.active && !terminalCallId) return;
     if (!this._autoAnswerCallId || this._autoAnswerCallId === terminalCallId) {
       this._autoAnswering = false;
       this._autoAnswerCallId = "";
@@ -558,7 +555,6 @@ class VoipStackCard extends HTMLElement {
     this._stopping = false;
     voipStackEngine.releaseSoftphoneSession(terminalCallId, endpointId);
     if (
-      !voipStackEngine.active ||
       voipStackEngine.endpointId !== endpointId ||
       (terminalCallId && voipStackEngine.callId !== terminalCallId) ||
       this._cleanupTask

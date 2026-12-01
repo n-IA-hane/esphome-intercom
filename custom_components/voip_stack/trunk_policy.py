@@ -175,6 +175,7 @@ def is_trunk_uri(uri, trunk_config, active_target=None) -> bool:
     requested = address(uri)
     targets = {
         address(trunk_config.get("trunk_server"), trunk_config.get("trunk_port")),
+        address(trunk_config.get("trunk_domain"), trunk_config.get("trunk_port")),
         address(trunk_config.get("trunk_outbound_proxy")),
     }
     if active_target:

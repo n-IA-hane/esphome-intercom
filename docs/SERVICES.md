@@ -209,6 +209,27 @@ ringing SIP leg before starting the replacement.
 If `call_id` is omitted, HA infers it only when exactly one call is forwardable
 for the selected logical phone. Use `voip_stack.call` to originate a new call.
 
+Within a native call automation, `use_collected_digits: true` selects the
+complete result of the last `wait_for_dtmf` on that call. Leave `destination`
+empty. Collection may finish with an end key, the digit limit or a pause;
+non-empty input completed by `inter_digit_timeout` remains a valid selection.
+By default, this selection may resolve to a local destination, but cannot
+directly select an outgoing trunk, including a saved numeric alias or SIP URI
+that resolves to a configured trunk server, domain or proxy.
+
+Set `allow_external_numbers: true` on the same action only when that menu
+intentionally lets callers dial external numbers or provider service codes.
+This option requires `use_collected_digits: true` and does not override the
+source phone's outgoing-call restrictions. Admission checks run before a
+denied selection replaces the current destination or cancels a ringing fork.
+
+The restriction applies to the destination selected from collected input.
+Explicit destinations, including templates, keep their existing behavior.
+A selected local phone's configured forwarding and a local queue's configured
+fallback retain their owner-defined policies. DTMF sent during an established
+call, including a call through an outgoing trunk to an external IVR, is
+unaffected; `send_dtmf` does not require `allow_external_numbers`.
+
 Important rule: forwarding to a registered SIP endpoint keeps that endpoint's
 current registration Contact as the destination. It must not rewrite to
 `sip:<target>@<ha-ip>`.

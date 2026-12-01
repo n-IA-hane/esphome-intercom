@@ -4,6 +4,22 @@ Follow the entries between your installed version and the version you are
 upgrading to. Each section describes the migration for that release.
 For a fresh installation, use the [deployment guide](DEPLOYMENT_GUIDE.md).
 
+## Collected IVR destinations require permission for an outgoing trunk
+
+`voip_stack.forward` with `use_collected_digits: true` now permits local
+destinations by default. A caller-selected external number, provider service
+code or alias that resolves directly to a configured outgoing trunk is
+rejected before changing the current destination. Existing menus deliberately
+offering external dial-out must add `allow_external_numbers: true` to that
+same Forward action. The source phone's outgoing-call restrictions still apply.
+
+Extension menus need no change: an empty terminator, completion after an
+inter-digit pause, exact menu choices and multi-digit extensions continue to
+work. Explicit Forward destinations and saved forwarding/fallback policies on
+local destinations keep their existing behavior. DTMF sent to an external IVR
+during an established trunk call is unaffected.
+See [Forward call](SERVICES.md#voip_stackforward) for the action's scope.
+
 ## Incoming SIP calls require an authorized source
 
 HA now accepts new SIP calls from authenticated SIP accounts and explicitly

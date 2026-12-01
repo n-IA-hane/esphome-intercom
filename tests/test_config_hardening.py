@@ -255,13 +255,19 @@ def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> 
         "answer": {"device_id", "send_video"},
         "decline": {"device_id"},
         "hangup": {"device_id"},
-        "forward": {"device_id", "destination", "use_collected_digits", "on_failure", "trunk_id"},
+        "forward": {"device_id", "destination", "use_collected_digits", "allow_external_numbers", "on_failure", "trunk_id"},
         "select_inbound_destination": {"destination"},
     }
     for service, primary in expected_primary.items():
         fields = document[service]["fields"]
         assert set(fields) == {*primary, "advanced"}
         assert fields["advanced"]["collapsed"] is True
+
+    # Caller-selected dial-out is an explicit routing choice beside collected
+    # input. Technical call identifiers remain in the collapsed section.
+    external = document["forward"]["fields"]["allow_external_numbers"]
+    assert external["default"] is False
+    assert external["selector"] == {"boolean": {}}
 
 
 def test_home_assistant_call_actions_have_one_destination_vocabulary() -> None:

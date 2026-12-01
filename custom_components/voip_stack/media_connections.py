@@ -647,7 +647,10 @@ class PreparedMediaConnection:
                 right_update=(destination_update.audio_update
                 if destination_update is not None else None))
             video_answer = source_video_answer = None
-            if getattr(source, "video_format", None) is not None and getattr(remote_invite, "video_format", None) is not None:
+            video_refused = any(update is not None and update.video_refused
+                for update in (source_update, destination_update))
+            if (not video_refused and getattr(source, "video_format", None) is not None
+                    and getattr(remote_invite, "video_format", None) is not None):
                 source_peer = (source_update.video_peer() if source_update is not None else
                     video_leg(source_owner.video).peer if source_owner.video is not None else None)
                 video, source_video_answer, video_answer = await async_prepare_invite_pair_video(
@@ -665,7 +668,8 @@ class PreparedMediaConnection:
                 # if a real source codec offer cannot make that route usable.
                 # A destination that actually answered audio-only remains a
                 # valid audio route, independent of this conversion check.
-                if conversion_required and getattr(remote_invite, "video_format", None) is not None:
+                if (conversion_required and not video_refused
+                        and getattr(remote_invite, "video_format", None) is not None):
                     raise ValueError("The requested video connection requires disabled transcoding")
                 for owner in (source_owner, destination_owner):
                     if owner.video is None:
@@ -676,7 +680,9 @@ class PreparedMediaConnection:
                             if source_update.candidate_invite.video_format is not None
                             else source_update.inactive_video_peer())
                     if owner is destination_owner and destination_update is not None:
-                        peer = destination_update.inactive_video_peer()
+                        peer = (destination_update.video_peer()
+                            if destination_update.candidate_invite.video_format is not None
+                            else destination_update.inactive_video_peer())
                     elif owner is destination_owner and peer is None:
                         # An answered outbound leg may have no video consumer
                         # yet. Its own accepted contract still needs publishing

@@ -1795,6 +1795,9 @@
     },
     "collected_input_unavailable": {
       "message": "Für diesen Anruf sind keine Ziffern verfügbar. Füge zuerst die Warteaktion hinzu und behandle leere Eingaben in einem eigenen Zweig."
+    },
+    "collected_external_destination_denied": {
+      "message": "Die gesammelten Ziffern wählen einen ausgehenden Trunk. Wählen Sie eine lokale Nebenstelle oder aktivieren Sie Externe Rufnummern zulassen in dieser Aktion nur, wenn Anrufer nach außen telefonieren dürfen sollen."
     }
   },
   "entity": {
@@ -2936,7 +2939,11 @@
         },
         "use_collected_digits": {
           "name": "Gesammelte Ziffern verwenden",
-          "description": "Leitet an die vollständige Eingabe der letzten Aktion zum Warten auf Tastatureingaben dieses Anrufs weiter. Ziel leer lassen. Eine Pause oder Abschlusstaste beendet die Eingabe, ohne Template oder Antwortvariable."
+          "description": "Leitet an die vollständige Eingabe der letzten Aktion zum Warten auf Tastatureingaben dieses Anrufs weiter. Ziel leer lassen. Eine Pause oder Abschlusstaste beendet die Eingabe, ohne Template oder Antwortvariable. Nur lokale Ziele sind erlaubt, solange Externe Rufnummern zulassen ausgeschaltet ist."
+        },
+        "allow_external_numbers": {
+          "name": "Externe Rufnummern zulassen",
+          "description": "Anrufer dürfen bei Verwendung der gesammelten Tasteneingabe externe Rufnummern und Provider-Steuercodes über einen ausgehenden Trunk wählen. Für Nebenstellenmenüs ausgeschaltet lassen. Bestehende Telefonberechtigungen gelten weiterhin."
         }
       },
       "sections": {

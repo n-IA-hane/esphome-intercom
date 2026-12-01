@@ -235,6 +235,9 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         initial = lab.calls.resource_for(source_id, "relay")
         initial_video = initial.video_relay
         assert initial_video is not None and source.dialog.video_format is not None
+        operator_leg = next(leg for leg in session.legs.values()
+            if leg.media is not None and leg.media.audio is initial.right_media)
+        assert operator_leg.media.video is initial_video.right_stream
         audio_leg, video_stream = initial.left_media, initial_video.left_stream
         accepted_source = source.dialog
         def retained_identity():
@@ -261,9 +264,9 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         assert initial_video._stop_requested
         assert same_media_contract(source.dialog, accepted_source) and retained_identity() == identity
         assert len(source_offers()) == offers_before
-        # The former operator ends its signaling leg asynchronously after the
-        # park service returns. Snapshot only after both of its leases retire.
-        await wait_for(lambda: initial.right_media.closed and initial_video.right_stream.closed)
+        # MediaStream.closed marks the start of asynchronous cleanup. The
+        # signaling leg becomes terminal only after both media owners drain.
+        await wait_for(lambda: operator_leg.closed)
         assert set(lab.runtime.rtp_port_pool["used"]) == {audio_leg.local_port, video_stream.local_port}
         evidence.update(source_id=source_id, parked_ports=sorted(lab.runtime.rtp_port_pool["used"]))
         if pickup_failure == "reject":

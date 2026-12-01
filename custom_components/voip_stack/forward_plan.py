@@ -139,6 +139,7 @@ class ForwardRequest:
     resolved_decision: RouteDecision | None
     ring_timeout: float | None
     queue_offer: Any
+    collected_local_only: bool = False
 
     @property
     def initial_deposit(self) -> bool:

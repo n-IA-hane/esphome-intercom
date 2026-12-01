@@ -275,12 +275,20 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
                 if resumed.video_direction_for(sender.endpoint_id) in {'sendonly', 'sendrecv'}:
                     bridge.send_video(call_id, sender.endpoint_id, sender.token, encoded)
                     assert bridge.receive_video_nowait(call_id, receiver.endpoint_id, receiver.token) == encoded
+            retained_call_leg = lab.calls.get_session(call_id).legs[f'local:{retained}']
+            assert retained_call_leg.media is retained_owner
             await lab.hass.services.async_call('voip_stack', 'park',
                 {'device_id': 'device-' + retained}, blocking=True)
             assert get_parking_lot(lab.hass).calls['701'].session.call_id == call_id
             second_hold = lab.calls.resource_for(call_id, 'parking').media.video_hold
             assert second_hold is not None and second_hold.current
-            await until(lambda: retained_owner.closed and retained_browser_owner.closed)
+            # The detached CallLeg drains its local media first; its retirement
+            # then closes the separate browser adapter. Join that existing
+            # cleanup task without starting or cancelling product cleanup.
+            await until(lambda: retained_call_leg.closed
+                and retained_browser_owner._close_task is not None)
+            await asyncio.wait_for(asyncio.shield(retained_browser_owner._close_task), 3)
+            assert retained_owner.closed and retained_browser_owner.closed
             assert retained_video_identity[-1].released
             next_owner = lab.calls.get_leg_media(call_id, 'local:local-c')
             next_browser_owner = lab.calls.get_leg_media(call_id, 'browser:local-c')

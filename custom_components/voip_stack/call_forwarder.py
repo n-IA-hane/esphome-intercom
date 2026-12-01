@@ -11,6 +11,7 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .call_projection import stage_bridge_presentation
 from .call_state import CallPrecondition, validate_call_snapshot
+from .collected_forward_policy import validate_collected_route
 from .endpoint_lifecycle import call_registry as _call_registry
 from .endpoint_lifecycle import create_runtime_task
 from .endpoint_routing import (
@@ -88,6 +89,7 @@ async def async_forward_existing_call(
     ringing_timeout: float | None = None,
     _ring_timeout: float | None = None,
     _queue_offer=None,
+    _collected_local_only: bool = False,
 ) -> asyncio.Task[TransferResult]:
     """Admit a forward and return the task owned by the existing call session."""
     request = ForwardRequest(
@@ -103,6 +105,7 @@ async def async_forward_existing_call(
         resolved_decision=_resolved_decision,
         ring_timeout=ringing_timeout if ringing_timeout is not None else _ring_timeout,
         queue_offer=_queue_offer,
+        collected_local_only=_collected_local_only,
     )
     if not request.call_id or not request.destination:
         raise _service_error(
@@ -140,6 +143,7 @@ async def async_forward_existing_call(
                     "expected_sequence": request.expected_sequence,
                     "on_failure": request.on_failure,
                     "trunk_id": request.trunk_id,
+                    "_collected_local_only": request.collected_local_only,
                     **({"ringing_timeout": request.ring_timeout} if request.ring_timeout is not None else {}),
                 },
             ):
@@ -343,6 +347,7 @@ class _ForwardAdmission:
                     hass, peers, _registered_roster_entries(hass)
                 )
                 decision = self.request.resolved_decision or route_resolver.route(destination, roster_entries)
+                validate_collected_route(hass, decision, local_only=self.request.collected_local_only)
                 self.check_external_route(decision)
                 target = self.runtime.route_resolver.logical_endpoint(
                     decision.target or destination,
@@ -532,6 +537,13 @@ class _ForwardAdmission:
                 "call_changed_during_operation",
                 call_id=call_id,
             )
+        if self.request.collected_local_only:
+            validate_collected_route(
+                hass,
+                resolver.route(self.request.destination, _roster_from_peers(
+                    hass, peers, _registered_roster_entries(hass))),
+                local_only=True,
+            )
         if previous is not None and not previous.done():
             previous.cancel()
             await asyncio.gather(previous, return_exceptions=True)
@@ -547,13 +559,10 @@ class _ForwardAdmission:
             )
         return peers, context
 
-    def resolve_target(self, source, peers, context, route_resolver):
+    def validate_source(self, source):
         registry = self.registry
-        hass = self.runtime.hass
         call_id = self.request.call_id
         application = source.application
-        destination = self.request.destination
-        target_browser_endpoint = None
         if source.owned_sip_source is not None:
             source.owned_sip_source.validate()
         elif source.local is not None:
@@ -582,16 +591,68 @@ class _ForwardAdmission:
             )
         if application is not None:
             application.require_current()
+
+    async def preflight_application(self, source, plan, artifacts):
+        if plan.decision.action is not RouteAction.VOICEMAIL:
+            return
+        from .voicemail import _validated_application_settings, get_archive
+
+        hass, call_id = self.runtime.hass, self.request.call_id
+        session = self.registry.get_session(call_id)
+        if session is None or not session.live:
+            raise _service_error(
+                f"call_id {call_id} is no longer active", "call_inactive", call_id=call_id,
+            )
+        owner, revision, generation = session.owner, session.revision, session.generation
+        forward = artifacts.task_for(call_id, "forward")
+        mailbox_id = plan.decision.entry.metadata["mailbox_endpoint_id"]
+
+        def validate_mailbox():
+            mailbox = endpoint_directory(hass).get(mailbox_id)
+            if mailbox is None:
+                raise ServiceValidationError("The selected mailbox is no longer available")
+            _validated_application_settings(hass, mailbox, "deposit")
+
+        validate_mailbox()
+        # Cold archive IO belongs before ownership/retirement. The old SIP
+        # destination drains independently and can advance the revision when
+        # it releases its endpoint claim; its CANCEL must not delay voicemail.
+        await get_archive(hass)
+        if (self.registry.get_session(call_id) is not session or not session.live
+                or session.owner != owner or session.revision != revision
+                or session.generation != generation
+                or artifacts.task_for(call_id, "forward") is not forward):
+            raise _service_error(
+                "The call changed while preparing voicemail", "call_changed_during_operation",
+                call_id=call_id,
+            )
+        self.validate_source(source)
+        validate_mailbox()
+
+    def resolve_target(self, source, peers, context, route_resolver):
+        registry = self.registry
+        hass = self.runtime.hass
+        call_id = self.request.call_id
+        application = source.application
+        destination = self.request.destination
+        target_browser_endpoint = None
+        self.validate_source(source)
         roster_entries = _roster_from_peers(
             hass,
             peers,
             _registered_roster_entries(hass),
         )
-        def resolve_destination(target):
+        selected_destination = _route_preflight(lambda: self.request.resolved_decision
+            or route_resolver.route(destination, roster_entries))
+        validate_collected_route(
+            hass, selected_destination, local_only=self.request.collected_local_only,
+        )
+
+        def resolve_destination(target, selected=None):
             from .inbound_routing.targets import resolve_phone_target, validate_target_endpoint
             from .phone_endpoint import ha_client_endpoint
 
-            selected = self.request.resolved_decision or route_resolver.route(target, roster_entries)
+            selected = selected or self.request.resolved_decision or route_resolver.route(target, roster_entries)
             resolution = resolve_phone_target(
                 decision=selected, endpoint_registry=endpoint_directory(hass),
                 roster_entries=roster_entries, route_resolver=route_resolver.route,
@@ -610,7 +671,7 @@ class _ForwardAdmission:
                     sip_status=refusal.status, terminal_reason=refusal.decline_reason)
             return resolution.decision
 
-        decision = _route_preflight(lambda: resolve_destination(destination))
+        decision = _route_preflight(lambda: resolve_destination(destination, selected_destination))
         if self.pickup_claim is not None:
             self.validate_pickup()
         rejected_queues = set()
@@ -1060,6 +1121,7 @@ class _ForwardAdmission:
                     "expected_sequence": request.expected_sequence,
                     "on_failure": request.on_failure,
                     "trunk_id": request.trunk_id,
+                    "_collected_local_only": request.collected_local_only,
                     **({"ringing_timeout": request.ring_timeout} if request.ring_timeout is not None else {}),
                 },
             )
@@ -1081,6 +1143,14 @@ class _ForwardAdmission:
         )
         try:
             plan = self.resolve_target(source, peers, context, resolver)
+        except BaseException:
+            call_artifacts.forward_claim = False
+            await self.restore_preparation(source)
+            raise
+        # This await has not claimed/retired the source. A losing preflight
+        # must not run the later rollback over a concurrent owner or hangup.
+        await self.preflight_application(source, plan, artifacts)
+        try:
             session = self.registry.sessions.get(
                 self.registry.resolve_session_id(call_id)
             )

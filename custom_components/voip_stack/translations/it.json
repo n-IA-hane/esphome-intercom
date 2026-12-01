@@ -1795,6 +1795,9 @@
     },
     "collected_input_unavailable": {
       "message": "Nessuna cifra disponibile per questa chiamata. Aggiungi prima Attendi input tastiera e gestisci l'input vuoto in un ramo separato."
+    },
+    "collected_external_destination_denied": {
+      "message": "Le cifre raccolte selezionano un trunk in uscita. Scegli un interno locale oppure attiva Consenti numeri esterni in questa azione solo se vuoi permettere a chi chiama di telefonare all’esterno."
     }
   },
   "entity": {
@@ -2936,7 +2939,11 @@
         },
         "use_collected_digits": {
           "name": "Usa le cifre raccolte",
-          "description": "Inoltra alla sequenza completa raccolta dall'ultima azione Attendi input tastiera di questa chiamata. Lascia vuota Destinazione. La pausa o il tasto di conferma possono completare la raccolta, senza template o variabili di risposta."
+          "description": "Inoltra alla sequenza completa raccolta dall'ultima azione Attendi input tastiera di questa chiamata. Lascia vuota Destinazione. La pausa o il tasto di conferma possono completare la raccolta, senza template o variabili di risposta. Sono ammesse solo destinazioni locali, salvo attivare Consenti numeri esterni."
+        },
+        "allow_external_numbers": {
+          "name": "Consenti numeri esterni",
+          "description": "Consenti a chi chiama di usare il trunk in uscita digitando numeri esterni o codici del provider. Vale solo per le cifre raccolte. Lascia disattivato per un menu di interni; restano validi i permessi del telefono."
         }
       },
       "sections": {

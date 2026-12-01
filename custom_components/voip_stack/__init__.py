@@ -552,6 +552,7 @@ async def _handle_sip_forward_service(call: ServiceCall) -> None:
             trunk_id=str(call.data.get("trunk_id") or ""),
             expected_state=call.data.get("expected_state", ""),
             expected_sequence=int(call.data.get("expected_sequence") or 0),
+            **({"_collected_local_only": True} if call.data.get("_collected_local_only") else {}),
             control_endpoint_id=phone.endpoint_id if phone is not None and call.data.get("expected_state") else "")
 
 

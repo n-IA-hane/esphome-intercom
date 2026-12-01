@@ -246,6 +246,9 @@ async def _async_originate_application_call(
             explicit_route = True
         peers, entries = _application_call_routes(hass, preparation)
         initial_route = replace(resolve_route(destination, entries), ringing_timeout=override.ringing_timeout)
+        from .collected_forward_policy import validate_collected_route
+
+        validate_collected_route(hass, initial_route, local_only=override.collected_local_only)
         routing_call_id = routing_session.call_id
     resolved = resolve_phone_target(
         decision=initial_route, endpoint_registry=runtime.endpoints,

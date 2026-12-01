@@ -174,7 +174,8 @@ async def test_forward_rejects_concurrent_owner_without_replacing_it(
 
 
 @pytest.mark.parametrize("direct_uri", [False, True])
-async def test_forbidden_external_forward_preserves_current_call(monkeypatch, direct_uri):
+@pytest.mark.parametrize("collected", [False, True])
+async def test_forbidden_external_forward_preserves_current_call(monkeypatch, direct_uri, collected):
     from unittest.mock import AsyncMock
     from custom_components.voip_stack import owned_sip_source, runtime_data
     from custom_components.voip_stack.endpoint_session import EndpointCallSession, SessionPhase
@@ -189,7 +190,8 @@ async def test_forbidden_external_forward_preserves_current_call(monkeypatch, di
     registry.transition = Mock(side_effect=AssertionError("permission failure changed the source"))
     before = (session.revision, dict(session.metadata), session.state, session.owner)
     runtime = _runtime()
-    runtime.config["external_call_blocked_endpoints"] = ["sip:restricted"]
+    if not collected:
+        runtime.config["external_call_blocked_endpoints"] = ["sip:restricted"]
     runtime.route_resolver.route.return_value = RouteDecision(
         RouteAction.DIRECT if direct_uri else RouteAction.TRUNK,
         sip_uri="sip:441234567890@provider.example" if direct_uri else "",
@@ -209,8 +211,10 @@ async def test_forbidden_external_forward_preserves_current_call(monkeypatch, di
     with pytest.raises(ServiceValidationError) as caught:
         await call_forwarder.async_forward_existing_call(
             runtime, call_id="call-1", destination="441234567890",
+            _collected_local_only=collected,
         )
-    assert caught.value.translation_key == "external_calls_disabled"
+    assert caught.value.translation_key == (
+        "collected_external_destination_denied" if collected else "external_calls_disabled")
     assert (session.revision, dict(session.metadata), session.state, session.owner) == before
     assert not session.artifacts.forward_claim and not session.tasks and not session.named_tasks
     registry.transition.assert_not_called()

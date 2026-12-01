@@ -329,6 +329,9 @@ async def _async_resolve_browser_call_route(
             target = selected.username or selected.sip_uri_user
             explicit_route = True
         route = replace(resolve_route(target, contacts), ringing_timeout=override.ringing_timeout)
+        from .collected_forward_policy import validate_collected_route
+
+        validate_collected_route(hass, route, local_only=override.collected_local_only)
         routing_call_id = session.call_id
     from .inbound_routing.targets import resolve_phone_target
 

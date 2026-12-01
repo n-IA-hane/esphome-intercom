@@ -57,6 +57,14 @@ def verify_pin(pin: str, encoded: str) -> bool:
 
 async def get_archive(hass) -> MediaArchive:
     runtime = require_runtime_data(hass)
+    owner = runtime.sip
+    archive = owner.component("media_archive") if owner is not None else None
+    # Publication follows load, but the first opener still holds this lock
+    # while synchronizing repair quarantine. Once that finishes, a cached
+    # lookup must not yield merely to other first-open waiters: call takeover
+    # validates its revision across preparation, before retiring old SIP legs.
+    if archive is not None and not runtime.archive_lock.locked():
+        return archive
     async with runtime.archive_lock:
         owner = runtime.sip
         if owner is None:

@@ -402,6 +402,78 @@ def test_pcm_call_survives_last_view_and_restores_after_reload(unmount_phase, tm
 
 
 @pytest.mark.skipif(shutil.which("chromium") is None, reason="Chromium is unavailable")
+@pytest.mark.timeout(45)
+def test_preferred_phone_call_retains_one_stream_after_last_view(monkeypatch, tmp_path):
+    """Use the same real lifecycle witness with the native preferred selector."""
+    configured = "card.setConfig({mode:'ha_softphone',device_id:'desk-device'});"
+    assert HARNESS.count(configured) == 1
+    monkeypatch.setitem(globals(), "HARNESS", HARNESS.replace(
+        configured, "card.setConfig({mode:'ha_softphone'});",
+    ))
+    test_pcm_call_survives_last_view_and_restores_after_reload("service_reply", tmp_path)
+
+
+@pytest.mark.skipif(shutil.which("chromium") is None, reason="Chromium is unavailable")
+@pytest.mark.timeout(30)
+def test_terminal_state_clears_call_identity_after_media_socket_closes(tmp_path):
+    """Deliver a terminal projection only after the actual audio socket closed."""
+    import json
+    pytest.importorskip("playwright.async_api")
+    peer = SoftwareCallPeer()
+    observation = {"scope": "Chromium and controlled PCM WebSockets, not native HA/SIP/hardware"}
+
+    async def check(context, base):
+        page = await open_engine(context, base)
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            await page.evaluate(HARNESS)
+            await page.wait_for_function("card._softphoneSnapshot?.endpoint_id === 'desk'")
+            await page.get_by_role("button", name="Call", exact=True).click()
+            await wait_until(lambda: bool(peer.attempts))
+            await peer.broadcast("in_call")
+            await page.wait_for_function("engine._audioSession.ready && engine.callId && !card._starting")
+            await wait_until(lambda: bool(peer.connections) and peer.connections[-1]["rx_nonzero"] >= 4)
+            call_id = peer.state["call_id"]
+            assert await page.evaluate("engine.callId") == call_id
+
+            # The backend is already terminal, but its subscription projection is
+            # delayed behind the media close. A reconnect query must see idle.
+            peer.state = {**peer.state, "state": "idle", "sequence": peer.state["sequence"] + 1}
+            await peer.media_sockets[0].close()
+            await page.wait_for_function("!engine.active && !engine._ws && !engine._audioSession.audioContext && !engine._sessionAttachPromise")
+            observation["before_terminal_projection"] = await page.evaluate("""() => ({
+              callId:engine.callId, ownedCallId:engine.softphoneCallIdFor('desk'),
+              active:engine.active, socket:!!engine._ws, context:!!engine._audioSession.audioContext,
+              cardState:card._softphoneSnapshot?.state
+            })""")
+            assert observation["before_terminal_projection"]["callId"] == call_id
+            assert observation["before_terminal_projection"]["cardState"] == "in_call"
+
+            await peer.broadcast("idle")
+            await page.wait_for_function("card._softphoneSnapshot?.state === 'idle'")
+            observation["after_terminal_projection"] = await page.evaluate("""async () => {
+              await card._cleanupTask;
+              return {callId:engine.callId, ownedCallId:engine.softphoneCallIdFor('desk'),
+                active:engine.active, socket:!!engine._ws, context:!!engine._audioSession.audioContext,
+                tracksEnded:gumStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))};
+            }""")
+            after = observation["after_terminal_projection"]
+            assert after["callId"] == "", after
+            assert after["ownedCallId"] == "", after
+            assert not after["active"] and not after["socket"] and not after["context"], after
+            assert after["tracksEnded"], after
+            assert len(peer.connections) == 1, peer.connections
+            assert not errors, errors
+        finally:
+            observation["browser_errors"] = errors
+            observation["pcm_connections"] = peer.connections
+            (tmp_path / "socket_before_terminal.json").write_text(json.dumps(observation, indent=2))
+
+    asyncio.run(browser_session(check, peer=peer))
+
+
+@pytest.mark.skipif(shutil.which("chromium") is None, reason="Chromium is unavailable")
 def test_failed_start_keeps_phone_and_redials_with_fresh_browser_media(tmp_path):
     import json
     pytest.importorskip("playwright.async_api")

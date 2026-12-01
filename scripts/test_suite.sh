@@ -132,6 +132,13 @@ path_mode=$(
 
 pytest_args=(tests -q --tb=short)
 ha_tests=(
+  tests/test_voicemail_forward_preflight_ha.py
+  tests/test_browser_parking_call_chromium_ha.py
+  tests/test_collected_forward_policy_ha.py
+  tests/test_collected_local_policy_ha.py
+  tests/test_external_ivr_dtmf_contract_ha.py
+  tests/test_ivr_pause_routing_contract_ha.py
+  tests/test_retained_video_refusal_ha.py
   tests/test_local_call_media_shutdown_ha.py
   tests/test_browser_parking_atomic_ha.py
   tests/test_local_browser_retirement_ha.py

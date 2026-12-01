@@ -765,13 +765,43 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("await this.resumeSession(mediaInfo, deviceId", engine)
         self.assertNotIn("const previousAttach = this._sessionAttachPromise", engine)
         self.assertNotIn("if (previousAttach) await previousAttach.catch", engine)
-        self.assertIn("if (this._sessionAttachKey !== attachKey) return", engine)
+        # Identity and pending-operation authority share one predicate. Pin
+        # both conditions and its async fences, not an inline spelling that
+        # may occur in an unrelated branch. Runtime witnesses exercise the
+        # retired setup and replacement socket with the same Call-ID.
+        attach_current = _method_body(engine, "_isSessionAttachCurrent")
+        self.assertRegex(
+            attach_current,
+            r"return\s+!attachKey\s*\|\|\s*\(\s*"
+            r"this\._sessionAttachKey\s*===\s*attachKey\s*&&\s*"
+            r"\(\s*!attachKey\.operation\s*\|\|\s*"
+            r"attachKey\.operation\.isCurrent\(\)\s*\)\s*\)\s*;",
+        )
+        attach_fence = r"if\s*\(!this\._isSessionAttachCurrent\(attachKey\)\)\s*return;"
+        resume = _method_body(engine, "async resumeSession")
+        deferred_attach = resume.split("const attachPromise =", 1)[1].split(
+            "const trackedPromise =", 1
+        )[0]
+        self.assertRegex(
+            deferred_attach,
+            attach_fence + r"\s*return this\._resumeSessionLocked\(",
+        )
+        locked = _method_body(engine, "async _resumeSessionLocked")
+        self.assertRegex(locked, r"await this\._waitForMediaCleanup\(\);\s*" + attach_fence)
+        after_attach = locked.split("await this._setupAudioOrAbort(", 1)[1]
+        self.assertRegex(after_attach.split("this._setState(", 1)[0], attach_fence)
         setup = _method_body(engine, "async _setupAudioOrAbort")
+        self.assertIn("const isCurrent = () => this._isSessionAttachCurrent(attachKey)", setup)
         self.assertIn("await this._setupAudio(", setup)
         self.assertIn("selected_tx_format: negotiated?.selected_tx_format || negotiated?.tx_format", setup)
         self.assertIn("selected_rx_format: negotiated?.selected_rx_format || negotiated?.rx_format", setup)
         after_setup = setup.split("await this._setupAudio(", 1)[1]
-        self.assertIn("this._sessionAttachKey !== attachKey", after_setup)
+        setup_fence = r"if\s*\(!isCurrent\(\)\)\s*(?:\{\s*)?return false;"
+        before_reconcile, after_reconcile = after_setup.split(
+            "await this._reconcileAudioMedia(", 1
+        )
+        self.assertRegex(before_reconcile, setup_fence)
+        self.assertRegex(after_reconcile.split("this._ws.send(", 1)[0], setup_fence)
         self.assertNotIn('await this.close("superseded", true)', after_setup)
         self.assertIn('await this.close("switch", true, true, preserveVideo)', engine)
         self.assertIn("const connectGeneration = ++this._connectGeneration", engine)

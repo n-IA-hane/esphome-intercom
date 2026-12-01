@@ -27,7 +27,7 @@ class Card:
         self.process = self.server = None
 
     async def start(
-        self, lab, hass_ws_client, directory, identity, *, browser_python=None
+        self, lab, hass_ws_client, directory, identity, *, browser_python=None, driver_path=None
     ):
         browser_python = browser_python or os.environ.get("VOIP_BROWSER_PYTHON")
         if not browser_python:
@@ -133,7 +133,7 @@ class Card:
             writer.setsampwidth(2)
             writer.setframerate(48000)
             writer.writeframes(tone_pcm(48000, 650))
-        driver = Path(__file__).with_name("shared_codec_chromium.py")
+        driver = driver_path or Path(__file__).with_name("shared_codec_chromium.py")
         self.process = await asyncio.create_subprocess_exec(
             browser_python,
             str(driver),

@@ -52,7 +52,7 @@ from .router import RouteAction
 from .runtime_data import (
     endpoint_directory,
 )
-from .session_cleanup import async_cleanup_sip_runtime
+from .session_cleanup import async_cleanup_sip_runtime, async_wait_for_cleanup
 from .sip_client import SIP_TIMER_B
 from .sip_runtime import (
     send_final_response as _sip_send_final_response,
@@ -191,6 +191,13 @@ class ForwardOperation:
         )
 
     async def cleanup_failed_route(self, reason: str) -> None:
+        # A terminal source can cancel this route while close_leg finishes.
+        # Keep the remaining reservation and unpublished media cleanup in the
+        # same barrier, even when the caller receives another cancellation.
+        await async_wait_for_cleanup(asyncio.create_task(
+            self._cleanup_failed_route(reason), name="voip-failed-route-cleanup"))
+
+    async def _cleanup_failed_route(self, reason: str) -> None:
         registry = self.registry
         session = self.source.session
         call_id = self.source.call_id
@@ -1003,6 +1010,9 @@ class ForwardOperation:
                     if failure_endpoint is not None and reason == TerminalReason.NO_ANSWER.value
                     else phone_failure_destination(failure_endpoint, self.client.last_sip_status_code))
             await self.cleanup_failed_route(reason)
+            if session is None or not session.live:
+                return TransferResult("ended", destination, reason,
+                    sip_status=failure_sip_status)
             if self.plan.decision.action is RouteAction.GROUP and self.plan.decision.entry is not None:
                 fallback = str(self.plan.decision.entry.metadata.get("fallback_destination") or "")
                 if fallback:

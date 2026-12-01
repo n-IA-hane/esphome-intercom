@@ -112,6 +112,10 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict) -> None:
         from .trunk_selection import resolve_trunk_selector
 
         selected_trunk_id = resolve_trunk_selector(hass, str(data["trunk_id"]))
+    if action in {"forward", "bridge"}:
+        from .collected_forward_policy import validate_pending_collected_route
+
+        validate_pending_collected_route(hass, data, trunk_id=selected_trunk_id)
     ring_endpoint_ids = tuple(
         str(value or "").strip()
         for value in (route.get("ring_group_endpoint_ids") or ())
@@ -219,6 +223,7 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict) -> None:
             **({"on_failure": data["on_failure"]} if "on_failure" in data else {}),
             **({"trunk_id": selected_trunk_id} if selected_trunk_id else {}),
             **({"ringing_timeout": ringing_timeout} if ringing_timeout is not None else {}),
+            **({"_collected_local_only": True} if data.get("_collected_local_only") else {}),
         }
     )
     invite = route.get("invite")

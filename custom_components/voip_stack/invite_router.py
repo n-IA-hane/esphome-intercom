@@ -245,6 +245,12 @@ async def route_invite(
 
     if route_action in {"forward", "bridge"} and route_destination:
         decision = _ha_router_decision(route_destination, roster_entries)
+        if getattr(automation_route, "collected_local_only", False):
+            from .collected_forward_policy import collected_route_is_external
+
+            if collected_route_is_external(hass, decision):
+                return SipInviteResult(403, "Forbidden", to_tag="",
+                    decline_reason="collected_external_destination_denied")
 
     if route_action != "answer_ha":
         target_resolution = resolve_inbound_target(

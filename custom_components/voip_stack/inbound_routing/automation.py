@@ -41,6 +41,7 @@ class AutomationRoute:
     endpoint_id: str = ""
     trunk_id: str = ""
     ringing_timeout: float | None = None
+    collected_local_only: bool = False
 
     @classmethod
     def from_payload(cls, payload: object) -> AutomationRoute:
@@ -55,6 +56,7 @@ class AutomationRoute:
             endpoint_id=str(payload.get("endpoint_id") or "").strip(),
             trunk_id=str(payload.get("trunk_id") or "").strip(),
             ringing_timeout=payload.get("ringing_timeout"),
+            collected_local_only=bool(payload.get("_collected_local_only")),
         )
 
 

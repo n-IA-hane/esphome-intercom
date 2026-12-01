@@ -61,6 +61,8 @@ def _duration(key):
 
 def _forward_destination_selection(data):
     """Choose an explicit destination or this execution's collected input."""
+    if data.get("allow_external_numbers") and not data.get("use_collected_digits"):
+        raise vol.Invalid("Allow external numbers requires collected keypad input")
     if data.get("use_collected_digits"):
         if data.get("destination"):
             raise vol.Invalid("Choose a destination or collected keypad input, not both")
@@ -305,6 +307,7 @@ async def async_register_services(hass: HomeAssistant, handlers: dict[str, objec
             vol.Optional("call_id", default=""): SHORT_TEXT,
             vol.Optional("destination"): URI_TEXT,
             vol.Optional("use_collected_digits"): cv.boolean,
+            vol.Optional("allow_external_numbers"): cv.boolean,
             vol.Optional("trunk_id"): IDENTIFIER_TEXT,
             vol.Optional("ringing_timeout"): vol.All(vol.Coerce(float), vol.Range(min=0, max=3600)),
             vol.Optional("ha_bridge", default=False): cv.boolean,

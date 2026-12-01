@@ -252,12 +252,13 @@ async def test_direct_trunk_preserves_called_target_and_uses_fallback_only_if_un
     assert ("configured fallback is Assistant" in caplog.text) is not known
 
 
-@pytest.mark.parametrize("override", [False, True])
-async def test_restricted_registered_caller_cannot_egress_after_route_override(monkeypatch, override):
+@pytest.mark.parametrize(("override", "collected"), [(False, False), (True, False), (True, True)])
+async def test_restricted_registered_caller_cannot_egress_after_route_override(monkeypatch, override, collected):
     from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
     _patch_route_prefix(monkeypatch)
     runtime = _runtime()
-    runtime.config["external_call_blocked_endpoints"] = ["sip:alice"]
+    if not collected:
+        runtime.config["external_call_blocked_endpoints"] = ["sip:alice"]
     runtime.registrar.registration_matches_source.return_value = True
     route = RouteDecision(RouteAction.TRUNK, target="441234567890")
     runtime.inbound_route_decision.return_value = (
@@ -276,7 +277,7 @@ async def test_restricted_registered_caller_cannot_egress_after_route_override(m
     runtime.hass.data = {"voip_stack": {"registration": SimpleNamespace(route_trigger_filters={})}}
     monkeypatch.setattr(invite_router, "request_route_override", AsyncMock(return_value=SimpleNamespace(
         action="forward" if override else "", destination="441234567890" if override else "",
-        ringing_timeout=None,
+        ringing_timeout=None, collected_local_only=collected,
     )))
     monkeypatch.setattr(invite_router, "automation_rejection", lambda **_: None)
     monkeypatch.setattr(invite_router, "resolve_inbound_target", lambda **kwargs: SimpleNamespace(
@@ -287,5 +288,6 @@ async def test_restricted_registered_caller_cannot_egress_after_route_override(m
     monkeypatch.setattr(invite_router, "route_sip_bridge", bridge)
     result = await invite_router.route_invite(runtime, replace(_invite(), identified_source_endpoint_id=caller.endpoint_id))
     assert result.status == 403
-    assert result.decline_reason == "external_calls_disabled"
+    assert result.decline_reason == (
+        "collected_external_destination_denied" if collected else "external_calls_disabled")
     bridge.assert_not_awaited()

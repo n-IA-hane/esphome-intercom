@@ -194,6 +194,9 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
                 translation_key="collected_input_unavailable",
             )
         data["destination"] = digits
+        # This marker is created only after the public service schema and
+        # execution binding. It must follow the same destination to admission.
+        data["_collected_local_only"] = not data.pop("allow_external_numbers", False)
     if call.service == "pickup":
         if not data.get("target_device_id") and not data.get("slot"):
             data["target_device_id"] = str(execution.snapshot.get("device_id") or execution.snapshot.get("endpoint_id") or "")

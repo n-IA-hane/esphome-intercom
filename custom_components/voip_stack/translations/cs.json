@@ -1795,6 +1795,9 @@
     },
     "collected_input_unavailable": {
       "message": "Pro tento hovor nejsou k dispozici žádné číslice. Nejprve přidejte akci čekání na vstup a prázdný vstup zpracujte v samostatné větvi."
+    },
+    "collected_external_destination_denied": {
+      "message": "Shromážděné číslice vybírají odchozí SIP trunk. Zvolte místní linku nebo v této akci zapněte Povolit externí čísla pouze tehdy, pokud chcete volajícím umožnit volání do vnější sítě."
     }
   },
   "entity": {
@@ -2936,7 +2939,11 @@
         },
         "use_collected_digits": {
           "name": "Použít zadané číslice",
-          "description": "Přesměruje na úplný vstup z poslední akce čekání na číslice v tomto hovoru. Cíl ponechte prázdný. Sběr může ukončit pauza nebo potvrzovací klávesa, bez šablony nebo proměnné odpovědi."
+          "description": "Přesměruje na úplný vstup z poslední akce čekání na číslice v tomto hovoru. Cíl ponechte prázdný. Sběr může ukončit pauza nebo potvrzovací klávesa, bez šablony nebo proměnné odpovědi. Povoleny jsou pouze místní cíle, pokud není zapnuta možnost Povolit externí čísla."
+        },
+        "allow_external_numbers": {
+          "name": "Povolit externí čísla",
+          "description": "Při použití shromážděných číslic dovolí volajícím vytáčet externí čísla a servisní kódy operátora přes odchozí SIP trunk. Pro nabídku místních linek ponechte vypnuté. Stávající oprávnění telefonu nadále platí."
         }
       },
       "sections": {

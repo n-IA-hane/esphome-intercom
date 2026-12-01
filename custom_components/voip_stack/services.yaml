@@ -575,7 +575,13 @@ forward:
           mode: dropdown
     use_collected_digits:
       name: Use collected keypad input
-      description: Forward to the complete input from the last Wait for keypad input action on this call. Leave Destination empty. A pause or end key can finish collection; no template or response variable is needed.
+      description: Forward to the complete input from the last Wait for keypad input action on this call. Leave Destination empty. Only local destinations are allowed unless Allow external numbers is enabled. No template or response variable is needed.
+      selector:
+        boolean: {}
+    allow_external_numbers:
+      name: Allow external numbers
+      description: Only with collected keypad input. Allow the caller to select an outgoing trunk by entering an external number or provider service code. Leave off for an extension menu. Existing phone permissions still apply; configured local forwarding and fallbacks are unchanged.
+      default: false
       selector:
         boolean: {}
     on_failure:

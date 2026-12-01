@@ -191,6 +191,7 @@ class VoipStackEngine extends EventTarget {
     this._sessionAttachPromise = null;
     this._mediaClientId = mediaClientInstanceId();
     this._mediaIntent = null;
+    this._pendingCallMedia = null;
     this._softphoneAnswerOperations = new Map();
     this._mediaRecoveryAttempts = new Set();
     // Auto Answer media results are cached in the engine so they survive HA
@@ -444,14 +445,18 @@ class VoipStackEngine extends EventTarget {
         if (!current() || record.invalid) return;
         if (event?.kind === "closed") {
           // This is a loss of this client's view, not termination of the call.
+          const resolvedEndpointId = String(event.endpoint_id || record.resolvedEndpointId || record.selector.endpoint_id || "").trim();
+          record.resolvedEndpointId = "";
           record.invalid = true;
           try { record.unsub?.(); } catch (_) {}
           record.unsub = null;
-          const previous = [...this._lastSoftphoneStates.values()].find(
-            state => softphoneStateMatches(state, record.selector),
-          );
+          const previous = resolvedEndpointId
+            ? this._lastSoftphoneStates.get(`endpoint:${resolvedEndpointId}`)
+            : record.selector.device_id ? [...this._lastSoftphoneStates.values()].find(
+              state => softphoneStateMatches(state, record.selector),
+            ) : null;
           this._onSoftphoneState({
-            kind: "closed", endpoint_id: event.endpoint_id || previous?.endpoint_id || record.selector.endpoint_id || "",
+            kind: "closed", endpoint_id: resolvedEndpointId || previous?.endpoint_id || "",
             device_id: event.device_id || previous?.device_id || record.selector.device_id || "",
             state: "unavailable", sip_state: "unavailable", availability: "unavailable",
             can_control: false, can_attach_media: false, available: false,
@@ -459,9 +464,14 @@ class VoipStackEngine extends EventTarget {
           }, record.selector, { authoritative: true, previousCallId: String(previous?.call_id || "") });
           return;
         }
-        const previous = initialSnapshot ? [...this._lastSoftphoneStates.values()].find(
-          state => softphoneStateMatches(state, record.selector),
-        ) : null;
+        // A preferred selector is resolved by this native stream, never by
+        // whichever phone happens to be present in the page-wide cache.
+        record.resolvedEndpointId = String(event?.endpoint_id || "").trim();
+        const previous = !initialSnapshot ? null : record.resolvedEndpointId
+          ? this._lastSoftphoneStates.get(`endpoint:${record.resolvedEndpointId}`)
+          : record.selector.device_id ? [...this._lastSoftphoneStates.values()].find(
+            state => softphoneStateMatches(state, record.selector),
+          ) : null;
         const context = initialSnapshot
           ? { authoritative: true, previousCallId: String(previous?.call_id || "") } : null;
         initialSnapshot = false;
@@ -475,6 +485,7 @@ class VoipStackEngine extends EventTarget {
       if (!current()) return;
       if (this._isUnknownEndpointError(err)) {
         record.invalid = true;
+        record.resolvedEndpointId = "";
         this._onSoftphoneState({
           endpoint_id: record.selector.endpoint_id || "",
           device_id: record.selector.device_id || "",
@@ -501,6 +512,7 @@ class VoipStackEngine extends EventTarget {
       record.unsub = null;
       record.pending = false;
       record.invalid = false;
+      record.resolvedEndpointId = "";
     }
   }
 
@@ -627,6 +639,9 @@ class VoipStackEngine extends EventTarget {
 
   releaseMediaIntent(token) {
     if (!token || this._mediaIntent?.token !== token) return false;
+    if (this._pendingCallMedia?.intent === this._mediaIntent) {
+      void this._pendingCallMedia.cancel(true);
+    }
     const endpointId = this._mediaIntent.endpointId;
     this._mediaIntent = null;
     if (!this._ownedSoftphoneCalls.has(endpointId)) void this._discardPreparedAudio();
@@ -655,9 +670,9 @@ class VoipStackEngine extends EventTarget {
 
   _softphoneScopeHasSession(record) {
     const selector = record.selector;
-    const endpointId = selector.endpoint_id || [...this._lastSoftphoneStates.values()].find(
+    const endpointId = selector.endpoint_id || record.resolvedEndpointId || (selector.device_id ? [...this._lastSoftphoneStates.values()].find(
       (state) => String(state.device_id || state.endpoint_device_id || "") === selector.device_id,
-    )?.endpoint_id;
+    )?.endpoint_id : "");
     return Boolean(endpointId && (this.softphoneCallIdFor(endpointId) ||
       this._mediaIntent?.endpointId === endpointId));
   }
@@ -1493,6 +1508,7 @@ class VoipStackEngine extends EventTarget {
         unsub: null,
         pending: false,
         invalid: false,
+        resolvedEndpointId: "",
       };
       this._softphoneScopeSubscriptions.set(key, record);
     }
@@ -2029,7 +2045,7 @@ class VoipStackEngine extends EventTarget {
     if (this._audioSession.prepared?.ready) this._preparedAudioIntent = null;
     await this._audioSession.setup({ capture, playback, formats, microphoneAntiAlias }, {
       assertCurrent: () => {
-        if (this._callId !== expectedCallId || (attachKey && this._sessionAttachKey !== attachKey)) {
+        if (this._callId !== expectedCallId || !this._isSessionAttachCurrent(attachKey)) {
           throw new AudioSetupSupersededError();
         }
       },
@@ -2111,13 +2127,17 @@ class VoipStackEngine extends EventTarget {
   async _setupAudioOrAbort(deviceId, deviceInfo, reply, attachKey = "", endpointId = "") {
     let connected = false;
     const callId = String(reply?.call_id || "");
-    const isCurrent = () => !attachKey || this._sessionAttachKey === attachKey;
+    const isCurrent = () => this._isSessionAttachCurrent(attachKey);
     const assertCurrent = () => {
       if (!isCurrent()) throw new AudioSetupSupersededError();
     };
     try {
       const beforeAttach = await this._mediaAttachState(callId, endpointId);
       assertCurrent();
+      if (attachKey?.operation && !attachKey.operation.acceptsState(beforeAttach)) {
+        await attachKey.operation.cancel();
+        return false;
+      }
       if (this._mediaAttachOwnedByOther(beforeAttach, callId)) {
         // Only the browser that originated or answered the call may attach
         // media. A spectator can observe call state but must discard its
@@ -2134,10 +2154,11 @@ class VoipStackEngine extends EventTarget {
         try {
           assertCurrent();
           negotiated = await this._connect(deviceId, callId, endpointId, Number(beforeAttach?.generation || reply?.generation || 0));
+          if (attachKey?.operation) attachKey.connection = { socket: this._ws, generation: this._connectGeneration };
           assertCurrent();
           break;
         } catch (err) {
-          const superseded = attachKey && this._sessionAttachKey !== attachKey;
+          const superseded = !isCurrent();
           const retryable =
             !this._pageHiding &&
             !superseded &&
@@ -2158,14 +2179,14 @@ class VoipStackEngine extends EventTarget {
           selected_rx_format: negotiated?.selected_rx_format || negotiated?.rx_format },
         attachKey,
       );
-      if (attachKey && this._sessionAttachKey !== attachKey) {
+      if (!isCurrent()) {
         return false;
       }
       // A re-INVITE may land while getUserMedia or the worklet module is
       // pending. The WebSocket handler records it while the pipeline is not
       // yet publishable; reconcile once after the atomic initial commit.
       await this._reconcileAudioMedia(this._lastSessionPayload || {});
-      if (attachKey && this._sessionAttachKey !== attachKey) return false;
+      if (!isCurrent()) return false;
       if (this._audioSession.playbackNode && this._audioSession.audioContext?.state === "running" && this._ws?.readyState === WebSocket.OPEN) {
         this._ws.send(JSON.stringify({ type: "audio_ready" }));
       }
@@ -2173,7 +2194,7 @@ class VoipStackEngine extends EventTarget {
     } catch (err) {
       // A retired setup cannot terminate the replacement sharing its Call-ID.
       if (err instanceof AudioSetupSupersededError) return false;
-      if (attachKey && this._sessionAttachKey !== attachKey) {
+      if (!isCurrent()) {
         return false;
       }
       // A failed HTTP/WebSocket ownership claim (for example, a 409 while a
@@ -2205,6 +2226,12 @@ class VoipStackEngine extends EventTarget {
       }
       console.error("voip-stack-engine: audio setup failed", err);
       this.dispatchEvent(new CustomEvent("error", { detail: err?.message || String(err) }));
+      if (attachKey?.operation && !attachKey.operation.committed) {
+        // A prepared route still belongs to the backend handoff. Detach this
+        // candidate so it can roll back; do not hang up the retained SIP call.
+        await attachKey.operation.cancel();
+        return false;
+      }
       if (
         !!deviceId &&
         !!endpointId &&
@@ -2227,6 +2254,148 @@ class VoipStackEngine extends EventTarget {
       this._setState("ERROR");
       return false;
     }
+  }
+
+  _preparePendingCallMedia(endpointId, deviceId, mediaInfo, context) {
+    const intent = this._mediaIntent;
+    if (!intent || intent.endpointId !== endpointId) return null;
+    const baseline = this._lastSoftphoneStates.get(`endpoint:${endpointId}`);
+    const connection = this._busConnection;
+    const clientId = this._mediaClientId;
+    const scopes = [...this._softphoneScopeSubscriptions.values()].filter(record =>
+      !record.invalid && record.resolvedEndpointId === endpointId);
+    const existingScope = scopes.find(record => record.selector.endpoint_id === endpointId) ||
+      scopes.find(record => record.selector.device_id === deviceId) ||
+      scopes.find(record => !record.selector.endpoint_id && !record.selector.device_id);
+    const selector = existingScope?.selector || { endpoint_id: endpointId };
+    let observedScope = null, observedGeneration = 0;
+    const operation = { intent, sent: false, stopped: false, task: null,
+      snapshot: null, candidate: null, attachKey: null, claimed: false, cancelRequested: false, committed: false };
+    this._pendingCallMedia = operation;
+    const current = () => {
+      const latest = this._lastSoftphoneStates.get(`endpoint:${endpointId}`);
+      return !operation.stopped && !this._pageHiding &&
+      this._pendingCallMedia === operation && this._mediaIntent === intent &&
+      this._busConnection === connection && this._mediaClientId === clientId &&
+      (!observedScope || (!observedScope.invalid &&
+        this._softphoneScopeSubscriptions.get(observedScope.key) === observedScope &&
+        (observedScope.generation || 0) === observedGeneration &&
+        (!observedScope.resolvedEndpointId || observedScope.resolvedEndpointId === endpointId))) &&
+      context.shouldAbort?.() !== true &&
+      latest?.kind !== "closed" && (!operation.snapshot || !latest ||
+        (latest.call_id === operation.snapshot.call_id && latest.generation === operation.snapshot.generation &&
+          latest.can_attach_media !== false && hasAttachableCallMedia(latest)));
+    };
+    const prepared = (state) => state?.endpoint_id === endpointId && state.call_id &&
+      Number.isSafeInteger(state.generation) && state.generation > 0 &&
+      state.last_sip_event === "BROWSER_MEDIA_PREPARED" &&
+      state.can_attach_media === true && state.can_control !== false &&
+      hasAttachableCallMedia(state);
+    const sameContract = (state, expected) => state?.endpoint_id === endpointId &&
+      state.call_id === expected.call_id && state.generation === expected.generation &&
+      state.can_attach_media === true && state.can_control !== false &&
+      ["self", "available"].includes(state.media_owner) && hasAttachableCallMedia(state);
+    operation.isCurrent = current;
+    operation.acceptsState = state => current() && operation.snapshot &&
+      sameContract(state, operation.snapshot);
+    let releaseSubscription = null;
+    const unsubscribe = () => {
+      const release = releaseSubscription;
+      releaseSubscription = null;
+      release?.();
+    };
+    let queued = null, lastAttempt = "";
+    let notifyCancelled;
+    const cancelled = new Promise(resolve => { notifyCancelled = resolve; });
+    operation.hasSuccessor = () => Boolean(
+      (this._mediaIntent && this._mediaIntent !== intent) ||
+      (this._pendingCallMedia && this._pendingCallMedia !== operation) ||
+      (operation.attachKey && this._sessionAttachKey && this._sessionAttachKey !== operation.attachKey) ||
+      (operation.attachKey?.connection && this._ws && this._ws !== operation.attachKey.connection.socket));
+    operation.cancel = (requested = false) => {
+      operation.cancelRequested ||= requested;
+      operation.stopped = true;
+      notifyCancelled();
+      unsubscribe();
+      const key = operation.attachKey;
+      // The completed attach clears _sessionAttachKey. Its socket and connect
+      // generation still identify this attempt, including a reused Call-ID.
+      const ownsAttempt = key && (this._sessionAttachKey === key ||
+        (!this._sessionAttachKey && key.connection?.socket === this._ws &&
+          key.connection?.generation === this._connectGeneration));
+      if (operation.claimed && this._mediaIntent === intent && !operation.hasSuccessor()) {
+        this.releaseSoftphoneSession(operation.snapshot.call_id, endpointId);
+      }
+      if (ownsAttempt) {
+        return this.close("pending_call_cancelled");
+      }
+      return Promise.resolve();
+    };
+    const observe = (state) => {
+      if (state?.endpoint_id !== endpointId) return;
+      if (state.kind === "closed") { void operation.cancel(); return; }
+      if ((operation.task || operation.snapshot) && (!current() ||
+          (state.call_id === operation.candidate?.call_id && state.generation === operation.candidate?.generation &&
+            TERMINAL_SOFTPHONE_STATES.has(String(state.state || "").toLowerCase())))) {
+        void operation.cancel();
+        return;
+      }
+      if (!operation.sent || !current() || operation.snapshot || !prepared(state)) return;
+      // Generations identify a session, not a parking cycle. Within the same
+      // generation the published call sequence/revision must advance instead.
+      if (baseline?.call_id === state.call_id &&
+          (state.generation < Number(baseline.generation || 0) ||
+           (state.generation === baseline.generation &&
+            Number(state.sequence || 0) <= Number(baseline.sequence || 0) &&
+            Number(state.revision || 0) <= Number(baseline.revision || 0)))) return;
+      const identity = JSON.stringify([state.call_id, state.generation, state.sequence, state.revision]);
+      if (identity === lastAttempt) return;
+      if (operation.task) { queued = state; return; }
+      lastAttempt = identity;
+      operation.candidate = state;
+      const task = (async () => {
+        const authorized = await this._mediaAttachState(state.call_id, endpointId);
+        const latest = this._lastSoftphoneStates.get(`endpoint:${endpointId}`);
+        if (!operation.sent || !current() || !sameContract(authorized, state) ||
+            (latest && (latest.call_id !== state.call_id || latest.generation !== state.generation ||
+              latest.can_attach_media === false || !hasAttachableCallMedia(latest))) ||
+            Number(authorized.sequence || 0) < Number(state.sequence || 0) ||
+            Number(authorized.revision || 0) < Number(state.revision || 0)) return;
+        operation.snapshot = authorized;
+        operation.claimed = !this.ownsSoftphoneSession(authorized.call_id, endpointId);
+        this.claimSoftphoneSession(authorized.call_id, endpointId);
+        const attaching = this.resumeSession(mediaInfo, deviceId, authorized, operation);
+        await attaching;
+        if (!current()) await operation.cancel();
+      })().catch(async (error) => {
+        await operation.cancel();
+        if (!(error instanceof AudioSetupSupersededError)) {
+          this.dispatchEvent(new CustomEvent("error", { detail: error?.message || String(error) }));
+        }
+      }).finally(() => {
+        if (operation.task === task) operation.task = null;
+        const next = queued;
+        queued = null;
+        if (next) observe(next);
+      });
+      operation.task = task;
+    };
+    // subscribeSoftphoneState replays cached state synchronously. Arm only at
+    // the call_service invocation, so cached media never initiates this attach.
+    releaseSubscription = this.subscribeSoftphoneState(observe, selector);
+    observedScope = this._softphoneScopeSubscriptions.get(softphoneScopeKey(selector));
+    observedGeneration = observedScope?.generation || 0;
+    if (operation.stopped) unsubscribe();
+    operation.wait = async () => {
+      while (operation.task && current()) await Promise.race([operation.task, cancelled]);
+    };
+    operation.finish = async (keepMedia) => {
+      if (!keepMedia) await operation.cancel();
+      operation.stopped = true;
+      unsubscribe();
+      if (this._pendingCallMedia === operation) this._pendingCallMedia = null;
+    };
+    return operation;
   }
 
   async startHaSoftphone(target, softphoneInfo, context = {}) {
@@ -2253,49 +2422,76 @@ class VoipStackEngine extends EventTarget {
       },
     };
     if (deviceId) request.service_data.device_id = deviceId;
-    const serviceReply = await this._hass.callWS(request);
-    const response = serviceReply?.response || serviceReply || {};
-    const reply = response.schema_version === 2
-      ? { ...response, ...response.call, device_id: response.phone?.device_id }
-      : response;
-    endpointId = String(reply?.endpoint_id || reply?.phone?.endpoint_id || endpointId).trim();
-    deviceId = String(reply?.device_id || reply?.phone?.device_id || deviceId).trim();
-    if (!endpointId || !deviceId) {
-      throw new Error("Call service did not resolve a Home Assistant phone");
-    }
-    const state = String(reply?.state || "").toLowerCase();
-    const callId = String(reply?.call_id || "");
-    if (typeof context.shouldAbort === "function" && context.shouldAbort()) {
-      if (
-        callId &&
-        ["calling", "connecting", "remote_ringing", "ringing", "in_call", "held"].includes(state)
-      ) {
-        await this._hass.callService("voip_stack", "hangup", {
-          call_id: callId,
-          device_id: deviceId,
-          reason: "superseded",
-          ...(Number.isSafeInteger(reply.generation) && reply.generation > 0
-            ? {expected_generation: reply.generation} : {}),
-        }).catch(() => {});
+    const pending = this._preparePendingCallMedia(endpointId, deviceId,
+      { ...(softphoneInfo || {}), ...targetInfo, device_id: deviceId, endpoint_id: endpointId,
+        audio_mode: targetInfo.audio_mode || softphoneInfo?.audio_mode || "full_duplex" }, context);
+    let keepMedia = false;
+    try {
+      if (pending) pending.sent = true;
+      const serviceReply = await this._hass.callWS(request);
+      if (pending) pending.sent = false;
+      const response = serviceReply?.response || serviceReply || {};
+      const reply = response.schema_version === 2
+        ? { ...response, ...response.call, device_id: response.phone?.device_id }
+        : response;
+      endpointId = String(reply?.endpoint_id || reply?.phone?.endpoint_id || endpointId).trim();
+      deviceId = String(reply?.device_id || reply?.phone?.device_id || deviceId).trim();
+      if (!endpointId || !deviceId) {
+        throw new Error("Call service did not resolve a Home Assistant phone");
       }
-      return { ...(reply || {}), superseded: true };
-    }
-    if (!["calling", "connecting", "remote_ringing", "ringing", "in_call", "held"].includes(state)) {
-      this._setState("IDLE");
-      return reply;
-    }
-    this.claimSoftphoneSession(callId, endpointId);
-    if (hasAttachableCallMedia(reply)) {
-      const mediaInfo = {
-        ...(softphoneInfo || {}),
-        ...targetInfo,
-        device_id: deviceId,
-        endpoint_id: endpointId,
-        audio_mode: targetInfo.audio_mode || softphoneInfo?.audio_mode || "full_duplex",
+      const state = String(reply?.state || "").toLowerCase();
+      const callId = String(reply?.call_id || "");
+      const active = ["calling", "connecting", "remote_ringing", "ringing", "in_call", "held"].includes(state);
+      const compensateIfAborted = async () => {
+        if (!(typeof context.shouldAbort === "function" && context.shouldAbort()) &&
+            !pending?.cancelRequested) return false;
+        if (callId && active && !pending?.hasSuccessor()) {
+          const selected = pending?.snapshot || pending?.candidate;
+          const generation = reply.generation || (selected?.call_id === callId ? selected.generation : 0);
+          const latest = this._lastSoftphoneStates.get(`endpoint:${endpointId}`);
+          // A delayed success cannot hang up a replacement reusing its Call-ID.
+          if (!(generation > 0 && latest?.call_id === callId && latest.generation > 0 &&
+                latest.generation !== generation)) {
+            await this._hass.callService("voip_stack", "hangup", {
+              call_id: callId, device_id: deviceId, reason: "superseded",
+              ...(Number.isSafeInteger(generation) && generation > 0 ? {expected_generation: generation} : {}),
+            }).catch(() => {});
+          }
+        }
+        return true;
       };
-      await this.resumeSession(mediaInfo, deviceId, { ...(reply || {}), endpoint_id: endpointId });
+      if (await compensateIfAborted()) return { ...(reply || {}), superseded: true };
+      if (!active) {
+        this._setState("IDLE");
+        return reply;
+      }
+      if (pending) pending.committed = true;
+      if (pending?.snapshot) await pending.wait();
+      if (await compensateIfAborted()) return { ...(reply || {}), superseded: true };
+      if (pending && !pending.isCurrent()) return { ...(reply || {}), superseded: true };
+      if (pending?.snapshot && (pending.snapshot.call_id !== callId ||
+          pending.snapshot.endpoint_id !== endpointId ||
+          (reply.generation > 0 && reply.generation !== pending.snapshot.generation))) {
+        throw new Error("The prepared call changed before its service reply.");
+      }
+      this.claimSoftphoneSession(callId, endpointId);
+      if (hasAttachableCallMedia(reply)) {
+        const mediaInfo = {
+          ...(softphoneInfo || {}), ...targetInfo, device_id: deviceId, endpoint_id: endpointId,
+          audio_mode: targetInfo.audio_mode || softphoneInfo?.audio_mode || "full_duplex",
+        };
+        // The canonical service reply can omit generation/media fields. Reuse
+        // the authorized prepared contract instead of reopening a ready socket.
+        await this.resumeSession(mediaInfo, deviceId,
+          { ...(pending?.snapshot || {}), ...(reply || {}), endpoint_id: endpointId }, pending?.snapshot ? pending : null);
+      }
+      if (await compensateIfAborted()) return { ...(reply || {}), superseded: true };
+      if (pending && !pending.isCurrent()) return { ...(reply || {}), superseded: true };
+      keepMedia = true;
+      return reply;
+    } finally {
+      await pending?.finish(keepMedia);
     }
-    return reply;
   }
 
   get mediaClientId() {
@@ -2316,7 +2512,12 @@ class VoipStackEngine extends EventTarget {
     return true;
   }
 
-  async resumeSession(deviceInfo, sessionDeviceId, statePayload) {
+  _isSessionAttachCurrent(attachKey) {
+    return !attachKey || (this._sessionAttachKey === attachKey &&
+      (!attachKey.operation || attachKey.operation.isCurrent()));
+  }
+
+  async resumeSession(deviceInfo, sessionDeviceId, statePayload, operation = null) {
     if (this._pageHiding) return;
     if (!hasAttachableCallMedia(statePayload)) return;
     const deviceId = sessionDeviceId || statePayload?.session_device_id || statePayload?.device_id || this._deviceId;
@@ -2328,13 +2529,16 @@ class VoipStackEngine extends EventTarget {
     // tears down a healthy RTP/WebSocket pipeline and loses the first video
     // keyframe.
     const callKey = `${endpointId}|${statePayload?.call_id || ""}|${Number(statePayload?.generation || 0)}`;
-    if (this._sessionAttachPromise && this._sessionAttachKey?.callKey === callKey) {
+    if (this._sessionAttachPromise && this._sessionAttachKey?.callKey === callKey &&
+        this._isSessionAttachCurrent(this._sessionAttachKey) &&
+        (!operation || this._sessionAttachKey.operation === operation)) {
       return this._sessionAttachPromise;
     }
     // The logical leg may reconnect after close with the same Call-ID. Its
     // new attempt must not share identity with a retired async continuation.
-    const attachKey = { callKey };
+    const attachKey = { callKey, operation };
     this._sessionAttachKey = attachKey;
+    if (operation) operation.attachKey = attachKey;
     // Defer the actual attach until after `_sessionAttachPromise` has been
     // installed below. `_connect()` synchronously emits an intermediate
     // engine state while tearing down an older pipeline; a card listener may
@@ -2342,7 +2546,7 @@ class VoipStackEngine extends EventTarget {
     // immediately left a small window where the re-entrant call could not see
     // the in-flight promise and superseded the very same audio setup.
     const attachPromise = Promise.resolve().then(() => {
-      if (this._sessionAttachKey !== attachKey) return;
+      if (!this._isSessionAttachCurrent(attachKey)) return;
       return this._resumeSessionLocked(deviceInfo, deviceId, { ...statePayload, endpoint_id: endpointId }, attachKey);
     });
     const trackedPromise = attachPromise.finally(() => {
@@ -2372,7 +2576,7 @@ class VoipStackEngine extends EventTarget {
 
   async _resumeSessionLocked(deviceInfo, deviceId, statePayload, attachKey) {
     await this._waitForMediaCleanup();
-    if (attachKey && this._sessionAttachKey !== attachKey) return;
+    if (!this._isSessionAttachCurrent(attachKey)) return;
     const callId = String(statePayload?.call_id || "");
     const endpointId = String(statePayload?.endpoint_id || deviceInfo?.endpoint_id || "").trim();
     if (!deviceId || !endpointId) return;
@@ -2383,6 +2587,7 @@ class VoipStackEngine extends EventTarget {
       this._ws.readyState === WebSocket.OPEN &&
       this._audioSession.ready
     ) {
+      if (attachKey?.operation) attachKey.connection = { socket: this._ws, generation: this._connectGeneration };
       this._setState(isEstablishedCallState(statePayload.state) ? "IN_CALL" : String(statePayload.state).toUpperCase());
       void this._ensureVideo(statePayload);
       return;
@@ -2395,7 +2600,7 @@ class VoipStackEngine extends EventTarget {
       attachKey,
       endpointId,
     )) return;
-    if (this._sessionAttachKey !== attachKey) return;
+    if (!this._isSessionAttachCurrent(attachKey)) return;
     this._setState(isEstablishedCallState(statePayload.state) ? "IN_CALL" : String(statePayload.state).toUpperCase());
     // Video is optional and directionally independent from the audio call.
     // In particular, a real browser may leave getUserMedia pending while it

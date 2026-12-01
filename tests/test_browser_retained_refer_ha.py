@@ -399,9 +399,20 @@ async def test_blind_refer_preserves_active_browser_worker_and_destination_duple
         client_id="retained-owner")
     worker = state.tasks[-1]
     original_leg = active.audio_leg
+    original_call_leg = lab.calls.client_leg_for(source, call_id=session.call_id)
+    assert original_call_leg is not None and original_call_leg.media.audio is original_leg
     original_sockets = (original_leg.stream.rtp_socket, original_leg.stream.rtcp_socket)
     original_lease = original_leg.stream.lease
     original_token = active.call_token
+    close_entered, release_close = asyncio.Event(), asyncio.Event()
+    close_stream = original_leg.stream._close
+
+    async def delayed_close():
+        close_entered.set()
+        await release_close.wait()
+        await close_stream()
+
+    monkeypatch.setattr(original_leg.stream, "_close", delayed_close)
     from custom_components.voip_stack.websocket_api import CALL_EVENT
     events = []
     detach = lab.hass.bus.async_listen(CALL_EVENT, lambda event: events.append(dict(event.data)))
@@ -415,7 +426,14 @@ async def test_blind_refer_preserves_active_browser_worker_and_destination_duple
     try:
         send_refer(lab, f"sip:bedroom1@127.0.0.1:{lab.runtime.transport_config['sip_port']}")
         await wait_for(lab.phones[0].bye.is_set)
-        await wait_for(lambda: original_leg.closed)
+        await asyncio.wait_for(close_entered.wait(), 2)
+        # MediaStream.closed prevents new media before its asynchronous
+        # closer drains sockets and leases. The signaling leg owns that
+        # complete cleanup barrier, so its terminal phase is the oracle.
+        assert original_leg.closed and not original_call_leg.closed
+        assert all(sock.fileno() >= 0 for sock in original_sockets) and not original_lease.released
+        release_close.set()
+        await wait_for(lambda: original_call_leg.closed)
         assert not worker.done(), [(e.get("endpoint_id"), e.get("state"), e.get("last_sip_event")) for e in events]
         assert lab.runtime.media.sessions_for("audio")[(session.call_id, "retained")] is active
         assert active.call_token == original_token == session.token
@@ -462,6 +480,7 @@ async def test_blind_refer_preserves_active_browser_worker_and_destination_duple
         await asyncio.wait_for(worker, 2)
         assert_call_resources_released(lab)
     finally:
+        release_close.set()
         detach()
         browser.force_close()
         worker.cancel()

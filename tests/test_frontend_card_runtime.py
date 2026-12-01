@@ -2133,6 +2133,52 @@ assert.equal(engine.ownsSoftphoneSession("remote-ended", "default"), false);
 assert.equal(engine.active, false);
 assert.deepEqual(engineEvents.at(-1), ["close", "terminal", "remote-ended"]);
 
+// An idle projection without a call identity cannot cancel an inactive media
+// preparation. No terminal event has identified that new attempt as ended.
+engine.active = false;
+engine.endpointId = "default";
+engine.callId = "preparing-next";
+engine.claimSoftphoneSession("preparing-next", "default");
+const preparingNext = makeCard();
+preparingNext._softphoneSnapshot = {{ endpoint_id: "default" }};
+preparingNext._starting = true;
+const beforeAnonymousIdle = engineEvents.length;
+preparingNext._cleanupAfterTerminalSession({{ state: "idle", call_id: "" }});
+await preparingNext._cleanupTask;
+assert.equal(engine.softphoneCallIdFor("default"), "preparing-next");
+assert.equal(preparingNext._starting, true);
+assert.equal(engine.callId, "preparing-next");
+assert.equal(engineEvents.length, beforeAnonymousIdle);
+
+// A successor claims the endpoint before resumeSession starts its socket. A
+// delayed terminal must preserve that claim, with or without engine identity yet.
+for (const successorEngineCallId of ["inactive-successor", ""]) {{
+  engine.callId = successorEngineCallId;
+  engine.claimSoftphoneSession("inactive-successor", "default");
+  const inactiveSuccessor = makeCard();
+  inactiveSuccessor._softphoneSnapshot = {{ endpoint_id: "default" }};
+  const beforeStaleTerminal = engineEvents.length;
+  inactiveSuccessor._cleanupAfterTerminalSession({{ state: "idle", call_id: "retired-predecessor" }});
+  await inactiveSuccessor._cleanupTask;
+  assert.equal(engine.softphoneCallIdFor("default"), "inactive-successor");
+  assert.equal(engine.callId, successorEngineCallId);
+  assert.equal(engineEvents.length, beforeStaleTerminal);
+}}
+
+// The media WebSocket can close before the exact terminal snapshot arrives.
+// Inactive audio does not by itself mean that the call identity was released.
+engine.callId = "socket-closed-first";
+engine.claimSoftphoneSession("socket-closed-first", "default");
+const socketClosedFirst = makeCard();
+socketClosedFirst._softphoneSnapshot = {{ endpoint_id: "default" }};
+const beforeExactTerminal = engineEvents.length;
+socketClosedFirst._cleanupAfterTerminalSession({{ state: "idle", call_id: "socket-closed-first" }});
+await socketClosedFirst._cleanupTask;
+assert.equal(engine.softphoneCallIdFor("default"), "");
+assert.equal(engine.callId, "");
+assert.equal(engineEvents.length, beforeExactTerminal + 1);
+assert.deepEqual(engineEvents.at(-1), ["close", "terminal", "socket-closed-first"]);
+
 // Media-engine failures are visible in the owning card instead of being
 // console-only diagnostics.
 const engineErrorCard = makeCard();

@@ -133,6 +133,10 @@ def test_forwarded_call_retains_registration_only_origin_without_other_blocked_e
 
 @pytest.mark.parametrize("uri,config,target,expected", [
     ("sip:123@provider.example", {"trunk_server": "provider.example"}, None, True),
+    ("sip:123@voice.example", {"trunk_server": "registrar.example", "trunk_domain": "voice.example"}, None, True),
+    ("sip:123@VOICE.EXAMPLE.:5070", {"trunk_server": "registrar.example", "trunk_domain": "voice.example", "trunk_port": 5070}, None, True),
+    ("sip:123@voice.example:5071", {"trunk_server": "registrar.example", "trunk_domain": "voice.example", "trunk_port": 5070}, None, False),
+    ("sip:123@voice.example.other.example", {"trunk_server": "registrar.example", "trunk_domain": "voice.example"}, None, False),
     ("sip:123@PROVIDER.EXAMPLE.:5070;transport=tcp", {"trunk_server": "provider.example", "trunk_port": 5070}, None, True),
     ("sip:123@provider.example:5060", {"trunk_server": "provider.example", "trunk_port": 5070}, None, False),
     ("sip:123@proxy.example:5080", {"trunk_server": "provider.example", "trunk_outbound_proxy": "sip:proxy.example:5080;transport=tcp"}, None, True),

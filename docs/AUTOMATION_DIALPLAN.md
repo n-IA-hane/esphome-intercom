@@ -1545,6 +1545,21 @@ rejected before routing, and the original call's generation and permissions
 remain in force. The normal destination, outgoing-trunk policy and failure
 handling still apply.
 
+Collected input selects local destinations by default. A caller cannot use
+this action to select an outgoing trunk directly by entering an external
+number, a provider service code or a saved alias that points to that trunk.
+This also covers aliases addressed to the configured trunk domain or proxy.
+If the menu is deliberately an external dial-out service, enable **Allow
+external numbers** (`allow_external_numbers: true`) on that same **Forward
+call** action. Existing restrictions on the source phone still apply.
+
+Fixed menu destinations such as Reception keep their ordinary routing.
+When a caller selects a local extension or queue, that destination's saved
+forwarding and fallback policies continue to work. The option does not filter
+keys sent during an established conversation: an account calling an external
+IVR through a trunk can still send DTMF to operate that IVR, without enabling
+external dial-out on this menu.
+
 ![Native Forward call action with Destination empty and Use collected keypad input enabled](images/ivr-collected-input.png)
 
 ## Build a welcome menu with a PIN
