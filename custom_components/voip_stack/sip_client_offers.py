@@ -29,6 +29,7 @@ class SipLocalOffers:
         local_video_rtp_port: int,
         video_formats: tuple[sdp.RtpVideoFormat, ...],
         video_direction: str = "sendrecv",
+        video_direction_only: bool = False,
         timeout: float = 8.0,
         offer_template: str | None = None,
         expected_dialog: SipDialog | None = None,
@@ -42,6 +43,7 @@ class SipLocalOffers:
         outcome = await self.async_prepare_local_offer(
             local_video_rtp_port=local_video_rtp_port, video_formats=video_formats,
             video_direction=video_direction, timeout=timeout,
+            video_direction_only=video_direction_only,
             offer_template=offer_template, expected_dialog=expected_dialog,
             media_sockets=media_sockets, _restore_media_endpoints=_restore_media_endpoints,
             session_refresh=session_refresh, extra_headers=extra_headers,
@@ -56,6 +58,7 @@ class SipLocalOffers:
         local_video_rtp_port: int,
         video_formats: tuple[sdp.RtpVideoFormat, ...],
         video_direction: str = "sendrecv",
+        video_direction_only: bool = False,
         timeout: float = 8.0,
         offer_template: str | None = None,
         expected_dialog: SipDialog | None = None,
@@ -103,6 +106,16 @@ class SipLocalOffers:
         try:
             current = self.dialog
             offered_video = tuple(video_formats)
+            if video_direction_only and current is not None:
+                try:
+                    offered_video = sdp.video_direction_change_formats(
+                        offer_template or current.local_sdp_body,
+                        current.recv_video_format,
+                        fallback=offered_video,
+                    )
+                except sdp.SdpError:
+                    _LOGGER.exception("SIP direction-only video offer has no committed local format")
+                    return settle()
             local_video_port = int(local_video_rtp_port)
             removing_video = local_video_port == 0
             if not removing_video:

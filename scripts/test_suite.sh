@@ -132,6 +132,8 @@ path_mode=$(
 
 pytest_args=(tests -q --tb=short)
 ha_tests=(
+  tests/test_camera_h264_direction_contract_ha.py
+  tests/test_inbound_camera_contract_ha.py
   tests/test_voicemail_forward_preflight_ha.py
   tests/test_browser_parking_call_chromium_ha.py
   tests/test_collected_forward_policy_ha.py
@@ -576,6 +578,7 @@ if missing:
              '. Install requirements-browser-test.txt, Chromium and FFmpeg.')
 PY
     pytest_args=(
+      tests/test_dashboard_transfer_surface_browser.py
       tests/test_frontend_card_browser_layout.py
       tests/test_frontend_card_ux_browser.py
       tests/test_frontend_video_browser.py

@@ -33,6 +33,7 @@ class SipServerOffers:
         local_video_rtp_port: int,
         video_formats: tuple[sdp.RtpVideoFormat, ...],
         video_direction: str = "sendrecv",
+        video_direction_only: bool = False,
         timeout: float = 8.0,
         session_refresh: bool = False,
         extra_headers: tuple[tuple[str, str], ...] = (),
@@ -42,6 +43,7 @@ class SipServerOffers:
         outcome = await self.async_prepare_local_offer(
             call_id, local_video_rtp_port=local_video_rtp_port,
             video_formats=video_formats, video_direction=video_direction,
+            video_direction_only=video_direction_only,
             timeout=timeout, session_refresh=session_refresh,
             extra_headers=extra_headers, response_callback=response_callback,
         )
@@ -55,6 +57,7 @@ class SipServerOffers:
         local_video_rtp_port: int,
         video_formats: tuple[sdp.RtpVideoFormat, ...],
         video_direction: str = "sendrecv",
+        video_direction_only: bool = False,
         timeout: float = 8.0,
         session_refresh: bool = False,
         extra_headers: tuple[tuple[str, str], ...] = (),
@@ -110,6 +113,11 @@ class SipServerOffers:
         dialog.local_video_reinvite_reason = ""
         try:
             current_local_sdp = offer_template or dialog.local_sdp_body or dialog.answer_sdp
+            if video_direction_only:
+                video_formats = sdp.video_direction_change_formats(
+                    current_local_sdp, previous.recv_video_format,
+                    fallback=tuple(video_formats),
+                )
             current_audio_formats = tuple(sdp.offered_pcm_formats(
                 current_local_sdp, optional_mappings=legacy_pcm_compatibility(previous.peer_profile == "dahua").optional_mappings,
             ))
@@ -118,6 +126,9 @@ class SipServerOffers:
             offer = current_local_sdp if session_refresh else sdp.build_video_reoffer(
                 current_local_sdp, video_port=int(local_video_rtp_port),
                 video_formats=dialog.codec_policy.video_formats(tuple(video_formats)), video_direction=direction)
+            # Validate against the actual offer after policy and direction-only
+            # selection, not the broader caller capability list.
+            video_formats = tuple(sdp.offered_video_formats(offer))
             next_version = int(dialog.local_sdp_session_version)
             offer = sdp.rewrite_sdp_origin(
                 offer, dialog.local_sdp_session_id, next_version

@@ -18,7 +18,7 @@ LOADER = ROOT / "tests/support/frontend_module_loader.js"
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
 @pytest.mark.parametrize("kept", ["send", "receive"])
-@pytest.mark.parametrize("update", ["toggle", "active-codec", "same-generation-codec", "generation-only"])
+@pytest.mark.parametrize("update", ["toggle", "active-codec", "same-generation-codec", "generation-only", "fmtp-order", "sps-case", "unknown-case", "receiver-limit", "camera-revoked"])
 def test_video_update_preserves_only_unchanged_active_direction(kept: str, update: str) -> None:
     script = r"""
 import vm from 'node:vm';
@@ -98,6 +98,14 @@ const after = {
   ['can_' + disabled]: false,
 };
 after[disabled].fmtp = '';
+if (UPDATE === 'fmtp-order' || UPDATE === 'camera-revoked') {
+  after[KEPT].fmtp = 'level-asymmetry-allowed=1;packetization-mode=1;PROFILE-LEVEL-ID=42801F';
+}
+if (UPDATE === 'sps-case' || UPDATE === 'unknown-case' || UPDATE === 'receiver-limit') {
+  const name = UPDATE === 'sps-case' ? 'sprop-parameter-sets' : UPDATE === 'unknown-case' ? 'x-private' : 'max-fs';
+  before[KEPT].fmtp += ';' + name + '=AbCd';
+  after[KEPT].fmtp += ';' + name + '=abcd';
+}
 if (UPDATE === 'same-generation-codec' || UPDATE === 'generation-only') {
   after.can_send = after.can_receive = true;
   after.direction = 'sendrecv';
@@ -115,7 +123,7 @@ video._ws = ws; video._callId = before.call_id;
 video._generation = 2; video._cameraEnabled = true; video._negotiated = before;
 await video._setupCodecs(before, 2);
 await settle();
-assert.equal(video._canSend, true); assert.equal(video._canReceive, true);
+if (UPDATE !== 'camera-revoked') { assert.equal(video._canSend, true); assert.equal(video._canReceive, true); }
 const stream = video._sender._cameraStream;
 const encoder = video._sender._encoder;
 const decoder = video._receiver._decoder;
@@ -123,12 +131,18 @@ const reader = video._sender._cameraReader;
 const task = video._sender._encodeTask;
 const senderGeneration = video._sender._senderGeneration;
 video._receiver._lastRenderedTimestamp = 90000;
+if (UPDATE === 'camera-revoked') {
+  // OFF revokes permission before its SIP direction update arrives.
+  const revoked = { ...before, media_generation: 1, ['can_' + disabled]: false };
+  await video._applyMediaUpdate(revoked, ws, before.call_id);
+  after.media_generation = 2;
+}
 await video._applyMediaUpdate(after, ws, before.call_id);
 await settle();
 assert.equal(video._negotiated.media_generation, after.media_generation);
 assert.equal(video._ws, ws);
 
-if (UPDATE === 'toggle') {
+if (UPDATE === 'toggle' || UPDATE === 'fmtp-order' || UPDATE === 'camera-revoked') {
   assert.equal(video._generation, 2, 'direction update must preserve current codec callbacks');
   if (KEPT === 'send') {
     assert.equal(video._sender._cameraStream, stream, 'disabled RX fmtp must not reacquire camera');
@@ -164,7 +178,7 @@ if (UPDATE === 'toggle') {
   await settle();
   assert.equal(video._generation, 2);
   assert.equal(video._negotiated.media_generation, 2);
-  assert.equal(video._canSend, true); assert.equal(video._canReceive, true);
+  if (UPDATE !== 'camera-revoked') { assert.equal(video._canSend, true); assert.equal(video._canReceive, true); }
   if (KEPT === 'send') {
     assert.equal(video._sender._cameraStream, stream);
     assert.equal(video._sender._encoder, encoder);

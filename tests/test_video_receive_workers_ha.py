@@ -480,3 +480,112 @@ async def test_same_generation_source_change_uses_probation_and_rearms_recovery(
         lab.closed.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_direction_only_update_keeps_h264_delta_frame_chain(processing):
+    """The F1 camera-OFF witness has continuous same-source P frames until IDR."""
+    lab = processing
+    original = sdp.RtpVideoFormat(payload_type=97, encoding="H264", profile_level_id="42e01f",
+        level_asymmetry_allowed=False, fmtp="profile-level-id=42e01f;packetization-mode=1")
+    lab.session.video_format = lab.session.local_video_format = original
+    lab.state.browser_format = original
+    lab.state.depacketizer = view._make_video_depacketizer(lab.session.call_id, original, None, ())
+    updates = lab.session.generation_updates = generation(lab)
+    receiver = VideoReceiveWorkers(lab.session, lab.state, lab.queue, lab.media_queue,
+        lab.access_units, lab.closed, None, None, updates.refresh, lambda _now: None,
+        lab.stored, VideoReceiveHooks(view.decode_browser_video_packet,
+            view._video_loss_requires_key_frame, view._sync_video_reorder_counters), 4096, 2)
+    lab.session.media_stream.state["video_browser_receiver"] = receiver
+    # Complete H264 slice payloads use the same path as the preserved wire witness.
+    def packet(sequence, key=False):
+        return rtp.RtpPacket(97, sequence, sequence * 9000, 0xbc908b97,
+            b"\x65\xaa" if key else bytes.fromhex("419a2010a00258c0"), marker=True)
+    assert receiver.admit_source(packet(253, True), 1.0)
+    receiver.consume_ordered(packet(253, True), 1.0)
+    assert lab.access_units.get_nowait().key_frame
+    decoder, reorder, tracker = lab.state.depacketizer, lab.state.reorder, lab.state.extended_sequence
+    updated = replace(original, direction="sendonly",
+        fmtp="packetization-mode=1;profile-level-id=42e01f")
+    prepared = await updates.prepare(accepted_video(lab.session,
+        video_format=updated, send_video_format=updated, recv_video_format=updated), local_direction="recvonly")
+    prepared.commit()
+    await prepared.finalize()
+    assert receiver.admit_source(packet(254), 1.1)
+    receiver.consume_ordered(packet(254), 1.1)
+    assert lab.access_units.qsize() == 1, "A camera-only choice must not wait for the next peer IDR"
+    assert not lab.access_units.get_nowait().key_frame
+    assert (lab.state.depacketizer, lab.state.reorder, lab.state.extended_sequence) == (decoder, reorder, tracker)
+    assert lab.state.route.latched_ssrc == 0xbc908b97
+    assert lab.state.counters["video_drop_wait_keyframe"] == 0
+
+
+@pytest.mark.parametrize("change", ["codec", "payload", "profile", "sps", "limit", "source", "target", "held", "disable", "reenable"])
+async def test_receive_contract_changes_still_reset_reference_chain(processing, change):
+    lab = processing
+    original = sdp.RtpVideoFormat(payload_type=97, encoding="H264", profile_level_id="42e01f",
+        sprop_parameter_sets="AbCd", fmtp="max-fs=3600")
+    lab.session.video_format = lab.session.local_video_format = original
+    lab.state.browser_format = original
+    lab.state.depacketizer = view._make_video_depacketizer(lab.session.call_id, original, None, ())
+    lab.state.needs_key_frame = False
+    old = lab.state.depacketizer
+    updates = lab.session.generation_updates = generation(lab)
+    changes = {}
+    updated = original
+    if change == "codec":
+        updated = replace(original, encoding="VP8")
+    if change == "payload":
+        updated = replace(original, payload_type=98)
+    if change == "profile":
+        updated = replace(original, profile_level_id="42e01e")
+    if change == "sps":
+        updated = replace(original, sprop_parameter_sets="abcd")
+    if change == "limit":
+        updated = replace(original, fmtp="max-fs=1200")
+    if change == "source":
+        changes["remote_video_rtp_host"] = "192.0.2.2"
+    if change == "target":
+        changes["remote_video_rtp_port"] = 42000
+    if change == "held":
+        changes["remote_video_connection_held"] = True
+    if change == "reenable":
+        lab.session.local_direction = "sendonly"
+    prepared = await updates.prepare(accepted_video(lab.session,
+        video_format=updated, send_video_format=updated, recv_video_format=updated, **changes),
+        local_direction="sendonly" if change == "disable" else "recvonly")
+    prepared.commit()
+    await prepared.finalize()
+    assert lab.state.depacketizer is not old
+    assert lab.state.needs_key_frame
+
+
+async def test_new_consumer_commit_never_preserves_previous_receive_chain(processing):
+    lab = processing
+    lab.state.needs_key_frame = False
+    old = lab.state.depacketizer
+    updates = lab.session.generation_updates = generation(lab)
+    prepared = await updates.prepare(accepted_video(lab.session), local_direction="recvonly")
+    attachment = lab.session.media_stream.prepare_consumer(lab.session, lambda *_args: None).commit()
+    lab.session.media_attachment = attachment
+    prepared.commit(connection_attachment=attachment)
+    await prepared.finalize()
+    assert lab.state.depacketizer is not old and lab.state.needs_key_frame
+
+
+@pytest.mark.parametrize("change", ["order", "sps", "unknown", "limit"])
+async def test_video_leg_retains_only_identical_semantic_receiver_contract(processing, change):
+    from custom_components.voip_stack.sip_video_relay import VideoRtpPeer
+    from custom_components.voip_stack.video_media_leg import video_leg
+    original = sdp.RtpVideoFormat(payload_type=97, profile_level_id="42e01f",
+        sprop_parameter_sets="AbCd", fmtp="max-fs=3600;x-private=AbCd")
+    peer = VideoRtpPeer("192.0.2.1", 40000, 40001, original, rx_ssrc=55)
+    leg = video_leg(processing.session.media_stream, peer)
+    updated = replace(original, direction="sendonly", fmtp="x-private=AbCd;max-fs=3600")
+    if change == "sps":
+        updated = replace(updated, sprop_parameter_sets="abcd")
+    if change == "unknown":
+        updated = replace(updated, fmtp="max-fs=3600;x-private=abcd")
+    if change == "limit":
+        updated = replace(updated, fmtp="max-fs=1200;x-private=AbCd")
+    candidate = leg.retained_peer(VideoRtpPeer("192.0.2.1", 40000, 40001, updated))
+    assert candidate.rx_ssrc == (55 if change == "order" else None)

@@ -11,7 +11,7 @@ from dataclasses import replace
 import secrets
 from typing import TYPE_CHECKING
 
-from .core import rtp
+from .core import rtp, sdp
 from .core.sip_stun import is_stun_message
 from .core.video_rtcp import RtcpError, build_receiver_compound, parse_compound
 
@@ -24,9 +24,7 @@ def _wire_contract(peer: VideoRtpPeer):
     fmt = peer.recv_format
     return (peer.advertised_host, peer.advertised_port,
             peer.advertised_rtcp_host, peer.advertised_rtcp_port,
-            peer.signaling_host, fmt.payload_type,
-            fmt.encoding, fmt.clock_rate, fmt.fmtp, fmt.profile_level_id,
-            fmt.packetization_mode, fmt.sprop_parameter_sets)
+            peer.signaling_host, sdp.video_format_signature(fmt))
 
 
 class VideoMediaLeg:
@@ -85,8 +83,9 @@ class VideoMediaLeg:
 
     @staticmethod
     def _contract(peer):
-        return (_wire_contract(peer), peer.send_format, peer.recv_format,
-                peer.connection_held)
+        return (_wire_contract(peer), sdp.video_format_signature(peer.send_format),
+                sdp.video_format_signature(peer.recv_format), peer.send_format.direction,
+                peer.recv_format.direction, peer.connection_held)
 
 
 def video_leg(stream: MediaStream, peer: VideoRtpPeer | None = None) -> VideoMediaLeg:

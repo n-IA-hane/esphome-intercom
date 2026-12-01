@@ -21,7 +21,7 @@ from .sdp_parser import (
     normalize_direction,
     parse_video_sdp,
 )
-from .sdp_types import RtpH264Format, RtpVideoDirection, RtpVideoFormat
+from .sdp_types import RtpH264Format, RtpVideoDirection, RtpVideoFormat, SdpError
 from .media.codecs import STATIC_VIDEO_RTPMAP
 
 _RFC6184_DEFAULT_PROFILE_LEVEL_ID = "42000a"
@@ -857,6 +857,57 @@ def offered_h264_formats(sdp_body: str | bytes) -> list[RtpH264Format]:
     return [fmt for fmt in offered_video_formats(sdp_body) if fmt.encoding == "H264"]
 
 
+def video_direction_change_formats(
+    local_sdp: str | bytes,
+    receive_format: RtpVideoFormat | None,
+    *,
+    fallback: tuple[RtpVideoFormat, ...],
+) -> tuple[RtpVideoFormat, ...]:
+    """Keep the accepted format when only local send/receive intent changes.
+
+    A receive contract carries the remote sender's H.264 parameter sets.
+    Those must never become our own advertised sender parameters. Retain the
+    matching local description and overlay only the committed receive limits.
+    With no established video, ordinary capability negotiation adds the stream.
+    Explicit format changes continue to use the generic re-offer composer.
+    """
+
+    if receive_format is None:
+        return tuple(fallback)
+    local = next(
+        (
+            item for item in offered_video_formats(local_sdp)
+            if item.payload_type == receive_format.payload_type
+            and video_formats_renegotiation_compatible(item, receive_format)
+        ),
+        None,
+    )
+    if local is None:
+        raise SdpError("Accepted video format is absent from the local description")
+    if local.encoding == "H264":
+        # A non-asymmetric answer may have selected a lower common level than
+        # the initial local offer. Its old SPS/PPS cannot describe that lower
+        # level; omit them and use in-band parameter sets (RFC 6184 8.2.2).
+        local_sets = local.sprop_parameter_sets
+        if _h264_profile_level(local.profile_level_id) != _h264_profile_level(
+            receive_format.profile_level_id
+        ):
+            local_sets = ""
+        local = replace(
+            local,
+            profile_level_id=receive_format.profile_level_id,
+            packetization_mode=receive_format.packetization_mode,
+            level_asymmetry_allowed=receive_format.level_asymmetry_allowed,
+            sprop_parameter_sets=local_sets,
+            fmtp=fmtp_without_parameters(
+                receive_format.fmtp,
+                {"sprop-parameter-sets", "sprop-level-parameter-sets"},
+            ),
+            max_framerate=receive_format.max_framerate,
+        )
+    return (local,)
+
+
 def negotiate_video(
     remote_sdp: str | bytes,
     *,
@@ -1271,3 +1322,10 @@ def video_fmtp_parameters(video_format: RtpVideoFormat) -> dict[str, str]:
     """Return normalized codec parameters without exposing parser internals."""
 
     return fmtp_parameters(video_format.fmtp)
+
+
+def video_format_signature(video_format: RtpVideoFormat) -> tuple:
+    """Compare codec constraints independently of SDP direction and fmtp order."""
+    return (replace(video_format, direction="sendrecv", fmtp="",
+        profile_level_id=video_format.profile_level_id.lower()),
+        tuple(sorted(fmtp_parameters(serialized_video_fmtp(video_format)).items())))

@@ -115,14 +115,30 @@ function positiveInteger(value) {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-export function cameraCaptureContract(send) {
+function videoFmtpParameters(value) {
   const parameters = new Map();
-  for (const item of String(send?.fmtp || "").split(";")) {
+  for (const item of String(value || "").split(";")) {
     const [rawKey, ...rawValue] = item.trim().split("=");
     const key = String(rawKey || "").trim().toLowerCase();
     if (key) parameters.set(key, rawValue.join("=").trim());
   }
 
+  return parameters;
+}
+
+export function videoCodecContract(contract) {
+  const parameters = videoFmtpParameters(contract.fmtp);
+  if (contract.encoding === "H264") {
+    parameters.set("profile-level-id", contract.profileLevelId);
+    parameters.set("packetization-mode", String(contract.packetizationMode));
+  }
+  return { ...contract, codec: contract.codec.toLowerCase(),
+    fmtp: [...parameters].sort(([a], [b]) => a.localeCompare(b)),
+    format: contract.format.replace(/;direction=(sendrecv|sendonly|recvonly|inactive)(?=;|$)/g, "") };
+}
+
+export function cameraCaptureContract(send) {
+  const parameters = videoFmtpParameters(send?.fmtp);
   let maxFs = 3600;
   let maxMbps = Infinity;
   let maxFr = Infinity;

@@ -79,6 +79,8 @@ class CameraPeer(asyncio.DatagramProtocol):
                              if fmt.encoding == options.get("codec", self.codec))
                 if options.get("profile_level_id"):
                     video = replace(video, profile_level_id=options["profile_level_id"])
+                if "video_framerate" in options:
+                    video = replace(video, max_framerate=options["video_framerate"])
             body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1",
                 self.audio.getsockname()[1], audio, audio, remote_sdp=message.body,
                 video_port=self.video.getsockname()[1] if video else 0,
@@ -243,6 +245,7 @@ class CameraContext(SimpleNamespace):
 
 @asynccontextmanager
 async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True, attach_video=True,
+                         initial_video_formats=None, peer_codec=None, initial_camera_enabled=None,
                          peer_video_formats=None):
     from custom_components.voip_stack import softphone_video_intent
     from custom_components.voip_stack.const import DOMAIN
@@ -256,6 +259,14 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
     from custom_components.voip_stack.sip_endpoint import SipEndpointManager
     from custom_components.voip_stack.sip_listener import SipInviteResult, SipUdpEndpoint
 
+    if peer_video_formats is not None:
+        if initial_video_formats is not None:
+            raise ValueError("Choose one initial video format parameter")
+        initial_video_formats = peer_video_formats
+        if peer_codec is None:
+            peer_codec = peer_video_formats[0].encoding
+    camera_enabled = initial_video if initial_camera_enabled is None else bool(initial_camera_enabled)
+    initial_direction = ("sendrecv" if camera_enabled else "recvonly") if initial_video else "inactive"
     import socket
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -275,8 +286,8 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
     registry._bind_endpoint_registry(runtime.endpoints)
     peer = CameraPeer()
     peer.initial_video = initial_video
-    if peer_video_formats:
-        peer.codec = peer_video_formats[0].encoding
+    if peer_codec is not None:
+        peer.codec = peer_codec
     await hass.loop.create_datagram_endpoint(lambda: peer, local_addr=("127.0.0.1", 0))
     audio, audio_control = bind_media_pair()
     video, video_control = bind_media_pair()
@@ -296,8 +307,9 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
             client = SipCallClient(local_ip="127.0.0.1", local_name="Phone", local_sip_port=0,
                 local_rtp_port=ports[0], local_video_rtp_port=ports[1] if initial_video else 0,
                 supported_formats=[AudioFormat(16000, frame_ms=10)],
-                video_formats=sdp.DEFAULT_VIDEO_FORMATS,
-                video_direction="sendrecv" if initial_video else "recvonly",
+                video_formats=(sdp.DEFAULT_VIDEO_FORMATS if initial_video_formats is None
+                    else tuple(initial_video_formats)),
+                video_direction=initial_direction if initial_video else "recvonly",
                 media_reservation=original, video_rtp_socket=video if initial_video else None,
                 video_rtcp_socket=video_control if initial_video else None)
             client.audio_rtp_socket, client.audio_rtcp_socket = audio, audio_control
@@ -317,7 +329,7 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
                     dtmf_direction=invite.dtmf_direction,
                     video_port=ports[1] if initial_video else 0,
                     video_format=invite.answer_video_format if initial_video else None,
-                    video_direction="sendrecv" if initial_video else "inactive")
+                    video_direction=initial_direction)
                 return SipInviteResult(200, "OK", answer_sdp=answer, media_contract=invite)
 
             server = SipUdpEndpoint(local_ip="127.0.0.1", local_sip_port=0,
@@ -328,7 +340,8 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
             body = sdp.build_offer_directional("127.0.0.1", "127.0.0.1", peer.audio.getsockname()[1],
                 [AudioFormat(16000, frame_ms=10)], [AudioFormat(16000, frame_ms=10)],
                 video_port=peer.video.getsockname()[1] if initial_video else 0,
-                video_formats=peer_video_formats or (sdp.DEFAULT_VIDEO_FORMATS[3],), video_direction="sendrecv")
+                video_formats=((sdp.DEFAULT_VIDEO_FORMATS[3],) if initial_video_formats is None
+                    else tuple(initial_video_formats)), video_direction="sendrecv")
             peer_port = peer.transport.get_extra_info("sockname")[1]
             headers = [("Via", f"SIP/2.0/UDP 127.0.0.1:{peer_port};branch=z9hG4bK-camera-initial;rport"),
                 ("From", "<sip:peer@127.0.0.1>;tag=camera-peer"), ("To", "<sip:phone@127.0.0.1>"),
@@ -356,14 +369,14 @@ async def camera_context(hass, monkeypatch, *, outgoing=True, initial_video=True
                 "local_video_rtp_port": ports[1] if initial_video else 0,
                 "rtp_reservation": original, "video_rtp_socket": video if initial_video else None,
                 "video_rtcp_socket": video_control if initial_video else None,
-                "video_direction": "sendrecv" if initial_video else "inactive",
-                "camera_send_authorized": initial_video, "video_receive_allowed": True}
+                "video_direction": initial_direction,
+                "camera_send_authorized": camera_enabled, "video_receive_allowed": True}
             registry.attach_media(call_id, media)
-        store = runtime.softphones["phone"] = dict(call_id=call_id, state="in_call", send_video=initial_video,
+        store = runtime.softphones["phone"] = dict(call_id=call_id, state="in_call", send_video=camera_enabled,
             video_format=current.video_format.wire_token() if current.video_format else "",
             video_send_format=current.send_video_format.wire_token() if current.video_format else "",
             video_receive_format=current.recv_video_format.wire_token() if current.video_format else "",
-            video_direction="sendrecv" if initial_video else "inactive")
+            video_direction=initial_direction)
         from custom_components.voip_stack.audio_media_leg import acquire_audio_leg, acquire_client_audio
         from custom_components.voip_stack.media_ports import attach_leg_media
         from custom_components.voip_stack.sip_bridge import acquire_leg_video

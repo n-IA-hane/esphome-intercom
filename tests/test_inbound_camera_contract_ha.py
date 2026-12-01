@@ -33,7 +33,15 @@ async def test_inbound_camera_off_preserves_peer_h264_and_duplex_audio(hass, soc
         # The independent peer repeats its actual encoder profile, as Baresip
         # does on the preserved incoming-call witness. The parser stays strict.
         lab.peer.answers.append({'codec': 'H264', 'profile_level_id': '42e01f'})
+        # Establish the peer reference chain before the local camera choice.
+        for packet in video_rtp.packetize_annex_b(frame, payload_type=97, sequence=900,
+                timestamp=9000, ssrc=0x556677):
+            await hass.loop.sock_sendto(lab.peer.video, rtp.build_packet(packet),
+                ('127.0.0.1', lab.video.local_rtp_port))
+        await asyncio.wait_for(lab.video_ws.audio.get(), 3)
+        receiver = lab.video.generation_updates.state.depacketizer
         assert await lab.choose(False)
+        assert lab.video.generation_updates.state.depacketizer is receiver
         assert lab.current.video_format is not None
         assert lab.current.video_format.payload_type == 97
         assert lab.current.video_format.profile_level_id == '42e01f'

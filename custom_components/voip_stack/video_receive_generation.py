@@ -57,6 +57,7 @@ class PreparedVideoSessionUpdate:
     pipeline: Any = None
     pipeline_signature: tuple = ()
     restart_required: bool = False
+    preserve_receive: bool = False
     committed: bool = False
     released: bool = False
     retired_pipelines: list = field(default_factory=list)
@@ -114,7 +115,8 @@ class PreparedVideoSessionUpdate:
                         session.media_stream.add_resource("browser_video_pipeline", pipeline,
                             lambda: close_receive_pipeline(pipeline))
                 else:
-                    self.worker.apply_processing(session, session.media_generation, self.depacketizer)
+                    self.worker.apply_processing(session, session.media_generation, self.depacketizer,
+                        preserve_receive=self.preserve_receive and connection_attachment is None)
             self.committed = True
         finally:
             self.discard()
@@ -164,7 +166,18 @@ class VideoGenerationUpdates:
         plan = PreparedVideoSessionUpdate(self, negotiated, local_direction, candidate,
             session.media_generation, session.media_stream, session.media_attachment,
             session.media_stream.connection_generation, session.media_stream.media_generation,
-            pipeline_signature=signature, restart_required=restart)
+            pipeline_signature=signature, restart_required=restart,
+            preserve_receive=bool(self.state.applied_media_generation == session.media_generation
+                and session.can_receive and candidate.can_receive
+                and not session.remote_connection_held and not candidate.remote_connection_held
+                and sdp.video_format_signature(session.recv_video_format)
+                    == sdp.video_format_signature(candidate.recv_video_format)
+                and (session.remote_rtp_host, session.remote_rtp_port, session.remote_rtcp_host,
+                     session.remote_rtcp_port, session.remote_rtcp_mux, session.signaling_host,
+                     session.remote_video_payload_types)
+                    == (candidate.remote_rtp_host, candidate.remote_rtp_port, candidate.remote_rtcp_host,
+                        candidate.remote_rtcp_port, candidate.remote_rtcp_mux, candidate.signaling_host,
+                        candidate.remote_video_payload_types)))
         reset_locked = send_locked = False
         try:
             if restart and candidate.requires_receive_transcoding:
@@ -192,9 +205,18 @@ class VideoGenerationUpdates:
                 await close_receive_pipeline(plan.pipeline)
             raise
 
-    def apply_processing(self, session, generation, depacketizer):
+    def apply_processing(self, session, generation, depacketizer, *, preserve_receive=False):
         """Publish a prepared receive revision while both worker locks are held."""
         self.state.browser_format = session.browser_receive_format
+        if preserve_receive:
+            # The consumer and stream were validated under both owner locks.
+            # Publish the new send/direction revision without discarding RX.
+            receiver = session.media_stream.state.get("video_browser_receiver")
+            if receiver is not None and receiver.state is self.state:
+                receiver.receive_generation = generation
+            self.state.applied_media_generation = generation
+            self.outbound_clock.reset_browser()
+            return
         self.state.route.remote_host = str(session.remote_rtp_host)
         self.state.route.remote_port = int(session.remote_rtp_port)
         self.state.route.remote_rtcp_host = str(session.remote_rtcp_host or session.remote_rtp_host)
@@ -249,6 +271,26 @@ class VideoGenerationUpdates:
                     generation = int(self.session.media_generation)
                     if self.hooks.pipeline_signature(self.session) != self.state.active_pipeline_signature:
                         continue
+                    # Camera revocation publishes before the SIP direction
+                    # update. Keep an already decoded, unchanged RX chain.
+                    route = self.state.route
+                    preserve = bool(not self.state.needs_key_frame
+                        and self.session.media_current and self.session.can_receive
+                        and not self.session.removed
+                        and self.session.media_stream.state.get("video_browser_receive") is self.state
+                        and self.session.media_stream.state.get("video_browser_consumer") is self.session
+                        and not self.session.remote_connection_held
+                        and sdp.video_format_signature(self.state.browser_format)
+                            == sdp.video_format_signature(self.session.browser_receive_format)
+                        and (route.remote_host, route.remote_port, route.remote_rtcp_host,
+                             route.remote_rtcp_port, route.remote_rtcp_offset)
+                            == (str(self.session.remote_rtp_host), int(self.session.remote_rtp_port),
+                                str(self.session.remote_rtcp_host or self.session.remote_rtp_host),
+                                int(self.session.remote_rtcp_port), 0 if self.session.remote_rtcp_mux
+                                else int(self.session.remote_rtcp_port) - int(self.session.remote_rtp_port)))
+                    if preserve:
+                        self.apply_processing(self.session, generation, None, preserve_receive=True)
+                        return True
                     depacketizer = self.hooks.make_depacketizer(self.session.call_id,
                         self.session.browser_receive_format, self.registry, self.cached_parameter_sets)
                     if depacketizer is None:

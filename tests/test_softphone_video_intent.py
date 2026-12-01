@@ -184,15 +184,20 @@ async def test_committed_camera_cycle_publishes_actual_directional_formats(hass,
 
     async with camera_context(hass, monkeypatch, outgoing=outgoing) as lab:
         snapshot = owner_snapshot(lab)
-        for enabled, codec in ((True, "VP8"), (False, "VP8"), (True, "JPEG")):
-            lab.peer.answers.append({"codec": codec})
+        # A camera toggle changes direction, retaining the selected codec.
+        # The peer may still change its own receive budget in each answer;
+        # the committed projection must publish that real directional delta.
+        for enabled, framerate in ((True, 5), (False, 10), (True, 15)):
+            lab.peer.answers.append({"video_framerate": framerate})
             assert await lab.choose(enabled)
             assert {key: lab.store[key] for key in FORMAT_KEYS} == committed_video_format_state(lab.current)
             assert lab.video.send_video_format == lab.current.send_video_format
             assert lab.video.recv_video_format == lab.current.recv_video_format
             assert lab.store["video_direction"] == ("sendrecv" if enabled else "recvonly")
             assert lab.store["video_requested"] is enabled and lab.store["video_negotiated"] is True
-            assert lab.current.send_video_format.encoding == codec
+            assert lab.current.send_video_format.encoding == "JPEG"
+            assert lab.current.send_video_format.max_framerate == framerate
+            assert lab.current.recv_video_format.max_framerate is None
             assert_owner(lab, snapshot)
         assert lab.store["media_renegotiations"] == 3
         await lab.jpeg_video(camera_enabled=True)
@@ -214,7 +219,7 @@ async def test_uncommitted_camera_intent_preserves_format_metadata(hass, socket_
         if failure == "commit":
             reject_commit_once(lab, monkeypatch)
         task = await pending_choice(lab, True,
-            answer={"status": 488} if failure == "rejected" else {"codec": "VP8"})
+            answer={"status": 488} if failure == "rejected" else {"video_framerate": 5})
         try:
             if failure == "cancelled":
                 task.cancel()
@@ -247,7 +252,7 @@ async def test_late_camera_intent_never_publishes_to_stale_call(hass, socket_ena
         lab.events.reset_mock()
         generation, state, call_id = lab.session.generation, lab.store["state"], lab.store["call_id"]
         task = await pending_choice(lab, True,
-            answer={"codec": "VP8"} if accepted else {"status": 488})
+            answer={"video_framerate": 5} if accepted else {"status": 488})
         try:
             if stale == "generation":
                 lab.session.generation += 1
@@ -270,8 +275,12 @@ async def test_late_camera_intent_never_publishes_to_stale_call(hass, socket_ena
 
 
 async def test_local_and_remote_reoffers_publish_same_committed_formats(hass, socket_enabled, monkeypatch):
-    async with camera_context(hass, monkeypatch) as lab:
-        lab.peer.answers.append({"codec": "VP8"})
+    async with camera_context(hass, monkeypatch, initial_video=False) as lab:
+        lab.peer.answers.append({"codec": "VP8", "video": True})
+        assert await lab.choose(True)
+        await lab.attach_video()
+        lab.peer.codec = "VP8"
+        lab.peer.answers.append({"video": True})
         assert await lab.choose(False)
         keys = (*FORMAT_KEYS, "video_direction")
         local = {key: lab.store[key] for key in keys}

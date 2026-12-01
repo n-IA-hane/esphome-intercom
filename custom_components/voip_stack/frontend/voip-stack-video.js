@@ -7,7 +7,7 @@ const VIDEO_MODULE_VERSION = (() => {
 })();
 
 const [
-  { directionalVideoContract, emptyVideoStats },
+  { directionalVideoContract, emptyVideoStats, videoCodecContract },
   { BrowserVideoSender },
   { BrowserVideoReceiver },
   { CODEC_SETUP_TIMEOUT_MS },
@@ -388,8 +388,7 @@ export class VoipStackVideo extends EventTarget {
       const contract = this._mediaContract(direction, payload);
       // The format token repeats SDP direction; capabilities below own that
       // change. Retain every codec, RTP profile and image constraint.
-      return { ...contract, format: contract.format.replace(
-        /;direction=(sendrecv|sendonly|recvonly|inactive)(?=;|$)/g, "") };
+      return videoCodecContract(contract);
     };
     const sameContract = this._negotiated && ["send", "receive"].every((direction) =>
       // Only an ongoing direction owns resources that must remain compatible.
@@ -398,6 +397,7 @@ export class VoipStackVideo extends EventTarget {
       JSON.stringify(codecContract(direction, this._negotiated)) ===
       JSON.stringify(codecContract(direction, negotiated)));
     const directionChanged = this._negotiated && (
+      this._negotiated.direction !== negotiated.direction ||
       Boolean(this._negotiated.can_receive) !== Boolean(negotiated.can_receive) ||
       Boolean(this._negotiated.can_send) !== Boolean(negotiated.can_send));
     const sameGeneration = this._negotiated?.media_generation === negotiated.media_generation;
