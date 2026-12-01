@@ -628,7 +628,7 @@ async def prepare_parking_pickup(hass, invite, slot, local_ip):
             claim.commit()
 
         with SessionHandoff(registry, session):
-            relay = prepared.commit(commit_owner=publish_connection)
+            _relay = prepared.commit(commit_owner=publish_connection)
         committed = True
         registry.release_resource(session.call_id, prepared_name, value=prepared)
         registry.release_resource(session.call_id, f"parking:{session.call_id}", value=application)

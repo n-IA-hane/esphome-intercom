@@ -9,6 +9,7 @@ later destination. Only closing the signaling leg closes the stream.
 from __future__ import annotations
 
 import asyncio
+from builtins import BaseExceptionGroup
 from collections import deque
 from dataclasses import dataclass
 import inspect

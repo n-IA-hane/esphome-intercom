@@ -10,7 +10,7 @@ from custom_components.voip_stack.browser_gateway_video import BrowserGatewayVid
 from custom_components.voip_stack.runtime_data import sip_endpoint_manager
 from custom_components.voip_stack.sip_client import SipMediaUpdatePending
 from custom_components.voip_stack.sip_local_media import local_offer_is_admitted
-from .retained_video_peer import retained_source_call as source_call
+from .retained_video_peer import retained_source_call
 from .test_retained_browser_video_handoff_ha import (
     attach_recipient_audio, attach_recipient_video, offer_transfer,
     verify_browser_picture, verify_remote_picture, verify_pcm_only,
@@ -18,6 +18,7 @@ from .test_retained_browser_video_handoff_ha import (
 )
 
 
+source_call = retained_source_call
 pytestmark = pytest.mark.ha
 
 

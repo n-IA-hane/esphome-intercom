@@ -149,7 +149,7 @@ async def test_trunk_dialog_next_hop_and_registration_lease(scenario):
             assert await client.terminate(timeout=0.1) != "remote_hangup"
             assert not any(message.method == "BYE" for _, message, _ in wire)
         else:
-            previous = client.dialog
+            _previous = client.dialog
             selection = (client._signaling_nominal, client._resolved_signaling_target)
             refreshed = await client._send_session_refresh("INVITE")
             if dns_failure:

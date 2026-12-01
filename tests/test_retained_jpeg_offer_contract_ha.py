@@ -1,7 +1,7 @@
 """Retained JPEG receiver limits survive public HA parking and compensation."""
 
 from dataclasses import asdict, replace
-import asyncio
+import asyncio as asyncio
 import json
 import pytest
 from tests import test_owned_video_hold_sequence_ha as held

@@ -16,10 +16,11 @@ from .test_owned_video_hold_sequence_ha import (
     verify_picked_up_pcm,
     wait_until,
 )
-from .retained_video_peer import retained_source_call as source_call, remote_video_offer
+from .retained_video_peer import retained_source_call, remote_video_offer
 from .test_parking_audio_pickup_ha import verify_video_exchange
 
 
+source_call = retained_source_call
 pytestmark = pytest.mark.ha
 
 

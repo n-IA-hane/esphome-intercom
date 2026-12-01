@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field as field, replace
 import logging
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -22,7 +22,7 @@ from .endpoint_routing import (
 )
 from .media_ports import (
     RtpPortReservation,
-    release_sip_rtp_port_pair,
+    release_sip_rtp_port_pair as release_sip_rtp_port_pair,
 )
 from .outbound_attempts import BrowserLeg, OutboundLeg
 from .pbx_routing import roster_entry_for_target
@@ -36,7 +36,7 @@ from .sip_bridge import prepare_pending_video_connection, video_bridge_offer_for
 from .sip_client import SipCallClient
 
 if TYPE_CHECKING:
-    from .forward_operation import ForwardOperation
+    from .forward_operation import ForwardOperation as ForwardOperation
     from .pending_sip_destination import RetainedSourceMedia
     from .peer import Peer
     from .roster import RosterEntry

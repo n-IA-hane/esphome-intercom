@@ -21,7 +21,7 @@ from .call_scope import (
     set_pending_route as _set_pending_route,
     take_pending_route as _take_pending_route,
 )
-from .const import CONF_VIDEO_TRANSCODING
+from .const import CONF_VIDEO_TRANSCODING as CONF_VIDEO_TRANSCODING
 from .dial_fork import (
     DialDisposition,
     terminal_reason as fork_terminal_reason,

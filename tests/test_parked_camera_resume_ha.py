@@ -1,6 +1,6 @@
 """A parked call keeps its accepted media owner across camera OFF and ON."""
 import asyncio
-import struct
+import struct as struct
 from types import SimpleNamespace
 from aiohttp import WSMsgType
 from homeassistant.exceptions import ServiceValidationError
@@ -8,13 +8,13 @@ import pytest
 
 from custom_components import voip_stack
 from custom_components.voip_stack import video_ws_view
-from custom_components.voip_stack.audio_ws import encode_audio_frame, decode_audio_frame
+from custom_components.voip_stack.audio_ws import encode_audio_frame as encode_audio_frame, decode_audio_frame as decode_audio_frame
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
-from custom_components.voip_stack.media_ws_session import async_media_websocket_session
-from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner
+from custom_components.voip_stack.media_ws_session import async_media_websocket_session as async_media_websocket_session
+from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner as MediaWebSocketOwner
 from .browser_pcm_probe import verify_pcm_only
-from .test_owned_video_hold_sequence_ha import BrowserBoundary, verify_browser_media, wait_until
+from .test_owned_video_hold_sequence_ha import BrowserBoundary as BrowserBoundary, verify_browser_media, wait_until
 from custom_components.voip_stack.browser_phone_data import _ha_softphone_store
 from custom_components.voip_stack.core import sdp
 from .test_parked_browser_video_retarget_ha import (

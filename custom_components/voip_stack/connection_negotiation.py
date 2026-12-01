@@ -18,7 +18,7 @@ from .runtime_data import require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
 from .sip_bridge import acquire_leg_video, dialog_video_rtp_peer, invite_video_rtp_peer, video_bridge_offer_formats
 from .sip_endpoint import PreparedEndpointVideoReinvite
-from .video_media_leg import VideoHoldConnection, video_leg
+from .video_media_leg import VideoHoldConnection as VideoHoldConnection, video_leg
 
 
 def _source_target_direction(source):

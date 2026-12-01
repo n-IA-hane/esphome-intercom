@@ -375,7 +375,7 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
                 committed, rolling_back, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
                 wrapped = False
                 source = lab.calls.resource_for(call_id, 'browser_source')
-                previous_direction = source.invite.video_format.direction
+                _previous_direction = source.invite.video_format.direction
                 owner = lab.calls.resource_for(call_id, 'relay')
 
                 async def held_commit(*args, **kwargs):

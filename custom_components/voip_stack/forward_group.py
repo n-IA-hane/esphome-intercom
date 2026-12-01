@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
+from dataclasses import replace as replace
 import logging
 from typing import TYPE_CHECKING
 

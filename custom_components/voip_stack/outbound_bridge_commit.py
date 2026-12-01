@@ -13,7 +13,7 @@ from .bridge_media_updates import prepare_source_video_update
 from .bridge_video_state import BridgeVideoState, committed_bridge_video_state
 from .config import debug_mode, media_capture_enabled
 from .const import CONF_VIDEO_TRANSCODING
-from .endpoint_session import CleanupStage, SessionHandoff, TerminationIntent
+from .endpoint_session import CleanupStage as CleanupStage, SessionHandoff, TerminationIntent
 from .fsm import CallState, TerminalReason
 from .inbound_answer import async_commit_runtime_answer
 from .media_ports import release_video_media_reservation

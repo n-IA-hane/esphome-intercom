@@ -5,7 +5,7 @@ import hashlib
 import json
 import socket
 import struct
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock as Mock
 
 import pytest
 
@@ -112,7 +112,7 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
 @pytest.mark.parametrize("packet_samples", [(160, 160), (320,), (256, 64), (159, 161), (160, 160, 159), (640,)])
 async def test_local_media_reframes_pcma_once_without_stranding_pipeline_samples(lab, packet_samples):
     """Exercise the legacy 16 kHz A-law media contract, without claiming SIP admission."""
-    from custom_components.voip_stack.assist_runtime import AssistMediaSession
+    from custom_components.voip_stack.assist_runtime import AssistMediaSession as AssistMediaSession
 
     reservation = RtpPortReservation.allocate(lab.hass)
     fmt = sdp.RtpPcmFormat(120, "PCMA", 16000, 1, 16, max_frame_ms=40)
@@ -164,7 +164,7 @@ async def test_local_media_reframes_pcma_once_without_stranding_pipeline_samples
 
 @pytest.mark.parametrize("packet_samples", [(80, 80), (160,)])
 async def test_standard_8khz_pcma_keeps_fixed_resampling_quantum_and_assist_16khz_output(lab, monkeypatch, packet_samples):
-    from custom_components.voip_stack.assist_runtime import AssistMediaSession
+    from custom_components.voip_stack.assist_runtime import AssistMediaSession as AssistMediaSession
 
     reservation = RtpPortReservation.allocate(lab.hass)
     fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20, max_frame_ms=20)

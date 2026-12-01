@@ -1,6 +1,6 @@
 """Slots share the call session's cleanup and arbitrate pickup atomically."""
 
-from custom_components.voip_stack.media_leg import MediaStream
+from custom_components.voip_stack.media_leg import MediaStream as MediaStream
 
 import asyncio
 from types import SimpleNamespace

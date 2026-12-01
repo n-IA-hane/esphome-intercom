@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from .peer_media_profile import legacy_pcm_compatibility
 
-from collections.abc import Callable
+from collections.abc import Callable as Callable
 from dataclasses import dataclass, replace
 import logging
-from pathlib import Path
+from pathlib import Path as Path
 from typing import Any
 
 from .core import sdp

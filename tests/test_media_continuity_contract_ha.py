@@ -17,11 +17,11 @@ from custom_components.voip_stack.dtmf import RtpDtmfDecoder, build_telephone_ev
 from custom_components.voip_stack.endpoint_routing import sip_target_rtp_audio_profile
 from custom_components.voip_stack.rtp_audio_receiver import RtpAudioReceiver
 from custom_components.voip_stack.sip_listener import SipUdpEndpoint
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay, _PayloadRelayClock
+from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay, _PayloadRelayClock
 from custom_components.voip_stack.sip_server_state import SipInvite, SipInviteResult, _PendingInvite, answered_media_contract
 from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 from .permanent_media_support import (
-    make_memory_relay, close_relay, MemoryDatagramTransport, connect_memory_video,
+    make_memory_relay, close_relay, MemoryDatagramTransport as MemoryDatagramTransport, connect_memory_video,
 )
 
 pytestmark = pytest.mark.ha

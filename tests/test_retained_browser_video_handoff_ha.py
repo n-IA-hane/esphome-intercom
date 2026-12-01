@@ -581,7 +581,7 @@ async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_
     await verify_browser_picture(state)
     await verify_remote_picture(state)
     descriptor, relay = registry.resource_for(state.call_id, "softphone_media"), registry.resource_for(state.call_id, "relay")
-    initial_invite, initial_transport, initial_clock = descriptor["invite"], audio.audio_leg.stream.rtp_transport, audio.rtp_source
+    _initial_invite, initial_transport, initial_clock = descriptor["invite"], audio.audio_leg.stream.rtp_transport, audio.rtp_source
     initial_lease = audio.audio_leg.stream.lease
     original_audio_port = state.peer.phone.rtp_socket.getsockname()[1]
     new_audio, new_rtcp = bind_media_pair()

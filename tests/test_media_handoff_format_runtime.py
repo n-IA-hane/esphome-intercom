@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from .voip_phase1_support import _load_audio_ws_runtime_module, _load_intercom_module, audio_format, audio_pcm, rtp, sdp
+from .voip_phase1_support import _load_audio_ws_runtime_module, _load_intercom_module, audio_format, audio_pcm as audio_pcm, rtp, sdp
 
 frames = _load_intercom_module("audio_ws_frames")
 receiver_module = _load_intercom_module("rtp_audio_receiver")
 audio_module = _load_intercom_module("audio_media_leg")
-from .permanent_media_support import attach_runtime, make_audio_leg
+from .permanent_media_support import attach_runtime, make_audio_leg  # noqa: E402 - load fixture modules before media helpers
 relay_module = _load_intercom_module("sip_rtp_bridge")
 
 

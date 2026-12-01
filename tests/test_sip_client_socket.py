@@ -2500,7 +2500,7 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         )
         hass = Hass()
         runtime_state = _owned_browser_media_runtime(hass, audio_ws_view, session)
-        audio_sessions = runtime_state.media.sessions_for("audio")
+        _audio_sessions = runtime_state.media.sessions_for("audio")
         ws = WebSocket()
         runtime = asyncio.create_task(
             audio_ws_view._run_audio_session(
@@ -2755,7 +2755,7 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         )
         hass = Hass()
         runtime_state = _owned_browser_media_runtime(hass, audio_ws_view, session)
-        audio_sessions = runtime_state.media.sessions_for("audio")
+        _audio_sessions = runtime_state.media.sessions_for("audio")
         ws = WebSocket()
         runtime = asyncio.create_task(
             audio_ws_view._run_audio_session(

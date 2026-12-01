@@ -20,9 +20,9 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 
 from .core import rtp
-from .core.sip_stun import is_stun_message
+from .core.sip_stun import is_stun_message as is_stun_message
 from .audio_ws import decode_audio_frame, encode_audio_frame
-from .audio_ws_frames import BrowserAudioReceiver, BrowserPcmPlayout, DeferredAudioFrames
+from .audio_ws_frames import BrowserAudioReceiver as BrowserAudioReceiver, BrowserPcmPlayout, DeferredAudioFrames as DeferredAudioFrames
 from .browser_playback import BROWSER_MEDIA_START_TIMEOUT, BrowserPlayback
 from .browser_media_descriptor import browser_media_descriptor, browser_media_playback
 from .call_projection import publish_media_route
@@ -44,9 +44,9 @@ from .debug_capture import (
     wav_pcm_payload,
 )
 from .dtmf import (
-    RtpDtmfDecoder,
-    build_telephone_event_payload,
-    send_rtp_dtmf_event,
+    RtpDtmfDecoder as RtpDtmfDecoder,
+    build_telephone_event_payload as build_telephone_event_payload,
+    send_rtp_dtmf_event as send_rtp_dtmf_event,
     telephone_event_code,
 )
 from .media_debug import merge_media_debug
@@ -58,8 +58,8 @@ from .media_call_lifetime import (
 from .queue_utils import drain_queue, put_drop_oldest
 from .runtime_data import conference_component, registration_data, require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
-from .core.rtp_payload import RtpPayloadEncoder
-from .rtp_audio_receiver import RtpAudioReceiver
+from .core.rtp_payload import RtpPayloadEncoder as RtpPayloadEncoder
+from .rtp_audio_receiver import RtpAudioReceiver as RtpAudioReceiver
 from .media_ws_session import (
     async_claimed_media_websocket,
     async_prepare_media_websocket_request,

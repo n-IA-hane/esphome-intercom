@@ -8,8 +8,8 @@ from PIL import Image
 from custom_components.voip_stack import video_ws_view
 from custom_components.voip_stack.core import sip, sdp, rtp, video_rtp
 from custom_components.voip_stack.browser_phone_data import _ha_softphone_store
-from custom_components.voip_stack.media_ws_session import async_media_websocket_session
-from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner
+from custom_components.voip_stack.media_ws_session import async_media_websocket_session as async_media_websocket_session
+from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner as MediaWebSocketOwner
 from .test_parked_camera_resume_ha import configured_picker, verify_pcm_only, audio_identity, remote_video_contract
 from .test_owned_video_hold_sequence_ha import (
     source_call as source_call,

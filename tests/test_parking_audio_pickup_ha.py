@@ -5,7 +5,7 @@ import json
 import re
 import socket
 import struct
-from dataclasses import replace
+from dataclasses import replace as replace
 from types import SimpleNamespace
 
 import pytest
@@ -225,7 +225,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         route_filters[route_key] = {"destination": "701"}
     browser_state = SimpleNamespace(lab=lab, tasks=watchers)
     try:
-        from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg
+        from custom_components.voip_stack.video_media_leg import VideoHoldConnection, video_leg as video_leg
         assert await invite(source, lab, "bedroom0") == "in_call"
         watchers.append(asyncio.create_task(source.wait_for_dialog_termination()))
         source_id = source.dialog_ids.call_id
@@ -249,8 +249,9 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         identity = retained_identity()
         if pickup_method == "sip_video" or pickup_method.startswith("repark_"):
             await verify_video_exchange(lab, initial_video, source_video, operator_video)
-        source_offers = lambda: [item for item in wire if item["method"] == "INVITE"
-            and item["call_id"] == source_id]
+        def source_offers():
+            return [item for item in wire if item["method"] == "INVITE"
+                and item["call_id"] == source_id]
         offers_before = len(source_offers())
         result = await lab.hass.services.async_call("voip_stack", "park",
             {"device_id": "device-bedroom0"}, blocking=True, return_response=True)
@@ -366,7 +367,8 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
             if native_pickup:
                 target = (picker.dialog.remote_rtp_host, picker.dialog.remote_rtp_port)
                 target_pt = picker.dialog.send_format.payload_type
-                receive_target = lambda: lab.hass.loop.sock_recv(picker_audio, 4096)
+                def receive_target():
+                    return lab.hass.loop.sock_recv(picker_audio, 4096)
                 send_target = picker_audio
             else:
                 while not operator.audio.empty():

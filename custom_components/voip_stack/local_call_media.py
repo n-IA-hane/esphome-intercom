@@ -8,23 +8,23 @@ from collections import ChainMap
 from collections.abc import AsyncGenerator, Awaitable, Callable
 import contextlib
 import logging
-import socket
+import socket as socket
 from typing import Any, TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant
 
-from .core import rtp
+from .core import rtp as rtp
 from .core.audio_format import AudioFormat
-from .core.audio_pcm import PcmFrameConverter
-from .dtmf import build_telephone_event_payload, send_rtp_dtmf_event, telephone_event_code
+from .core.audio_pcm import PcmFrameConverter as PcmFrameConverter
+from .dtmf import build_telephone_event_payload as build_telephone_event_payload, send_rtp_dtmf_event as send_rtp_dtmf_event, telephone_event_code as telephone_event_code
 from .queue_utils import put_drop_oldest
-from .session_cleanup import async_wait_for_cleanup
-from .sip_client import RtpPayloadEncoder, SipDialog
-from .rtp_audio_receiver import RtpAudioReceiver
+from .session_cleanup import async_wait_for_cleanup as async_wait_for_cleanup
+from .sip_client import RtpPayloadEncoder as RtpPayloadEncoder, SipDialog
+from .rtp_audio_receiver import RtpAudioReceiver as RtpAudioReceiver
 from .sip_listener import SipInvite
 
 if TYPE_CHECKING:
-    from .media_ports import RtpPortReservation
+    from .media_ports import RtpPortReservation as RtpPortReservation
 
 _LOGGER = logging.getLogger(__name__)
 

@@ -9,7 +9,7 @@ import pytest
 
 from custom_components.voip_stack.audio_ws_view import _rx_queue_frame_limit
 from custom_components.voip_stack.video_ws_view import _RtpVideoProtocol, _ByteBudgetQueue
-from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay, RtpPeer
+from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay as SipRtpRelay, RtpPeer
 from custom_components.voip_stack.sip_video_relay import SipVideoRtpRelay, VideoRtpPeer
 from custom_components.voip_stack.core.audio_format import AudioFormat, PcmFormat
 from custom_components.voip_stack.core.sdp import RtpVideoFormat

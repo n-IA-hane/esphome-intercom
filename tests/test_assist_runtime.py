@@ -68,9 +68,9 @@ sdp = _load("sdp")
 sip = _load("sip")
 sip_listener = _load("sip_listener")
 assist_runtime = _load("assist_runtime")
-from .permanent_media_support import make_audio_leg, attach_runtime
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
-from custom_components.voip_stack.sip_bridge import invite_rtp_peer
+from .permanent_media_support import make_audio_leg, attach_runtime  # noqa: E402 - install Home Assistant stubs before production imports
+from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime  # noqa: E402 - install Home Assistant stubs before production imports
+from custom_components.voip_stack.sip_bridge import invite_rtp_peer  # noqa: E402 - install Home Assistant stubs before production imports
 
 _sessions = []
 

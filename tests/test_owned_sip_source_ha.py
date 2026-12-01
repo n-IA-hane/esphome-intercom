@@ -9,13 +9,13 @@ import struct
 import pytest
 
 from custom_components.voip_stack import audio_ws_view, media_ports
-from custom_components.voip_stack.audio_ws_frames import DeferredAudioFrames
+from custom_components.voip_stack.audio_ws_frames import DeferredAudioFrames as DeferredAudioFrames
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
+from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter as PcmFrameConverter
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
 from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia
+from custom_components.voip_stack.local_call_media import LocalAudioContract as LocalAudioContract, LocalCallMedia
 from custom_components.voip_stack.media_connections import PreparedMediaConnection
 from custom_components.voip_stack.owned_sip_source import OwnedSipSource
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint

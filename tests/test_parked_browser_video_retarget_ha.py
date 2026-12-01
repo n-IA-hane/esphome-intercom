@@ -3,17 +3,17 @@
 import asyncio
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock as AsyncMock
 
 import pytest
 
-from custom_components.voip_stack import bridge_media_updates
+from custom_components.voip_stack import bridge_media_updates as bridge_media_updates
 from custom_components.voip_stack.parking import get_parking_lot
 from custom_components.voip_stack.parking_lot import ParkingError
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
 from .test_owned_video_hold_sequence_ha import (
     source_call as source_call, lab as lab, custom_integrations as custom_integrations,
-    BrowserBoundary, verify_browser_media, sdp, wait_until,
+    BrowserBoundary, verify_browser_media, sdp as sdp, wait_until,
 )
 
 pytestmark = pytest.mark.ha
@@ -54,7 +54,7 @@ async def pickup(state, picker):
 
 
 async def verify_resumed_browser_media(state, picker, *, receive_video):
-    from custom_components.voip_stack import audio_ws_view, video_ws_view
+    from custom_components.voip_stack import audio_ws_view as audio_ws_view, video_ws_view
     from custom_components.voip_stack.core import rtp, video_rtp
     from custom_components.voip_stack.media_ws_session import async_media_websocket_session
     from custom_components.voip_stack.websocket_owner import MediaWebSocketOwner

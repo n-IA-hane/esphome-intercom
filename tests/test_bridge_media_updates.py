@@ -16,12 +16,12 @@ import pytest
 from .permanent_media_support import publish_relay_strategies, registered_relay, make_relay, close_relay
 from custom_components.voip_stack import bridge_media_updates as updates
 from custom_components.voip_stack.const import CONF_VIDEO_TRANSCODING
-from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity
-from custom_components.voip_stack.media_leg import StaleMediaConnection
+from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity as PreparedDialogIdentity
+from custom_components.voip_stack.media_leg import StaleMediaConnection as StaleMediaConnection
 from custom_components.voip_stack.sip_endpoint import PreparedEndpointVideoReinvite
 from custom_components.voip_stack.video_media_leg import video_leg
 from .test_assist_media_renegotiation import (
-    AUDIO_SEND, JPEG, SDP, AcceptedDialogPeer, _bridge, _dialog, _invite, _video, _video_stream,
+    AUDIO_SEND as AUDIO_SEND, JPEG, SDP, AcceptedDialogPeer, _bridge, _dialog, _invite, _video, _video_stream,
 )
 
 pytestmark = pytest.mark.asyncio

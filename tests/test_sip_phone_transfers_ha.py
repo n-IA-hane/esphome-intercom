@@ -619,7 +619,7 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
     from custom_components.voip_stack.core import sip
     from custom_components.voip_stack.core.sip_transfer import SipReplaces, SipReferTarget
     from custom_components.voip_stack.endpoint_registry import EndpointBusyError
-    from custom_components.voip_stack.sip_listener import SipInviteResult
+    from custom_components.voip_stack.sip_listener import SipInviteResult as SipInviteResult
 
     lab = trunks
     original, consultation = await establish_consultation(lab, registered_phones)

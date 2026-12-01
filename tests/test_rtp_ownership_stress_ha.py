@@ -5,7 +5,7 @@ transactions. SIP policy and remote dialogs are covered by the native peers.
 """
 
 import asyncio
-from dataclasses import replace
+from dataclasses import replace as replace
 import secrets
 import socket
 import struct

@@ -70,7 +70,7 @@ async def test_rtcp_precedes_browser_connection_and_reuses_same_call_resource(
         answer(183 if provisional else 200)
         await wait_for(lambda: _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("early_media")
             if provisional else _ha_softphone_state(lab.hass, endpoint.endpoint_id).get("state") == "in_call")
-        session = lab.calls.get_session(call_id)
+        _session = lab.calls.get_session(call_id)
         await wait_for(lambda: client.audio_media is not None and client.audio_media.rtcp is not None)
         leg = lab.calls.get_leg_media(call_id, client.dialog_ids.call_id).audio
         assert leg is client.audio_media

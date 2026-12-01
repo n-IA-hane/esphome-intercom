@@ -150,7 +150,7 @@ async def test_registered_caller_records_ha_owned_call_before_and_after_media(
 async def test_browser_descriptor_retains_generation_across_prepare_await(lab, monkeypatch):
     from unittest.mock import AsyncMock
     from custom_components.voip_stack import audio_ws_view
-    from custom_components.voip_stack.core.sdp import RtpPcmFormat
+    from custom_components.voip_stack.core.sdp import RtpPcmFormat as RtpPcmFormat
     from custom_components.voip_stack.media_call_lifetime import ActiveMediaCall
 
     session = lab.calls.upsert("reused-recording-id", state="in_call", owner="ha_softphone",

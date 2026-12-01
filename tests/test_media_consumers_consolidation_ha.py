@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from custom_components.voip_stack.core import sdp, sip
-from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter
+from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter as PcmFrameConverter
 from custom_components.voip_stack.audio_ws_frames import BrowserAudioReceiver
 from custom_components.voip_stack.conference import ConferenceRoom, _ConferenceLeg, CONFERENCE_FORMAT, conference_manager
 from custom_components.voip_stack.conference_ringing import ConferenceRingRuntime, async_ring_conference_members

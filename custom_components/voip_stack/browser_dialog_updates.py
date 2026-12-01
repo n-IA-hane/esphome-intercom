@@ -5,7 +5,7 @@ from .media_signaling import MediaStrategy, media_strategy_is_current
 from .media_offer_answer import validate_direct_video_reoffer
 from .media_session_updates import (
     commit_audio_session_update,
-    commit_video_session_update,
+    commit_video_session_update as commit_video_session_update,
     committed_video_format_state,
 )
 from .runtime_data import require_runtime_data

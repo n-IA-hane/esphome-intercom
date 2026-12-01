@@ -899,7 +899,7 @@ class ForwardOperation:
         )
 
     async def _dispatch(self):
-        registry = self.registry
+        _registry = self.registry
         decision = self.plan.decision
         application = self.source.application
         from .media_connections import CallMediaSource

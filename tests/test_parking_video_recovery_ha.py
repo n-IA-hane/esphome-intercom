@@ -1,7 +1,7 @@
 """A new passthrough receiver decodes without waiting for the source GOP."""
 
 import asyncio
-from copy import copy
+from copy import copy as copy
 from dataclasses import replace
 from fractions import Fraction
 from unittest.mock import Mock

@@ -7,7 +7,7 @@ from .media_signaling import MediaStrategy, media_strategy_is_current
 import asyncio
 from dataclasses import dataclass, replace
 import logging
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any as Any, Callable
 
 from homeassistant.core import HomeAssistant
 

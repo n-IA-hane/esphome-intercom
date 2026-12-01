@@ -2,7 +2,7 @@
 
 import asyncio
 import struct
-import socket
+import socket as socket
 from types import SimpleNamespace
 
 import pytest

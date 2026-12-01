@@ -5,7 +5,7 @@ import asyncio
 from .browser_playback import BROWSER_MEDIA_START_TIMEOUT, BrowserPlayback
 from .browser_media_connection import reserve_browser_connection
 from .call_projection import publish_phone_projection
-from .endpoint_session import CleanupStage, SessionHandoff
+from .endpoint_session import CleanupStage, SessionHandoff as SessionHandoff
 from .runtime_data import require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
 
@@ -136,7 +136,7 @@ async def forward_application_to_browser(runtime, registry, session, invite, end
                     route_kind="ha_softphone", expected_generation=token.generation) is None:
                 raise RuntimeError("The browser source changed before commit")
             registry.take_pending_invite(call_id)
-        relay = prepared.commit(publish=publish)
+        _relay = prepared.commit(publish=publish)
         committed = True
         if previous_browser_owner is not None and previous_browser_owner is not owner:
             previous_browser_owner.revoke()

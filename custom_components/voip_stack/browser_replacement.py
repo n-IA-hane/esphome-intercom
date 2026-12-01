@@ -6,7 +6,7 @@ from .call_projection import publish_phone_projection
 from .core.sdp import build_answer_directional, browser_video_send_supported, constrained_video_direction
 from .core.video_rtp import RtpSenderState
 from .const import CONF_VIDEO_CAMERA_SEND
-from .endpoint_session import CleanupStage, LegKind, SessionHandoff, SipTerminationDisposition, TerminationIntent
+from .endpoint_session import CleanupStage as CleanupStage, LegKind, SessionHandoff, SipTerminationDisposition, TerminationIntent
 from .media_ports import allocate_sip_rtp_port, reserve_sip_video_media
 from .media_reservation import release_media_reservation
 from .sip_listener import SipInviteResult

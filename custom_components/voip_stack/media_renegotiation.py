@@ -129,9 +129,9 @@ async def _prepare_bridge_video_contract_change(
     from .sip_bridge import (
         prepare_pending_video_connection,
         configure_answered_invite_video_relay,
-        dialog_rtp_peer,
-        dialog_video_rtp_peer,
-        invite_rtp_peer,
+        dialog_rtp_peer as dialog_rtp_peer,
+        dialog_video_rtp_peer as dialog_video_rtp_peer,
+        invite_rtp_peer as invite_rtp_peer,
         video_bridge_offer_formats,
     )
 
@@ -1346,7 +1346,7 @@ async def _async_prepare_media_update(
         )
         local_video_port = int(getattr(video_relay, f"{side}_port"))
     # Retention and changed receiver bounds were resolved by the leg engine.
-    previous_audio_peer = getattr(relay, side)
+    _previous_audio_peer = getattr(relay, side)
     updated = _bridge_answer_contract(updated, audio_direction=audio_direction,
         video_direction=video_direction, video_port=local_video_port,
         video_answer=updated.answer_video_format)

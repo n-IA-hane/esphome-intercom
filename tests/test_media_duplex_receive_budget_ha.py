@@ -182,7 +182,7 @@ async def test_duplex_l16_udp_preserves_large_receive_packets_and_bounded_transm
     socket_enabled, tmp_path, rate, channels, peer_ptime, transmit_ms
 ):
     """Independent wire decoding distinguishes the RX envelope from the TX budget."""
-    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+    from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay
 
     body = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Independent L16 peer\r\n"
         "c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 5000 RTP/AVP 96\r\n"

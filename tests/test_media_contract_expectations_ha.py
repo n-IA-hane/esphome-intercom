@@ -10,7 +10,7 @@ import pytest
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadDecoder, RtpPayloadEncoder
-from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay
+from custom_components.voip_stack.sip_rtp_bridge import RtpPeer, SipRtpRelay as SipRtpRelay
 from .permanent_media_support import make_relay, close_relay
 
 pytestmark = pytest.mark.ha

@@ -1,7 +1,7 @@
 """A native SIP leg can be parked and explicitly retrieved by the same HA account."""
 import asyncio
 import json
-from types import SimpleNamespace
+from types import SimpleNamespace as SimpleNamespace
 import time
 
 import pytest

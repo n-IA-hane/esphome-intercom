@@ -14,7 +14,7 @@ from .core.sip_transaction import reinvite_retry_delay
 from .core.sdp import DEFAULT_VIDEO_FORMATS, browser_video_send_supported
 from .endpoint_lifecycle import call_registry
 from .sip_bridge import acquire_leg_video
-from .media_session_updates import commit_audio_session_update, commit_video_session_update, committed_video_format_state
+from .media_session_updates import commit_audio_session_update, commit_video_session_update as commit_video_session_update, committed_video_format_state
 from .runtime_data import require_runtime_data, sip_endpoint_manager
 from .call_events import fire_call_event as _fire_call_event
 from .browser_phone_data import _ha_softphone_store

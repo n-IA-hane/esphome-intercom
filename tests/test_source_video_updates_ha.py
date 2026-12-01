@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from .test_outbound_bridge_commit import owned_bridge
+from .test_outbound_bridge_commit import owned_bridge as owned_bridge
 from .permanent_media_support import (
     make_relay, close_relay, registered_relay, publish_relay_strategies,
 )
@@ -303,7 +303,7 @@ async def test_caller_uac_retained_video_uses_staged_generation(monkeypatch, soc
     await video.start()
     relay.attach_video_relay(video)
     context = registered_relay(relay, (left, right))
-    hass, registry, session = context.hass, context.registry, context.session
+    hass, _registry, session = context.hass, context.registry, context.session
     client = context.clients[0 if side == "left" else 1]
     changed = Mock()
     monkeypatch.setattr(type(session), "state_changed", lambda _session: changed())
@@ -495,7 +495,7 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
 async def test_parked_source_reoffer_keeps_child_inactive_and_updates_audio_atomically(
     monkeypatch, socket_enabled, protocol, preanswered, outcome,
 ):
-    from custom_components.voip_stack import local_application as local, media_renegotiation as uas
+    from custom_components.voip_stack import local_application as local_application, media_renegotiation as uas
     from custom_components.voip_stack.local_call_media import ApplicationCallSource, LocalCallMedia, LocalAudioContract
     from custom_components.voip_stack.sip_bridge import dialog_rtp_peer, dialog_video_rtp_peer
     from custom_components.voip_stack.sip_listener import SipInvite

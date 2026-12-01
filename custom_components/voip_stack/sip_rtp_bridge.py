@@ -9,14 +9,14 @@ from dataclasses import dataclass, field, replace
 import logging
 from pathlib import Path
 import secrets
-import socket
-from typing import Any, Awaitable, Callable
+import socket as socket
+from typing import Any, Awaitable as Awaitable, Callable
 import wave
 
 from .core import rtp
-from .core.sip_stun import is_stun_message
+from .core.sip_stun import is_stun_message as is_stun_message
 from .core.audio_format import AudioFormat
-from .core.audio_pcm import PcmFrameConverter
+from .core.audio_pcm import PcmFrameConverter as PcmFrameConverter
 from .core.media.bridge import AudioOperation, payload_relay_compatible, plan_audio_flow
 from .debug_capture import (
     capture_temp_path,
@@ -29,15 +29,16 @@ from .debug_capture import (
     wav_pcm_payload,
 )
 from .dtmf import (
-    RtpDtmfDecoder,
+    RtpDtmfDecoder as RtpDtmfDecoder,
     RtpDtmfReport,
     build_telephone_event_payload,
-    send_rtp_dtmf_event,
+    send_rtp_dtmf_event as send_rtp_dtmf_event,
     telephone_event_code,
     telephone_event_segments,
 )
 from .core.sdp import RtpDtmfFormat, RtpPcmFormat, audio_format_to_rtp
 from .session_cleanup import async_wait_for_cleanup
+from .media_leg import MediaConnection, StaleMediaConnection
 
 _LOGGER = logging.getLogger(__name__)
 _DEBUG_CAPTURE_SECONDS = 8
@@ -261,8 +262,6 @@ class RtpPeer:
             advertised_host=self.advertised_host, signaling_host=self.signaling_host,
         )
 
-
-from .media_leg import MediaConnection, StaleMediaConnection
 
 def peer_audio_contract(peer, previous=None, *, call_id=""):
     """Project a negotiated peer onto the complete per-leg audio contract."""

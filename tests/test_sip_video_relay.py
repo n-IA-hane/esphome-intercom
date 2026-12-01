@@ -1061,7 +1061,7 @@ async def test_owner_joins_provisional_generation(phase):
         RtpVideoFormat(payload_type=104, encoding="VP8"))
     changed = sip_video_relay.VideoRtpPeer("127.0.0.1", 42000, 42001,
         RtpVideoFormat(payload_type=26, encoding="JPEG"))
-    released = []
+    _released = []
     relay = sip_video_relay.SipVideoRtpRelay(left=left, right=right,
         left_stream=MediaStream(43000), right_stream=MediaStream(43002))
     relay.configure_transcoding(hass, "owned-preparation")

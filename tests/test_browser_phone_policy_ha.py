@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-import socket
+import socket as socket
 import struct
 from functools import partial
 from unittest.mock import AsyncMock, Mock

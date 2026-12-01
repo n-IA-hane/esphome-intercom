@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from custom_components.voip_stack import audio_media_leg, bridge_media_updates, sip_rtp_bridge
+from custom_components.voip_stack import audio_media_leg, bridge_media_updates as bridge_media_updates, sip_rtp_bridge
 from .permanent_media_support import make_memory_relay, make_relay, close_relay
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.sip_client import SipCallClient

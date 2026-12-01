@@ -40,7 +40,7 @@ from ..fsm import (
 from ..inbound_identity import inbound_from_uri
 from ..media_ports import (
     RtpPortReservation,
-    release_sip_rtp_port_pair,
+    release_sip_rtp_port_pair as release_sip_rtp_port_pair,
     take_delayed_offer_ports,
 )
 from ..outbound_attempts import OutboundLeg, async_close_client_and_release
@@ -58,8 +58,8 @@ from ..sip_bridge import (
     bridge_source_audio,
     prepare_pending_video_connection,
     video_bridge_offer_formats,
-    invite_rtp_peer,
-    dialog_rtp_peer,
+    invite_rtp_peer as invite_rtp_peer,
+    dialog_rtp_peer as dialog_rtp_peer,
 )
 from ..sip_client import SIP_TIMER_B, SipCallClient, PreparedDialogMediaUpdate
 from ..sip_listener import SipInviteResult

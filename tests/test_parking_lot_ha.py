@@ -354,7 +354,7 @@ async def test_browser_pickup_uses_existing_call_and_actual_rtp(registered_phone
     from custom_components.voip_stack.store import config_entry
     from custom_components.voip_stack.parking import get_parking_lot
     from custom_components.voip_stack.phone_endpoint import PhoneEndpoint,EndpointKind
-    from custom_components.voip_stack import softphone_originate,audio_ws_view,audio_ws
+    from custom_components.voip_stack import softphone_originate,audio_ws_view as audio_ws_view,audio_ws
     from custom_components.voip_stack.roster import RosterEntry
 
     runtime=trunks
@@ -1038,7 +1038,7 @@ async def test_originated_browser_call_parks_without_inbound_media_descriptor(
     import wave
     from aiohttp import WSMsgType
     from unittest.mock import AsyncMock
-    from custom_components.voip_stack import audio_ws_view, audio_ws, softphone_originate
+    from custom_components.voip_stack import audio_ws_view as audio_ws_view, audio_ws, softphone_originate
     from custom_components.voip_stack.const import CONF_SIP_VIDEO
     from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
     from custom_components.voip_stack.parking import get_parking_lot

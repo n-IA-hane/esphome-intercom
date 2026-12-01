@@ -2,11 +2,11 @@
 
 import asyncio
 import struct
-from types import SimpleNamespace
+from types import SimpleNamespace as SimpleNamespace
 
 import pytest
 
-from custom_components.voip_stack import bridge_media_updates
+from custom_components.voip_stack import bridge_media_updates as bridge_media_updates
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
 from custom_components.voip_stack.sip_bridge import dialog_rtp_peer
