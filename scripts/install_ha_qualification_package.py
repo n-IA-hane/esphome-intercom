@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
 
@@ -40,10 +41,16 @@ def main() -> int:
     parser.add_argument(
         "--config-dir",
         type=Path,
-        default=Path("/home/codex/ha-voip-lab/config"),
+        default=(
+            Path(os.environ["HA_LAB_CONFIG_DIR"])
+            if os.environ.get("HA_LAB_CONFIG_DIR") else None
+        ),
+        help="lab configuration directory, or HA_LAB_CONFIG_DIR",
     )
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
+    if args.config_dir is None:
+        parser.error("set --config-dir or HA_LAB_CONFIG_DIR")
     target, digest = install(args.config_dir, check=args.check)
     print(f"package={target}")
     print(f"sha256={digest}")

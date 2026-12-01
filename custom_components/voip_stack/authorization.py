@@ -38,13 +38,12 @@ def _require_entity_permission(hass: Any, user: Any, policy: str, *, context: An
 
 def _endpoint_permission_entity_ids(hass: Any, endpoint: Any) -> tuple[str, ...]:
     """Return live HA entities which represent one logical phone."""
-    endpoint_id = str(getattr(endpoint, "endpoint_id", "") or "").strip()
     entity_ids = {
         str(entity_id or "").strip()
         for entity_id in (getattr(endpoint, "entity_ids", ()) or ())
         if str(entity_id or "").strip()
     }
-    device_id = str(getattr(endpoint, "device_id", "") or "").strip()
+    device_id = str(getattr(endpoint, "ha_device_id", getattr(endpoint, "device_id", "")) or "").strip()
     endpoint_kind = str(
         getattr(getattr(endpoint, "kind", ""), "value", getattr(endpoint, "kind", ""))
         or ""
@@ -54,14 +53,19 @@ def _endpoint_permission_entity_ids(hass: Any, endpoint: Any) -> tuple[str, ...]
             from homeassistant.helpers import entity_registry as er
 
             registry = er.async_get(hass)
+            if getattr(endpoint, 'account_device_id', ''):
+                entity_ids = {identity for identity in entity_ids
+                              if (row := registry.async_get(identity)) is None or row.device_id == device_id}
             entity_ids.update(
                 str(item.entity_id)
-                for item in registry.entities.values()
-                if str(getattr(item, "device_id", "") or "") == device_id
+                for item in er.async_entries_for_device(
+                    registry, device_id, include_disabled_entities=True
+                )
             )
         except (AttributeError, ImportError):
             pass
-    if endpoint_id == "default":
+    from .sip_account_identity import is_legacy_default_ha_account
+    if is_legacy_default_ha_account(hass, endpoint):
         # Preserve the original singleton permission contract for the master
         # phone while still accepting its newer per-device entities.
         if entity_id := shared_entity_ids(hass)["call_event"]:
@@ -95,6 +99,13 @@ def _require_endpoint_permission(
             user_id=user_id or None,
         )
     return user_id
+
+
+def require_user_endpoint_permission(hass: Any, user: Any, endpoint: Any, policy: str) -> str:
+    """Share the live user/account boundary across state and media adapters."""
+    if user is None or not getattr(user, "is_active", True) or endpoint is None:
+        raise Unauthorized(permission=policy, user_id=getattr(user, "id", None))
+    return _require_endpoint_permission(hass, user, endpoint, policy)
 
 
 def _require_explicit_entity_permission(
@@ -219,6 +230,15 @@ def require_websocket_read(hass: Any, connection: Any) -> str:
     return _require_entity_permission(hass, getattr(connection, "user", None), POLICY_READ)
 
 
+def require_websocket_authenticated(connection: Any) -> str:
+    """Authenticate endpoint requests before their native entity permission check."""
+    user = getattr(connection, "user", None)
+    identity = str(getattr(user, "id", "") or "")
+    if not identity or not getattr(user, "is_active", True):
+        raise Unauthorized(user_id=identity or None)
+    return identity
+
+
 def require_websocket_control(hass: Any, connection: Any) -> str:
     """Require control access before starting or mutating a call."""
 
@@ -233,7 +253,7 @@ def require_websocket_endpoint_read(
     endpoint: Any,
 ) -> str:
     """Require read access to the selected logical phone."""
-    return _require_endpoint_permission(
+    return require_user_endpoint_permission(
         hass,
         getattr(connection, "user", None),
         endpoint,
@@ -247,7 +267,7 @@ def require_websocket_endpoint_control(
     endpoint: Any,
 ) -> str:
     """Require control access to the selected logical phone."""
-    return _require_endpoint_permission(
+    return require_user_endpoint_permission(
         hass,
         getattr(connection, "user", None),
         endpoint,
@@ -268,9 +288,10 @@ def websocket_can_control_endpoint(
     boundary.
     """
     try:
-        require_websocket_control(hass, connection)
         if endpoint is not None:
             require_websocket_endpoint_control(hass, connection, endpoint)
+        else:
+            require_websocket_control(hass, connection)
     except Unauthorized:
         return False
     return True
@@ -342,6 +363,7 @@ async def async_require_media_controller(
     user: Any,
     *,
     endpoint_id: str = "",
+    endpoint: Any | None = None,
 ) -> str:
     """Authorize a media attachment against the call's sticky controller.
 
@@ -359,6 +381,13 @@ async def async_require_media_controller(
         lock = asyncio.Lock()
         registry.media_controller_lock = lock
     async with lock:
+        if endpoint is not None:
+            from .runtime_data import endpoint_directory
+
+            endpoint = endpoint_directory(hass).get(str(endpoint_id or "").strip())
+            _require_entity_permission(hass, user, POLICY_CONTROL)
+            for policy in (POLICY_READ, POLICY_CONTROL):
+                require_user_endpoint_permission(hass, user, endpoint, policy)
         session_id = registry.resolve_session_id(str(call_id or "").strip())
         session = registry.sessions.get(session_id)
         if session is None:

@@ -80,13 +80,40 @@ class FakeCandidate:
 
 
 class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
+    async def test_retain_all_keeps_both_answers_and_closes_only_failed_branches(self):
+        session = endpoint_session.EndpointCallSession("page", 1)
+        first = FakeCandidate("first", dial_fork.DialOutcome(dial_fork.DialDisposition.ANSWERED, 200))
+        second = FakeCandidate("second", dial_fork.DialOutcome(dial_fork.DialDisposition.ANSWERED, 200))
+        busy = FakeCandidate("busy", dial_fork.DialOutcome(dial_fork.DialDisposition.BUSY, 486))
+        result = await dial_fork.DialForkController(session, (first.candidate, second.candidate, busy.candidate), step_timeout=15).run_all(lambda *_: True)
+        self.assertEqual(result.answered, (first.candidate, second.candidate))
+        self.assertFalse(first.closes)
+        self.assertFalse(second.closes)
+        self.assertEqual(busy.closes, [dial_fork.LegCloseMode.CANCEL_OR_BYE])
+
+    async def test_retain_all_cancellation_closes_accepted_and_pending_branches(self):
+        session = endpoint_session.EndpointCallSession("page", 1)
+        first = FakeCandidate("first", dial_fork.DialOutcome(dial_fork.DialDisposition.ANSWERED, 200))
+        pending = FakeCandidate("pending", dial_fork.DialOutcome(dial_fork.DialDisposition.ANSWERED, 200), dial_gate=asyncio.Event())
+        accepted = asyncio.Event()
+        def commit(*_args):
+            accepted.set()
+            return True
+        task = asyncio.create_task(dial_fork.DialForkController(session, (first.candidate, pending.candidate), step_timeout=15).run_all(commit))
+        await asyncio.wait_for(accepted.wait(), 1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(first.closes, [dial_fork.LegCloseMode.CANCEL_OR_BYE])
+        self.assertEqual(pending.closes, [dial_fork.LegCloseMode.CANCEL_OR_BYE])
+
     async def test_failed_external_commit_keeps_original_branch_running(self):
         session = endpoint_session.EndpointCallSession("call", 1)
         ready = asyncio.Event()
         original = FakeCandidate("original", dial_fork.DialOutcome(dial_fork.DialDisposition.ANSWERED, 200), dial_gate=ready)
         gate = dial_fork.ForkAnswerGate()
         external = dial_fork.DialCandidate("pickup", gate.dial, gate.reject, control=True, confirm=gate.confirm)
-        runner = asyncio.create_task(dial_fork.DialForkController(session, (original.candidate, external)).run(lambda *_: True))
+        runner = asyncio.create_task(dial_fork.DialForkController(session, (original.candidate, external), step_timeout=15).run(lambda *_: True))
         answer = gate.submit("picker")
         try:
             self.assertTrue(await asyncio.wait_for(answer.selected, 1))
@@ -116,6 +143,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await dial_fork.DialForkController(
             session,
             (first.candidate, second.candidate),
+            step_timeout=15,
         ).run(lambda _candidate, _outcome: True)
 
         self.assertIs(result.outcome.disposition, dial_fork.DialDisposition.DND)
@@ -136,6 +164,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await dial_fork.DialForkController(
             session,
             (dnd.candidate, available.candidate),
+            step_timeout=15,
         ).run(lambda _candidate, _outcome: True)
 
         self.assertIs(result.winner, available.candidate)
@@ -155,6 +184,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await dial_fork.DialForkController(
             session,
             (dnd.candidate, busy.candidate),
+            step_timeout=15,
         ).run(lambda _candidate, _outcome: True)
 
         self.assertIs(result.outcome.disposition, dial_fork.DialDisposition.BUSY)
@@ -170,11 +200,12 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await dial_fork.DialForkController(
             session,
             (winner.candidate, loser.candidate),
+            step_timeout=15,
         ).run(lambda candidate, _outcome: not committed.append(candidate.candidate_id))
 
         self.assertIs(result.winner, winner.candidate)
         self.assertEqual(committed, ["winner"])
-        self.assertEqual(loser.closes, [dial_fork.LegCloseMode.CANCEL_OR_BYE])
+        self.assertEqual(loser.closes, [dial_fork.LegCloseMode.ANSWERED_ELSEWHERE])
         self.assertEqual(winner.closes, [])
 
     async def test_simultaneous_answers_use_configured_order(self) -> None:
@@ -186,6 +217,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await dial_fork.DialForkController(
             session,
             (second.candidate, first.candidate),
+            step_timeout=15,
         ).run(lambda _candidate, _outcome: True)
 
         self.assertEqual(result.winner.candidate_id, "first")
@@ -209,6 +241,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await dial_fork.DialForkController(
             session,
             (answer.candidate, source_cancel.candidate),
+            step_timeout=15,
         ).run(lambda _candidate, _outcome: True)
 
         self.assertIsNone(result.winner)
@@ -231,6 +264,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await dial_fork.DialForkController(
             session,
             (reroute.candidate,),
+            step_timeout=15,
         ).run(lambda _candidate, _outcome: True)
 
         self.assertIsNone(result.winner)
@@ -281,6 +315,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
             session,
             candidates,
             strategy=dial_fork.ForkStrategy.SEQUENTIAL,
+            step_timeout=15,
         ).run(lambda _candidate, _outcome: True)
 
         self.assertEqual(events, ["first", "second"])
@@ -324,6 +359,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await dial_fork.DialForkController(
             session,
             (branch, browser),
+            step_timeout=15,
         ).run(lambda candidate, _outcome: not committed.append(candidate.candidate_id))
 
         self.assertIs(result.winner, browser)
@@ -336,6 +372,33 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
             ("browser-control", dial_fork.LegCloseMode.CLOSE),
             closed,
         )
+
+    async def test_route_observers_do_not_keep_an_exhausted_unlimited_offer_open(self) -> None:
+        session = endpoint_session.EndpointCallSession("exhausted-offer", 1)
+        failed = FakeCandidate("failed", dial_fork.DialOutcome(dial_fork.DialDisposition.PROTOCOL_ERROR, 500))
+        waiting = asyncio.Event()
+        drained = asyncio.Event()
+        closed = []
+
+        async def watch_route():
+            waiting.set()
+            try:
+                await asyncio.Future()
+            finally:
+                drained.set()
+
+        async def close_route(mode):
+            closed.append(mode)
+
+        observer = dial_fork.DialCandidate("route-observer", watch_route, close_route,
+            control=True, keeps_offer_open=False)
+        result = await asyncio.wait_for(dial_fork.DialForkController(session,
+            (failed.candidate, observer), overall_timeout=float("inf"), step_timeout=15).run(lambda *_: True), 2)
+        self.assertTrue(waiting.is_set())
+        self.assertTrue(drained.is_set())
+        self.assertIsNone(result.winner)
+        self.assertIs(result.outcome.disposition, dial_fork.DialDisposition.UNAVAILABLE)
+        self.assertEqual(closed, [dial_fork.LegCloseMode.CLOSE])
 
     async def test_failed_media_branches_do_not_cancel_ringing_browser(self) -> None:
         session = endpoint_session.EndpointCallSession("call-1", 1)
@@ -372,6 +435,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
             dial_fork.DialForkController(
                 session,
                 (branch, browser),
+                step_timeout=15,
             ).run(lambda _candidate, _outcome: True)
         )
 
@@ -422,6 +486,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
                 session,
                 (answer_candidate, control_candidate),
                 strategy=dial_fork.ForkStrategy.SEQUENTIAL,
+                step_timeout=15,
             ).run(
                 lambda candidate, _outcome: not committed.append(candidate.candidate_id)
             )
@@ -465,6 +530,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         controller = dial_fork.DialForkController(
             session,
             (winner.candidate, loser.candidate),
+            step_timeout=15,
         )
         running = asyncio.create_task(
             controller.run(
@@ -513,7 +579,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
             tier=1,
         )
 
-        result = await dial_fork.DialForkController(session, (low, high)).run(
+        result = await dial_fork.DialForkController(session, (low, high), step_timeout=15).run(
             lambda _candidate, _outcome: True
         )
 
@@ -546,6 +612,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
             session,
             (second, first),
             strategy=dial_fork.ForkStrategy.SEQUENTIAL,
+            step_timeout=15,
         ).run(lambda _candidate, _outcome: True)
 
         self.assertEqual(events, ["first", "second"])
@@ -591,6 +658,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
                 candidates,
                 strategy=dial_fork.ForkStrategy.SEQUENTIAL,
                 tier_strategies={1: dial_fork.ForkStrategy.PARALLEL},
+                step_timeout=15,
             ).run(lambda _candidate, _outcome: True)
         )
         while len(events) < 3:
@@ -601,8 +669,21 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         result = await running
         self.assertEqual(result.winner.candidate_id, "low-a")
 
+    async def test_single_failed_branch_preserves_its_actual_sip_outcome(self) -> None:
+        for status in (403, 480, 486, 488, 503, 603):
+            outcome = dial_fork.DialOutcome(
+                dial_fork.DialDisposition.UNAVAILABLE, status, "Remote failure")
+            self.assertIs(dial_fork.reduce_dial_failures([outcome]), outcome)
+            self.assertIs(dial_fork.reduce_dial_failures([outcome, outcome]), outcome)
+
     async def test_failure_reducer_preserves_group_semantics(self) -> None:
         cases = (
+            ([], dial_fork.DialDisposition.UNAVAILABLE, 480),
+            ([dial_fork.DialDisposition.BUSY, dial_fork.DialDisposition.DND], dial_fork.DialDisposition.BUSY, 486),
+            # Approved contract: an expired ringing leg is no-answer even
+            # when another candidate was busy or explicitly declined.
+            ([dial_fork.DialDisposition.TIMEOUT, dial_fork.DialDisposition.BUSY], dial_fork.DialDisposition.TIMEOUT, 408),
+            ([dial_fork.DialDisposition.TIMEOUT, dial_fork.DialDisposition.DECLINED], dial_fork.DialDisposition.TIMEOUT, 408),
             (
                 [dial_fork.DialDisposition.DECLINED] * 2,
                 dial_fork.DialDisposition.DECLINED,
@@ -626,7 +707,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         )
         for dispositions, expected, status in cases:
             with self.subTest(dispositions=dispositions):
-                outcome = dial_fork.DialForkController._reduce_failures(
+                outcome = dial_fork.reduce_dial_failures(
                     [dial_fork.DialOutcome(item) for item in dispositions]
                 )
                 self.assertEqual(outcome.disposition, expected)
@@ -635,3 +716,17 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExplicitForkPolicyTest(unittest.IsolatedAsyncioTestCase):
+    async def test_sequential_and_tiered_forks_reject_an_absent_step_policy(self):
+        session = endpoint_session.EndpointCallSession("configured-policy", 1)
+        first = FakeCandidate("first", dial_fork.DialOutcome(dial_fork.DialDisposition.BUSY))
+        second = FakeCandidate("second", dial_fork.DialOutcome(dial_fork.DialDisposition.ANSWERED), tier=1)
+        with self.assertRaisesRegex(ValueError, "explicit step_timeout"):
+            dial_fork.DialForkController(session, (first.candidate,), strategy=dial_fork.ForkStrategy.SEQUENTIAL)
+        with self.assertRaisesRegex(ValueError, "explicit step_timeout"):
+            dial_fork.DialForkController(session, (first.candidate, second.candidate))
+        # A single parallel tier never consults a step timer.
+        controller = dial_fork.DialForkController(session, (first.candidate,))
+        self.assertIsNone(controller.step_timeout)

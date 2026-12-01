@@ -79,10 +79,52 @@ def test_translation_placeholders_match_source_strings(language: str) -> None:
     } == {path: _format_fields(value) for path, value in source.items()}
 
 
+@pytest.mark.parametrize("path", [STRINGS, *sorted(TRANSLATIONS.glob("*.json"))])
+def test_registered_service_ui_text_has_native_translations(path: Path) -> None:
+    """Cover each action and its flattened fields, including collapsed sections."""
+    descriptions = yaml.safe_load(SERVICES_YAML.read_text())
+    translated = json.loads(path.read_text())["services"]
+
+    assert set(translated) == set(descriptions)
+    for name, description in descriptions.items():
+        service = translated[name]
+        assert service["name"].strip(), name
+        assert service["description"].strip(), name
+        fields = {}
+        sections = set()
+        for key, value in (description.get("fields") or {}).items():
+            if "fields" in value:
+                sections.add(key)
+                assert service["sections"][key]["name"].strip(), f"{name}.{key}"
+                fields.update(value["fields"])
+            else:
+                fields[key] = value
+        assert set(service.get("fields", {})) == set(fields), name
+        assert set(service.get("sections", {})) == sections, name
+        for key, value in fields.items():
+            field = service["fields"][key]
+            assert field["name"].strip(), f"{name}.{key}"
+            if value.get("description"):
+                assert field["description"].strip(), f"{name}.{key}"
+
+
 def _load_disabled_trunk_data():
     """Load the pure config helper without importing Home Assistant."""
 
-    from .voip_phase1_support import PKG_NAME
+    import sys
+    from types import ModuleType
+    from unittest.mock import patch
+
+    from .voip_phase1_support import PKG_NAME, _load_intercom_module
+
+    # Import the complete production normalizer. Its UI selector imports are
+    # irrelevant to this pure configuration witness and are never exercised.
+    flow = ModuleType("homeassistant.data_entry_flow")
+    flow.Optional = vol.Optional
+    selectors = ModuleType("homeassistant.helpers.selector")
+    selectors.BooleanSelector = selectors.ObjectSelector = selectors.SelectSelector = object
+    with patch.dict(sys.modules, {flow.__name__: flow, selectors.__name__: selectors}):
+        normalize_codec_form = _load_intercom_module("codec_policy_form").normalize_codec_form
 
     config_tree = ast.parse(CONFIG_FLOW.read_text())
     helper = next(
@@ -97,6 +139,7 @@ def _load_disabled_trunk_data():
         "__package__": PKG_NAME,
         "Mapping": dict,
         "Any": object,
+        "normalize_codec_form": normalize_codec_form,
         **const_namespace,
     }
     exec(
@@ -129,7 +172,8 @@ def test_disabled_trunk_uses_safe_defaults_for_empty_legacy_values(
     assert result[constants["CONF_TRUNK_TRANSPORT"]] == "udp"
     assert result[constants["CONF_TRUNK_PORT"]] == constants["VOIP_STACK_SIP_PORT"]
     assert result[constants["CONF_TRUNK_EXPIRES"]] == 300
-    assert result[constants["CONF_TRUNK_DTMF_TIMEOUT_MS"]] == 3000
+    assert constants["CONF_TRUNK_DTMF_TIMEOUT_MS"] not in result
+    assert constants["CONF_TRUNK_DTMF_ENABLED"] not in result
     assert result["sip_accounts"] == []
     assert result[constants["CONF_PHONEBOOK_CONTACTS"]] == []
 
@@ -170,10 +214,10 @@ def _service_description_field(document: dict, service: str, field: str) -> dict
 @pytest.mark.parametrize(
     ("service", "expected_integrations"),
     [
-        ("answer", {"voip_stack", "esphome"}),
-        ("decline", {"voip_stack", "esphome"}),
-        ("call", {"voip_stack", "esphome"}),
-        ("hangup", {"voip_stack", "esphome"}),
+        ("answer", {"voip_stack"}),
+        ("decline", {"voip_stack"}),
+        ("call", {"voip_stack"}),
+        ("hangup", {"voip_stack"}),
         ("forward", {"voip_stack"}),
         ("set_dnd", {"voip_stack"}),
         ("set_ha_softphone_settings", {"voip_stack"}),
@@ -189,6 +233,7 @@ def test_phone_service_pickers_expose_only_compatible_integrations(
     assert "device" in selector
     filters = (selector.get("device") or {}).get("filter") or []
     assert {item["integration"] for item in filters} == expected_integrations
+    assert {item["model"] for item in filters} == {"SIP account"}
     fields = document[service]["fields"]
     assert "endpoint_id" not in fields
     assert "entity_id" not in fields
@@ -199,20 +244,18 @@ def test_phone_service_pickers_expose_only_compatible_integrations(
 
 def test_purge_picker_is_limited_to_esphome_devices() -> None:
     document = yaml.safe_load(SERVICES_YAML.read_text())
-    selector = document["purge_devices"]["fields"]["device_id"]["selector"]
-
-    assert selector["device"]["filter"] == [{"integration": "esphome"}]
+    assert 'purge_devices' not in document
 
 
 def test_everyday_call_actions_hide_technical_fields_in_collapsed_sections() -> None:
     document = yaml.safe_load(SERVICES_YAML.read_text())
 
     expected_primary = {
-        "call": {"device_id", "destination", "send_video", "source_automation", "answer_timeout", "trunk_id"},
+        "call": {"device_id", "destination", "send_video", "receive_video", "source_automation", "answer_timeout", "trunk_id"},
         "answer": {"device_id", "send_video"},
         "decline": {"device_id"},
         "hangup": {"device_id"},
-        "forward": {"device_id", "destination", "on_failure", "trunk_id"},
+        "forward": {"device_id", "destination", "use_collected_digits", "on_failure", "trunk_id"},
         "select_inbound_destination": {"destination"},
     }
     for service, primary in expected_primary.items():
@@ -278,12 +321,16 @@ def test_debug_and_media_capture_options_disclose_separate_behaviors(path: Path)
     capture_title = user_step["data"]["media_capture"].lower()
     capture_description = user_step["data_description"]["media_capture"].lower()
 
-    assert "debug" in debug_title
-    assert "without recording" in debug_description or "senza registrare" in debug_description
+    assert "diagnostic" in debug_title and "sip" in debug_title and "media" in debug_title
+    assert "debug" in debug_description
+    assert "does not record" in debug_description or "non registra" in debug_description
     assert "audio" in capture_title
+    assert "priv" in capture_title
     assert "15" in capture_description
     assert "8" in capture_description
-    assert "~/.cache/voip_stack_debug" in capture_description
+    assert "voip_stack" in capture_description and "debug" in capture_description
+    assert "media" in capture_description
+    assert "~/.cache" not in capture_description
     assert "0700" in capture_description
     assert "24" in capture_description
     assert "64 mib" in capture_description

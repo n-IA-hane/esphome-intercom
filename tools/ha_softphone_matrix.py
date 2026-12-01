@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -26,6 +27,12 @@ TEST_CAPTURE_DIR = ROOT / "test_captures"
 sys.path.insert(0, str(ROOT / "tools"))
 
 
+try:
+    from tools.qualification_paths import configured_path, lab_path
+except ModuleNotFoundError:
+    from qualification_paths import configured_path, lab_path
+
+
 HA_BASE = os.environ.get("HA_BASE", "http://127.0.0.1:18123").rstrip("/")
 HA_URL = f"{HA_BASE}/lovelace/default_view"
 # The stored frontend token is origin-scoped. Keep it on the same local origin
@@ -34,18 +41,11 @@ HA_URL = f"{HA_BASE}/lovelace/default_view"
 os.environ["HA_URL"] = HA_BASE
 AUTOMATION = "automation.voip_ha_non_risponde_inoltra_ad_assist"
 INBOUND_AUTOMATION = "automation.voip_inbound_trunk_to_rg_casa"
-WILDIX_CONFIG = Path(
-    os.environ.get(
-        "INBOUND_CALLER_CONFIG",
-        os.environ.get("WILDIX_CONFIG", "/home/codex/.baresip-wildix-426"),
-    )
-)
+WILDIX_CONFIG = configured_path("INBOUND_CALLER_CONFIG", "WILDIX_CONFIG")
 INBOUND_TARGET = os.environ.get("INBOUND_TARGET", "427")
 INBOUND_DTMF_TARGET = os.environ.get("INBOUND_DTMF_TARGET", "")
 BROWSER_INBOUND_MODE = os.environ.get("BROWSER_INBOUND_MODE", "trunk")
-LOCAL_CONFIG = Path(
-    os.environ.get("LOCAL_BARESIP_CONFIG", "/home/codex/ha-voip-lab/baresip-source")
-)
+LOCAL_CONFIG = lab_path("LOCAL_BARESIP_CONFIG", "baresip-source")
 LOCAL_SIP_TARGET = os.environ.get(
     "LOCAL_SIP_TARGET",
     "sip:Casa@127.0.0.1:15060;transport=tcp",
@@ -225,13 +225,15 @@ async (enabled) => {
 class BareSip:
     def __init__(
         self,
-        config: Path,
+        config: Path | None,
         *,
         headless_audio: bool = False,
         dtmf_mode: str = "",
         video_codec: str = "",
         wait_for_registration: bool = True,
     ) -> None:
+        if config is None:
+            raise ValueError("set an explicit bareSIP profile, WILDIX_CONFIG or LOCAL_BARESIP_CONFIG")
         TEST_CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
         if dtmf_mode and dtmf_mode not in {"auto", "info", "rtpevent"}:
             raise ValueError(f"unsupported bareSIP DTMF mode: {dtmf_mode}")
@@ -330,6 +332,13 @@ class BareSip:
         os.set_blocking(self.master, False)
         self.output = ""
         self.call_established = False
+        self._console_lock = threading.Lock()
+        self._console_chunks: list[str] = []
+        self._console_stop = threading.Event()
+        self._console_reader = threading.Thread(
+            target=self._drain_console, name="baresip-console", daemon=True
+        )
+        self._console_reader.start()
         try:
             self.wait_for("registered successfully" if wait_for_registration else "baresip is ready.", 8)
         except BaseException:
@@ -339,19 +348,32 @@ class BareSip:
             self.close()
             raise
 
-    def read(self) -> str:
-        while True:
-            ready, _, _ = select.select([self.master], [], [], 0)
-            if not ready:
-                break
+    def _drain_console(self) -> None:
+        # Baresip writes UI output synchronously. Keep its PTY flowing even
+        # while the caller waits on device state or a fixed media interval.
+        while not self._console_stop.is_set():
             try:
+                ready, _, _ = select.select([self.master], [], [], 0.1)
+                if not ready:
+                    if self.proc.poll() is not None:
+                        break
+                    continue
                 chunk = os.read(self.master, 65536)
-            except (BlockingIOError, OSError):
+            except BlockingIOError:
+                continue
+            except OSError:
                 break
             if not chunk:
                 break
-            self.output += chunk.decode(errors="replace")
-        return self.output
+            with self._console_lock:
+                self._console_chunks.append(chunk.decode(errors="replace"))
+
+    def read(self) -> str:
+        with self._console_lock:
+            if self._console_chunks:
+                self.output += "".join(self._console_chunks)
+                self._console_chunks.clear()
+            return self.output
 
     def wait_for(self, needle: str, timeout: float) -> str:
         deadline = time.monotonic() + timeout
@@ -420,8 +442,16 @@ class BareSip:
                         os.killpg(self.proc.pid, signal.SIGKILL)
                     with suppress(subprocess.TimeoutExpired):
                         self.proc.wait(timeout=2)
-        with suppress(OSError):
-            os.close(self.master)
+        self._console_reader.join(timeout=1)
+        self._console_stop.set()
+        self._console_reader.join(timeout=1)
+        if self._console_reader.is_alive():
+            raise RuntimeError("Owned bareSIP console reader did not stop")
+        self.read()
+        if self.master >= 0:
+            with suppress(OSError):
+                os.close(self.master)
+            self.master = -1
         if self._temporary_config is not None:
             self._temporary_config.cleanup()
             self._temporary_config = None

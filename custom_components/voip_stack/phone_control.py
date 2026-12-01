@@ -16,8 +16,8 @@ from .esphome_actions import (
     async_resolve_source_device,
     has_action,
 )
-from .phone_endpoint import EndpointKind, PhoneEndpoint
-from .service_endpoints import async_require_phone_service_control
+from .phone_endpoint import EndpointKind, PhoneEndpoint, ha_client_endpoint
+from .service_endpoints import async_require_phone_service_control, resolve_service_phone
 from .softphone_originate import async_originate_browser_call
 from .softphone_answer import async_answer_browser_call
 from .softphone_commands import (
@@ -25,7 +25,7 @@ from .softphone_commands import (
     async_resolve_browser_call_command,
 )
 from .softphone_termination import async_hangup_browser_call
-from .websocket_api import _ha_softphone_state
+from .browser_phone_projection import _ha_softphone_state
 
 
 class PhoneOperation(StrEnum):
@@ -185,6 +185,67 @@ class BrowserPhoneAdapter:
         )
 
 
+class SipAccountPhoneAdapter:
+    """Hang up or decline HA-owned dialogs.
+
+    Answer and originate remain unsupported without a verified device control
+    capability; SIP registration alone does not provide either operation.
+    """
+
+    async def originate(self, phone, request, *, call):
+        raise _unsupported(phone, PhoneOperation.ORIGINATE)
+
+    async def control(self, phone, operation, request, *, call):
+        from .dial_fork import ForkAnswerGate
+        from .endpoint_lifecycle import call_registry
+        from .endpoint_session import TerminationIntent, TerminationInitiator
+        from .endpoint_termination import EndpointTerminationHandler
+        from .runtime_data import endpoint_directory
+
+        registry = call_registry(call.hass)
+        endpoint = endpoint_directory(call.hass).get(phone.endpoint_id)
+        call_id = request.call_id or str(getattr(endpoint, "active_call_id", "") or "")
+        expected = call.data.get("expected_generation")
+        if call_id and registry.is_terminated_for_endpoint(call_id, phone.endpoint_id):
+            if expected is not None and not registry.is_terminated(call_id, generation=int(expected)):
+                raise ServiceValidationError("The selected call has ended or changed generation")
+            return PhoneActionResult(operation=operation, phone=phone, call_id=call_id, state="idle")
+        session = registry.get_session(call_id) if call_id else None
+        if session is None or not session.live:
+            raise ServiceValidationError("Select an active PBX call belonging to this phone")
+        if expected is not None and session.generation != int(expected):
+            raise ServiceValidationError("The selected call has ended or changed generation")
+        token = session.token
+        fork = registry.resource_for(session.call_id, "fork_answer")
+        attempts = [attempt for attempt in fork.attempts if attempt.endpoint_id == phone.endpoint_id] if isinstance(fork, ForkAnswerGate) else []
+        if phone.endpoint_id not in session.endpoint_claims:
+            if attempts and not any(leg.endpoint_id == phone.endpoint_id and not leg.closed for leg in session.legs.values()):
+                return PhoneActionResult(operation=operation, phone=phone, call_id=session.call_id, state="idle")
+            raise ServiceValidationError("The selected call belongs to another phone endpoint")
+        source = session.endpoint_claims[phone.endpoint_id] == "source"
+        legs = [leg for leg in session.legs.values() if leg.endpoint_id == phone.endpoint_id and not leg.closed]
+        connected = any(leg.state == "in_call" or leg.phase in {"answered", "held"}
+            or (leg.dialog is not None and getattr(leg.dialog, "dialog", None) is not None) for leg in legs)
+        candidates = [leg for leg in legs if any(attempt.client is leg.dialog for attempt in attempts)]
+        reason = request.reason or ("local_hangup" if operation is PhoneOperation.HANGUP else "declined")
+        if operation is PhoneOperation.DECLINE:
+            status = int(call.data.get("status") or 603)
+            reason = str(call.data.get("decline_reason") or "").strip() or {
+                486: "busy", 487: "cancelled", 603: "declined",
+            }.get(status, reason)
+        if not source and not connected and candidates:
+            if len(candidates) != 1:
+                raise ServiceValidationError("Select an unambiguous SIP leg")
+            await registry.close_leg(session.call_id, candidates[0].leg_id, reason=reason)
+            if registry.get_session(session.call_id, generation=token.generation) is session and session.live:
+                registry.release_endpoint_claim(session.call_id, phone.endpoint_id)
+        else:
+            intent = TerminationIntent(reason, initiator=TerminationInitiator.LOCAL_USER)
+            if operation is PhoneOperation.DECLINE and not session.answer_committed:
+                intent = TerminationIntent.final_response(reason, status, TerminationInitiator.LOCAL_USER)
+            await EndpointTerminationHandler(call.hass).terminate(session.call_id, intent)
+        return PhoneActionResult(operation=operation, phone=phone, call_id=session.call_id, state="idle")
+
 class EspHomePhoneAdapter:
     """Control a physical ESPHome phone through native API actions."""
 
@@ -195,24 +256,11 @@ class EspHomePhoneAdapter:
         *,
         call: ServiceCall,
     ) -> PhoneActionResult:
-        if call.data.get("trunk_id"):
-            from .esphome_origination import originate_with_trunk
-            call_id = await originate_with_trunk(call, phone, request.destination)
-            return PhoneActionResult(operation=PhoneOperation.ORIGINATE, phone=phone,
-                destination=request.destination, call_id=call_id)
-        device = phone.transport_data
-        await async_call_action(
-            call.hass,
-            device,
-            "start_call",
-            {"dest": request.destination},
-            context=request.context,
-        )
-        return PhoneActionResult(
-            operation=PhoneOperation.ORIGINATE,
-            phone=phone,
-            destination=request.destination,
-        )
+        from .esphome_origination import originate_phone_call
+
+        await originate_phone_call(call, phone, request.destination)
+        return PhoneActionResult(operation=PhoneOperation.ORIGINATE, phone=phone,
+                                 destination=request.destination)
 
     async def control(
         self,
@@ -296,6 +344,7 @@ class PhoneAdapterRegistry:
         self._adapters: dict[EndpointKind, PhoneAdapter] = {
             EndpointKind.BROWSER: BrowserPhoneAdapter(),
             EndpointKind.ESPHOME: EspHomePhoneAdapter(),
+            EndpointKind.SIP_ACCOUNT: SipAccountPhoneAdapter(),
         }
 
     async def originate(
@@ -340,7 +389,7 @@ class PhoneAdapterRegistry:
     ) -> PhoneHandle:
         """Resolve and authorize one local phone through the common boundary."""
 
-        phone = await self._resolve_source(call)
+        phone = await self._resolve_source(call, operation)
         if operation is not None and not phone.supports(operation):
             raise _unsupported(phone, operation)
         if phone.kind is EndpointKind.ESPHOME:
@@ -366,30 +415,70 @@ class PhoneAdapterRegistry:
             )
         return phone
 
-    async def _resolve_source(self, call: ServiceCall) -> PhoneHandle:
+    def set_preferred_phone_device_id(self, device_id: str) -> None:
+        """Update the derived default without persisting another account list."""
+        self._preferred_phone_device_id = str(device_id or "")
+
+    async def _resolve_source(self, call: ServiceCall, operation=None) -> PhoneHandle:
         selector = str(call.data.get("device_id") or "").strip()
         if not selector:
-            selector = self._preferred_phone_device_id
-        if not selector:
-            candidates = tuple(
-                endpoint
-                for endpoint in self._endpoints.endpoints
-                if endpoint.kind is EndpointKind.BROWSER and endpoint.device_id
-            )
-            if len(candidates) == 1:
-                selector = candidates[0].device_id
+            from .runtime_data import preferred_browser_phone, runtime_data, select_preferred_phone
+            if runtime_data(self._hass) is not None:
+                preferred = preferred_browser_phone(self._hass)
+            else:
+                # A standalone legacy browser is itself a configured HA
+                # receiver. Ordinary SIP accounts require a binding declaration.
+                bound = {item.endpoint_id for item in self._endpoints.endpoints if item.kind is EndpointKind.BROWSER}
+                preferred = select_preferred_phone(self._endpoints, self._preferred_phone_device_id,
+                                                   ha_bound_endpoint_ids=bound)
+            selector = preferred.ha_device_id if preferred is not None else ""
         if not selector:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,
                 translation_key="phone_selection_required",
             )
-        endpoint = self._endpoints.resolve(selector)
+        endpoint = resolve_service_phone(self._endpoints, selector, hass=self._hass)
         if endpoint is not None:
             if endpoint.kind is EndpointKind.SIP_ACCOUNT:
-                return self._endpoint_handle(endpoint, frozenset())
+                from .account_runtime import account_has_ha_binding
+                from .runtime_data import runtime_data
+                from .browser_phone_projection import _account_browser_media
+                runtime = runtime_data(self._hass)
+                call_id = str(call.data.get("call_id") or endpoint.active_call_id or "")
+                media = bool(runtime is not None and runtime.sip is not None
+                    and _account_browser_media(runtime, runtime.sip, endpoint.endpoint_id, call_id))
+                hardware_control = bool(
+                    endpoint.account_device_id and endpoint.device_id
+                    and endpoint.device_id != endpoint.account_device_id
+                    and not call.data.get("media_client_id") and not media
+                    and (selector == endpoint.device_id
+                         or operation is PhoneOperation.ORIGINATE
+                         or not account_has_ha_binding(self._hass, endpoint.endpoint_id))
+                )
+                if not hardware_control:
+                    if operation in {PhoneOperation.ORIGINATE, PhoneOperation.ANSWER} or media:
+                        return self._endpoint_handle(ha_client_endpoint(endpoint), ALL_PHONE_OPERATIONS)
+                    return self._endpoint_handle(endpoint, frozenset({PhoneOperation.HANGUP, PhoneOperation.DECLINE}))
             if endpoint.kind.is_softphone:
                 capabilities = ALL_PHONE_OPERATIONS
                 return self._endpoint_handle(endpoint, capabilities)
+            selector = endpoint.device_id or selector
+
+        for entry in self._hass.config_entries.async_entries(DOMAIN):
+            runtime = getattr(entry, "runtime_data", None)
+            if getattr(runtime, "endpoints", None) is not self._endpoints:
+                continue
+            from .physical_phone import physical_phone_for_device, physical_line_endpoint
+            physical = physical_phone_for_device(self._hass, entry, selector)
+            if physical is not None:
+                try:
+                    endpoint = physical_line_endpoint(runtime, physical,
+                        line_id=str(call.data.get("line_id") or ""), call_id=str(call.data.get("call_id") or ""))
+                except ValueError as error:
+                    raise ServiceValidationError("Select an unambiguous SIP line using line_id or call_id") from error
+                if endpoint.kind is not EndpointKind.SIP_ACCOUNT:
+                    raise ServiceValidationError("Physical phone lines must bind configured SIP accounts")
+                return self._endpoint_handle(endpoint, frozenset({PhoneOperation.HANGUP, PhoneOperation.DECLINE}))
 
         device = await async_resolve_source_device(
             self._hass,
@@ -401,7 +490,7 @@ class PhoneAdapterRegistry:
                 str(device.get("device_id") or "")
             )
             capabilities = set()
-            if has_action(self._hass, device, "start_call"):
+            if has_action(self._hass, device, "start_call_on_line"):
                 capabilities.add(PhoneOperation.ORIGINATE)
             if has_action(self._hass, device, "answer_call"):
                 capabilities.add(PhoneOperation.ANSWER)
@@ -413,7 +502,7 @@ class PhoneAdapterRegistry:
                 endpoint_id=str(
                     getattr(live_endpoint, "endpoint_id", "")
                     or device.get("endpoint_id")
-                    or f"esphome:{device.get('device_id') or ''}"
+                    or device.get("endpoint_username") or device.get("sip_uri_user") or ""
                 ),
                 device_id=str(device.get("device_id") or ""),
                 name=str(device.get("name") or "ESPHome phone"),
@@ -434,7 +523,7 @@ class PhoneAdapterRegistry:
     ) -> PhoneHandle:
         return PhoneHandle(
             endpoint_id=str(getattr(endpoint, "endpoint_id", "") or ""),
-            device_id=str(getattr(endpoint, "device_id", "") or ""),
+            device_id=str(getattr(endpoint, "ha_device_id", getattr(endpoint, "device_id", "")) or ""),
             name=str(getattr(endpoint, "name", "") or "Home Assistant"),
             kind=getattr(endpoint, "kind", EndpointKind.BROWSER),
             capabilities=capabilities,

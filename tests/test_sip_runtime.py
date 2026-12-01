@@ -11,23 +11,12 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PKG_NAME = "custom_components.voip_stack"
+# Keep this legacy hass.data adapter out of the shared integration namespace.
+PKG_NAME = "voip_stack_sip_runtime_test"
 PKG_DIR = ROOT / "custom_components" / "voip_stack"
 
 
 def _load_module(name: str):
-    if "homeassistant" not in sys.modules:
-        package = types.ModuleType("homeassistant")
-        package.__path__ = []
-        sys.modules["homeassistant"] = package
-    if "homeassistant.core" not in sys.modules:
-        core = types.ModuleType("homeassistant.core")
-        core.HomeAssistant = type("HomeAssistant", (), {})
-        sys.modules["homeassistant.core"] = core
-    if "custom_components" not in sys.modules:
-        root_package = types.ModuleType("custom_components")
-        root_package.__path__ = [str(ROOT / "custom_components")]
-        sys.modules["custom_components"] = root_package
     if PKG_NAME not in sys.modules:
         package = types.ModuleType(PKG_NAME)
         package.__path__ = [str(PKG_DIR)]
@@ -56,6 +45,9 @@ runtime_data.endpoint_directory = lambda hass: hass.data.get(DOMAIN, {}).get(
 runtime_data.sip_endpoint_manager = lambda hass: hass.data.get(DOMAIN, {}).get(
     "sip_endpoint"
 )
+runtime_data.sip_registrar = lambda hass: hass.data.get(DOMAIN, {}).get(
+    "sip_registrar"
+)
 runtime_data.sip_trunk = lambda hass: hass.data.get(DOMAIN, {}).get("sip_trunk")
 runtime_data.sip_trunks = lambda hass: {"": runtime_data.sip_trunk(hass)} if runtime_data.sip_trunk(hass) is not None else {}
 sys.modules[runtime_data.__name__] = runtime_data
@@ -66,6 +58,24 @@ send_bye = sip_runtime.send_bye
 send_final_response = sip_runtime.send_final_response
 sip_servers = sip_runtime.sip_servers
 uri_transport = sip_runtime.uri_transport
+
+
+class _CallRegistry:
+    """Explicit session and signaling-owner facts supplied by each unit fixture."""
+
+    def __init__(self, *, sessions):
+        self.sessions = sessions
+        self.bridge_links = {}
+        self.clients = {}
+
+    def resolve_session_id(self, call_id):
+        return call_id
+
+    def bridge_link_for(self, call_id):
+        return self.bridge_links.get(call_id, "")
+
+    def sip_client_for(self, call_id):
+        return self.clients.get(call_id)
 
 
 class _Server:
@@ -152,8 +162,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     def test_final_response_and_bye_stop_at_dialog_owner(self) -> None:
         owner = _Server(owns="call-1")
-        registry = SimpleNamespace(
-            resolve_session_id=lambda call_id: call_id,
+        registry = _CallRegistry(
             sessions={
                 "call-1": SimpleNamespace(
                     generation=1,
@@ -183,8 +192,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
     def test_success_response_requires_current_answer_commit(self) -> None:
         owner = _Server(owns="call-1")
-        registry = SimpleNamespace(
-            resolve_session_id=lambda call_id: call_id,
+        registry = _CallRegistry(
             sessions={
                 "call-1": SimpleNamespace(
                     generation=2,
@@ -215,8 +223,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
             generation=2,
             answer_committed=True,
         )
-        call_registry = SimpleNamespace(
-            resolve_session_id=lambda call_id: call_id,
+        call_registry = _CallRegistry(
             sessions={"call-identity": session},
         )
         endpoint = SimpleNamespace(name="Cucina", sip_uri_user="428")
@@ -253,8 +260,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
             data={
                 DOMAIN: {
                     "sip_endpoint": owner,
-                    "call_registry": SimpleNamespace(
-                        resolve_session_id=lambda call_id: call_id,
+                    "call_registry": _CallRegistry(
                         sessions={
                             "call-failure": SimpleNamespace(
                                 metadata={"connected_party": "Cucina"},
@@ -296,8 +302,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 caller = SimpleNamespace(name="Calling phone", sip_uri_user="2600")
                 hass = SimpleNamespace(data={DOMAIN: {
                     "sip_endpoint": owner,
-                    "call_registry": SimpleNamespace(
-                        resolve_session_id=lambda call_id: call_id,
+                    "call_registry": _CallRegistry(
                         sessions={"application-call": session},
                     ),
                     "endpoint_registry": SimpleNamespace(
@@ -324,8 +329,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 )
                 kitchen = SimpleNamespace(name="Cucina", sip_uri_user="428")
                 hass = SimpleNamespace(data={DOMAIN: {
-                    "call_registry": SimpleNamespace(
-                        resolve_session_id=lambda call_id: call_id,
+                    "call_registry": _CallRegistry(
                         sessions={"rearranged-call": session},
                     ),
                     "endpoint_registry": SimpleNamespace(
@@ -343,6 +347,29 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
             uri_transport(SimpleNamespace(params=(("transport", "tcp"),))),
             "TCP",
         )
+
+    def test_registered_udp_flow_uses_selected_registrar_owner(self) -> None:
+        selected = object()
+        calls = []
+        registrar = SimpleNamespace(
+            select_outbound_flow=lambda username, uri, *, allow_ordinary=False: (
+                calls.append((username, uri, allow_ordinary)) or selected
+            )
+        )
+        hass = SimpleNamespace(data={DOMAIN: {"sip_registrar": registrar}})
+        uri = SimpleNamespace(params=())
+
+        self.assertIs(
+            sip_runtime.select_registered_outbound_flow(
+                hass, uri, entry=SimpleNamespace(id="registered-phone")
+            ),
+            selected,
+        )
+        self.assertEqual(calls, [("registered-phone", uri, True)])
+        self.assertIsNone(sip_runtime.select_registered_outbound_flow(
+            SimpleNamespace(data={DOMAIN: {}}), uri,
+            entry=SimpleNamespace(id="registered-phone"),
+        ))
 
     def test_tcp_contact_reuses_registered_flow_and_releases_dialog(self) -> None:
         tcp_server = _TcpServer()

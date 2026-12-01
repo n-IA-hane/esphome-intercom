@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .core import sip, sip_transfer
-from .phone_endpoint import PhoneEndpoint
+from .phone_endpoint import PhoneEndpoint, EndpointAvailability
 from .runtime_data import VoipStackRuntime
-from .roster import find_entry, parse_roster_json
+from .roster import find_entry
+from .directory_runtime import routing_snapshot
 from .sip_client import SipCallClient, SipTransferResult
-from .router import RouteAction, ha_uri_for, resolve_ha_router
+from .router import RouteAction, RouteReason, ha_uri_for, resolve_ha_router
 from .trunk_policy import call_external_call_denied
 from .endpoint_session import LegPhase
+from .forward_plan import await_forward_result
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,8 +50,8 @@ def _client_for_call(runtime: VoipStackRuntime, call_id: str) -> SipCallClient |
 
 def _endpoint_user(endpoint: PhoneEndpoint | None, fallback: str) -> str:
     return str(
-        (endpoint.extension if endpoint is not None else "")
-        or (endpoint.username if endpoint is not None else "")
+        (endpoint.username if endpoint is not None else "")
+        or (endpoint.extension if endpoint is not None else "")
         or fallback
     ).strip()
 
@@ -58,33 +60,52 @@ def _blind_target(
     runtime: VoipStackRuntime,
     remote_uri: str,
     destination: str,
+    *,
+    entries=None,
+    hass=None,
 ) -> sip_transfer.SipReferTarget:
     raw = str(destination or "").strip()
     if raw.lower().startswith(("sip:", "sips:")):
         return sip_transfer.SipReferTarget(str(sip.parse_sip_uri(raw)))
-    if "@" in raw:
-        return sip_transfer.SipReferTarget(str(sip.parse_sip_uri(f"sip:{raw}")))
-    phonebook = getattr(runtime, "phonebook_sensor", None)
-    attributes = phonebook.extra_state_attributes if phonebook is not None else {}
-    roster_json = str((attributes or {}).get("roster_json") or "")
-    entries = parse_roster_json(roster_json) if roster_json else []
+    if entries is None:
+        entries = routing_snapshot(runtime)
+    if hass is not None:
+        from .mailbox import resolve_mailbox_route
+        from .parking import resolve_parking_route
+
+        parking = resolve_parking_route(hass, raw)
+        if parking is not None:
+            return _local_transfer_target(runtime, parking.target, entries)
+        mailbox = resolve_mailbox_route(hass, raw, entries)
+        if mailbox is not None:
+            return _local_transfer_target(runtime, mailbox.target, entries)
     entry = find_entry(entries, raw)
-    if entry is not None and entry.metadata.get("virtual_endpoint") == "automation":
-        if not entry.enabled:
-            raise sip.SipError("transfer destination is disabled")
-        target = entry.extension or entry.id
-        return _local_transfer_target(runtime, target, entries)
-    if entry is not None and entry.address:
-        route = resolve_ha_router(raw, entries)
+    if entry is None and "@" in raw:
+        return sip_transfer.SipReferTarget(str(sip.parse_sip_uri(f"sip:{raw}")))
+    if entry is not None:
+        route = resolve_ha_router(raw, entries, trunk_ready=True)
         if route.action is RouteAction.REJECT:
-            raise sip.SipError("transfer destination is unavailable")
+            endpoint = (runtime.endpoints.get(entry.metadata.get("endpoint_id", ""))
+                        if route.reason is RouteReason.TARGET_UNREACHABLE else None)
+            if not (entry.enabled and endpoint is not None
+                    and entry.metadata.get("endpoint_id") == endpoint.endpoint_id
+                    and endpoint.availability is not EndpointAvailability.UNAVAILABLE):
+                raise sip.SipError("transfer destination is unavailable or disabled")
+            # A configured offline phone is still a local dial-plan identity.
+            # Its policy belongs to the PBX handling the referred INVITE.
+        if route.action is RouteAction.GROUP or route.action.is_local_application:
+            return _local_transfer_target(runtime, entry.extension or entry.id, entries)
+    endpoint = runtime.endpoints.get(entry.metadata.get("endpoint_id", "")) if entry is not None else None
+    if endpoint is not None:
+        # A logical phone belongs to this PBX's dial plan. Its current
+        # transport address does not carry routing policy, registration flow
+        # ownership or the media negotiation performed by the PBX.
+        return _local_transfer_target(runtime, _endpoint_user(endpoint, raw), entries)
+    if entry is not None and entry.address:
         if route.sip_uri:
             return sip_transfer.SipReferTarget(str(sip.parse_sip_uri(route.sip_uri)))
     if entry is not None and entry.sip_uri:
         return sip_transfer.SipReferTarget(str(sip.parse_sip_uri(entry.sip_uri)))
-    endpoint = runtime.endpoints.resolve(raw)
-    if endpoint is not None and (endpoint.kind.is_softphone or endpoint.kind == "sip_account"):
-        return _local_transfer_target(runtime, _endpoint_user(endpoint, raw), entries)
     if not remote_uri:
         raise sip.SipError("call dialog is unavailable")
     remote = sip.parse_sip_uri(remote_uri)
@@ -98,7 +119,7 @@ def _blind_target(
 
 def _local_transfer_target(runtime, target, entries):
     """Address a local extension through the PBX that owns its dial plan."""
-    uri = ha_uri_for(target, entries)
+    uri = ha_uri_for("HA", entries)
     if not uri:
         config = runtime.transport_config
         server = runtime.sip.component("udp_listener") if runtime.sip is not None else None
@@ -106,8 +127,10 @@ def _local_transfer_target(runtime, target, entries):
         if not host or host in {"0.0.0.0", "::"}:
             raise sip.SipError("Home Assistant SIP address is unavailable for transfer")
         port = int(config.get("sip_port") or getattr(server, "local_sip_port", 5060))
-        uri = ha_uri_for(target, entries, str(sip.SipUri("HA", host, port)))
-    return sip_transfer.SipReferTarget(str(sip.parse_sip_uri(uri)))
+        uri = ha_uri_for("HA", entries, str(sip.SipUri("HA", host, port)))
+    # Resolve the PBX authority once, then let the SIP URI encoder preserve the
+    # exact dial-plan identity (including queue:/paging: IDs and named groups).
+    return sip_transfer.SipReferTarget(str(replace(sip.parse_sip_uri(uri), user=target)))
 
 
 def _inbound_server(runtime: VoipStackRuntime, call_id: str):
@@ -150,7 +173,7 @@ def _server_local_uri(server) -> str:
     return str(sip.SipUri("HA", server.local_ip, port))
 
 
-def _external_transfer_denied(runtime, call_id, target, remote_uri, local_uri="") -> bool:
+def _external_transfer_denied(runtime, call_id, target, remote_uri, local_uri="", *, entries=None) -> bool:
     """Apply the existing call's access policy before delegating a REFER."""
     if not call_external_call_denied(runtime, call_id):
         return False
@@ -159,10 +182,8 @@ def _external_transfer_denied(runtime, call_id, target, remote_uri, local_uri=""
     if is_any_trunk_uri(runtime, target.uri):
         return True
     uri = sip.parse_sip_uri(target.uri)
-    phonebook = getattr(runtime, "phonebook_sensor", None)
-    attributes = phonebook.extra_state_attributes if phonebook is not None else {}
-    roster_json = str((attributes or {}).get("roster_json") or "")
-    entries = parse_roster_json(roster_json) if roster_json else []
+    if entries is None:
+        entries = routing_snapshot(runtime)
     local = sip.parse_sip_uri(local_uri) if local_uri else None
     local_target = bool(local and sip.sip_endpoints_equal(
         uri.host, uri.port, local.host, local.port
@@ -173,9 +194,8 @@ def _external_transfer_denied(runtime, call_id, target, remote_uri, local_uri=""
         # REFER delegates a new call to the peer, losing this session's
         # restricted origin. Groups and automation can create later trunk legs;
         # only HA-owned forwarding can retain the origin across those routes.
-        return route.action in {
-            RouteAction.TRUNK, RouteAction.GROUP, RouteAction.AUTOMATION,
-        } or is_any_trunk_uri(runtime, route.sip_uri)
+        return (route.action in {RouteAction.TRUNK, RouteAction.GROUP}
+                or route.action.is_local_application or is_any_trunk_uri(runtime, route.sip_uri))
     if not is_any_trunk_uri(runtime, remote_uri):
         return False
     # A provider executes REFER itself. Only a known direct local destination
@@ -204,7 +224,7 @@ async def _transfer_local_source(
 
     registry = runtime.sip
     manager = sip_endpoint_manager(hass)
-    if manager is None or registry.forward_call is None or current.video_active:
+    if manager is None or registry.forward_call is None:
         return SipTransferResult(False, 488, "local_transfer_unavailable")
     previous = registry.resource_for(session.call_id, "browser_source")
     if previous is not None and not previous.committed:
@@ -226,22 +246,21 @@ async def _transfer_local_source(
     registry.set_pending_invite(session.call_id, source.invite)
     task = None
     try:
-        async with asyncio.timeout(30):
-            await registry.forward_call(
-                call_id=session.call_id,
-                destination=destination,
-                on_failure="resume",
-                expected_state="in_call",
-            )
+        task = await registry.forward_call(
+            call_id=session.call_id,
+            destination=destination,
+            on_failure="resume",
+            expected_state="in_call",
+        )
+        if task is None:
             task = registry.task_for(session.call_id, "forward")
-            if task is not None:
-                await asyncio.shield(task)
-        success = source.committed and session.live and session.state == "in_call"
+        outcome = await await_forward_result(task) if task is not None else None
+        success = outcome is not None and outcome.committed_for(session)
         return SipTransferResult(
             success,
             200 if success else 480,
             "completed" if success else "transfer_failed",
-            retained_call=success,
+            retained_call=success and session.live,
         )
     except BaseException:
         if task is not None and not task.done() and not source.committed:
@@ -254,6 +273,69 @@ async def _transfer_local_source(
             registry.release_resource(session.call_id, f"browser_source:{session.call_id}", value=source)
 
 
+async def _try_local_blind_transfer(hass, runtime, session, target, referrer, wire_id, *,
+                                    endpoint_id="", refer_operation=None):
+    """Keep an internal target in this PBX, independent of provider REFER support."""
+    from .endpoint_routing import is_local_listener_uri
+    from .pending_sip_destination import EstablishedSipDestination
+    from .session_cleanup import async_wait_for_cleanup
+
+    if session is None or session.owner not in {"bridge", "ha_softphone"} or runtime.sip.forward_call is None:
+        return None
+    uri = sip.parse_sip_uri(target.uri)
+    listener = runtime.sip.component("udp_listener")
+    if not is_local_listener_uri(uri, local_ip=str(getattr(listener, "local_ip", "")),
+                                 sip_port=int(runtime.transport_config["sip_port"])):
+        return None
+    if session.owner == "ha_softphone":
+        task = None
+        try:
+            task = await runtime.sip.forward_call(call_id=session.call_id, destination=uri.user,
+                on_failure="resume", expected_state=session.state, control_endpoint_id=endpoint_id)
+            outcome = await await_forward_result(task) if task is not None else None
+            success = outcome is not None and outcome.committed_for(session)
+            reason = str(getattr(outcome, "reason", "") or "transfer_failed")
+            from .fsm import sip_failure_response
+
+            status = 200 if success else (outcome.sip_status if outcome is not None and outcome.sip_status
+                                         else sip_failure_response(reason)[0])
+            return SipTransferResult(success, status,
+                "completed" if success else reason, retained_call=success and session.live)
+        except BaseException:
+            if task is not None and not task.done():
+                task.cancel()
+                await async_wait_for_cleanup(asyncio.gather(task, return_exceptions=True))
+            raise
+    operation = await EstablishedSipDestination.prepare(hass, runtime, session, referrer, wire_id,
+                                                        refer_operation=refer_operation)
+    if operation is None:
+        return SipTransferResult(False, 488, "local_transfer_unavailable")
+    task, success, reason = None, False, "transfer_failed"
+    try:
+        task = await runtime.sip.forward_call(call_id=operation.session.call_id,
+            destination=uri.user, on_failure="resume", expected_state=operation.session.state)
+        if task is None:
+            task = runtime.sip.task_for(operation.session.call_id, "forward")
+        outcome = await await_forward_result(task) if task is not None else None
+        reason = str(getattr(outcome, "reason", "") or "transfer_failed")
+        success = outcome is not None and outcome.committed_for(operation.session)
+        if not success:
+            await operation.restore(runtime)
+        from .fsm import sip_failure_response
+        status = 200 if success else (outcome.sip_status if outcome is not None and outcome.sip_status
+                                     else sip_failure_response(reason)[0])
+        return SipTransferResult(success, status, "completed" if success else reason,
+                                 retained_call=success and operation.session.live)
+    except BaseException:
+        if task is not None and not task.done():
+            task.cancel()
+            await async_wait_for_cleanup(asyncio.gather(task, return_exceptions=True))
+        await operation.restore(runtime)
+        raise
+    finally:
+        operation.finish(success=success)
+
+
 async def async_transfer_call(
     runtime: VoipStackRuntime,
     request: CallTransferRequest,
@@ -261,7 +343,7 @@ async def async_transfer_call(
 ) -> SipTransferResult:
     """Transfer one established call without creating another lifecycle owner."""
 
-    session = runtime.sip.get_session(request.call_id) if hass is not None and runtime.sip is not None else None
+    session = runtime.sip.get_session(runtime.sip.resolve_session_id(request.call_id)) if hass is not None and runtime.sip is not None else None
     if session is not None and session.owner == "local_bridge" and hass is not None:
         from .local_softphone_runtime import local_softphone_bridge
         from .pbx_routing import browser_endpoint_can_ring
@@ -276,7 +358,8 @@ async def async_transfer_call(
         if target is not None and (target.dnd or target.active_call_id):
             return SipTransferResult(False, 486, "busy")
         retained = current.callee_endpoint_id if request.endpoint_id == current.caller_endpoint_id else current.caller_endpoint_id
-        if target is None or not target.kind.is_softphone:
+        from .account_dialing import account_uses_ha_only
+        if not account_uses_ha_only(hass, target):
             return await _transfer_local_source(hass, runtime, session, current, retained, request.destination)
         if not browser_endpoint_can_ring(target):
             return SipTransferResult(False, 480, "unavailable")
@@ -302,22 +385,30 @@ async def async_transfer_call(
     )
     if not remote_uri:
         return SipTransferResult(False, 0, "call_not_found")
+    entries = routing_snapshot(runtime) if getattr(runtime, "directory", None) is not None else None
     if request.replaces_call_id:
         consultation = _client_for_call(runtime, request.replaces_call_id)
         if consultation is None or consultation is client:
             return SipTransferResult(False, 0, "replacement_not_found")
         target = _attended_target(consultation)
     else:
-        target = _blind_target(runtime, remote_uri, request.destination)
+        target = _blind_target(runtime, remote_uri, request.destination, entries=entries, hass=hass)
     local_uri = (
         client.dialog.local_uri
         if client is not None and client.dialog is not None
         else _server_local_uri(server)
     )
-    if _external_transfer_denied(runtime, request.call_id, target, remote_uri, local_uri):
+    if hass is not None and not request.replaces_call_id and session is not None:
+        transferor = _client_for_call(runtime, request.call_id) if from_callee else runtime.sip.source_sip_client_for(session.call_id)
+        local = await _try_local_blind_transfer(hass, runtime, session, target, transferor,
+            transferor.dialog_ids.call_id if transferor is not None else session.call_id,
+            endpoint_id=request.endpoint_id)
+        if local is not None:
+            return local
+    if _external_transfer_denied(runtime, request.call_id, target, remote_uri, local_uri, entries=entries):
         return SipTransferResult(False, 403, "external_calls_disabled")
     if server is not None:
-        return await server.async_refer(request.call_id, target) or SipTransferResult(False, 0, "call_not_found")
+        return await server.async_refer(session.call_id if from_callee and session is not None else request.call_id, target) or SipTransferResult(False, 0, "call_not_found")
     return await client.refer(target)
 
 
@@ -348,7 +439,6 @@ async def async_transfer_target(
                                if source_client is not None else call_id == session.metadata.get("bridge_dest_call_id"))
                 parker = str(session.metadata.get("dest_endpoint_id" if from_callee else "source_endpoint_id") or "")
                 try:
-                    import asyncio
                     await park_established_sip_call(hass, call_id, parker, slot=address[1], referrer=source_client,
                                                    refer_transaction=asyncio.current_task())
                 except ParkingError:
@@ -362,6 +452,23 @@ async def async_transfer_target(
         session = calls.get_session(calls.resolve_session_id(call_id)) if calls else None
         if session is None or not session.live:
             return SipTransferResult(False, 0, "call_not_found")
+        if hass is not None:
+            from .local_softphone_runtime import PendingLocalSource
+            endpoint = runtime.endpoints.get(str(session.metadata.get("source_endpoint_id") or ""))
+            leg = session.legs.get(source_client.dialog_ids.call_id)
+            browser_source = calls.resource_for(session.call_id, "browser_source")
+            browser_origin = (session.owner == "ha_softphone" and leg is not None
+                              and leg.role == "ha_softphone" and session.artifacts.caller_invite is None)
+            if (endpoint is not None and endpoint.supports_ha_client
+                    and (browser_origin or isinstance(browser_source, PendingLocalSource))
+                    and endpoint.endpoint_id in session.endpoint_claims
+                    and leg is not None and leg.dialog is source_client
+                    and leg.role in {"ha_softphone", "callee"}
+                    and (leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
+                         or source_client.incoming_refer_dialog is not None)
+                    and session.state in {"in_call", "held"}):
+                from .browser_transfer import transfer_browser_target
+                return await transfer_browser_target(hass, runtime, session, source_client, target)
         candidates = {
             id(leg.dialog): leg.dialog for leg in session.legs.values()
             if isinstance(leg.dialog, SipCallClient) and leg.dialog is not source_client
@@ -380,6 +487,13 @@ async def async_transfer_target(
         local_uri = _server_local_uri(server)
     else:
         return SipTransferResult(False, 0, "call_not_found")
+    if hass is not None and target.replaces is None:
+        session = runtime.sip.get_session(runtime.sip.resolve_session_id(call_id))
+        local = await _try_local_blind_transfer(hass, runtime, session, target, source_client,
+            source_client.dialog_ids.call_id if source_client is not None else call_id,
+            refer_operation=asyncio.current_task())
+        if local is not None:
+            return local
     if _external_transfer_denied(
         runtime, call_id, target, remote_uri, local_uri
     ):
@@ -410,5 +524,8 @@ async def async_transfer_target(
                 return local
         return result
     finally:
-        if grant is not None:
+        # Once Replaces claims this grant, its existing commit/rollback owner
+        # retains authorization through media publication. The REFER result
+        # can arrive before that commit has finished.
+        if grant is not None and not grant.pending_call_id:
             grant.release()

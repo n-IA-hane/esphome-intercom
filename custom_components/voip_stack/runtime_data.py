@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -11,9 +12,10 @@ from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN
 from .endpoint_registry import EndpointRegistry
-from .phone_endpoint import EndpointKind, PhoneEndpoint
+from .phone_endpoint import PhoneEndpoint
 
 if TYPE_CHECKING:
+    from .phonebook_coordinator import PhonebookCoordinator
     from .device_resolver import VoipDeviceResolver
     from .pbx_runtime import SipEndpointRuntime
     from .phone_control import PhoneAdapterRegistry
@@ -37,9 +39,7 @@ class BrowserMediaRuntime:
     )
     identity_locks: dict[str, Any] = field(default_factory=dict)
     shutdown: asyncio.Event = field(default_factory=asyncio.Event)
-    transcoder: Any | None = None
-    transcoder_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    transcoder_released: asyncio.Event = field(default_factory=asyncio.Event)
+    transcoders: dict[int, tuple[Any, Callable[[], Awaitable[None]]]] = field(default_factory=dict)
     debug_capture_tasks: set[asyncio.Future[Any]] = field(default_factory=set)
     debug_capture_dropped_writes: int = 0
 
@@ -73,16 +73,25 @@ class VoipStackRuntime:
     trunk_update_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     archive_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     preferred_phone_device_id: str = ""
+    ha_bindings: Any | None = None
+    # Keep the original Store instances through unload for permanent removal.
+    entry_stores: tuple[Any, ...] = ()
     debug_mode: bool = False
     media_capture: bool = False
     sip: SipEndpointRuntime | None = None
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+    capability_probes: dict[tuple[str, str], asyncio.Task[Any]] = field(default_factory=dict)
     shutdown_task: asyncio.Task[Any] | None = None
+    cleanup_task: asyncio.Task[Any] | None = None
     entity_managers: dict[str, Any] = field(default_factory=dict)
     entry_runtime_signature: dict[str, Any] | None = None
     entry_phone_signature: tuple[Any, ...] | None = None
     entry_phone_records: dict[str, dict[str, Any]] = field(default_factory=dict)
     entry_contacts_signature: tuple[dict[str, Any], ...] | None = None
+    entry_group_records: dict[str, dict[str, Any]] = field(default_factory=dict)
+    entry_paging_records: dict[str, dict[str, Any]] = field(default_factory=dict)
+    entry_membership_signature: tuple | None = None
+    group_update_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     esp_state_event_generations: dict[str, int] = field(default_factory=dict)
     device_resolver: VoipDeviceResolver | None = None
     rtp_port_pool: dict[str, Any] = field(default_factory=dict)
@@ -92,12 +101,16 @@ class VoipStackRuntime:
     local_bridge_unsub: Any | None = None
     softphones: dict[str, dict[str, Any]] = field(default_factory=dict)
     softphone_presence: dict[str, int] = field(default_factory=dict)
-    sip_bridge_state: dict[str, Any] = field(default_factory=dict)
-    phonebook_sensor: Any | None = None
-    phonebook_delivered_roster: dict[str, str] = field(default_factory=dict)
-    phonebook_push_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    phonebook: PhonebookCoordinator | None = None
     esp_state_event_bridge_unsub: Any | None = None
-    phonebook_service_event_unsub: Any | None = None
+    phone_provisioning: Any | None = None
+    physical_phones: Any | None = None
+    phone_discovery: Any | None = None
+    directory: Any | None = None
+    ldap_server: Any | None = None
+    phone_services: Any | None = None
+    queues: Any | None = None
+    paging: Any | None = None
 
 
 type VoipStackConfigEntry = ConfigEntry[VoipStackRuntime]
@@ -110,6 +123,7 @@ class VoipStackRegistration:
     initialized: bool = False
     audio_view: bool = False
     video_view: bool = False
+    physical_phone_view: bool = False
     assist_intents: bool = False
     route_trigger_filters: dict[object, dict] = field(default_factory=dict)
     unanswered_trigger_filters: dict[object, dict] = field(default_factory=dict)
@@ -162,19 +176,49 @@ def endpoint_directory(hass: HomeAssistant) -> EndpointRegistry:
     return require_runtime_data(hass).endpoints
 
 
-def preferred_browser_phone(hass: HomeAssistant) -> PhoneEndpoint | None:
-    """Return the explicitly preferred, or sole, browser phone."""
-
-    runtime = require_runtime_data(hass)
-    endpoint = runtime.endpoints.by_device_id(runtime.preferred_phone_device_id)
-    if endpoint is not None and endpoint.kind is EndpointKind.BROWSER:
+def select_preferred_phone(endpoints, configured_device_id="", *, ha_bound_endpoint_ids=()) -> PhoneEndpoint | None:
+    """Choose one configured HA phone, never an arbitrary unbound account."""
+    endpoint = endpoints.by_device_id(str(configured_device_id or "").strip())
+    if endpoint is not None and endpoint.supports_ha_client:
         return endpoint
+    from .phone_endpoint import DEFAULT_ENDPOINT_ID
+    initial = endpoints.get(DEFAULT_ENDPOINT_ID)
+    if initial is not None and initial.supports_ha_client and initial.device_id:
+        return initial
     candidates = tuple(
         item
-        for item in runtime.endpoints.endpoints
-        if item.kind is EndpointKind.BROWSER
+        for item in endpoints.endpoints
+        if item.supports_ha_client and item.device_id and item.endpoint_id in ha_bound_endpoint_ids
     )
     return candidates[0] if len(candidates) == 1 else None
+
+
+def initial_ha_phone(hass: HomeAssistant) -> PhoneEndpoint | None:
+    """Resolve the original account identity without choosing another HA receiver."""
+    from .phone_config import phone_endpoint_id, phone_subentries
+    from .phone_endpoint import DEFAULT_ENDPOINT_ID
+    from .sip_account_identity import _ha_reference_origins
+    from .store import config_entry
+
+    endpoints = endpoint_directory(hass)
+    identities = {DEFAULT_ENDPOINT_ID}
+    entry = config_entry(hass)
+    if entry is not None:
+        identities.update(phone_endpoint_id(row) for row in phone_subentries(entry)
+                          if DEFAULT_ENDPOINT_ID in _ha_reference_origins(row.data))
+    matches = [endpoint for identity in identities
+               if (endpoint := endpoints.get(identity)) is not None and endpoint.supports_ha_client]
+    return matches[0] if len(matches) == 1 else None
+
+
+def preferred_browser_phone(hass: HomeAssistant) -> PhoneEndpoint | None:
+    """Read the entry's preference through the shared selection policy."""
+    runtime = require_runtime_data(hass)
+    bindings = runtime.ha_bindings
+    bound = {endpoint.endpoint_id for endpoint in runtime.endpoints.endpoints
+             if bindings is not None and bindings.has_binding(endpoint.endpoint_id)}
+    return select_preferred_phone(runtime.endpoints, runtime.preferred_phone_device_id,
+                                  ha_bound_endpoint_ids=bound)
 
 
 def browser_phone(hass: HomeAssistant, endpoint_id: str = "") -> PhoneEndpoint | None:
@@ -186,7 +230,7 @@ def browser_phone(hass: HomeAssistant, endpoint_id: str = "") -> PhoneEndpoint |
     endpoint = endpoint_directory(hass).get(selector)
     return (
         endpoint
-        if endpoint is not None and endpoint.kind.is_softphone
+        if endpoint is not None and endpoint.supports_ha_client
         else None
     )
 

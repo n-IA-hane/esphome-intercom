@@ -55,21 +55,23 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             remote_rtp_host="192.0.2.10",
             remote_rtp_port=40000,
         )
-        established = sip_rtp_bridge.RtpPeer(
-            host="192.0.2.10",
-            port=40000,
-            payload_type=97,
-            audio_format=pcm_16k.audio_format,
-            rtp_format=pcm_16k,
-            send_payload_type=97,
-            send_audio_format=pcm_16k.audio_format,
-            send_rtp_format=pcm_16k,
-        )
 
-        updated = sip_bridge.invite_rtp_peer(invite, established=established)
+        selected = sdp.negotiate_directional(invite.remote_sdp,
+            [pcm_48k.audio_format, pcm_16k.audio_format],
+            [pcm_48k.audio_format, pcm_16k.audio_format],
+            established=sdp.RtpPcmDirection(pcm_16k, pcm_16k),
+            local_capabilities=sip_listener.HA_AUDIO_CAPABILITIES)
+        self.assertIsNotNone(selected)
+        for fmt in (selected.send, selected.recv):
+            self.assertEqual((fmt.payload_type, fmt.encoding, fmt.sample_rate, fmt.channels, fmt.frame_ms),
+                             (97, "L16", 16000, 1, 20))
+        invite = dataclasses.replace(invite, send_format=selected.send, recv_format=selected.recv,
+            send_formats=selected.send_formats, recv_formats=selected.recv_formats)
 
-        self.assertEqual(updated.inbound_rtp_format, pcm_16k)
-        self.assertEqual(updated.outbound_rtp_format, pcm_16k)
+        updated = sip_bridge.invite_rtp_peer(invite)
+
+        self.assertEqual(updated.inbound_rtp_format, selected.recv)
+        self.assertEqual(updated.outbound_rtp_format, selected.send)
 
     def test_audio_contract_is_renegotiated_when_removed_from_reoffer(self):
         pcm_48k = sdp.RtpPcmFormat(96, "L16", 48000, 1, 20)
@@ -84,17 +86,26 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             send_format=pcm_48k,
             recv_format=pcm_48k,
         )
-        established = sip_rtp_bridge.RtpPeer(
-            host="192.0.2.10",
-            port=40000,
-            payload_type=97,
-            audio_format=sdp.RtpPcmFormat(97, "L16", 16000, 1, 20).audio_format,
-            rtp_format=sdp.RtpPcmFormat(97, "L16", 16000, 1, 20),
+
+        pcm_16k = sdp.RtpPcmFormat(97, "L16", 16000, 1, 20)
+        pcm_48k_tx = sdp.RtpPcmFormat(96, "L16", 48000, 1, 10)
+        selected = sdp.negotiate_directional(
+            invite.remote_sdp,
+            [pcm_48k_tx.audio_format, pcm_16k.audio_format],
+            [pcm_48k.audio_format, pcm_16k.audio_format],
+            established=sdp.RtpPcmDirection(pcm_16k, pcm_16k),
         )
+        self.assertIsNotNone(selected)
+        self.assertEqual((selected.send.payload_type, selected.send.sample_rate, selected.send.frame_ms),
+                         (96, 48000, 10))
+        self.assertEqual((selected.recv.payload_type, selected.recv.sample_rate, selected.recv.frame_ms),
+                         (96, 48000, 20))
+        invite = dataclasses.replace(invite, send_format=selected.send, recv_format=selected.recv,
+            send_formats=selected.send_formats, recv_formats=selected.recv_formats)
+        updated = sip_bridge.invite_rtp_peer(invite)
 
-        updated = sip_bridge.invite_rtp_peer(invite, established=established)
-
-        self.assertEqual(updated.inbound_rtp_format, pcm_48k)
+        self.assertEqual(updated.inbound_rtp_format, selected.recv)
+        self.assertEqual(updated.outbound_rtp_format, selected.send)
 
     @staticmethod
     def _cross_codec_video_fixture():
@@ -443,17 +454,15 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rtp.parse_packet(forwarded).payload_type, 96)
             self.assertEqual(relay.left.port, browser_port)
 
-            dtmf_packet = rtp.build_packet(
-                rtp.RtpPacket(
-                    payload_type=101,
-                    sequence=2,
-                    timestamp=audio.nominal_frame_samples,
-                    ssrc=101,
-                    payload=bytes((1, 0x80, 0x01, 0x40)),
-                )
-            )
-            browser_transport.sendto(dtmf_packet, (local, relay_left_port))
-            browser_transport.sendto(dtmf_packet, (local, relay_left_port))
+            # Forward the actual 40 ms event progress and three distinct end
+            # retransmissions. An identical datagram remains a duplicate.
+            for sequence, duration in enumerate((80, 160, 240, 320, 320, 320, 320), 1):
+                dtmf_packet = rtp.build_packet(rtp.RtpPacket(
+                    payload_type=101, sequence=sequence, timestamp=0, ssrc=303,
+                    payload=bytes((1, 0x80 if sequence >= 5 else 0, duration >> 8, duration & 255)),
+                    marker=sequence == 1))
+                browser_transport.sendto(dtmf_packet, (local, relay_left_port))
+                browser_transport.sendto(dtmf_packet, (local, relay_left_port))
             await asyncio.wait_for(dtmf_received.wait(), timeout=1.0)
             self.assertEqual(dtmf_events, [("left", "1", "rtp_event")])
             relayed_dtmf: list[rtp.RtpPacket] = []
@@ -473,6 +482,8 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
                 3,
             )
             self.assertEqual(relay.right_dtmf_tx_events, 1)
+            self.assertEqual({int.from_bytes(packet.payload[2:], "big")
+                for packet in relayed_dtmf if packet.payload[1] & 128}, {320})
 
             destination_transport.sendto(frame(sequence=3, ssrc=202), (local, relay_right_port))
             returned, _ = await asyncio.wait_for(browser.queue.get(), timeout=1.0)
@@ -659,7 +670,10 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
                     dest_rtp,
                     invite.send_format,
                     invite.recv_format,
+                    recv_formats=invite.recv_formats, dtmf_direction=invite.dtmf_direction,
+                    remote_sdp=invite.remote_sdp,
                 ),
+                media_contract=invite,
             )
 
         async def ha_invite(invite):
@@ -685,21 +699,11 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(result, "in_call")
             assert dest_client.dialog is not None
-            relay = sip_rtp_bridge.SipRtpRelay(
-                left=sip_rtp_bridge.RtpPeer(
-                    invite.remote_rtp_host,
-                    invite.remote_rtp_port,
-                    invite.selected_format.payload_type,
-                    invite.selected_format.audio_format,
-                ),
-                right=sip_rtp_bridge.RtpPeer(
-                    dest_client.dialog.remote_rtp_host,
-                    dest_client.dialog.remote_rtp_port,
-                    dest_client.dialog.selected_format.payload_type,
-                    dest_client.dialog.selected_format.audio_format,
-                ),
-                left_port=ha_rtp_left,
-                right_port=ha_rtp_right,
+            relay = sip_bridge.build_invite_client_relay(
+                invite=invite,
+                client=dest_client,
+                source_relay_port=ha_rtp_left,
+                dest_relay_port=ha_rtp_right,
             )
             await relay.start()
             return sip_listener.SipInviteResult(
@@ -711,7 +715,10 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
                     ha_rtp_left,
                     invite.send_format,
                     invite.recv_format,
+                    recv_formats=invite.recv_formats, dtmf_direction=invite.dtmf_direction,
+                    remote_sdp=invite.remote_sdp,
                 ),
+                media_contract=invite,
             )
 
         dest_server = sip_listener.SipUdpServer(

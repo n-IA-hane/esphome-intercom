@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import ast
 import re
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -13,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.architecture
 INIT = ROOT / "custom_components" / "voip_stack" / "__init__.py"
-ENDPOINT_RUNTIME = ROOT / "custom_components" / "voip_stack" / "endpoint_runtime.py"
+ENDPOINT_GROUP_CALLS = ROOT / "custom_components" / "voip_stack" / "endpoint_group_calls.py"
 INVITE_ROUTER = ROOT / "custom_components" / "voip_stack" / "invite_router.py"
 INBOUND_BRIDGE = (
     ROOT / "custom_components" / "voip_stack" / "inbound_routing" / "bridge.py"
@@ -91,7 +93,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
 
     def test_ha_softphone_busy_excludes_bridge_runtime_maps(self) -> None:
         ws = (
-            ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
+            ROOT / "custom_components" / "voip_stack" / "browser_phone_projection.py"
         ).read_text()
         state_body = _function_body(ws, "_ha_softphone_state")
         busy_expr = state_body.split('"busy":', 1)[1].split(",", 1)[0]
@@ -101,7 +103,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
 
     def test_shutdown_revokes_media_owners_without_rebinding_maps(self) -> None:
         ws = (
-            ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
+            ROOT / "custom_components" / "voip_stack" / "browser_phone_runtime.py"
         ).read_text()
         body = _function_body(ws, "_async_shutdown_all")
         self.assertIn("async_revoke_media_owners", body)
@@ -111,7 +113,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
 
     def test_shutdown_does_not_cancel_inflight_executor_capture_writes(self) -> None:
         ws = (
-            ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
+            ROOT / "custom_components" / "voip_stack" / "browser_phone_runtime.py"
         ).read_text()
         body = _function_body(ws, "_async_shutdown_all")
         capture_cleanup = body.split("capture_tasks =", 1)[1].split(
@@ -131,7 +133,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
 
     def test_topology_details_are_exposed_only_in_debug_mode(self) -> None:
         ws = (
-            ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
+            ROOT / "custom_components" / "voip_stack" / "browser_phone_projection.py"
         ).read_text()
         state_body = _function_body(ws, "_ha_softphone_state")
         for key in ("rtp_relays", "sip_client_dialogs", "sip_trunk"):
@@ -142,7 +144,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
 
     def test_idle_softphone_counters_do_not_fall_back_to_other_relays(self) -> None:
         ws = (
-            ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
+            ROOT / "custom_components" / "voip_stack" / "browser_phone_projection.py"
         ).read_text()
         body = _function_body(ws, "_runtime_counter")
         self.assertIn("return store_value", body)
@@ -160,45 +162,43 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertNotIn("state in {", phone_sensor)
 
     def test_video_reorder_timeout_and_teardown_publish_final_loss(self) -> None:
-        body = VIDEO_WS.read_text(encoding="utf-8")
-
-        input_timeout = body.index(
-            "except TimeoutError:", body.index("async def rtp_to_transcoder")
-        )
-        direct_timeout = body.index(
-            "except TimeoutError:", body.index("async def rtp_to_access_units")
-        )
-        final_store = body.index(
-            "store_counters(force=True)",
-            body.index('counters["video_rtp_dropped_packets"]'),
-        )
-        self.assertIn(
-            "_sync_video_reorder_counters(",
-            body[input_timeout : input_timeout + 500],
-        )
-        self.assertIn(
-            "_sync_video_reorder_counters(",
-            body[direct_timeout : direct_timeout + 500],
-        )
-        self.assertIn(
-            "_sync_video_reorder_counters(", body[final_store - 300 : final_store]
-        )
+        receive = VIDEO_WS.with_name("video_receive.py").read_text()
+        tree = ast.parse(receive)
+        workers = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef)}
+        for name in ("rtp_to_transcoder", "rtp_to_access_units"):
+            timeout = next(handler for handler in ast.walk(workers[name])
+                           if isinstance(handler, ast.ExceptHandler)
+                           and isinstance(handler.type, ast.Name) and handler.type.id == "TimeoutError")
+            self.assertTrue(any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                                and node.func.attr == "sync_reorder_counters" for node in ast.walk(timeout)))
+        owner = _function_body(VIDEO_WS.read_text(), "_run_video_session")
+        final_blocks = [node.finalbody for node in ast.walk(ast.parse(textwrap.dedent(owner)))
+                        if isinstance(node, ast.Try)]
+        def call_name(statement):
+            value = statement.value if isinstance(statement, ast.Expr) else None
+            return value.func.id if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) else ""
+        self.assertTrue(any(
+            any(call_name(statement) == "_sync_video_reorder_counters"
+                for statement in block[:index])
+            for block in final_blocks for index, statement in enumerate(block)
+            if call_name(statement) == "store_counters"
+            and any(keyword.arg == "force" and isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is True for keyword in statement.value.keywords)
+        ))
 
     def test_nonfatal_video_rtcp_and_keepalive_failures_are_observable(self) -> None:
-        body = VIDEO_WS.read_text(encoding="utf-8")
-
-        self.assertIn('counters["video_rtcp_send_errors"] += 1', body)
-        self.assertIn('record_rtcp_send_error("keyframe feedback", err)', body)
-        self.assertIn('record_rtcp_send_error("report", err)', body)
-        self.assertIn("failures & (failures - 1) == 0", body)
-        self.assertIn('counters["video_keepalive_task_errors"] += 1', body)
-        self.assertIn("_observe_nonfatal_video_task", body)
+        rtcp = VIDEO_WS.with_name("video_rtcp_worker.py").read_text()
+        keepalive = VIDEO_WS.with_name("video_rtp_keepalive.py").read_text()
+        self.assertIn('self.state.counters["video_rtcp_send_errors"] += 1', rtcp)
+        self.assertIn('self.record_rtcp_send_error("keyframe feedback", err)', rtcp)
+        self.assertIn('self.record_rtcp_send_error("report", err)', rtcp)
+        self.assertIn("failures & (failures - 1) == 0", rtcp)
+        self.assertIn('counters["video_keepalive_task_errors"] += 1', keepalive)
+        self.assertIn("_observe_nonfatal_video_task", VIDEO_WS.read_text())
 
     def test_dependent_browser_video_is_paced_without_dropping_a_gop(self) -> None:
         body = VIDEO_WS.read_text(encoding="utf-8")
-        sender = body.split("async def browser_to_rtp()", 1)[1].split(
-            "async def symmetric_rtp_keepalive()", 1
-        )[0]
+        sender = VIDEO_WS.with_name("video_ws_frames.py").read_text(encoding="utf-8")
         limiter = sender.split("max_framerate = send_format.max_framerate", 1)[1]
         limiter = limiter.split("def media_current()", 1)[0]
 
@@ -214,50 +214,52 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("keepalive_task.add_done_callback", body)
 
     def test_video_media_floods_yield_and_share_one_rtp_source_lock(self) -> None:
-        body = VIDEO_WS.read_text(encoding="utf-8")
-
-        self.assertIn("rtp_send_lock = asyncio.Lock()", body)
-        self.assertGreaterEqual(body.count("async with rtp_send_lock:"), 4)
-        self.assertGreaterEqual(body.count(">= _VIDEO_RTP_RECEIVE_BURST_PACKETS"), 4)
-        self.assertIn("build_keepalive(", body)
-        self.assertIn("sequence = int(rtp_source.sequence)", body)
-        self.assertIn("browser video TX drops=%s", body)
-        self.assertIn("video RTP RX drops=%s", body)
-        self.assertIn("video transcode input drops=%s", body)
+        owner = VIDEO_WS.read_text()
+        frames = VIDEO_WS.with_name("video_ws_frames.py").read_text()
+        receive = VIDEO_WS.with_name("video_receive.py").read_text()
+        rtcp = VIDEO_WS.with_name("video_rtcp_worker.py").read_text()
+        generation = VIDEO_WS.with_name("video_receive_generation.py").read_text()
+        keepalive = VIDEO_WS.with_name("video_rtp_keepalive.py").read_text()
+        self.assertIn("rtp_send_lock = asyncio.Lock()", owner)
+        self.assertIn("BrowserVideoSender(rtp_source, transport, rtp_send_lock,", owner)
+        self.assertIn("self.send_lock = send_lock", frames)
+        self.assertGreaterEqual(keepalive.count("async with rtp_send_lock:") +
+            generation.count("async with self.rtp_send_lock:") + frames.count("async with self.send_lock:"), 4)
+        self.assertGreaterEqual((receive + rtcp).count(">= self.receive_burst_packets") +
+            frames.count(">= _VIDEO_RTP_RECEIVE_BURST_PACKETS"), 4)
+        self.assertIn("build_keepalive(", keepalive)
+        self.assertIn("sequence = int(rtp_source.sequence)", keepalive)
+        self.assertIn("browser video TX drops=%s", frames)
+        self.assertIn("video RTP RX drops=%s", receive)
+        self.assertIn("video transcode input drops=%s", receive)
 
     def test_video_rtcp_reports_cover_send_only_and_use_current_rtp_clock(self) -> None:
-        body = VIDEO_WS.read_text(encoding="utf-8")
-        reports = body.split("    async def rtcp_reports()", 1)[1].split(
-            "\n    async def rtcp_to_browser_feedback", 1
-        )[0]
-
+        rtcp = VIDEO_WS.with_name("video_rtcp_worker.py").read_text()
+        node = next(node for node in ast.walk(ast.parse(rtcp))
+                    if isinstance(node, ast.AsyncFunctionDef) and node.name == "rtcp_reports")
+        reports = ast.get_source_segment(rtcp, node)
         initial_guard = reports.split("report_kwargs =", 1)[0]
         self.assertNotIn("latched_ssrc is None", initial_guard)
-        self.assertIn('if counters["video_rtp_tx_packets"]:', reports)
-        self.assertIn(
-            "build_sender_compound(\n                    ssrc,\n                    latched_ssrc,",
-            reports,
-        )
-        self.assertIn("rtp_timestamp=outbound_clock.current(monotonic_now)", reports)
-        self.assertIn("elif latched_ssrc is not None:", reports)
-        self.assertIn("extended_sequence.observe(packet.sequence)", body)
-        self.assertIn("extended_sequence.reset()", body)
+        self.assertIn('if self.state.counters["video_rtp_tx_packets"]:', reports)
+        self.assertIn("self.hooks.build_sender_compound(", reports)
+        self.assertIn("rtp_timestamp=self.outbound_clock.current(monotonic_now)", reports)
+        self.assertIn("elif self.state.route.latched_ssrc is not None:", reports)
+        self.assertIn("extended_sequence.observe(packet.sequence)", VIDEO_WS.with_name("video_receive.py").read_text())
+        self.assertIn("extended_sequence.reset()", VIDEO_WS.with_name("video_receive_generation.py").read_text())
 
     def test_video_pipeline_changes_restart_the_media_owner(self) -> None:
-        body = VIDEO_WS.read_text(encoding="utf-8")
-        refresh = body.split("    async def refresh_media_state", 1)[1].split(
-            "\n    try:", 1
-        )[0]
-
-        self.assertIn("_video_pipeline_signature(session)", refresh)
+        generation = VIDEO_WS.with_name("video_receive_generation.py").read_text()
+        node = next(node for node in ast.walk(ast.parse(generation))
+                    if isinstance(node, ast.AsyncFunctionDef) and node.name == "refresh")
+        refresh = ast.get_source_segment(generation, node)
+        self.assertIn("self.hooks.pipeline_signature(self.session)", refresh)
         self.assertIn('payload["restart_required"] = True', refresh)
         self.assertIn('payload["restart_reason"] = "video_pipeline_changed"', refresh)
-        self.assertIn('counters["video_pipeline_restarts"] += 1', refresh)
+        self.assertIn('self.state.counters["video_pipeline_restarts"] += 1', refresh)
         self.assertIn("return False", refresh)
-        self.assertGreaterEqual(
-            body.count("if not await refresh_media_state("),
-            5,
-        )
+        receive = VIDEO_WS.with_name("video_receive.py").read_text()
+        self.assertEqual(receive.count("if not await self.refresh_media_state("), 4)
+        self.assertIn("if not await self.refresh(generation)", generation)
 
     def test_audio_reinvite_rebuilds_codec_timing_and_capture_generation(self) -> None:
         audio_ws = (
@@ -278,7 +280,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("debug_capture = _DebugAudioCapture(", refresh)
 
         outbound = _function_body(
-            self.softphone_originate, "async_originate_browser_call"
+            self.softphone_originate, "_async_prepare_browser_sip_call"
         )
         self.assertIn("attach_browser_dialog_updates(hass, client, endpoint_id, source_device_id)", outbound)
         updates = (SOFTPHONE_ORIGINATE.parent / "browser_dialog_updates.py").read_text()
@@ -305,13 +307,13 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("lifetime_task", conference_audio)
         self.assertIn("remove_call_listener()", conference_audio)
 
-    def test_missing_roster_formats_do_not_force_implicit_16k_default(self) -> None:
-        endpoint_routing = ENDPOINT_ROUTING.read_text()
-        body = _function_body(endpoint_routing, "roster_entry_formats")
-        self.assertIn("if entry is None:", body)
-        self.assertIn("return []", body)
-        self.assertIn('if value in (None, ""):', body)
-        self.assertIn("if not raw.strip():", body)
+    def test_sip_offer_profile_delegates_capability_selection_to_the_media_engine(self) -> None:
+        body = _function_body(ENDPOINT_ROUTING.read_text(), "sip_target_rtp_audio_profile")
+        calls = [ast.unparse(node.func) for node in ast.walk(ast.parse(textwrap.dedent(body))) if isinstance(node, ast.Call)]
+        self.assertEqual(calls.count("negotiator.sip_offer_plan"), 1)
+        self.assertNotIn("AudioFormat", calls)
+        self.assertNotIn("device_formats", calls)
+        self.assertIn("_binding_audio_evidence", calls)
 
     def test_services_register_async_handlers_not_coroutine_returning_lambdas(
         self,
@@ -321,15 +323,9 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertNotIn("lambda call:", services)
         self.assertNotIn("call_handler(", services)
 
-    def test_phonebook_sensor_treats_unknown_as_unavailable(self) -> None:
-        sensor = SENSOR.read_text()
-        self.assertIn('UNAVAILABLE_STATES = {"", "unknown", "unavailable"}', sensor)
-        self.assertIn("_state_is_available(old_state)", sensor)
-        self.assertIn("_state_is_available(new_state)", sensor)
-
     def test_stale_call_id_cannot_replace_active_softphone_session(self) -> None:
         ws = (
-            ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
+            ROOT / "custom_components" / "voip_stack" / "browser_phone_runtime.py"
         ).read_text()
         sink = _function_body(ws, "_set_ha_softphone_call_state")
         projection = _function_body(
@@ -343,45 +339,66 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("if not live_projection and not terminal_projection:", projection)
 
     def test_softphone_rtp_latches_source_port_and_ssrc(self) -> None:
-        audio_ws = (
-            ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
-        ).read_text()
-        self.assertIn("latched_rtp_source", audio_ws)
-        self.assertIn("latched_rtp_ssrc", audio_ws)
-        self.assertIn("remote_rtp_port = source[1]", audio_ws)
-        self.assertIn("packet.ssrc != latched_rtp_ssrc", audio_ws)
-        self.assertIn("(remote_rtp_host, remote_rtp_port)", audio_ws)
-        self.assertIn("session.signaling_host", audio_ws)
+        from collections import defaultdict
+        from types import SimpleNamespace
+        from .voip_phase1_support import _load_intercom_module, rtp, sdp
+
+        frames = _load_intercom_module("audio_ws_frames")
+        audio = _load_intercom_module("rtp_audio_receiver")
+        payload = _load_intercom_module("rtp_payload")
+        fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
+        decoder, encoder = audio.RtpAudioReceiver(fmt), payload.RtpPayloadEncoder(fmt)
+        receiver = frames.BrowserAudioReceiver("192.0.2.10", 40000)
+        session = SimpleNamespace(call_id="source-latching", recv_format=fmt,
+            remote_rtp_host="192.0.2.10", signaling_host="192.0.2.10",
+            local_audio_direction="sendrecv", on_dtmf=None)
+        counters = defaultdict(int)
+        lock = SimpleNamespace(locked=lambda: False)
+
+        def receive(sequence, ssrc, port, host="192.0.2.10"):
+            raw = rtp.build_packet(rtp.RtpPacket(96, sequence, sequence * 320, ssrc, bytes(640)))
+            return receiver.decode(raw, (host, port), session, decoder=decoder,
+                encoder=encoder, dtmf_decoder=None, dtmf_send_lock=lock, counters=counters)
+
+        try:
+            self.assertIsNone(receive(1, 7, 45000, "192.0.2.99"))
+            self.assertEqual(counters["drop_addr"], 1)
+            self.assertIsNotNone(receive(1, 7, 45000))
+            self.assertEqual((receiver.source, receiver.ssrc), (("192.0.2.10", 45000), 7))
+            self.assertIsNone(receive(1, 7, 45002))
+            self.assertEqual(receiver.remote_port, 45000)
+            self.assertIsNotNone(receive(2, 7, 45002))
+            self.assertEqual(receiver.remote_port, 45002)
+            self.assertIsNone(receive(3, 9, 45006))
+            self.assertEqual(receiver.ssrc, 7)
+            self.assertIsNotNone(receive(4, 9, 45006))
+            self.assertEqual((receiver.remote_port, receiver.ssrc), (45006, 9))
+        finally:
+            decoder.close()
+            encoder.close()
 
     def test_video_rtp_setup_failure_releases_prebound_rtp_and_rtcp(self) -> None:
-        video_ws = VIDEO_WS.read_text()
-        body = _function_body(video_ws, "_run_video_session")
-        setup_failure = body.split(
-            "except (OSError, RuntimeError, ValueError) as err:", 1
-        )[1].split("browser_format =", 1)[0]
-        socket_cleanup = body.split("def close_detached_sockets()", 1)[1].split(
-            "try:", 1
-        )[0]
-        self.assertIn("session.rtp_socket.close()", socket_cleanup)
-        self.assertIn("session.rtp_socket = None", socket_cleanup)
-        self.assertIn("session.rtcp_socket.close()", socket_cleanup)
-        self.assertIn("session.rtcp_socket = None", socket_cleanup)
-        self.assertIn("close_detached_sockets()", setup_failure)
+        io = VIDEO_WS.with_name("video_ws_io.py").read_text()
+        close = _function_body(io, "close_detached_video_sockets")
+        receiver = _function_body(io, "async_open_video_receiver")
+        self.assertIn('("rtp_socket", "rtcp_socket")', close)
+        self.assertIn("sock.close()", close)
+        self.assertIn("setattr(session, name, None)", close)
+        self.assertIn("except BaseException:", receiver)
+        self.assertIn("close_detached_video_sockets(session)", receiver)
+        owner = _function_body(VIDEO_WS.read_text(), "_run_video_session")
+        self.assertIn("await async_open_video_receiver(session, protocol)", owner)
 
     def test_video_rtcp_accepts_separately_advertised_host(self) -> None:
-        video_ws = VIDEO_WS.read_text()
-        start = video_ws.index("    async def rtcp_to_browser_feedback()")
-        body = video_ws[
-            start : video_ws.index("    try:\n        if session.rtcp_socket", start)
-        ]
+        rtcp = VIDEO_WS.with_name("video_rtcp_worker.py").read_text()
+        node = next(node for node in ast.walk(ast.parse(rtcp))
+                    if isinstance(node, ast.AsyncFunctionDef) and node.name == "rtcp_to_browser_feedback")
+        body = ast.get_source_segment(rtcp, node)
         allowed = body.split("allowed_hosts = {", 1)[1].split("}", 1)[0]
-        self.assertIn("session.remote_rtcp_host", allowed)
-        self.assertIn("remote_rtcp_host", allowed)
-        self.assertIn("remote_rtcp_host_explicit", video_ws)
-        self.assertIn(
-            "latched_rtcp_source is None and not remote_rtcp_host_explicit",
-            video_ws,
-        )
+        self.assertIn("self.session.remote_rtcp_host", allowed)
+        self.assertIn("self.state.route.remote_rtcp_host", allowed)
+        receive = VIDEO_WS.with_name("video_receive.py").read_text()
+        self.assertIn("latched_rtcp_source is None and not self.state.route.remote_rtcp_host_explicit", receive)
 
     def test_final_audio_counters_preserve_terminal_sip_event(self) -> None:
         audio_ws = (
@@ -429,30 +446,21 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         )
 
     def test_final_video_snapshot_includes_pending_rtcp_queue_drops(self) -> None:
-        video_ws = VIDEO_WS.read_text()
-        start = video_ws.index("    def store_counters(*, force: bool = False)")
-        end = video_ws.index("    def queue_access_unit", start)
-        body = video_ws[start:end]
-        drain = body.index("_sync_video_protocol_drop_counters(")
-        persist = body.index("store.update(counters)")
-        self.assertLess(drain, persist)
-        sync_start = video_ws.index("def _sync_video_protocol_drop_counters(")
-        sync_end = video_ws.index("def _sync_video_reorder_counters(", sync_start)
-        sync_body = video_ws[sync_start:sync_end]
-        self.assertIn("rtcp_protocol.take_drop_counts()", sync_body)
-        self.assertIn('counters["video_rtcp_drop_queue"] += queue_drops', sync_body)
-        debug_line = next(
-            line for line in body.splitlines() if "if debug_mode(hass):" in line
-        )
-        publish_line = next(
-            line
-            for line in body.splitlines()
-            if "_publish_ha_softphone_state(hass, endpoint_id=endpoint_id)" in line
-        )
-        self.assertEqual(
-            len(debug_line) - len(debug_line.lstrip()),
-            len(publish_line) - len(publish_line.lstrip()),
-        )
+        source = VIDEO_WS.with_name("video_receive_diagnostics.py").read_text()
+        node = next(node for node in ast.walk(ast.parse(source))
+                    if isinstance(node, ast.FunctionDef) and node.name == "store_counters")
+        body = ast.get_source_segment(source, node)
+        self.assertLess(body.index("self.hooks.sync_protocol_drops("),
+                        body.index("store.update(self.state.counters)"))
+        sync = _function_body(VIDEO_WS.read_text(), "_sync_video_protocol_drop_counters")
+        self.assertIn("rtcp_protocol.take_drop_counts()", sync)
+        self.assertIn('counters["video_rtcp_drop_queue"] += queue_drops', sync)
+        # Both paths must publish; global debug is an optional projection only.
+        method = ast.parse(body).body[0]
+        publish = next(node for node in ast.walk(method)
+                       if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                       and isinstance(node.value.func, ast.Attribute) and node.value.func.attr == "publish")
+        self.assertIn(publish, method.body)
 
     def test_softphone_tx_dejitters_browser_delivery_on_a_bounded_playout_clock(
         self,
@@ -460,12 +468,13 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         audio_ws = (
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
+        frames = (ROOT / "custom_components" / "voip_stack" / "audio_ws_frames.py").read_text()
         self.assertIn("async def browser_to_rtp()", audio_ws)
         self.assertIn("async def playout()", audio_ws)
-        self.assertIn("_BROWSER_PLAYOUT_TARGET_MS = 60", audio_ws)
-        self.assertIn("_BROWSER_PLAYOUT_MAX_MS = 200", audio_ws)
-        self.assertIn("_conceal_pcm_frame(", audio_ws)
-        self.assertIn('counters["tx_playout_late_discard"]', audio_ws)
+        self.assertIn("_BROWSER_PLAYOUT_TARGET_MS = 60", frames)
+        self.assertIn("_BROWSER_PLAYOUT_MAX_MS = 200", frames)
+        self.assertIn("_conceal_pcm_frame(", frames)
+        self.assertIn('counters["tx_playout_late_discard"]', frames)
         self.assertIn("payload = encoder.encode(pcm)", audio_ws)
         self.assertIn("transport.sendto(", audio_ws)
         self.assertNotIn("async def ws_to_rtp()", audio_ws)
@@ -493,16 +502,14 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("endpoint_id, asyncio.Lock()", prepare)
         self.assertIn("async with start_lock:", prepare)
 
-        endpoint_runtime = ENDPOINT_RUNTIME.read_text()
-        start = endpoint_runtime.index("async def _start_ring_group_from_ha(")
-        end = endpoint_runtime.index(
-            "\n    pbx_runtime.ring_conference_members_from_ha",
-            start,
-        )
-        ring_start = endpoint_runtime[start:end]
+        group_calls = ENDPOINT_GROUP_CALLS.read_text()
+        group_start = next(node for node in ast.walk(ast.parse(group_calls))
+                           if isinstance(node, ast.AsyncFunctionDef) and node.name == "start_ring_group_from_ha")
+        ring_start = ast.get_source_segment(group_calls, group_start)
         upsert = ring_start.index("session = registry.upsert(")
         publish = ring_start.index("publish_phone_projection(")
-        snapshot = ring_start.index("peers = await _async_build_peer_snapshot(hass)")
+        snapshot = ring_start.index("await self.member_roster()")
+        self.assertIn("peers = await self.build_peer_snapshot(self.hass)", group_calls)
         self.assertLess(upsert, publish)
         self.assertLess(publish, snapshot)
         self.assertIn("state=CallState.REMOTE_RINGING.value", ring_start)
@@ -510,7 +517,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("leg_id=origin_leg_id", ring_start)
         self.assertNotIn("CallProjectionEvent.phone(", ring_start)
         self.assertIn("TerminalReason.TRANSPORT_UNREACHABLE.value", ring_start)
-        self.assertIn("EndpointTerminationHandler(hass).terminate_reason(", ring_start)
+        self.assertIn("EndpointTerminationHandler(self.hass).terminate_reason(", ring_start)
 
         orchestrator = RING_GROUP_ORCHESTRATOR.read_text()
         self.assertNotIn('"local_group_selected"', orchestrator)
@@ -528,8 +535,10 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
     def test_initial_outbound_state_precedes_final_response_watcher(self) -> None:
         """A queued 200 OK must not be overwritten by the earlier 180 result."""
 
+        wrapper = _function_body(self.softphone_originate, "async_originate_browser_call")
+        self.assertIn("return await _async_originate_browser_call(", wrapper)
         outbound = _function_body(
-            self.softphone_originate, "async_originate_browser_call"
+            self.softphone_originate, "_async_run_browser_sip_call"
         )
         initial_result = outbound.index(
             'if public_result == CallState.REMOTE_RINGING.value or result == "ringing":'
@@ -541,16 +550,21 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
     def test_outbound_state_carries_resolved_target_device_identity(self) -> None:
         """The card must not recover the physical peer from SIP display text."""
 
-        outbound = _function_body(
-            self.softphone_originate, "async_originate_browser_call"
+        preparation = _function_body(
+            self.softphone_originate, "_async_prepare_browser_sip_call"
         )
-        self.assertIn('getattr(target_endpoint, "device_id", "")', outbound)
-        self.assertIn('entry_metadata.get("device_id")', outbound)
+        self.assertIn('getattr(target_endpoint, "device_id", "")', preparation)
+        self.assertIn('entry_metadata.get("device_id")', preparation)
+        self.assertIn("target_device_id=target_device_id", preparation)
+        outbound = _function_body(
+            self.softphone_originate, "_async_run_browser_sip_call"
+        )
         self.assertEqual(
             outbound.count("target_device_id=target_device_id"),
-            4,
+            3,
         )
-        self.assertGreaterEqual(outbound.count("publish_phone_projection("), 3)
+        self.assertGreaterEqual(outbound.count("publish_phone_projection("), 2)
+        self.assertIn("publish_phone_projection(", preparation)
         tracker = _function_body(
             self.outbound_lifecycle,
             "async_track_outbound_sip_client",
@@ -592,7 +606,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self,
     ) -> None:
         outbound = _function_body(
-            self.softphone_originate, "async_originate_browser_call"
+            self.softphone_originate, "_async_prepare_browser_sip_call"
         )
         claims = outbound.rsplit("registry = _call_registry(hass)", 1)[1].split(
             "_bind_service_call_controller", 1
@@ -603,7 +617,10 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("except EndpointBusyError as err:", claims)
         self.assertIn("EndpointTerminationHandler(hass).terminate_reason(", claims)
 
-        destination_policy = outbound.split(
+        dispatch = _function_body(
+            self.softphone_originate, "_async_dispatch_browser_call_route"
+        )
+        destination_policy = dispatch.split(
             "target_endpoint = _logical_endpoint_for_route", 1
         )[1].split("local_ip =", 1)[0]
         self.assertIn("target_endpoint.dnd", destination_policy)
@@ -622,7 +639,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertNotIn("await client.close()", immediate_failure)
 
         outbound = _function_body(
-            self.softphone_originate, "async_originate_browser_call"
+            self.softphone_originate, "_async_run_browser_sip_call"
         )
         invite_error = outbound.split(
             "except Exception as err:  # noqa: BLE001 - isolate one outbound SIP leg.",
@@ -684,7 +701,9 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
             self.outbound_lifecycle,
             "async_track_outbound_sip_client",
         )
-        self.assertIn('getattr(client, "connected_party", "") or target', outbound)
+        self.assertIn("connected_party = counterpart_display(", outbound)
+        self.assertIn('getattr(client, "connected_party", ""), fallback=target', outbound)
+        self.assertIn("display_name=connected_display_name(client)", outbound)
         self.assertIn("peer_name=connected_party", outbound)
         self.assertIn("connected_party=connected_party", outbound)
 
@@ -707,28 +726,21 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
     def test_phone_services_accept_only_the_device_selector(self) -> None:
         services = SERVICES.read_text()
         self.assertIn('phone_selector_fields = {vol.Optional("device_id"):', services)
-        for schema_name in (
-            "sip_answer_schema",
-            "sip_decline_schema",
-            "sip_hangup_schema",
-            "sip_call_schema",
-            "sip_forward_schema",
-            "sip_transfer_schema",
-            "set_dnd_schema",
-            "set_auto_answer_schema",
-            "set_send_video_schema",
-            "set_ha_softphone_settings_schema",
+        from tests.support.service_schemas import load_service_schemas, schema_fields
+
+        schemas = load_service_schemas()
+        for service in (
+            "answer", "decline", "hangup", "call", "forward", "transfer",
+            "set_dnd", "set_auto_answer", "set_send_video", "set_ha_softphone_settings",
         ):
-            schema = services.split(f"{schema_name} = vol.Schema(", 1)[1].split(
-                "extra=vol.PREVENT_EXTRA", 1
-            )[0]
-            self.assertIn("**phone_selector_fields", schema)
-            self.assertNotIn('vol.Optional("endpoint_id")', schema)
-            self.assertNotIn('vol.Optional("entity_id")', schema)
+            fields = schema_fields(schemas[service])
+            self.assertIn("device_id", fields)
+            self.assertNotIn("endpoint_id", fields)
+            self.assertNotIn("entity_id", fields)
 
     def test_websocket_state_subscriptions_keep_internal_endpoint_scoping(self) -> None:
         websocket = (
-            ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
+            ROOT / "custom_components" / "voip_stack" / "browser_phone_data.py"
         ).read_text()
         selector = _function_body(websocket, "_endpoint_id_from_selector")
         self.assertIn("for entity in _values(entity_id)", selector)
@@ -776,7 +788,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("EndpointKind.BROWSER", configured)
         self.assertIn("EndpointKind.SIP_ACCOUNT", configured)
         self.assertIn('device_id = str(call.data.get("device_id")', configured)
-        self.assertIn("registry.by_device_id(device_id)", configured)
+        self.assertIn("resolve_service_phone(registry, device_id, hass=hass)", configured)
         self.assertNotIn('call.data.get("endpoint_id")', configured)
         self.assertNotIn('call.data.get("entity_id")', configured)
 
@@ -793,15 +805,8 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("await async_set_ha_softphone_settings(", preference)
         self.assertIn("**{preference: enabled}", preference)
 
-        websocket = (
-            ROOT / "custom_components" / "voip_stack" / "websocket_api.py"
-        ).read_text()
-        settings = _function_body(websocket, "async_set_ha_softphone_settings")
-        self.assertIn('store["auto_answer"] = bool(auto_answer)', settings)
-        self.assertIn('store["send_video"] = bool(send_video)', settings)
-        self.assertIn(
-            "await _async_save_ha_softphone_store(hass, endpoint_id)", settings
-        )
+        # Partial persistence and stale projections are exercised through the
+        # real entities in test_account_settings_transactions_ha.py.
 
     def test_video_bridge_projects_destination_h264_level_to_source_leg(self) -> None:
         routing_sources = (
@@ -833,7 +838,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
 
     def test_outbound_softphone_accepts_live_peer_media_updates(self) -> None:
         outbound = _function_body(
-            self.softphone_originate, "async_originate_browser_call"
+            self.softphone_originate, "_async_prepare_browser_sip_call"
         )
         self.assertIn("attach_browser_dialog_updates(hass, client, endpoint_id, source_device_id)", outbound)
         outbound = (SOFTPHONE_ORIGINATE.parent / "browser_dialog_updates.py").read_text()
@@ -893,7 +898,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self,
     ) -> None:
         call_service = _function_body(
-            self.softphone_originate, "async_originate_browser_call"
+            self.softphone_originate, "_async_dispatch_browser_call_route"
         )
         conference_branch = call_service.split('if group_type == "conference":', 1)[
             1

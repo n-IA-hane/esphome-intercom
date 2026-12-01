@@ -1,14 +1,9 @@
-"""Home Assistant device helpers for logical phone endpoints.
-
-VoIP Stack owns virtual browser and registrar-account phones, so those are
-represented by ``DeviceEntryType.SERVICE`` devices.  ESPHome phones already
-have a physical device owned by the ESPHome config entry; this module only
-resolves that device and deliberately never adopts or mutates it.
-"""
+"""Native Home Assistant service devices for VoIP Stack phone accounts."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -36,12 +31,59 @@ def enum_value(value: object) -> str:
 
 def is_managed_endpoint(endpoint: PhoneEndpoint) -> bool:
     """Return whether VoIP Stack owns the endpoint's HA device."""
-    return enum_value(endpoint.kind) in MANAGED_ENDPOINT_KINDS
+    return enum_value(endpoint.kind) in MANAGED_ENDPOINT_KINDS or bool(endpoint.account_device_id)
 
 
 def endpoint_device_identifier(endpoint_id: str) -> str:
     """Return the stable Device Registry identifier for a logical phone."""
     return f"{ENDPOINT_DEVICE_PREFIX}{str(endpoint_id).strip()}"
+
+
+def account_device_id_for_endpoint(hass: HomeAssistant, entry: ConfigEntry, endpoint_id: str) -> str:
+    """Recover an account's native service device when rebuilding an offline ESP endpoint."""
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, endpoint_device_identifier(endpoint_id)), entry.entry_id
+    )
+    return device.id if device is not None else ""
+
+
+def selection_device_refs(hass, entry, identities, *, groups=()):
+    """Project existing HA registry devices onto this entry's allowed references."""
+    devices = dr.async_get(hass)
+    endpoints = getattr(getattr(entry, "runtime_data", None), "endpoints", None)
+    result = {}
+    for identity in identities:
+        endpoint = endpoints.get(identity) if endpoints is not None else None
+        device_id = (endpoint.account_device_id or endpoint.device_id) if endpoint else ""
+        device = devices.async_get(device_id) if device_id else None
+        if device is None:
+            device = devices.async_get_device_by_identifier((DOMAIN, endpoint_device_identifier(identity)), entry.entry_id)
+        if device is not None and not device.disabled_by:
+            result[device.id] = identity
+    for identity in groups:
+        device = devices.async_get_device_by_identifier((DOMAIN, f"group:{identity}"), entry.entry_id)
+        if device is not None and not device.disabled_by:
+            result[device.id] = identity
+    return result
+
+
+def selection_device_picker(hass, refs):
+    """Offer devices matching the products represented by the supplied registry IDs."""
+    from homeassistant.helpers.selector import DeviceSelector
+
+    devices = dr.async_get(hass)
+    filters = []
+    for identity in refs:
+        device = devices.async_get(identity)
+        # HA filters the picker by product. Only this entry's mapped device IDs are accepted.
+        config = hass.config_entries.async_get_entry(device.config_entry_id)
+        match = {key: value for key, value in (
+            ("integration", config.domain if config else None),
+            ("manufacturer", device.manufacturer), ("model", device.model), ("model_id", device.model_id),
+        ) if value}
+        if match not in filters:
+            filters.append(match)
+    return DeviceSelector({"filter": filters})
 
 
 def endpoint_config_subentry_id(
@@ -55,26 +97,33 @@ def endpoint_config_subentry_id(
     return registry.subentry_ids.get(str(endpoint_id or "").strip())
 
 
-def endpoint_device_info(endpoint: PhoneEndpoint) -> DeviceInfo | None:
-    """Return DeviceInfo for integration-owned phones only.
-
-    Returning ``None`` for ESPHome endpoints is intentional.  Supplying its
-    identifiers from this integration would make Home Assistant add the VoIP
-    Stack config entry to the ESPHome-owned device.
-    """
-    if not is_managed_endpoint(endpoint):
-        return None
-    model = BROWSER_PHONE_DEVICE_MODEL
-    if enum_value(endpoint.kind) == "sip_account":
-        model = SIP_ACCOUNT_DEVICE_MODEL
-    return DeviceInfo(
-        identifiers={(DOMAIN, endpoint_device_identifier(endpoint.endpoint_id))},
-        name=endpoint.name,
+def account_device_info(endpoint_id: str, name: str, *, hardware_device_id: str = "") -> DeviceInfo:
+    """Use the same stable service identity for every SIP line."""
+    info = DeviceInfo(
+        identifiers={(DOMAIN, endpoint_device_identifier(endpoint_id))},
+        name=name,
         manufacturer="VoIP Stack",
-        model=model,
+        model=SIP_ACCOUNT_DEVICE_MODEL,
+        model_id="esphome_sip_account" if hardware_device_id else "sip_account",
         sw_version=INTEGRATION_VERSION,
         entry_type=DeviceEntryType.SERVICE,
     )
+    if hardware_device_id:
+        info["configuration_url"] = f"homeassistant://config/devices/device/{quote(hardware_device_id, safe='')}"
+    else:
+        info["configuration_url"] = (
+            "homeassistant://voip-stack-popup?endpoint_id="
+            f"{quote(endpoint_id, safe='')}"
+        )
+    return info
+
+
+def endpoint_device_info(endpoint: PhoneEndpoint) -> DeviceInfo | None:
+    """Associate PBX entities with the SIP account service device, when present."""
+    if not is_managed_endpoint(endpoint):
+        return None
+    return account_device_info(endpoint.endpoint_id, endpoint.name,
+                               hardware_device_id=endpoint.device_id if endpoint.account_device_id else "")
 
 
 @callback
@@ -86,9 +135,8 @@ def async_ensure_endpoint_device(
 ) -> DeviceEntry | None:
     """Resolve or create the HA device for ``endpoint``.
 
-    ESPHome devices are returned by their existing Device Registry ID and are
-    never passed to ``async_get_or_create``.  This keeps ownership with the
-    ESPHome config entry and avoids unsupported cross-integration merging.
+    A direct ESPHome phone has only its hardware device. For a managed phone
+    the PBX service device and the ESPHome hardware retain separate owners.
     """
     device_registry = dr.async_get(hass)
     if not is_managed_endpoint(endpoint):
@@ -104,8 +152,12 @@ def async_ensure_endpoint_device(
         ),
         **info,
     )
-    if registry is not None and str(getattr(endpoint, "device_id", "") or "") != device.id:
-        registry.update(endpoint.endpoint_id, device_id=device.id)
+    if registry is not None and not endpoint.account_device_id and endpoint.device_id != device.id:
+        hardware = device_registry.async_get(endpoint.device_id) if endpoint.device_id else None
+        if hardware is not None and hardware.config_entry_id != entry.entry_id:
+            registry.update(endpoint.endpoint_id, account_device_id=device.id)
+        else:
+            registry.update(endpoint.endpoint_id, device_id=device.id)
     return device
 
 

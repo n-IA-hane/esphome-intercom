@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 import contextlib
 import inspect
 from dataclasses import dataclass
@@ -24,6 +24,7 @@ class RouteAbortIntent:
     reason: str
     action: str = "terminate"
     sip_status: int = 0
+    sip_reason: str = ""
 
 
 @dataclass(slots=True)
@@ -37,7 +38,7 @@ class RouteAbortContext:
     resume_callee: str = ""
     resume_route_kind: str = ""
     transition_resume: bool = False
-    publish_resume: Callable[[], None] | None = None
+    publish_resume: Callable[[], bool | None | Awaitable[bool | None]] | None = None
     resume_owner: str = "ha_softphone"
     resume_state: str = "ringing"
 
@@ -51,6 +52,7 @@ async def async_abort_route(
     attempts = [
         attempt for attempt in context.attempts if attempt.client is not bridge_client
     ]
+    terminal = None
     try:
         take_pending_route(hass, call_id)
         if context.settle is not None:
@@ -90,8 +92,14 @@ async def async_abort_route(
             if context.publish_resume is not None:
                 result = context.publish_resume()
                 if inspect.isawaitable(result):
-                    await result
-            return True
+                    result = await result
+                if result is not False:
+                    return True
+                # A released receiver may now be busy or unavailable. The
+                # original source still needs the same terminal cleanup.
+                action = "terminate"
+            else:
+                return True
         if action == "cleanup":
             return False
 
@@ -107,15 +115,24 @@ async def async_abort_route(
                     response_status=status,
                 )
                 if media is not None and bool(media.get("final_response_sent", True))
-                else TerminationIntent.final_response(intent.reason, status)
+                else TerminationIntent.final_response(
+                    intent.reason, status, response_reason=intent.sip_reason,
+                )
             )
         else:
             terminal = (
-                TerminationIntent.final_response(intent.reason, intent.sip_status)
+                TerminationIntent.final_response(
+                    intent.reason, intent.sip_status, response_reason=intent.sip_reason,
+                )
                 if intent.sip_status
                 else TerminationIntent(intent.reason)
             )
-        await EndpointTerminationHandler(hass).terminate(call_id, terminal)
-        return False
     finally:
-        await async_cleanup_outbound_attempts([], attempts)
+        try:
+            await async_cleanup_outbound_attempts([], attempts)
+        finally:
+            # A terminating route worker cannot join itself. Drain its attempts
+            # before publishing terminal state, including caller cancellation.
+            if terminal is not None:
+                await EndpointTerminationHandler(hass).terminate(call_id, terminal)
+    return False

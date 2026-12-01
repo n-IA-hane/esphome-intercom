@@ -10,6 +10,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from .call_projection import publish_bridge_projection, publish_phone_projection
+from .counterpart_display import counterpart_display
 from .pbx_runtime import SipEndpointRuntime
 from .endpoint_session import (
     EndpointCallSession,
@@ -21,6 +22,7 @@ from .endpoint_session import (
 from .fsm import TerminalReason
 from .runtime_data import (
     require_runtime_data,
+    runtime_data,
 )
 from .session_cleanup import async_wait_for_cleanup
 
@@ -35,6 +37,8 @@ def project_session_termination(
     """Project one terminal session without taking lifecycle ownership."""
 
     metadata = session.metadata
+    runtime = runtime_data(hass)
+    directory = runtime.directory if runtime is not None else None
     phone_endpoint_ids = {
         str(metadata.get("endpoint_id") or "").strip(),
         *(
@@ -64,17 +68,18 @@ def project_session_termination(
         "origin": "remote" if remote else "self",
         "last_sip_event": event,
     }
-    for key in ("connected_party", "target_device_id", "sip_uri"):
+    for key in ("connected_party", "connected_uri", "connected_display_name", "caller_name", "target_device_id", "sip_uri"):
         if value := str(metadata.get(key) or ""):
             common[key] = value
     if intent.response_status:
         common["sip_status_code"] = intent.response_status
+    phone_projected = False
     for endpoint_id in phone_endpoint_ids:
         details = dict(staged_phone.get(endpoint_id) or {})
-        peer_name = str(
+        peer_name = counterpart_display(
             details.pop("peer_name", "")
             or (
-                session.callee
+                (metadata.get("connected_party") or session.callee)
                 if endpoint_id == metadata.get("source_endpoint_id")
                 else session.caller
                 if endpoint_id == metadata.get("dest_endpoint_id")
@@ -84,12 +89,16 @@ def project_session_termination(
                 else session.caller
                 if remote
                 else session.callee
-            )
+            ),
+            fallback=session.callee if endpoint_id == metadata.get("source_endpoint_id") else session.caller,
+            directory=directory,
+            updated=bool(metadata.get("connected_uri") and endpoint_id == metadata.get("source_endpoint_id")),
+            display_name=metadata.get("connected_display_name" if endpoint_id == metadata.get("source_endpoint_id") else "caller_name", ""),
         )
         direction = str(
             details.pop("direction", "") or metadata.get("direction") or ""
         )
-        publish_phone_projection(
+        phone_projected = publish_phone_projection(
             hass,
             session,
             endpoint_id,
@@ -97,15 +106,19 @@ def project_session_termination(
             peer_name=peer_name,
             direction=direction or ("incoming" if remote else ""),
             **(common | details),
-        )
+        ) or phone_projected
+    # A phone already handed to another call cannot carry this old terminal.
+    # Keep that occurrence on the existing call event path without its cache.
     if metadata.get("bridge_dest_call_id") or (
-        not phone_endpoint_ids and session.route_kind
+        not phone_projected and session.route_kind
     ):
         publish_bridge_projection(
             hass,
             session,
             intent=intent,
-            peer_name=session.callee,
+            peer_name=counterpart_display(metadata.get("connected_party"), fallback=session.callee,
+                                          directory=directory, updated=bool(metadata.get("connected_uri")),
+                                          display_name=metadata.get("connected_display_name", "")),
             target=session.callee,
             terminal_reason=intent.reason,
             route_kind=session.route_kind,
@@ -120,6 +133,7 @@ def create_runtime_task(hass: HomeAssistant, coro: Coroutine[Any, Any, Any]) -> 
     task = hass.async_create_background_task(
         coro,
         "voip-stack-runtime",
+        eager_start=False,
     )
     tasks.add(task)
     task.add_done_callback(tasks.discard)
@@ -182,6 +196,14 @@ async def _async_stop_sip_endpoint(hass: HomeAssistant) -> None:
     registry = call_registry(hass)
     runtime = require_runtime_data(hass)
     pbx_runtime = runtime.sip
+
+    if pbx_runtime is not None:
+        leases = pbx_runtime.component("registrar_leases")
+        if leases is not None:
+            try:
+                await leases.async_close()
+            except Exception:
+                _LOGGER.exception("Could not persist SIP leases before shutdown")
 
     await cancel_runtime_tasks(hass)
     if pbx_runtime is not None:

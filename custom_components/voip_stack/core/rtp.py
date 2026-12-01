@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 import secrets
 import struct
 from typing import Protocol
+
+from .media.codecs import CODECS, OCTETS_PER_SAMPLE
 
 
 RTP_VERSION = 2
@@ -86,13 +90,27 @@ def audio_payload_size_limit(fmt: _AudioRtpFormat) -> int:
         encoding = str(fmt.encoding).strip().upper()
         sample_rate = int(fmt.sample_rate)
         channels = int(fmt.channels)
-        frame_ms = int(fmt.frame_ms)
+        frame_ms = float(fmt.frame_ms)
+        max_frame_ms = float(getattr(fmt, "max_frame_ms", 0) or 0)
     except (AttributeError, TypeError, ValueError) as err:
         raise RtpError("invalid RTP audio format") from err
-    if sample_rate <= 0 or channels <= 0 or frame_ms <= 0:
+    if sample_rate <= 0 or channels <= 0 or (frame_ms <= 0 and encoding != "CN"):
         raise RtpError("invalid RTP audio format")
+    # ptime is a preference; an explicit maxptime bounds accepted packet size.
+    # Retain the global RTP payload limit and the strict default without it.
+    frame_ms = max(frame_ms, max_frame_ms)
 
-    if encoding == "OPUS":
+    spec = CODECS.get(encoding)
+    if encoding == "CN":
+        from .comfort_noise import MAX_CN_PAYLOAD_BYTES
+
+        codec_limit = MAX_CN_PAYLOAD_BYTES
+    elif spec is not None and spec.frame_duration_ms and spec.max_frame_octets:
+        frames = frame_ms / spec.frame_duration_ms
+        if not math.isclose(frames, round(frames), abs_tol=1e-8):
+            raise RtpError("RTP audio ptime does not contain whole codec frames")
+        codec_limit = round(frames) * spec.max_frame_octets * channels
+    elif encoding == "OPUS":
         # RFC 6716 permits multiple same-duration frames in one Opus packet.
         # Bound the maximum frame count from negotiated ptime and include the
         # worst-case two-byte VBR length field per frame.
@@ -100,24 +118,16 @@ def audio_payload_size_limit(fmt: _AudioRtpFormat) -> int:
         frame_count = max(1, (frame_us + _MIN_OPUS_FRAME_US - 1) // _MIN_OPUS_FRAME_US)
         codec_limit = frame_count * (_MAX_OPUS_FRAME_BYTES + 2)
     else:
-        bytes_per_sample = {
-            "PCMA": 1,
-            "PCMU": 1,
-            "G722": 1,
-            "L16": 2,
-            # Dahua UAC endpoints label their vendor S16LE payload as
-            # PCM/16000.  It is profile-gated during SDP negotiation, but once
-            # selected it has the same two-octet sample envelope as L16.
-            "PCM": 2,
-            "L24": 3,
-        }.get(encoding)
+        bytes_per_sample = OCTETS_PER_SAMPLE.get(encoding)
         if bytes_per_sample is None:
             raise RtpError(f"unsupported RTP audio encoding {encoding or '<empty>'}")
         sample_numerator = sample_rate * frame_ms
-        if sample_numerator % 1000:
+        if not math.isclose(sample_numerator / 1000, round(sample_numerator / 1000), abs_tol=1e-8):
             raise RtpError("RTP audio ptime does not produce whole samples")
-        codec_limit = (sample_numerator // 1000) * channels * bytes_per_sample
-    return min(codec_limit, MAX_AUDIO_RTP_PAYLOAD_BYTES)
+        if spec is not None and round(sample_numerator / 1000) % spec.sample_quantum:
+            raise RtpError("RTP audio ptime ends inside a codeword/octet quantum")
+        codec_limit = round(sample_numerator / 1000) * channels * bytes_per_sample
+    return int(min(codec_limit, MAX_AUDIO_RTP_PAYLOAD_BYTES))
 
 
 def validate_audio_payload_size(payload: bytes, fmt: _AudioRtpFormat) -> None:
@@ -129,6 +139,193 @@ def validate_audio_payload_size(payload: bytes, fmt: _AudioRtpFormat) -> None:
             f"RTP audio payload too large for {fmt.encoding}/{fmt.sample_rate}/"
             f"{fmt.channels}/{fmt.frame_ms}ms: {len(payload)} bytes; max is {limit}"
         )
+    if fmt.encoding == "OPUS":
+        duration = opus_packet_duration_ms(payload)
+        maximum = float(getattr(fmt, "max_frame_ms", 0) or 120)
+        if duration > maximum:
+            raise RtpError(f"Opus packet duration {duration:g} ms exceeds maxptime {maximum:g} ms")
+    spec = CODECS.get(fmt.encoding)
+    if spec is not None and spec.pyav_decoder == "g726le":
+        quantum_bytes = spec.sample_quantum * spec.bits_per_sample // 8
+        if not payload or len(payload) % quantum_bytes:
+            raise RtpError("RTP audio payload ends inside a codeword/octet quantum")
+    elif fmt.encoding == "G723":
+        from .g723_codec import g723_frames
+
+        try:
+            g723_frames(payload)
+        except ValueError as error:
+            raise RtpError(str(error)) from error
+    elif fmt.encoding == "CN":
+        if not payload or payload[0] & 0x80 or 255 in payload[1:]:
+            raise RtpError("Invalid RFC 3389 comfort-noise payload")
+    elif fmt.encoding in {"L16", "L24", "PCM", "PCMA", "PCMU", "G722"}:
+        stride = (2 if fmt.encoding in {"L16", "PCM"} else 3 if fmt.encoding == "L24" else 1) * fmt.channels
+        if not payload or len(payload) % stride:
+            raise RtpError("RTP audio payload is empty or not sample-aligned")
+
+
+def opus_packet_duration_ms(payload: bytes) -> float:
+    """Validate RFC 6716 section 3 framing and return actual media duration."""
+    if not payload:
+        raise RtpError("empty Opus packet")
+    config, code = payload[0] >> 3, payload[0] & 3
+    frame_ms = ((10, 20, 40, 60)[config & 3] if config < 12 else
+                (10, 20)[config & 1] if config < 16 else
+                (2.5, 5, 10, 20)[config & 3])
+    offset, end = 1, len(payload)
+
+    def length():
+        nonlocal offset
+        if offset >= end:
+            raise RtpError("truncated Opus frame length")
+        first = payload[offset]
+        offset += 1
+        if first < 252:
+            return first
+        if offset >= end:
+            raise RtpError("truncated Opus two-byte frame length")
+        second = payload[offset]
+        offset += 1
+        return first + 4 * second
+
+    if code == 0:
+        sizes = [end - offset]
+    elif code == 1:
+        if (end - offset) % 2:
+            raise RtpError("unequal Opus CBR frame lengths")
+        sizes = [(end - offset) // 2] * 2
+    elif code == 2:
+        first = length()
+        sizes = [first, end - offset - first]
+    else:
+        if offset >= end:
+            raise RtpError("missing Opus frame count")
+        control = payload[offset]
+        offset += 1
+        count = control & 63
+        if not 1 <= count <= 48 or count * frame_ms > 120:
+            raise RtpError("invalid Opus frame count or duration")
+        padding = 0
+        if control & 64:
+            while True:
+                if offset >= end:
+                    raise RtpError("truncated Opus padding length")
+                value = payload[offset]
+                offset += 1
+                padding += 254 if value == 255 else value
+                if value != 255:
+                    break
+            end -= padding
+            if end < offset:
+                raise RtpError("Opus padding exceeds packet length")
+        if control & 128:
+            sizes = [length() for _ in range(count - 1)]
+            sizes.append(end - offset - sum(sizes))
+        else:
+            if (end - offset) % count:
+                raise RtpError("unequal Opus CBR frame lengths")
+            sizes = [(end - offset) // count] * count
+    if any(size < 0 or size > _MAX_OPUS_FRAME_BYTES for size in sizes):
+        raise RtpError("invalid Opus frame length")
+    duration = len(sizes) * frame_ms
+    if duration > 120:
+        raise RtpError("Opus packet duration exceeds 120 ms")
+    return duration
+
+
+def audio_payload_duration_ms(payload, fmt) -> float:
+    """Media duration from validated encoded data, independent of preferred ptime."""
+    if fmt.encoding == "OPUS":
+        return opus_packet_duration_ms(payload)
+    spec = CODECS.get(fmt.encoding)
+    if spec is not None and spec.octets_per_sample:
+        return len(payload) * 1000 / (spec.octets_per_sample * fmt.channels * fmt.sample_rate)
+    return fmt.frame_ms
+
+
+class RtpReceiveState:
+    """Bound duplicate history and validate a source change with two packets.
+
+    Callers validate the negotiated origin, payload mapping and media envelope
+    before admission. Returning sources need fresh consecutive packets, checked
+    against a bounded history rather than permanently banning a previous SSRC.
+    """
+
+    def __init__(self, *, window: int = 128) -> None:
+        self.ssrc: int | None = None
+        self.highest: int | None = None
+        self._seen: set[int] = set()
+        self._retired: dict[int, tuple[int | None, int | None, int | None]] = {}
+        self._timestamp: int | None = None
+        self._timestamp_rate: int | None = None
+        self._source_floor: int | None = None
+        self._candidate: tuple[int, int] | None = None
+        self._restart: int | None = None
+        self.window = window
+        self.changed = False
+        self.last_packet_valid = False
+
+    def admit(self, packet: RtpPacket, *, clock_rate: int | None = None) -> bool:
+        self.changed = False
+        self.last_packet_valid = False
+        if self.ssrc is None:
+            self.ssrc = packet.ssrc
+        elif packet.ssrc != self.ssrc:
+            previous = self._retired.get(packet.ssrc)
+            if previous is not None:
+                highest, timestamp, previous_rate = previous
+                if highest is not None and (packet.sequence - highest + 32768) % 65536 - 32768 <= 0:
+                    return False
+                if (timestamp is not None and previous_rate == clock_rate
+                        and (packet.timestamp - timestamp + 0x80000000) % 0x100000000 - 0x80000000 < 0):
+                    return False
+            if self._candidate != (packet.ssrc, (packet.sequence - 1) & 65535):
+                self._candidate = (packet.ssrc, packet.sequence)
+                return False
+            self._retired[self.ssrc] = (self.highest, self._timestamp, self._timestamp_rate)
+            self._retired.pop(packet.ssrc, None)
+            if len(self._retired) > 8:
+                del self._retired[next(iter(self._retired))]
+            self.ssrc = packet.ssrc
+            self.highest = previous[0] if previous is not None else None
+            self._source_floor = self.highest
+            self._seen.clear()
+            self._candidate = None
+            self._restart = None
+            self._timestamp = None
+            self._timestamp_rate = None
+            self.changed = True
+        sequence = packet.sequence
+        extended = sequence if self.highest is None else self.highest + (
+            (sequence - self.highest + 32768) % 65536 - 32768)
+        if self.highest is not None and abs(extended - self.highest) > 3000:
+            if self._restart != sequence:
+                self._restart = (sequence + 1) & 65535
+                return False
+            self.highest = extended
+            self._seen.clear()
+            self._restart = None
+            self.changed = True
+            self._source_floor = None
+        if self._source_floor is not None and extended <= self._source_floor:
+            return False
+        # Source/header-valid arrivals include media duplicates and late packets.
+        # They remain distinct from delivery admission for RFC 3550 accounting.
+        self.last_packet_valid = True
+        if extended in self._seen or (self.highest is not None and extended <= self.highest - self.window):
+            return False
+        if self.highest is None or extended >= self.highest:
+            self._timestamp = packet.timestamp
+            self._timestamp_rate = clock_rate
+        self.highest = max(extended, self.highest if self.highest is not None else extended)
+        self._seen.add(extended)
+        self._seen = {value for value in self._seen if value > self.highest - self.window}
+        return True
+
+    @property
+    def probation_ssrc(self):
+        return self._candidate[0] if self._candidate is not None else None
 
 
 def build_packet(packet: RtpPacket) -> bytes:
@@ -190,3 +387,10 @@ def next_sequence(sequence: int) -> int:
 
 def next_timestamp(timestamp: int, samples_per_frame: int) -> int:
     return (int(timestamp) + int(samples_per_frame)) & 0xFFFFFFFF
+
+
+def accepts_source_host(
+    source_host: str, *, current_host: str, advertised_host: str = "", signaling_host: str = ""
+) -> bool:
+    """Allow only negotiated media or the authenticated signaling flow host."""
+    return str(source_host) in {current_host, advertised_host, signaling_host}

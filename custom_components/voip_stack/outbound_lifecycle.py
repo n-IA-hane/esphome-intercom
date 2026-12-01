@@ -11,6 +11,7 @@ from homeassistant.exceptions import ServiceValidationError
 from .call_projection import publish_phone_projection
 from .const import HA_PEER_FALLBACK_NAME
 from .endpoint_lifecycle import call_registry
+from .counterpart_display import connected_display_name, counterpart_display
 from .endpoint_termination import EndpointTerminationHandler
 from .endpoint_session import (
     SipTerminationDisposition,
@@ -26,7 +27,7 @@ from .fsm import (
 )
 from .runtime_data import call_runtime_artifacts, endpoint_directory
 from .phone_policy_runtime import dispatch_phone_failure, phone_failure_destination
-from .websocket_api import _ha_softphone_store
+from .browser_phone_data import _ha_softphone_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +73,9 @@ def attach_outbound_connected_identity_state(
                 route_kind=session.route_kind,
                 connected_party=connected_party,
                 connected_uri=connected_uri,
+                connected_display_name=connected_display_name(client),
             )
+            session.update_metadata(connected_display_name=connected_display_name(client))
             publish_phone_projection(
                 hass, session, endpoint_id, peer_name=connected_party,
                     connected_party=connected_party,
@@ -99,6 +102,11 @@ def observe_outbound_call_result(registry, call_id: str, *, state: str, **metada
             generation=session.generation,
         )
         return session
+    if state == CallState.IN_CALL.value:
+        client = registry.sip_client_for(call_id)
+        if client is not None and client.connected_party:
+            metadata["connected_party"] = client.connected_party
+            metadata["connected_display_name"] = connected_display_name(client)
     return registry.upsert(call_id, state=state, owner="ha_softphone", **metadata)
 
 
@@ -184,14 +192,33 @@ async def async_track_outbound_sip_client(
             )
             final = "error"
         public_final = sip_public_state(final)
-        connected_party = str(
-            getattr(client, "connected_party", "") or target
-        ).strip()
+        connected_party = counterpart_display(
+            getattr(client, "connected_party", ""), fallback=target, endpoint=target_endpoint,
+            display_name=connected_display_name(client),
+        )
         if registry.sip_client_for(client.dialog_ids.call_id) is not client:
             # Hangup/replacement already revoked this watcher. A queued final
             # response must never resurrect a detached call in the HA store.
             return
         if public_final == CallState.IN_CALL.value and client.dialog is not None:
+            from .audio_rtcp import async_prepare_browser_rtcp
+            current_session = registry.get_session(client.dialog_ids.call_id)
+            if current_session is None or not current_session.live:
+                return
+            try:
+                await async_prepare_browser_rtcp(hass, current_session, client.dialog, client=client)
+            except (OSError, RuntimeError):
+                await terminator.terminate(client.dialog_ids.call_id,
+                    TerminationIntent.bye("audio_rtcp_start_failed"))
+                return
+            from .runtime_data import require_runtime_data
+            from .media_session_updates import commit_audio_session_update
+            audio = require_runtime_data(hass).media.sessions_for("audio").get(
+                (client.dialog_ids.call_id, endpoint_id))
+            if audio is not None:
+                commit_audio_session_update(audio, client.dialog,
+                    dtmf_payload_type=client.dialog.dtmf_payload_type,
+                    dtmf_events=client.dialog.dtmf_events)
             video_active = bool(
                 client.dialog.video_format is not None
                 and client.dialog.local_video_direction != "inactive"

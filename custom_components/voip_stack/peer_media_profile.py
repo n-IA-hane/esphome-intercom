@@ -1,12 +1,20 @@
-"""Resolve explicit contact choices separately from observed SIP identity."""
-
-from __future__ import annotations
+"""Translate contact-specific compatibility into neutral media policy."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from .core.codec_capabilities import supports_dahua_pcm
+from .core.media.capability import AnswerOrder, MediaCompatibility
+
+
+def legacy_pcm_compatibility(enabled: bool) -> MediaCompatibility:
+    """Preserve the existing opt-in PCM/16000 little-endian wire contract."""
+    return (MediaCompatibility(
+        optional_mappings=(("PCM", 16000, 1),),
+        payload_preferences=((("PCM", 16000, 1), 97),),
+        answer_order=AnswerOrder.PEER_IF_UNCONFIGURED,
+    ) if enabled else MediaCompatibility())
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +24,10 @@ class PeerMediaProfile:
     explicit_dahua: bool
     match_received_codec: bool = False
 
+    @property
+    def audio_compatibility(self) -> MediaCompatibility:
+        return legacy_pcm_compatibility(self.include_dahua_pcm)
+
 
 def resolve_peer_media_profile(
     metadata: Mapping[str, Any] | None,
@@ -23,9 +35,8 @@ def resolve_peer_media_profile(
 ) -> PeerMediaProfile:
     """Keep PCM opt-in independent of the Dahua video compatibility profile.
 
-    Registered contact metadata historically stores a detected profile for the
-    primary binding. A chosen binding's actual User-Agent takes precedence over
-    that derived value. Static contacts can explicitly select their profile.
+    A selected Contact's actual User-Agent outranks a previously detected
+    registration profile. Static contacts can explicitly select their profile.
     """
     metadata = metadata or {}
     user_agent = str(

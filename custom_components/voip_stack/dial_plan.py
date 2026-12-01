@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterable, Mapping
 
 from .dial_fork import ForkStrategy
+from . import ringing_policy
 from .roster import RosterEntry, find_entry
 from .core.sip import parse_sip_uri
 
@@ -15,24 +17,42 @@ class RingPolicy:
     """Bounded forking policy resolved before any signaling starts."""
 
     strategy: ForkStrategy = ForkStrategy.PARALLEL
-    overall_timeout: float = 30.0
-    step_timeout: float = 15.0
+    overall_timeout: float = float("inf")
+    step_timeout: float | None = None
     member_tiers: Mapping[str, int] = field(default_factory=dict)
     tier_strategies: Mapping[int, ForkStrategy] = field(default_factory=dict)
 
     @classmethod
-    def from_metadata(cls, metadata: Mapping[str, Any] | None) -> "RingPolicy":
+    def from_metadata(cls, metadata: Mapping[str, Any] | None, *, default_timeout: float | None = None,
+                      timeout_override: float | None = None) -> "RingPolicy":
         raw = dict(metadata or {})
         nested = raw.get("ring_policy")
         if isinstance(nested, Mapping):
             raw = {**raw, **nested}
         strategy = ForkStrategy(str(raw.get("strategy") or raw.get("ring_strategy") or "parallel"))
-        overall_timeout = float(raw.get("overall_timeout") or raw.get("ring_timeout") or 30.0)
-        step_timeout = float(raw.get("step_timeout") or 15.0)
-        if not 0.0 < overall_timeout <= 300.0:
-            raise ValueError("ring overall_timeout must be between 0 and 300 seconds")
-        if not 0.0 < step_timeout <= overall_timeout:
-            raise ValueError("ring step_timeout must be positive and no longer than overall_timeout")
+        configured = raw.get("overall_timeout")
+        if configured is None:
+            configured = raw.get("ring_timeout")
+        inherited = configured is None
+        if inherited:
+            configured = default_timeout
+        if timeout_override is not None:
+            configured = timeout_override
+        minimum, maximum = ringing_policy.RINGING_TIMEOUT_LIMITS
+        if configured is not None and (isinstance(configured, bool)
+                or not isinstance(configured, (int, float)) or not math.isfinite(configured)
+                or not minimum <= configured <= maximum):
+            raise ValueError(f"ring overall_timeout must be {minimum} (unlimited) or up to {maximum} seconds")
+        overall_timeout = float(configured) if configured else float("inf")
+        configured_step = raw.get("step_timeout")
+        if (isinstance(configured_step, bool) or not isinstance(configured_step, (int, float))
+                or not math.isfinite(configured_step) or configured_step <= ringing_policy.RING_STEP_TIMEOUT_MINIMUM):
+            raise ValueError("ring step_timeout must be positive and finite")
+        step_timeout = float(configured_step)
+        if inherited or timeout_override is not None:
+            step_timeout = min(step_timeout, overall_timeout)
+        elif step_timeout > overall_timeout:
+            raise ValueError("ring step_timeout must be no longer than overall_timeout")
         member_tiers = {
             str(member).strip().lower(): int(tier)
             for member, tier in dict(raw.get("member_tiers") or {}).items()
@@ -67,10 +87,11 @@ class SipContactTarget:
     tier: int
     order: int
     user_agent: str = ""
+    roster_entry: RosterEntry | None = None
 
 
-def _contact_rows(entry: RosterEntry) -> list[tuple[str, str, float, str]]:
-    rows: list[tuple[str, str, float, str]] = []
+def _contact_rows(entry: RosterEntry) -> list[tuple[str, str, float, str, dict]]:
+    rows: list[tuple[str, str, float, str, dict]] = []
     raw_contacts = (entry.metadata or {}).get("sip_contacts")
     if raw_contacts is not None:
         if not isinstance(raw_contacts, list):
@@ -96,7 +117,20 @@ def _contact_rows(entry: RosterEntry) -> list[tuple[str, str, float, str]]:
                 )
             if transport not in {"udp", "tcp", "tls"}:
                 raise ValueError(f"unsupported SIP transport for {entry.id!r}")
-            rows.append((str(parsed), transport, q, user_agent))
+            # Capability evidence belongs to this physical Contact. An unknown
+            # binding cannot inherit the logical account's preferred Contact.
+            metadata = {
+                key: value for key, value in (entry.metadata or {}).items()
+                if key not in {
+                    "sip_contacts", "sip_audio_tx_formats", "sip_audio_rx_formats",
+                    "sip_capabilities_known", "user_agent",
+                }
+            }
+            metadata.update(raw)
+            if (entry.metadata or {}).get("configured_video_enabled") is False:
+                metadata.update(configured_video_enabled=False, sip_video_codec="")
+            metadata["sip_transport"] = transport
+            rows.append((str(parsed), transport, q, user_agent, metadata))
     elif entry.sip_uri:
         parsed = parse_sip_uri(entry.sip_uri)
         transport = next(
@@ -113,10 +147,11 @@ def _contact_rows(entry: RosterEntry) -> list[tuple[str, str, float, str]]:
                 transport,
                 1.0,
                 str((entry.metadata or {}).get("user_agent") or "").strip(),
+                dict(entry.metadata or {}),
             )
         )
 
-    unique: list[tuple[str, str, float, str]] = []
+    unique: list[tuple[str, str, float, str, dict]] = []
     seen: set[str] = set()
     for row in rows:
         identity = row[0].lower()
@@ -139,7 +174,7 @@ def build_sip_contact_targets(
     targets: list[SipContactTarget] = []
     excluded = str(exclude_endpoint_id or "").strip()
     for member_order, member in enumerate(members):
-        entry = find_entry(entries, str(member), include_number=False)
+        entry = find_entry(entries, str(member), include_number=False, include_internal_ids=True)
         if entry is None or not entry.enabled:
             continue
         endpoint_id = str((entry.metadata or {}).get("endpoint_id") or entry.id).strip()
@@ -150,7 +185,7 @@ def build_sip_contact_targets(
             q: index for index, q in enumerate(sorted({row[2] for row in contacts}, reverse=True))
         }
         base_tier = policy.member_tiers.get(str(member).strip().lower(), 0)
-        for contact_order, (uri, transport, q, user_agent) in enumerate(contacts):
+        for contact_order, (uri, transport, q, user_agent, metadata) in enumerate(contacts):
             targets.append(
                 SipContactTarget(
                     candidate_id=f"{endpoint_id}:contact:{contact_order}",
@@ -162,6 +197,7 @@ def build_sip_contact_targets(
                     tier=base_tier + q_tiers[q],
                     order=member_order * 1000 + contact_order,
                     user_agent=user_agent,
+                    roster_entry=replace(entry, sip_uri=uri, metadata=metadata),
                 )
             )
     if len({target.candidate_id for target in targets}) != len(targets):

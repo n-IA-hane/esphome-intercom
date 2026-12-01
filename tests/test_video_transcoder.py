@@ -27,11 +27,16 @@ class _Hass:
         self.data: dict = {}
         self.runtime = types.SimpleNamespace(
             media=types.SimpleNamespace(
-                transcoder=None,
-                transcoder_lock=asyncio.Lock(),
-                transcoder_released=asyncio.Event(),
+                transcoders={},
+                shutdown=asyncio.Event(),
             )
         )
+
+
+def _only_transcoder(hass):
+    owners = tuple(hass.runtime.media.transcoders.values())
+    assert len(owners) <= 1
+    return owners[0][0] if owners else None
 
 
 @pytest.fixture(autouse=True)
@@ -64,9 +69,37 @@ class TranscoderInputTimelineTests(unittest.TestCase):
         self.assertEqual(duplicate, later)
         reordered = timeline.translate(packet(12001, 700000000, 2), 1.6, 90000)
         self.assertEqual(struct.unpack_from("!H", reordered, 2)[0], 2)
-        self.assertIsNone(timeline.translate(wrapped, 1.7, 90000))
+        # Replay rejection belongs to the existing source admission owner.
+        # A fresh returning source is allowed only after its own probation.
+        owner = rtp.RtpReceiveState()
+        self.assertTrue(owner.admit(rtp.parse_packet(first), clock_rate=90000))
+        self.assertTrue(owner.admit(rtp.parse_packet(wrapped), clock_rate=90000))
+        self.assertFalse(owner.admit(rtp.parse_packet(packet(11999, 699991000, 2)), clock_rate=90000))
+        self.assertTrue(owner.admit(rtp.parse_packet(restarted), clock_rate=90000))
+        self.assertFalse(owner.admit(rtp.parse_packet(wrapped), clock_rate=90000))
         third = timeline.translate(packet(9, 500, 3), 1.8, 90000)
         self.assertEqual(struct.unpack_from("!HI", third, 2), (4, 0x100 + 63000))
+
+
+    def test_admitted_returning_source_reaches_input_timeline_without_a_second_ban(self) -> None:
+        owner = rtp.RtpReceiveState()
+        timeline = video_transcoder._TranscoderInputTimeline()
+        admitted, mapped = [], []
+        rows = [(11, 100), (11, 101), (22, 400), (22, 401), (11, 102), (11, 103)]
+        for index, (source, sequence) in enumerate(rows):
+            raw = rtp.build_packet(rtp.RtpPacket(26, sequence, sequence * 9000, source, b"JPEG", True))
+            accepted = owner.admit(rtp.parse_packet(raw), clock_rate=90000)
+            admitted.append(accepted)
+            if accepted:
+                output = timeline.translate(raw, 1.0 + index * 0.01, 90000)
+                self.assertIsNotNone(output, (source, sequence))
+                self.assertEqual(output[:2], raw[:2])
+                self.assertEqual(output[8:], raw[8:])
+                mapped.append(output)
+        self.assertEqual(admitted, [True, True, False, True, False, True])
+        self.assertEqual(len(mapped), 4)
+        replay = rtp.build_packet(rtp.RtpPacket(26, 100, 900000, 11, b"JPEG", True))
+        self.assertFalse(owner.admit(rtp.parse_packet(replay), clock_rate=90000))
 
 
 def _parse_multipart_jpegs(data: bytes) -> list[bytes]:
@@ -182,82 +215,41 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
                 45678,
             )
 
-    async def test_only_one_transcoder_can_own_the_bounded_slot(self) -> None:
+    async def test_independent_converters_keep_independent_cleanup_owners(self) -> None:
         hass = _Hass()
-        active = object()
-        hass.runtime.media.transcoder = active
-        contender = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
-            call_id="second",
-            input_format=sdp.RtpVideoFormat(payload_type=34, encoding="H263"),
-            output_port=45678,
-        )
-        with self.assertRaisesRegex(video_transcoder.VideoTranscoderError, "another"):
-            await contender.async_start()
-        self.assertIs(
-            hass.runtime.media.transcoder,
-            active,
-        )
+        first, second = object(), object()
+        close_first, close_second = mock.AsyncMock(), mock.AsyncMock()
+        await video_transcoder._register_transcoder(hass, first, close_first)
+        await video_transcoder._register_transcoder(hass, second, close_second)
+        self.assertEqual(len(hass.runtime.media.transcoders), 2)
+        await video_transcoder._unregister_transcoder(hass, first)
+        self.assertEqual(hass.runtime.media.transcoders, {id(second): (second, close_second)})
+        await video_transcoder._unregister_transcoder(hass, second)
+        self.assertFalse(hass.runtime.media.transcoders)
 
-    async def test_rapid_redial_waits_for_stopping_transcoder(self) -> None:
+    async def test_stopping_one_converter_does_not_block_another_call(self) -> None:
         hass = _Hass()
-        active = types.SimpleNamespace(stopping=False)
-        contender = types.SimpleNamespace(stopping=False)
-        await video_transcoder._claim_transcoder_slot(hass, active)
-        active.stopping = True
+        first, second = object(), object()
+        close_first, close_second = mock.AsyncMock(), mock.AsyncMock()
+        await video_transcoder._register_transcoder(hass, first, close_first)
+        await video_transcoder._register_transcoder(hass, second, close_second)
+        await video_transcoder._unregister_transcoder(hass, first)
+        self.assertIs(_only_transcoder(hass), second)
+        await video_transcoder._unregister_transcoder(hass, second)
 
-        claim = asyncio.create_task(
-            video_transcoder._claim_transcoder_slot(hass, contender)
-        )
-        await asyncio.sleep(0)
-        self.assertFalse(claim.done())
-        await video_transcoder._release_transcoder_slot(hass, active)
-        await claim
-
-        self.assertIs(
-            hass.runtime.media.transcoder,
-            contender,
-        )
-        await video_transcoder._release_transcoder_slot(hass, contender)
-
-    async def test_jpeg_normalizer_shares_and_releases_transcoder_slot(self) -> None:
+    async def test_normalizer_joins_existing_entry_cleanup(self) -> None:
         hass = _Hass()
         process, _output_read = self._blocking_jpeg_process()
-        normalizer = video_transcoder.FfmpegJpegNormalizer(
-            hass=hass,
-            call_id="jpeg-slot",
-        )
-        contender = video_transcoder.FfmpegVideoTranscoder(
-            hass=hass,
-            call_id="rtp-slot",
-            input_format=sdp.RtpVideoFormat(payload_type=34, encoding="H263"),
-            output_port=45678,
-        )
-
-        with (
-            mock.patch.object(video_transcoder, "_ffmpeg_binary", return_value="ffmpeg"),
-            mock.patch.object(
-                video_transcoder.asyncio,
-                "create_subprocess_exec",
-                new=mock.AsyncMock(return_value=process),
-            ),
-        ):
+        normalizer = video_transcoder.FfmpegJpegNormalizer(hass=hass, call_id="jpeg-owner")
+        with (mock.patch.object(video_transcoder, "_ffmpeg_binary", return_value="ffmpeg"),
+              mock.patch.object(video_transcoder.asyncio, "create_subprocess_exec",
+                                new=mock.AsyncMock(return_value=process))):
             await normalizer.async_start()
-            self.assertIs(
-                hass.runtime.media.transcoder,
-                normalizer,
-            )
-            with self.assertRaisesRegex(video_transcoder.VideoTranscoderError, "another"):
-                await contender.async_start()
-            self.assertIs(
-                hass.runtime.media.transcoder,
-                normalizer,
-            )
-            await normalizer.async_close()
-
+            self.assertIs(_only_transcoder(hass), normalizer)
+            await video_transcoder.async_close_transcoders(hass)
         process.terminate.assert_called_once()
         process.wait.assert_awaited_once()
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertFalse(hass.runtime.media.transcoders)
 
     async def test_invalid_jpeg_is_rejected_before_process_start(self) -> None:
         normalizer = video_transcoder.FfmpegJpegNormalizer(
@@ -290,7 +282,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
                     await normalizer.async_normalize(frame)
 
         spawn.assert_not_awaited()
-        self.assertIsNone(normalizer.hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(normalizer.hass))
 
     async def test_jpeg_normalizer_timeout_closes_process_and_releases_slot(
         self,
@@ -321,7 +313,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         process.terminate.assert_called_once()
         process.wait.assert_awaited_once()
         self.assertIsNone(normalizer.process)
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
 
     async def test_cancelled_jpeg_normalization_cleans_up_process_and_slot(
         self,
@@ -352,7 +344,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         process.terminate.assert_called_once()
         process.wait.assert_awaited_once()
         self.assertIsNone(normalizer.process)
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
 
     async def test_failed_start_releases_the_transcoder_slot(self) -> None:
         hass = _Hass()
@@ -369,7 +361,27 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaisesRegex(video_transcoder.VideoTranscoderError, "missing"):
                 await transcoder.async_start()
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required")
+    async def test_unrelated_ffmpeg_start_failure_is_not_retried(self) -> None:
+        hass = _Hass()
+        transcoder = video_transcoder.FfmpegVideoTranscoder(
+            hass=hass,
+            call_id="invalid-input-description",
+            input_format=sdp.CONSTRAINED_BASELINE_H264_FORMAT,
+            output_port=45678,
+        )
+        with (
+            mock.patch.object(video_transcoder, "_input_sdp", return_value="invalid SDP\n"),
+            mock.patch.object(video_transcoder, "_available_udp_port",
+                              wraps=video_transcoder._available_udp_port) as choose_pair,
+            self.assertRaisesRegex(video_transcoder.VideoTranscoderError, "exited before binding"),
+        ):
+            await transcoder.async_start()
+        choose_pair.assert_called_once()
+        self.assertFalse(transcoder.ready)
+        self.assertIsNone(_only_transcoder(hass))
 
     async def test_udp_readiness_waits_for_listener(self) -> None:
         process = types.SimpleNamespace(returncode=None, pid=123)
@@ -377,7 +389,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         with (
             mock.patch.object(
                 video_transcoder,
-                "_process_owns_udp_port",
+                "_process_owns_udp_ports",
                 side_effect=(False, True),
             ) as owns_port,
             mock.patch.object(
@@ -387,7 +399,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             await video_transcoder._wait_for_udp_listener(process, port)
-        self.assertEqual(owns_port.call_count, 2)
+        self.assertEqual(owns_port.call_args_list, [mock.call(process.pid, port, port + 1)] * 2)
 
     def test_udp_readiness_observes_only_process_owned_socket(self) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -395,10 +407,10 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         port = int(listener.getsockname()[1])
         try:
             self.assertTrue(
-                video_transcoder._process_owns_udp_port(os.getpid(), port)
+                video_transcoder._process_owns_udp_ports(os.getpid(), port)
             )
             self.assertFalse(
-                video_transcoder._process_owns_udp_port(os.getpid(), port + 1)
+                video_transcoder._process_owns_udp_ports(os.getpid(), port, port + 1)
             )
         finally:
             listener.close()
@@ -420,7 +432,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(video_transcoder, "_FFMPEG_INPUT_BIND_TIMEOUT", 0.01),
             mock.patch.object(
                 video_transcoder,
-                "_process_owns_udp_port",
+                "_process_owns_udp_ports",
                 return_value=False,
             ),
             self.assertRaisesRegex(
@@ -446,12 +458,12 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         process.terminate.side_effect = ProcessLookupError
         process.wait = mock.AsyncMock(return_value=0)
         transcoder.process = process
-        hass.runtime.media.transcoder = transcoder
+        hass.runtime.media.transcoders[id(transcoder)] = (transcoder, transcoder.async_close)
 
         await transcoder.async_close()
 
         process.wait.assert_awaited_once()
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
 
     async def test_cancelled_start_releases_the_transcoder_slot(self) -> None:
         hass = _Hass()
@@ -481,7 +493,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
 
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
 
     async def test_cancelled_close_still_kills_process_and_stderr_task(self) -> None:
         hass = _Hass()
@@ -513,7 +525,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         stderr_task = asyncio.create_task(asyncio.Event().wait())
         transcoder.process = Process()  # type: ignore[assignment]
         transcoder._stderr_task = stderr_task  # noqa: SLF001
-        hass.runtime.media.transcoder = transcoder
+        hass.runtime.media.transcoders[id(transcoder)] = (transcoder, transcoder.async_close)
 
         with mock.patch.object(video_transcoder, "_PROCESS_STOP_TIMEOUT", 0.01):
             task = asyncio.create_task(transcoder.async_close())
@@ -524,7 +536,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(killed)
         self.assertTrue(stderr_task.done())
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
 
     async def test_close_cancels_and_joins_inflight_process_spawn(self) -> None:
         hass = _Hass()
@@ -610,7 +622,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(process.waited, 1)
         self.assertIsNone(transcoder.process)
         self.assertIsNone(transcoder._send_socket)  # noqa: SLF001
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
         with self.assertRaisesRegex(video_transcoder.VideoTranscoderError, "closed"):
             await transcoder.async_start()
 
@@ -651,7 +663,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
         stderr_task = asyncio.create_task(asyncio.Event().wait())
         transcoder.process = process  # type: ignore[assignment]
         transcoder._stderr_task = stderr_task  # noqa: SLF001
-        hass.runtime.media.transcoder = transcoder
+        hass.runtime.media.transcoders[id(transcoder)] = (transcoder, transcoder.async_close)
 
         with mock.patch.object(video_transcoder, "_PROCESS_STOP_TIMEOUT", 0.01):
             close = asyncio.create_task(transcoder.async_close())
@@ -668,7 +680,7 @@ class VideoTranscoderPolicyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(process.wait_calls, 2)
         self.assertTrue(stderr_task.done())
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required for JPEG normalization")
@@ -759,13 +771,13 @@ class JpegNormalizerFfmpegTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(len(process_ids), 1)
             self.assertIs(
-                hass.runtime.media.transcoder,
+                _only_transcoder(hass),
                 normalizer,
             )
         finally:
             await normalizer.async_close()
 
-        self.assertIsNone(hass.runtime.media.transcoder)
+        self.assertIsNone(_only_transcoder(hass))
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required for the transcode qualification")
@@ -877,7 +889,15 @@ class VideoTranscoderTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(len(access_units), 3, diagnostic)
             if restart_source:
                 self.assertGreaterEqual(len(access_units), 20, diagnostic)
-            self.assertTrue(any(item.key_frame for item in access_units))
+            self.assertTrue(
+                any(item.key_frame for item in access_units),
+                f"{video_format.encoding} -> {selected_output.encoding}: "
+                f"input_packets={input_packets}, output_packets={packets}, "
+                f"dropped_access_units={depacketizer.dropped_access_units}, "
+                f"sequence_gaps={getattr(depacketizer, 'sequence_gaps', None)}, "
+                f"access_units={[(item.timestamp, len(item.data), item.key_frame) for item in access_units]}\n"
+                f"{diagnostic}",
+            )
             timestamps = [item.timestamp for item in access_units]
             self.assertEqual(timestamps, sorted(timestamps))
         finally:

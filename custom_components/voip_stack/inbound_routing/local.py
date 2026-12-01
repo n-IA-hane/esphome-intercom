@@ -35,7 +35,6 @@ class LocalRouteRuntime(Protocol):
     hass: HomeAssistant
     local_ip: str
     browser_leg_for_member: Callable[..., Any]
-    on_conference_inbound_timeout: Callable[..., Any]
     ring_conference_members: Callable[..., Any]
     run_ring_group_call: Callable[..., Any]
     start_local_assist_bridge: Callable[..., Any]
@@ -157,9 +156,10 @@ async def route_local_assist(
         assist_rtp_port,
         invite.send_format,
         invite.recv_format,
-        remote_sdp=invite.remote_sdp,
+        recv_formats=invite.recv_formats, send_formats=invite.send_formats,
+        audio_rtcp=invite.audio_rtcp_min_interval > 0, remote_sdp=invite.remote_sdp, dtmf_direction=getattr(invite, "dtmf_direction", None),
     )
-    return SipInviteResult(200, "OK", answer_sdp=answer, to_tag="")
+    return SipInviteResult(200, "OK", answer_sdp=answer, to_tag="", media_contract=invite)
 
 
 async def route_local_group(
@@ -190,34 +190,15 @@ async def route_local_group(
         else ""
     )
     if group_type == GROUP_TYPE_CONFERENCE and decision.entry is not None:
-        ring_members = [
-            str(member).strip()
-            for member in ((decision.entry.metadata or {}).get("ring_members") or [])
-        ]
-        ring_endpoint_ids = tuple(
-            leg.endpoint_id
-            for member in ring_members
-            if (
-                leg := runtime.browser_leg_for_member(
-                    member,
-                    peers,
-                    roster_entries,
-                )
-            )
-            is not None
-            and leg.endpoint_id != source_endpoint_id
-        )
         result = await conference_manager(
             runtime.hass,
             local_ip=runtime.local_ip,
-            on_inbound_timeout=runtime.on_conference_inbound_timeout,
         ).join(
             invite,
             decision.entry,
-            ring_endpoint_ids=ring_endpoint_ids,
         )
         if result.status == 200:
-            registry.upsert(
+            session = registry.upsert(
                 invite.call_id,
                 state=CallState.IN_CALL.value,
                 owner="bridge",
@@ -232,8 +213,7 @@ async def route_local_group(
                 role="caller",
                 state=CallState.IN_CALL.value,
             )
-            create_runtime_task(
-                runtime.hass,
+            session.create_task(
                 runtime.ring_conference_members(
                     room_name=str(
                         decision.entry.name or decision.entry.id or invite.target
@@ -245,6 +225,7 @@ async def route_local_group(
                     roster_entries=roster_entries,
                     owner_call_id=invite.call_id,
                 ),
+                name="conference_ringing",
             )
         else:
             terminal_reason = (
@@ -257,13 +238,13 @@ async def route_local_group(
             )
         return result
     if group_type == GROUP_TYPE_RING and decision.entry is not None:
-        registry.upsert(
+        session = registry.upsert(
             invite.call_id,
             state=CallState.RINGING.value,
             owner="router",
             caller=invite.caller,
             callee=invite.target,
-            route_kind=GROUP_TYPE_RING,
+            route_kind=str(decision.entry.metadata.get("route_kind") or GROUP_TYPE_RING),
             source_endpoint_id=source_endpoint_id,
         )
         registry.add_leg(
@@ -272,15 +253,17 @@ async def route_local_group(
             role="caller",
             state=CallState.RINGING.value,
         )
-        create_runtime_task(
+        task = create_runtime_task(
             runtime.hass,
             runtime.run_ring_group_call(
                 invite,
                 decision.entry,
                 peers,
                 roster_entries,
+                ringing_timeout=decision.ringing_timeout,
             ),
         )
+        session.own_task(task, name="ring_group")
         return SipInviteResult(180, "Ringing", to_tag="", defer_final=True)
     await EndpointTerminationHandler(runtime.hass).terminate_reason(
         invite.call_id,

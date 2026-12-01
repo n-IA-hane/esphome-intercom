@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -12,12 +14,14 @@ from custom_components.voip_stack.core.sdp import RtpPcmFormat
 from custom_components.voip_stack.core.sip import parse_sip_uri
 from custom_components.voip_stack.router import RouteAction, RouteDecision
 from custom_components.voip_stack.sip_listener import SipInvite
+from custom_components.voip_stack.endpoint_session import LegPhase
 
 
 pytestmark = pytest.mark.ha
 
 
 def _invite() -> SipInvite:
+    """One parsed INVITE after admission has identified its account."""
     audio = RtpPcmFormat(8, "PCMA", 8000, 1)
     return SipInvite(
         source_host="192.0.2.10",
@@ -33,6 +37,7 @@ def _invite() -> SipInvite:
         recv_format=audio,
         remote_rtp_host="192.0.2.10",
         remote_rtp_port=40000,
+        identified_source_endpoint_id="source",
     )
 
 
@@ -55,10 +60,8 @@ def _runtime() -> invite_router.InviteRuntime:
         browser_leg_for_member=Mock(),
         defer_invite_to_softphone=Mock(),
         enable_reused_sip_tcp_connection=Mock(),
-        on_conference_inbound_timeout=Mock(),
         ring_conference_members=Mock(),
         run_ring_group_call=Mock(),
-        run_trunk_inbound_route_guarded=Mock(),
         send_final_response=Mock(),
         sip_uri_transport=Mock(),
         start_local_assist_bridge=Mock(),
@@ -72,18 +75,18 @@ def _patch_route_prefix(
     pending_routes: dict[str, object] | None = None,
     pending_invites: dict[str, object] | None = None,
 ) -> None:
-    monkeypatch.setattr(invite_router, "_peer_for_target", Mock(return_value=None))
+    from custom_components.voip_stack import trunk_selection
+
+    # This routing unit has no configured trunks; public trunk-name parsing
+    # has its own native configuration tests.
+    monkeypatch.setattr(trunk_selection, "parse_public_trunk_destination",
+                        lambda _hass, target: ("", target))
     monkeypatch.setattr(
         invite_router,
         "_registered_roster_entries",
         Mock(return_value=[]),
     )
     monkeypatch.setattr(invite_router, "_roster_from_peers", Mock(return_value=[]))
-    monkeypatch.setattr(
-        invite_router,
-        "_roster_entry_for_target",
-        Mock(return_value=None),
-    )
     invites = pending_invites or {}
     registry = SimpleNamespace(
         component=lambda _name: None,
@@ -97,7 +100,7 @@ def _patch_route_prefix(
     monkeypatch.setattr(
         invite_router,
         "endpoint_directory",
-        lambda _hass: SimpleNamespace(get=Mock(return_value=None)),
+        lambda _hass: SimpleNamespace(get=Mock(return_value=SimpleNamespace(endpoint_id="source"))),
     )
     monkeypatch.setattr(
         invite_router,
@@ -106,28 +109,79 @@ def _patch_route_prefix(
     )
 
 
+@pytest.mark.parametrize("invalid", [None, "trunk", "ended", "generation", "claim", "account", "leg", "flow"])
+async def test_local_browser_source_requires_current_account_generation_and_owned_client(monkeypatch, invalid):
+    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.sip_ingress import owned_local_call_source
+
+    runtime = _runtime()
+    runtime.config["sip_port"] = 5060
+    client = SimpleNamespace(matches_local_invite_source=Mock(return_value=invalid != "flow"))
+    endpoint = PhoneEndpoint(endpoint_id="source", name="Alice", username="alice", kind=EndpointKind.BROWSER,
+        active_call_id="another" if invalid == "account" else "call-1")
+    session = SimpleNamespace(call_id="call-1", live=invalid != "ended", generation=7,
+        metadata={"source_endpoint_id": "source"},
+        endpoint_claims={"source": "destination" if invalid == "claim" else "source"},
+        legs={"call-1": SimpleNamespace(dialog=client, role="ha_softphone",
+            phase=LegPhase.CLOSING if invalid == "leg" else LegPhase.INVITING)})
+    registry = SimpleNamespace(component=lambda _name: None, sip_client_for=lambda _id: client,
+        get_session=lambda _id, generation=None: None if generation is not None and invalid == "generation" else session)
+    invite = replace(_invite(), received_via_trunk=invalid == "trunk")
+    correlated = owned_local_call_source(invite, registry, SimpleNamespace(get=lambda _id: endpoint),
+        listener_hosts={runtime.local_ip, "127.0.0.1", "::1"}, listener_port=5060)
+    assert correlated is (endpoint if invalid is None else None)
+    if invalid is None:
+        client.matches_local_invite_source.assert_called_once_with(invite,
+            listener_hosts={runtime.local_ip, "127.0.0.1", "::1"}, listener_port=5060)
+
+
 @pytest.mark.asyncio
 async def test_route_retransmit_keeps_pending_decision(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog,
 ) -> None:
+    caplog.set_level(logging.DEBUG, logger=invite_router._LOGGER.name)
     _patch_route_prefix(monkeypatch, pending_routes={"call-1": object()})
 
     result = await invite_router.route_invite(_runtime(), _invite())
 
     assert result.status == 100
     assert result.reason == "Trying"
+    assert not any(record.getMessage().startswith("PBX |") for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_discovery_does_not_reselect_listener_authoritative_audio(monkeypatch):
+    from custom_components.voip_stack.peer import Peer
+
+    _patch_route_prefix(monkeypatch, pending_routes={"call-1": object()})
+    known = Peer(name="Alice", host="192.0.2.10",
+        device={"sip_audio_tx_formats": ("L16/16000/1/10",),
+                "sip_audio_rx_formats": ("L16/48000/1/10",)})
+    runtime = _runtime()
+    runtime.build_peer_snapshot.return_value = [known]
+    authoritative = _invite()
+    reject_reselection = Mock(side_effect=AssertionError("routing cannot renegotiate audio"))
+    monkeypatch.setattr(invite_router.sip_sdp, "negotiate_directional", reject_reselection)
+
+    result = await invite_router.route_invite(runtime, authoritative)
+
+    assert result.status == 100
+    reject_reselection.assert_not_called()
+    assert authoritative.send_format.encoding == authoritative.recv_format.encoding == "PCMA"
 
 
 @pytest.mark.asyncio
 async def test_route_retransmit_keeps_existing_ringing_invite(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog,
 ) -> None:
+    caplog.set_level(logging.DEBUG, logger=invite_router._LOGGER.name)
     _patch_route_prefix(monkeypatch, pending_invites={"call-1": object()})
 
     result = await invite_router.route_invite(_runtime(), _invite())
 
     assert result.status == 180
     assert result.defer_final is True
+    assert not any(record.getMessage().startswith("PBX |") for record in caplog.records)
 
 
 @pytest.mark.asyncio
@@ -146,13 +200,16 @@ async def test_route_capacity_rejects_before_allocating_more_state(
 
 @pytest.mark.parametrize("known", [True, False])
 @pytest.mark.asyncio
-async def test_direct_trunk_preserves_called_target_and_uses_fallback_only_if_unknown(monkeypatch, known):
+async def test_direct_trunk_preserves_called_target_and_uses_fallback_only_if_unknown(monkeypatch, known, caplog):
+    caplog.set_level(logging.DEBUG, logger=invite_router._LOGGER.name)
     from dataclasses import replace
     from custom_components.voip_stack.inbound_routing.automation import AutomationRoute
     from custom_components.voip_stack.sip_listener import SipInviteResult
 
     _patch_route_prefix(monkeypatch)
-    original = replace(_invite(), target="601", target_route="601")
+    original = replace(_invite(), request_uri=parse_sip_uri("sip:601@192.0.2.1"),
+        target="601", target_route="601", received_via_trunk=True,
+        called_number="601", called_number_raw="601", called_number_source="request_uri")
     destination = SimpleNamespace(extension="601", display_name="Bedroom")
     fallback = SimpleNamespace(extension="777", display_name="Assistant")
     initial = RouteDecision(RouteAction.FORWARD if known else RouteAction.TRUNK,
@@ -161,9 +218,13 @@ async def test_direct_trunk_preserves_called_target_and_uses_fallback_only_if_un
     runtime = _runtime()
     runtime.is_trunk_invite = Mock(return_value=True)
     runtime.is_ha_target = Mock(return_value=False)
-    runtime.get_trunk_config = Mock(return_value={"trunk_inbound_mode": "direct", "trunk_inbound_default_target": "Assistant", "automation_routing_enabled": True})
-    runtime.inbound_route_decision = Mock(side_effect=lambda invite, *_: initial if invite.routing_target == "601" else selected_fallback)
-    monkeypatch.setattr(invite_router, "registration_data", lambda h: SimpleNamespace(route_trigger_filters={}))
+    runtime.get_trunk_config = Mock(return_value={"name": "Office", "trunk_inbound_mode": "direct", "trunk_inbound_default_target": "Assistant", "automation_routing_enabled": True})
+    def route(invite, *_, lookup_target=None):
+        target = invite.routing_target if lookup_target is None else lookup_target
+        return initial if target == "601" else selected_fallback
+    runtime.inbound_route_decision = Mock(side_effect=route)
+    runtime.ha_router_decision = Mock(return_value=selected_fallback)
+    runtime.hass.data = {"voip_stack": {"registration": SimpleNamespace(route_trigger_filters={})}}
     request = AsyncMock(return_value=AutomationRoute(action="decline"))
     monkeypatch.setattr(invite_router, "request_route_override", request)
     monkeypatch.setattr(invite_router, "automation_rejection", lambda **kw: SipInviteResult(603, "Decline", to_tag=""))
@@ -178,11 +239,20 @@ async def test_direct_trunk_preserves_called_target_and_uses_fallback_only_if_un
     assert request.await_args.kwargs["invite"].routing_target == "601"
     assert request.await_args.kwargs["decision"] == (initial if known else selected_fallback)
     assist.assert_not_awaited()
+    assert runtime.inbound_route_decision.call_args_list[0].kwargs == {"lookup_target": "601"}
+    assert runtime.inbound_route_decision.call_count == 1
+    if known:
+        runtime.ha_router_decision.assert_not_called()
+    else:
+        runtime.ha_router_decision.assert_called_once_with("Assistant", [])
+    assert "Trunk Office received number 601, normalized to 601 from request_uri" in caplog.text
+    assert "routing mode=direct" in caplog.text
+    assert ("configured fallback is Assistant" in caplog.text) is not known
 
 
 @pytest.mark.parametrize("override", [False, True])
 async def test_restricted_registered_caller_cannot_egress_after_route_override(monkeypatch, override):
-    from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
     _patch_route_prefix(monkeypatch)
     runtime = _runtime()
     runtime.config["external_call_blocked_endpoints"] = ["sip:alice"]
@@ -195,14 +265,16 @@ async def test_restricted_registered_caller_cannot_egress_after_route_override(m
     runtime.ha_router_decision.return_value = route
     runtime.get_trunk_config.return_value = {"trunk_server": "provider.example"}
     runtime.trunk_enabled.return_value = True
-    caller = RosterEntry(id="alice", metadata={"endpoint_id": "sip:alice"})
-    monkeypatch.setattr(invite_router, "_roster_entry_for_target", lambda *_: caller)
+    caller = PhoneEndpoint(endpoint_id="sip:alice", username="alice", name="Alice", kind=EndpointKind.SIP_ACCOUNT)
+    monkeypatch.setattr(invite_router, "endpoint_directory",
+                        lambda _: SimpleNamespace(get=lambda identity: caller if identity == caller.endpoint_id else None))
     registry = SimpleNamespace(component=lambda _: None, artifact_items=lambda _: iter(()), get_session=lambda _: None,
                                sip_client_for=lambda _: None)
     monkeypatch.setattr(invite_router, "_call_registry", lambda _: registry)
-    monkeypatch.setattr(invite_router, "registration_data", lambda _: SimpleNamespace(route_trigger_filters={}))
+    runtime.hass.data = {"voip_stack": {"registration": SimpleNamespace(route_trigger_filters={})}}
     monkeypatch.setattr(invite_router, "request_route_override", AsyncMock(return_value=SimpleNamespace(
         action="forward" if override else "", destination="441234567890" if override else "",
+        ringing_timeout=None,
     )))
     monkeypatch.setattr(invite_router, "automation_rejection", lambda **_: None)
     monkeypatch.setattr(invite_router, "resolve_inbound_target", lambda **kwargs: SimpleNamespace(
@@ -211,7 +283,7 @@ async def test_restricted_registered_caller_cannot_egress_after_route_override(m
     monkeypatch.setattr(invite_router, "sip_trunk", lambda _: SimpleNamespace(ready=True))
     bridge = AsyncMock(side_effect=AssertionError("forbidden call must not start bridge"))
     monkeypatch.setattr(invite_router, "route_sip_bridge", bridge)
-    result = await invite_router.route_invite(runtime, _invite())
+    result = await invite_router.route_invite(runtime, replace(_invite(), identified_source_endpoint_id=caller.endpoint_id))
     assert result.status == 403
     assert result.decline_reason == "external_calls_disabled"
     bridge.assert_not_awaited()

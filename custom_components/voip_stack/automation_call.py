@@ -12,6 +12,8 @@ from homeassistant.exceptions import ServiceValidationError
 from .authorization import async_require_service_admin
 from .automation_context import current_execution
 from .call_projection import publish_bridge_projection
+from .call_deadlines import CallDeadline
+from .duration_policy import resolve_service_timeout, validate_duration
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import TerminationIntent
 from .fsm import CallState
@@ -20,13 +22,19 @@ from .runtime_data import call_runtime_artifacts
 from .local_application import LocalCallApplication, attach_local_application
 
 
+def application_idle_duration(contact) -> float:
+    """Validate the configured duration for the actual application owner."""
+    policy = "announcement_timeout" if contact.metadata.get("virtual_endpoint") == "paging" else "automation_timeout"
+    return validate_duration(contact.metadata.get("automation_timeout"), policy)
+
+
 @dataclass(slots=True)
 class AutomationCall(LocalCallApplication):
     """Call-scoped automation control over the common local media owner."""
 
     owner: ClassVar[str] = "automation"
     controller: str = ""
-    deadline: asyncio.TimerHandle | None = None
+    deadline: CallDeadline | None = None
     operation: asyncio.Task | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -53,11 +61,12 @@ class AutomationCall(LocalCallApplication):
         if execution is not None and execution.active and self.controller == execution.controller:
             # The native HA execution owns its waits until completion or cancellation.
             return
-        delay = float(self.contact.metadata.get("automation_timeout", 30))
-        self.deadline = self.hass.loop.call_later(
-            delay,
+        delay = application_idle_duration(self.contact)
+        self.deadline = CallDeadline(
+            call_registry(self.hass), self.session, f"deadline:automation:{self.session.call_id}",
             lambda: self.session.create_task(self.expire(), name="automation-timeout"),
         )
+        self.deadline.arm(self.hass.loop, delay)
 
     async def expire(self) -> None:
         self.deadline = None
@@ -141,7 +150,7 @@ class AutomationCall(LocalCallApplication):
                 await self.media.tx_queue.join()
             self.require_current()
 
-        await self.run_operation(call, play, timeout=float(call.data.get("timeout", 120)))
+        await self.run_operation(call, play, timeout=resolve_service_timeout(self.hass, "media_timeout", call.data.get("timeout")))
 
     async def say(self, call: ServiceCall) -> None:
         await self._play_announcement(call, lambda: self.speech_stream(
@@ -161,13 +170,13 @@ class AutomationCall(LocalCallApplication):
 
         async def wait() -> None:
             self.require_current()
-            await asyncio.sleep(float(call.data.get("duration", 60)))
+            await asyncio.sleep(resolve_service_timeout(self.hass, "unanswered_wait", call.data.get("duration")))
             self.require_current()
 
         await self.run_operation(call, wait, timeout=None)
 
     async def wait_for_dtmf(self, call: ServiceCall) -> dict:
-        from .websocket_api import SIP_DTMF_EVENT
+        from .const import SIP_DTMF_EVENT
         from homeassistant.core import callback
 
         execution = current_execution.get()
@@ -180,15 +189,22 @@ class AutomationCall(LocalCallApplication):
             completed = self.hass.loop.create_future()
             maximum = int(call.data.get("max_digits", 1))
             terminator = str(call.data.get("terminator", "#"))
+            inter_digit_timeout = call.data.get("inter_digit_timeout")
+            digit_timer = None
+
+            @callback
+            def finish_gap():
+                if not completed.done():
+                    completed.set_result({"status": "timeout", "digits": collected})
 
             @callback
             def receive(event):
-                nonlocal collected
+                nonlocal collected, digit_timer
                 data = event.data
                 if (
                     data.get("call_id") != self.session.call_id
                     or data.get("generation") != self.session.generation
-                    or data.get("source_leg") != "caller"
+                    or data.get("source_leg") != ("callee" if self.outgoing else "caller")
                     or completed.done()
                 ):
                     return
@@ -199,14 +215,20 @@ class AutomationCall(LocalCallApplication):
                     collected += digit
                 if digit == terminator or len(collected) >= maximum:
                     completed.set_result({"status": "received", "digits": collected})
+                elif inter_digit_timeout is not None:
+                    if digit_timer is not None:
+                        digit_timer.cancel()
+                    digit_timer = self.hass.loop.call_later(float(inter_digit_timeout), finish_gap)
 
             remove = self.hass.bus.async_listen(SIP_DTMF_EVENT, receive)
             try:
-                async with asyncio.timeout(float(call.data.get("timeout", 10))):
+                async with asyncio.timeout(resolve_service_timeout(self.hass, "dtmf_timeout", call.data.get("timeout"))):
                     return await completed
             except TimeoutError:
                 return {"status": "timeout", "digits": collected}
             finally:
+                if digit_timer is not None:
+                    digit_timer.cancel()
                 remove()
 
         result = await self.run_operation(call, collect, timeout=None)
@@ -214,7 +236,34 @@ class AutomationCall(LocalCallApplication):
             execution.dtmf_result = result
         return result
 
-    async def forward(self, destination: str, *, on_failure: str = "resume", trunk_id: str = "") -> None:
+    async def send_dtmf(self, call: ServiceCall) -> dict:
+        """Serialize keypad input with speech, waits and call cleanup."""
+        from .dtmf import send_dtmf_sequence
+
+        async def send():
+            await self.answer()
+            self.require_current()
+            media = self.media
+            assert media is not None
+            digits = str(call.data["digits"]).upper()
+            duration_ms = int(call.data.get("duration_ms", 160))
+            gap_ms = int(call.data.get("gap_ms", 100))
+
+            def require_media():
+                self.require_current()
+                if (self.media is not media or self.session.state != CallState.IN_CALL.value
+                        or call_registry(self.hass).resource_for(self.session.call_id, "relay") is not media):
+                    raise ServiceValidationError("The call's application media owner changed")
+
+            if not await send_dtmf_sequence(digits, duration_ms=duration_ms, gap_ms=gap_ms,
+                    schedule=media.schedule_dtmf, require_current=require_media):
+                raise ServiceValidationError("The negotiated media owner could not send keypad input")
+            return {"call_id": self.session.call_id, "generation": self.session.generation,
+                    "digits": digits, "sent": len(digits)}
+
+        return await self.run_operation(call, send, timeout=None)
+
+    async def forward(self, destination: str, *, on_failure: str = "resume", trunk_id: str = "", ringing_timeout: float | None = None) -> None:
         self.require_current()
         if self.outgoing:
             raise ServiceValidationError("Forward is supported for incoming automation calls")
@@ -232,6 +281,7 @@ class AutomationCall(LocalCallApplication):
                 destination=destination,
                 on_failure=on_failure,
                 **({"trunk_id": trunk_id} if trunk_id else {}),
+                **({"ringing_timeout": ringing_timeout} if ringing_timeout is not None else {}),
             )
         except BaseException:
             self.arm_deadline()
@@ -256,6 +306,10 @@ def automation_call(hass, call_id: str) -> AutomationCall | None:
 
 def attach_automation_application(hass, session, invite, contact, local_ip, *, controller="", local_source=None, previous=None) -> AutomationCall:
     """Attach Automation control to the shared local application media owner."""
+    try:
+        application_idle_duration(contact)
+    except ValueError as error:
+        raise ServiceValidationError(str(error)) from error
     return attach_local_application(AutomationCall, hass, session, invite, contact, local_ip,
                                     controller=controller, local_source=local_source, previous=previous)
 
@@ -288,7 +342,7 @@ async def take_over_ringing_phone(call: ServiceCall, call_id: str) -> Automation
     """
     from .peer_snapshot import async_advertise_host
     from .roster import RosterEntry
-    from .websocket_api import _release_ha_softphone_claim
+    from .browser_phone_runtime import _release_ha_softphone_claim
 
     execution = current_execution.get()
     registry = call_registry(call.hass)
@@ -331,7 +385,8 @@ async def take_over_ringing_phone(call: ServiceCall, call_id: str) -> Automation
         raise ServiceValidationError("The triggering caller has no media source available")
     revision = session.revision
     endpoint_id = str(session.metadata.get("endpoint_id") or "")
-    contact = RosterEntry(session.callee or invite.target, metadata={"virtual_endpoint": "automation"})
+    contact = RosterEntry(session.callee or invite.target, metadata={"virtual_endpoint": "automation",
+        "automation_timeout": resolve_service_timeout(call.hass, "automation_timeout")})
     claimed = registry.transition(
         call_id, owner="automation", state=CallState.RINGING.value, route_kind="automation",
         expected_owner=session.owner, expected_revision=revision,
@@ -424,6 +479,7 @@ async def async_forward_automation_call(call: ServiceCall) -> bool:
     await application.forward(
         call.data["destination"], on_failure=call.data.get("on_failure", "resume"),
         trunk_id=str(call.data.get("trunk_id") or ""),
+        ringing_timeout=call.data.get("ringing_timeout"),
     )
     return True
 

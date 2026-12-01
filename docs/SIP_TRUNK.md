@@ -1,12 +1,55 @@
 # SIP trunks
 
 Home Assistant can connect named SIP trunks to providers or PBXs, either with
-registration or as a static trunk authorized by source IP. This does not change the local contract: ESP devices remain direct SIP
-phones and do not register to the provider.
+registration or as a static trunk authorized by source IP or a bound SIP
+account. ESP devices can keep
+using SIP through HA. Coordinated preview firmware can also configure
+independent registered accounts for another PBX; those accounts are separate
+from HA's trunk settings. See [ESP registration](ESP_REGISTRATION.md) for the
+required firmware channel.
 
 Each trunk has its own connection, credentials and incoming routing settings.
 Disabled trunks do not register or accept new external calls. Local calls work
 without any trunk configured.
+
+## Who can call Home Assistant?
+
+A handset or managed ESP with a VoIP Stack SIP account uses its existing login
+and password. When the initial INVITE needs credentials, HA responds with
+**401 Unauthorized** and the phone resends it with SIP Digest credentials. Only the authenticated call
+rings or enters a PBX service. This applies to calls that send their audio or
+video offer later, too.
+
+To accept incoming calls from a local device that cannot use a SIP account,
+add a [static trunk](#static-trunk-without-register) for that device. For
+example, choose **Add SIP trunk**, clear **Register the trunk**, set **Trunk
+server** to the door station's address and select its **Trunk SIP transport**.
+In **Allowed incoming IP addresses**, enter the door station's single IP,
+such as `192.0.2.45/32`. Choose its **Incoming call handling** and **Fallback
+destination**. Use an IPv6 `/128` for one IPv6 device, or a restricted subnet
+only when all its signaling peers should share that trunk's routing policy.
+This works with a local device without a provider subscription. The first
+trunk proposes becoming the outgoing default. Clear **Use as the default
+outgoing trunk** to keep calls on explicitly selected routes instead; check
+the default when adding a provider later.
+
+A directory contact remains a destination you can dial. Its address or
+display name does not authorize incoming calls. Existing configured trunks
+continue to use their own source and routing settings.
+
+### Calls between PBX systems
+
+Use [Caller identity and calls between PBXs](TRUNK_CALLER_IDENTITY.md) for the
+explicit caller-versus-trunk policy, crossed SIP accounts, native extension
+range routes and a deployment with another PBX in the middle.
+
+When HA sends an identified incoming trunk caller to a local SIP destination,
+the new leg preserves the caller's complete `From` URI, including its domain.
+The new leg still owns its own dialog tag and reachable HA `Contact`. An
+explicit identity configured for an outgoing trunk takes precedence when the
+call is sent through that trunk. Retaining a local browser in a transfer keeps
+that browser's identity; it does not reuse a previous participant's identity
+from the call history.
 
 ## Which phones may use the trunk?
 
@@ -47,22 +90,22 @@ it; the main integration's Reconfigure flow no longer contains provider settings
 
 The screenshot shows adding an additional line to an existing installation.
 Give the line a name, such as Home or Work, and choose **Register the trunk** if
-the provider requires account registration. The first trunk automatically becomes
-the outgoing default, without a default-selection switch. When adding another
-trunk, the form offers **Use as the default outgoing trunk**. The following step
-asks for trunk details:
+the provider requires account registration. **Use as the default outgoing
+trunk** is initially checked for the first trunk and is editable for every
+line. Unchecking the current default clears that selection; editing a different
+line unchecked leaves the selected default alone. The following step asks for
+trunk details:
 
 - transport: `udp` or `tcp`; `tls` is available for registered trunks
 - server, port and optional domain
 - username, optional auth username and password
 - REGISTER expiration when registration is enabled
-- allowed incoming IP addresses when registration is disabled
+- allowed incoming IP addresses, or an authenticated incoming account binding
+- outgoing caller identity policy and optional generic trunk number/name
 - optional outbound proxy
 - allowed audio codecs and video codecs for this line
 - inbound default target
-- incoming routing mode: Direct or DTMF extension selection
 - optional experimental automation routing override
-- DTMF timeout and optional terminator
 
 Registered trunks are tested before saving. A failed registration leaves the
 previous saved configuration and working connection intact. A successful edit
@@ -72,6 +115,11 @@ line or editing incoming routing does not replace its connection.
 
 An existing single trunk is migrated to a named **SIP trunk** entry, retaining
 its credentials, incoming routing and default selection.
+
+A disabled legacy line remains disabled. When another provider is already
+configured, it remains a separate line with its own settings. Migration retains
+an explicit default, including an explicit no-default choice, rather than
+silently selecting or overwriting another provider.
 
 For UDP registrations whose SIP response reports an address or port translated
 by NAT, the trunk sends periodic SIP OPTIONS on the registered socket. This
@@ -119,19 +167,25 @@ also make an INVITE grow beyond the safe UDP size.
 
 For an INVITE larger than 1300 bytes with unknown path MTU, the call client
 attempts TCP, including when the authenticated retry crosses that threshold.
-The trunk's UDP registration remains active. A refused or reset TCP connection
-can fall back to the original UDP route before the INVITE is sent; a TCP timeout
-does not trigger that fallback. Explicit TCP and TLS settings are not downgraded.
+The trunk's UDP registration remains active. A refused or reset TCP connection,
+or a confirmed plain TCP connection-setup timeout toward a resolved address,
+can fall back to the original UDP route before the INVITE is sent. DNS and SIP
+response timeouts do not enable that recovery; a request already queued or sent
+over TCP is never replayed over UDP. Explicit TCP and TLS settings are not
+downgraded. See [transport diagnostics](troubleshooting.md#a-call-fails-before-an-outbound-invite-appears).
 See [RFC 3261, section 18.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-18.1.1).
 
 ### Route incoming calls to a particular phone
 
 Select the receiving phone under **Fallback destination**, for example
-`Bedroom`, and select direct incoming routing. The selector lists configured
-phones and contacts; a group, extension or other dial-plan destination can also
-be entered. Select the actual Home Assistant phone by its name, rather than
-entering the legacy `HA` alias. This is
-independent of the outgoing default trunk. A called destination that already
+`Bedroom`. The selector includes native VoIP Stack devices and their entities,
+as well as configured phone and contact names. You can also enter a group,
+extension, account name or SIP URI manually. Select the actual Home Assistant
+account by its displayed name, rather than entering the legacy `HA` alias. A
+new trunk proposes the preferred HA account when one is configured. Keep that
+selection for ordinary incoming calls to HA, or choose another destination.
+Existing saved destinations, including an explicitly empty one, are preserved.
+This is independent of the outgoing default trunk. A called destination that already
 matches the phonebook takes precedence over this fallback target.
 
 Deleting the default trunk clears that selection immediately and does not
@@ -182,7 +236,9 @@ the remote answer, and the following actions control that execution's call.
 
 The same **Outgoing SIP trunk** selector works when the calling phone is an
 ESPHome device. This requires firmware exposing the native actions
-`start_call_via_ha` and `hangup_call_if_id` from the matching development branch.
+`start_call_on_line(dest, line, send_video, receive_video)` and
+`hangup_call_if_id` from matching rebuilt firmware. ESP creates the SIP Call-ID;
+HA selects routing after the actual INVITE arrives.
 Older firmware can still make ordinary calls and use its persistent phone
 preference; choosing a line for one action returns an explicit upgrade message.
 
@@ -213,7 +269,9 @@ fixed SIP address instead of accepting account registrations. In this mode (UDP 
 2. Add each **Allowed incoming IP address**, or CIDR network, supplied by the provider.
    These are the source addresses of its SIP signaling, which may differ from the
    outbound server. Use literal IPv4/IPv6 addresses or restricted networks; `/0`
-   entries are rejected. This list is required and is shown only in static mode.
+   entries are rejected. Alternatively, select an existing local SIP account as
+   the authenticated incoming account; this uses SIP Digest instead of an IP
+   allowlist. The list is required only for a static trunk without that binding.
 3. Configure the other system to send inbound calls to HA's reachable SIP address
    and listening port. Without REGISTER, HA does not publish this destination to it.
 4. Select the incoming destination or routing automation as usual.
@@ -224,13 +282,28 @@ servers needs each permitted source address or network listed separately.
 
 Username and password are optional in static mode. Keep credentials if the peer
 challenges outbound INVITEs; disabling REGISTER does not disable SIP digest support.
-The username also supplies the outbound SIP identity when configured.
+The username supplies the outbound SIP identity when the caller policy is
+`trunk` and no separate trunk caller number is configured. Other policies keep
+the original caller or select the local account's public outgoing number.
 
-HA sends no REGISTER, registration refresh or unregister in this mode. OPTIONS
-is not used to simulate registration. Availability means the static route is
-configured, not that the remote peer has been probed successfully. Calls still
-report connection failures normally. The allowed IP list applies to SIP signaling,
-not the RTP media addresses negotiated in SDP.
+HA sends no REGISTER, registration refresh or unregister in this mode. In the
+trunk form's **Advanced** section, **OPTIONS interval (seconds)** configures
+periodic signaling checks, initially every 30 seconds. A positive interval
+keeps the outgoing line unavailable until that peer returns a successful
+`2xx` OPTIONS response. A later failure or timeout makes it unavailable again.
+The interval accepts whole seconds from `0` through `86400`.
+
+Set the interval to `0` to disable periodic probes. This leaves the configured
+static route available for outgoing attempts without claiming that the remote
+peer was reached. It does not disable the trunk. Disabling the trunk itself
+removes its usable line and incoming trust, independently of this setting.
+Even a successful OPTIONS response establishes signaling reachability, not an
+answered call or working RTP audio/video. Calls still report their own failures.
+
+Incoming source authorization is independent of outgoing probe health. The
+configured IP allowlist or authenticated account still governs incoming calls;
+an OPTIONS result does not grant incoming access. The allowed IP list applies
+to SIP signaling, not the RTP media addresses negotiated in SDP.
 
 Calls from a matching source use the existing trunk routing rules. Other sources
 do not acquire trunk privileges; registered phones and ESP endpoints keep their
@@ -271,8 +344,9 @@ Local targets still resolve through the phonebook first.
   `extension`.
 
 In registration mode, the trunk must be registered before routing unresolved
-outbound targets. In static mode, the configured route is available without
-registration. There is no proprietary intercom compatibility route.
+outbound targets. Static mode needs no registration; the selected line must
+pass its configured OPTIONS check, or have periodic probes explicitly disabled.
+There is no proprietary intercom compatibility route.
 
 ## Inbound routing
 
@@ -281,65 +355,69 @@ as their default dial plan. **Fallback destination** accepts a phonebook name,
 extension, group, registered SIP phone, Assist extension, SIP URI or routable
 number. Select the actual HA phone by its displayed name.
 
-Choose one routing mode in that named trunk's configuration:
+Incoming calls use the existing DID and called-address matching rules, then
+resolve the configured inbound destination when no called destination matches.
+The destination can be a SIP account, group, queue, Assist destination or
+Automation contact. Applicable routing automations can override the selected
+route through the normal bounded decision window. Unknown-destination and
+unavailable-target policies still apply; a blank configured destination is not
+replaced with an invented phone or menu.
 
-- **Route immediately** first resolves the destination from the incoming SIP
-  request against the phonebook. A known extension or contact keeps its normal
-  routing and availability rules. Only an unknown destination uses **Fallback
-  destination**. Routing automations can override this choice; their event retains
-  the original called address in `target_route`, `dialed_target` and
-  `called_extension`, including when the fallback points to Assist or a group.
-- **DTMF extension selection** answers the trunk leg with SDP, collects
-  negotiated telephone-event or SIP INFO digits, and resolves explicit digits
-  as phonebook extensions.
+HA does not answer every incoming trunk call to collect an extension. For a
+spoken menu, create an Automation contact named `Welcome`, select it as this
+trunk's incoming destination, and add the [complete keypad-menu automation](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu).
+Its greeting answers that call, its input action collects the extension, and
+its forward action chooses the destination. Ordinary direct calls have no
+menu or digit-collection delay.
 
-DTMF digits resolve against the central phonebook `extension` field:
+The trunk and its Automation contact are separate native HA service devices.
+Choose the destination in the trunk form, then handle that contact's call in
+an automation if needed. Less common transport and timing controls stay in
+the forms' collapsed **Advanced** sections; a greeting does not require them.
 
-For example, assign extension `100` to the Kitchen phone in its configuration.
-For an ESP, edit its exposed extension control. Creating a name-only contact
-does not create a physical or browser phone: the destination must be callable.
+Routing events distinguish the original called address from the number used
+for DID routing. `called_extension`, `target_route` and `dialed_target` preserve
+the original address on an incoming trunk. `called_number` contains the called
+telephone number after the trunk's configured rewriting. In native automation
+filters, **Called telephone number** matches `called_number`; **Destination
+extension** also accepts the preserved original called address, in addition to
+the configured destination extension. Use the number filter when matching a
+rewritten DID.
 
-Example user flow:
-
-1. A caller dials the public provider number.
-2. HA answers the trunk leg.
-3. The caller sends post-dial digits such as `100`.
-4. HA routes the call to the phonebook entry whose `extension` is `100`.
-5. If no digits/route hint arrive before timeout, HA resolves the configured
-   fallback destination selected for that trunk.
-6. If explicit digits arrive but do not resolve, HA terminates the answered leg
-   as `route_not_found`.
-
-No final `#` is required. `trunk_dtmf_terminator` can be set if a deployment
-wants one, but the normal path is a short timeout. Ambiguous prefixes are
-resolved against the live phonebook extensions: HA collects within the timeout,
-tries the final digit buffer, and fails loudly if that explicit buffer cannot
-be resolved.
-
-The route collector prefers negotiated RTP `telephone-event` and also accepts
-the widely deployed legacy SIP INFO DTMF representation. Acoustic in-band
-tones are not decoded.
+An explicit menu accepts negotiated RTP `telephone-event` and compatible SIP
+INFO digits through the call's existing DTMF owner. Acoustic in-band tones are
+not decoded. The [menu recipe](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu)
+sets its own total wait and time between digits, with no end key required.
+An end key is optional. These belong to the Automation input action; ordinary
+incoming trunk calls have no keypad wait.
 
 ## Experimental automation override
 
-**Allow experimental automation routing overrides** is a separate switch and
-is disabled by default. Enabling it adds one bounded `route_requested` decision
-point:
+For a new rule, use the native **VoIP call destination requested** trigger. A matching
+native trigger opens the bounded decision window automatically; its
+**Select inbound call destination** action uses that execution's call.
 
-- Direct mode exposes it before the default target.
-- DTMF mode exposes it only after the digit window produced no digits.
-- Explicit DTMF digits always retain priority and never enter the automation
-  path.
+**Allow experimental automation routing overrides** is the separate opt-in for
+legacy Event Entity rules and is disabled by default. Both use the same bounded
+`route_requested` decision point:
+
+The decision point precedes the configured destination when the applicable
+routing policy admits an override. Collecting digits is an explicit Automation
+contact action after routing, not a second trunk ingress mode.
 
 If no matching automation acts within 1.5 seconds, the original phonebook route
-continues. This makes time, presence and other HA state useful for contextual
+continues under the fallback policy. A bound peer configured to reject unknown
+targets instead returns 504 when an active matching decision window expires
+unanswered. This makes time, presence and other HA state useful for contextual
 routing without replacing the normal dial plan. See
 [Automation Dial Plan](AUTOMATION_DIALPLAN.md) for native UI-compatible
 examples.
 
-Version 1 entries migrate without changing their route. Existing DTMF-enabled
-entries with a non-zero timeout become DTMF mode; other entries become Direct
-mode. Automation routing stays off until explicitly enabled.
+The preview removes the retired trunk menu settings while preserving the named
+trunk, credentials, configured inbound destination and unrelated policies. A
+previously enabled menu raises a Home Assistant Repair explaining how to
+create the explicit `Welcome` automation. Migration does not create an
+automation or a contact on your behalf. See the [migration notes](BREAKING_CHANGES.md#retired-trunk-extension-menu).
 
 ## Media
 
@@ -358,7 +436,10 @@ send 10 ms PCMA/PCMU packets without hiding malformed or unaligned payloads.
 
 ## Observability
 
-The HA softphone snapshot exposes:
+Start with each named trunk's readiness entity. For detailed diagnostics,
+the HA softphone debug snapshot exposes `sip_trunks`, keyed by line identity,
+and the legacy `sip_trunk` snapshot for the default line. These details are not
+populated in the ordinary non-debug snapshot. Fields within each line include:
 
 - `sip_trunk.trunk_enabled`
 - `sip_trunk.trunk_registered`
@@ -368,8 +449,11 @@ The HA softphone snapshot exposes:
 - `sip_trunk.trunk_transport`
 - `sip_trunk.trunk_server`
 
+For another line, inspect these same fields under its `sip_trunks` entry rather
+than assuming the default line's status applies to all providers.
+
 INFO logs describe normal call progress. DEBUG logs should be used when tracing
-REGISTER, INVITE, DTMF routing and RTP relay behavior.
+REGISTER, INVITE, Automation menu input and RTP relay behavior.
 
 ### Outgoing media through NAT
 

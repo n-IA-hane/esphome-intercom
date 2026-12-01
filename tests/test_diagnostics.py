@@ -25,7 +25,7 @@ def _media(*, active: bool = False):
         ),
         owners_for=lambda _channel: {},
         identity_locks={},
-        transcoder=None,
+        transcoders={},
     )
 
 
@@ -368,3 +368,18 @@ def test_device_diagnostics_are_safe_when_device_is_not_an_endpoint(monkeypatch)
 
     assert result["phone"] == {"found": False}
     assert result["resources"]["call_scoped_quiescent"] is True
+
+
+def test_pending_identity_repair_references_are_not_exported(monkeypatch):
+    diagnostics = _load_module(monkeypatch)
+    entry = _entry()
+    raw = entry.as_dict()
+    raw['data']['legacy_phone_references'] = {'private-old-login': 'private-new-login'}
+    raw['subentries'][0]['data']['ha_bindings'] = [
+        {'source': 'migration', 'reference': 'legacy_ha_phone:private-old-login'}]
+    raw['subentries'][0]['data']['_migration_previous_username'] = 'private-old-login'
+    redacted = diagnostics.async_redact_data(raw, diagnostics.TO_REDACT)
+    encoded = json.dumps(redacted)
+    assert 'private-old-login' not in encoded
+    assert 'private-new-login' not in encoded
+    assert redacted['domain'] == 'voip_stack'

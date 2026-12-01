@@ -1,0 +1,97 @@
+# Component sources and compatibility
+
+This reference explains the component selections used by the development
+firmware. For installation, choose a board in the [firmware catalog](../yamls/README.md)
+and follow the [package walkthrough](../packages/README.md). For an existing
+configuration, see the [migration instructions](BREAKING_CHANGES.md).
+
+## ESPHome builder
+
+The maintained preview profiles use ESPHome 2026.11.1. The reproducible test
+builder is pinned to official source revision
+`3f5bf1bbae1b1ec51d5e010e6eff7590f5911dee` in
+[`requirements-firmware-test.txt`](../requirements-firmware-test.txt).
+Use the existing board YAML in Device Builder; its shared packages select the
+additional components it needs.
+
+### Build the preview recipes
+
+To use the same builder from the repository root:
+
+```sh
+uv venv .venv-preview
+uv pip install --python .venv-preview/bin/python -r requirements-firmware-test.txt
+.venv-preview/bin/esphome config path/to/your-board.yaml
+```
+
+Replace the last argument with your board YAML. Use the same ESPHome executable
+for `compile` and `upload`.
+
+## Component sources
+
+[`esphome/upstream_sources.json`](../esphome/upstream_sources.json) records
+exact source revisions, adaptations, upstream contributions and the conditions
+for using official replacements. The shared packages select these providers;
+users do not need to copy their source into a device configuration.
+
+| Source | Selection and purpose |
+| --- | --- |
+| `audio_http` | Immutable official ESPHome component revision containing the HTTP completion correction from [PR22787](https://github.com/esphome/esphome/pull/22787) |
+| `micro_wake_word` | Immutable official ESPHome component revision containing the model-reload correction from [PR22781](https://github.com/esphome/esphome/pull/22781) |
+| `voice_assistant` | Local lifecycle adaptation for noncontinuous IDLE and callback restart ordering, based on official revision `373224c141dceadbb67ace263040cbfc802c5968` |
+| `speaker_source` | Local terminal-error and replacement handling, based on the same official revision |
+| `mipi_dsi` | Display-owner support for serialized transforms, UI/video writes and composed readback |
+| Espressif H.264 | Pinned fork with an optional deblocking-buffer placement setting; reference and temporary DMA buffers retain their existing allocation policy |
+| P4 SDK backports | Official PPA/SDMMC corrections applied inside supported build directories without modifying the installed SDK |
+| GMF AFE | Immutable official dependency; no local vendor delta |
+
+An official component pin is different from a local runtime adaptation. HTTP
+and Micro Wake Word use official source directly; their former local runtime
+copies are removed. Updating the builder does not automatically remove an
+`external_components` selection. A replacement must cover the recorded behavior
+and be selected by the shared package before the external provider is retired.
+See the source manifest for each component's compatibility conditions.
+
+[`qualification/sources.json`](../qualification/sources.json) is the common
+component catalog used by qualification tooling. Candidate locks identify
+package revisions and the ESPHome installer receipt. Firmware manifests retain
+resolved SDK/dependency identities and configuration and binary hashes for
+reproducible builds.
+
+## Rendering and SDK compatibility
+
+The independent P4 renderer sends decoded RGB/YUV through the MIPI display's
+owned transform. The display driver composes rotation once and serializes video
+with UI drawing and coherent readback. S3 uses LVGL image presentation. SIP/RTP
+transport adapters belong to VoIP Stack. Camera transmission and receive-display
+support remain separate capabilities; see the [video guide](SIP_VIDEO.md).
+
+Public P4 profiles follow ESPHome's recommended SDK without a source pin.
+The maintained S3 configuration retains its explicit official IDF source pin.
+P4 build-local SDMMC/PPA backports support the SDK versions listed in the source
+manifest. That support does not select a different SDK for the public profiles.
+See [P4 hardware and media](P4_HARDWARE_AND_MEDIA.md) for board-specific details.
+
+## Home Assistant compatibility
+
+The development integration requires stable Core 2026.11.1 or newer. Repair
+ownership uses the subentry argument when the installed official API supports
+it, retaining entry ownership otherwise.
+
+Telephone Assist waits for first speech with pre-roll before starting Core STT,
+then delegates utterance completion to the existing Core pipeline. Voice
+processing belongs to that pipeline. This avoids a second integration-owned
+utterance segmenter. See [Assist voice commands](ASSIST_INTENTS.md) for setup.
+
+## Verification scope
+
+Provider snapshots and wake-word model assets under `tests/fixtures` are
+hash-checked test inputs, separate from production component selection.
+Streaming-model tests use a substituted inference backend to check input and
+lifetime contracts; they do not measure acoustic recognition accuracy. Fixed
+historical negative controls preserve the original regression witness.
+
+Compilation establishes build compatibility. Host tests, captured digital media,
+acoustic observations and physical display observations establish different
+claims. See [testing and debug](TESTING_AND_DEBUG.md#full-qualification-tooling-limits)
+for the supported tooling and its limits.

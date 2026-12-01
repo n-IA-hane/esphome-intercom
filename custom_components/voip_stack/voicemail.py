@@ -16,11 +16,13 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .automation_context import current_execution
 from .call_projection import publish_bridge_projection
+from .duration_policy import resolve_service_timeout
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CleanupStage, TerminationIntent
 from .local_application import LocalCallApplication, attach_local_application
 from .mailbox import (EVENT_VOICEMAIL_CHANGED, EVENT_VOICEMAIL_RECEIVED, get_archive,
-                      mailbox_settings, selected_mailbox, message_audio_reference)
+                      mailbox_settings, selected_mailbox, message_audio_reference, mailbox_display_name)
+from .mailbox_config import validate_mailbox_settings
 from .roster import RosterEntry
 from .session_cleanup import async_wait_for_cleanup
 
@@ -52,9 +54,11 @@ class VoicemailCall(LocalCallApplication):
         registry = call_registry(self.hass)
         try:
             self.require_current()
+            maximum = validate_mailbox_settings(self.settings or {})["max_seconds"]
+            greeting_timeout = resolve_service_timeout(self.hass, "voicemail_greeting_timeout")
             archive = await get_archive(self.hass)
             self.writer = await archive.begin(self.mailbox_id, caller=self.recorded_caller or self.session.caller)
-            async with asyncio.timeout(30):
+            async with asyncio.timeout(greeting_timeout):
                 await self.answer()
                 if not self.media.can_receive:
                     raise ServiceValidationError("The caller cannot send voicemail audio")
@@ -77,7 +81,7 @@ class VoicemailCall(LocalCallApplication):
             )
             publish_bridge_projection(self.hass, self.session, event_type="voicemail_recording", route_kind="voicemail")
             try:
-                await asyncio.wait_for(self.writer.failed.wait(), float((self.settings or {}).get("max_seconds", 180)))
+                await asyncio.wait_for(self.writer.failed.wait(), maximum if maximum else None)
             except TimeoutError:
                 pass
             registry.request_termination(self.session.call_id, TerminationIntent("voicemail_complete", public_state="idle"),
@@ -140,6 +144,25 @@ async def async_send_to_voicemail(call: ServiceCall) -> None:
     )
 
 
+def _validated_application_settings(hass, endpoint, mode):
+    """Reject an invalid policy before replacing an existing call application."""
+    from .mailbox_config import validate_mailbox_settings
+
+    settings = mailbox_settings(hass, endpoint.endpoint_id) if endpoint is not None else {}
+    if (mode == "deposit" or endpoint is not None) and not settings.get("enabled", False):
+        raise ServiceValidationError("Enable voicemail for the selected phone first")
+    if mode == "deposit":
+        try:
+            settings = validate_mailbox_settings(settings)
+        except ValueError as error:
+            raise ServiceValidationError(str(error)) from error
+        resolve_service_timeout(hass, "voicemail_greeting_timeout")
+    else:
+        for key in ("voicemail_menu_setup_timeout", "ivr_prompt_timeout", "ivr_digit_timeout", "ivr_interdigit_timeout"):
+            resolve_service_timeout(hass, key)
+    return settings
+
+
 async def start_voicemail_application(hass, session, invite, endpoint, local_ip, *,
                                       previous=None, local_source=None, skip_greeting=False,
                                       mode="deposit", caller_endpoint_id=""):
@@ -151,13 +174,13 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
     from .voicemail_menu import VoicemailMenu
 
     voice = require_voicemail_config(hass) if mode != "deposit" else {}
-    settings = mailbox_settings(hass, endpoint.endpoint_id) if endpoint is not None else {}
-    if mode == "deposit" and not settings.get("enabled", False):
-        raise ServiceValidationError("Enable voicemail for the selected phone first")
+    settings = _validated_application_settings(hass, endpoint, mode)
     await get_archive(hass)
-    if endpoint is not None and not mailbox_settings(hass, endpoint.endpoint_id).get("enabled"):
-        raise ServiceValidationError("The selected mailbox was removed or disabled")
-    label = endpoint.name if endpoint is not None else "Voicemail"
+    # Opening the archive can yield while the user edits the mailbox or PBX.
+    # Recheck the current owner before transition/attach/closing the old app.
+    settings = _validated_application_settings(hass, endpoint, mode)
+    label = (mailbox_display_name(endpoint) if mode != "deposit"
+             else endpoint.name if endpoint is not None else "Voicemail")
     identity = endpoint.endpoint_id if endpoint is not None else ""
 
     recorded_caller = session.callee if previous is not None and previous.outgoing else session.caller
@@ -208,8 +231,11 @@ async def route_voicemail_call(runtime, invite, decision, registry, source_endpo
     if busy := await _claim_source(hass=runtime.hass, registry=registry, invite=invite,
                                   source_endpoint=source_endpoint, state="ringing", route_kind="voicemail"):
         return busy
+    label = (mailbox_display_name(mailbox) if mode != "deposit"
+             else mailbox.name if mailbox is not None else "Voicemail")
     session = registry.upsert(invite.call_id, state="ringing", owner="router",
-                              caller=invite.caller, callee=mailbox.name if mailbox is not None else "Voicemail", route_kind="voicemail")
+                              caller=invite.caller, callee=label, route_kind="voicemail",
+                              sip_uri=str(invite.request_uri))
     registry.set_pending_invite(invite.call_id, invite)
     try:
         await start_voicemail_application(runtime.hass, session, invite, mailbox, runtime.local_ip,

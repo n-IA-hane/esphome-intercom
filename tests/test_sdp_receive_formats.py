@@ -5,6 +5,8 @@ from dataclasses import replace
 import pytest
 
 from .voip_phase1_support import audio_format, sdp, sip, sip_client
+from custom_components.voip_stack.core.media.codecs import STATIC_RTPMAP, STATIC_VIDEO_RTPMAP
+from custom_components.voip_stack.core.media.payload_map import PayloadConflict, PayloadMap
 
 
 def _description(formats, *, ptime=20, direction="sendrecv"):
@@ -68,6 +70,39 @@ def test_unicast_receive_ptime_comes_from_local_offer():
     assert {fmt.frame_ms for fmt in selected.recv_formats} == {20}
 
 
+def test_answer_prefers_announced_ptime_before_other_legal_packet_times():
+    formats = list(audio_format.HA_SIP_PCM_FORMATS)
+    offer = sdp.build_offer_directional(
+        "192.0.2.1", "192.0.2.1", 40000, formats, formats,
+        include_common_codecs=True,
+    )
+    fmt = next(item for item in sdp.offered_pcm_formats(offer)
+        if item.encoding == "L16" and item.sample_rate == 16000)
+    answer = _description([(fmt.payload_type, "L16/16000")], ptime=10)
+    selected = sdp.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
+    assert selected.send.frame_ms == selected.recv.frame_ms == 10
+    assert [item.frame_ms for item in selected.recv_formats] == [10]
+
+
+@pytest.mark.parametrize("alternatives", [False, True])
+@pytest.mark.parametrize("peer_max", [0, 10, 30])
+def test_answer_retains_each_receivers_own_packetization_bounds(alternatives, peer_max):
+    formats = [audio_format.AudioFormat(rate, "s16le", 1, 10) for rate in (16000, 48000)]
+    offered = [(96, "L16/48000"), (97, "L16/16000")] if alternatives else [(97, "L16/16000")]
+    offer = _description(offered, ptime=10).replace("a=ptime:10", "a=ptime:10\r\na=minptime:10\r\na=maxptime:20")
+    answer = _description(offered, ptime=10)
+    if peer_max:
+        answer = answer.replace("a=ptime:10", f"a=ptime:10\r\na=maxptime:{peer_max}")
+    selected = sdp.negotiate_answer_directional(answer, formats, formats, local_offer_sdp=offer)
+    assert selected is not None
+    assert (selected.recv.min_frame_ms, selected.recv.max_frame_ms) == (10, 20)
+    assert selected.send.max_frame_ms == peer_max
+    assert selected.send.frame_ms == selected.recv.frame_ms == 10
+    assert selected.send.channels == selected.recv.channels == 1
+    assert selected.recv in selected.recv_formats
+    assert {fmt.payload_type for fmt in selected.recv_formats} == {pt for pt, _ in offered}
+
+
 def _dialog(fmt):
     return sip_client.SipDialog(
         target="Door", remote_host="192.0.2.10", remote_sip_port=5060,
@@ -96,7 +131,7 @@ def test_local_reoffer_answer_retains_receive_set_and_dahua_compatibility(dahua)
         local_ip="192.0.2.1", local_name="HA", local_sip_port=5060, local_rtp_port=40002,
         peer_user_agent="Dahua UAC/1.0" if dahua else "",
     )
-    original = _dialog(sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20))
+    original = _dialog(sdp.RtpPcmFormat(96, "PCM" if dahua else "L16", 16000, 1, 20))
     candidate = client._dialog_candidate_from_answer(
         original, offer, answer, local_video_rtp_port=0, offered_video_formats=(),
         video_direction="inactive", session_version=2,
@@ -187,11 +222,13 @@ def test_retired_payload_identity_survives_intermediate_media_generation(local_o
 
 
 def test_payload_history_is_bounded_and_independent_of_active_receive_set():
-    formats = tuple(sdp.RtpPcmFormat(pt, "L16", 16000, 1, 20) for pt in range(128))
-    history = sip_client._validate_receive_payload_update(None, formats)
-    assert len(history) == 128
-    current = replace(_dialog(formats[0]), recv_payload_history=history)
-    assert sip_client._validate_receive_payload_update(current, (formats[127],)) == history
-    assert current.recv_formats == (formats[0],)
-    with pytest.raises(sdp.SdpError, match="outside the RTP range"):
-        sip_client._validate_receive_payload_update(current, (replace(formats[0], payload_type=128),))
+    meanings = {pt: STATIC_RTPMAP.get(pt) or STATIC_VIDEO_RTPMAP.get(pt) or ("L16", 16000, 1)
+                for pt in range(128)}
+    original = PayloadMap(receive=meanings)
+    current = original.with_mappings(receive={127: meanings[127]}, send={})
+    assert len(current.receive_history) == 128 and dict(current.receive) == {127: meanings[127]}
+    assert len(original.receive) == 128
+    with pytest.raises(PayloadConflict, match="out of range"):
+        current.with_mappings(receive={128: meanings[127]}, send={})
+    with pytest.raises(PayloadConflict, match="cannot become"):
+        current.with_mappings(receive={96: ("L16", 8000, 1)}, send={})

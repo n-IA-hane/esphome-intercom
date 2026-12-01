@@ -122,7 +122,7 @@ def _response(
 
 
 async def _voip_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
-    from .websocket_api import _get_voip_devices
+    from .esphome_phone_inventory import _get_voip_devices
 
     return await _get_voip_devices(hass)
 
@@ -311,7 +311,7 @@ async def _resolve_contact_or_area(hass: HomeAssistant, raw_name: str) -> Contac
 
 
 def _ha_peer_name(hass: HomeAssistant) -> str:
-    from .websocket_api import _ha_peer_name as resolve_ha_peer_name
+    from .call_events import home_phone_name as resolve_ha_peer_name
 
     return resolve_ha_peer_name(hass)
 

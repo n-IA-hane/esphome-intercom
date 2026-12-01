@@ -7,6 +7,8 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     CONF_ASSIST_ADVANCED_CALL_CONTEXT,
+    CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES,
+    DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES,
     CONF_ASSIST_ENDPOINT_ENABLED,
     CONF_ASSIST_EXTENSION,
     CONF_ASSIST_PIPELINE,
@@ -19,26 +21,20 @@ from .const import (
     CONF_TRUNK_ALLOWED_IPS,
     CONF_TRUNK_AUTH_USERNAME,
     CONF_TRUNK_DOMAIN,
-    CONF_TRUNK_DTMF_ENABLED,
-    CONF_TRUNK_DTMF_TERMINATOR,
-    CONF_TRUNK_DTMF_TIMEOUT_MS,
     CONF_TRUNK_ENABLED,
     CONF_TRUNK_EXPIRES,
     CONF_TRUNK_INBOUND_DEFAULT_TARGET,
-    CONF_TRUNK_INBOUND_MODE,
     CONF_TRUNK_OUTBOUND_PROXY,
     CONF_TRUNK_PASSWORD,
     CONF_TRUNK_PORT,
     CONF_TRUNK_SERVER,
     CONF_TRUNK_TRANSPORT,
     CONF_TRUNK_USERNAME,
-    TRUNK_INBOUND_MODE_DIRECT,
-    TRUNK_INBOUND_MODE_DTMF,
     VOIP_STACK_RTP_PORT,
     VOIP_STACK_SIP_PORT,
 )
 from .runtime_data import runtime_data
-from .trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
+from .trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS, inbound_trunk_destination
 
 
 def entry_assist_config(entry: ConfigEntry | None = None) -> dict:
@@ -58,9 +54,18 @@ def entry_assist_config(entry: ConfigEntry | None = None) -> dict:
 
 def entry_transport_config(entry: ConfigEntry | None = None) -> dict:
     data = entry.data if entry is not None else {}
+    from .sip_registration_policy import (validate_registrar_policy, AUDIO_RTCP_MIN_INTERVAL, AUDIO_RTCP_INTERVAL_FIELD,
+        LOCAL_REDIRECT_MAX_HOPS, LOCAL_REDIRECT_HOPS_FIELD)
+    policy = validate_registrar_policy(data) if entry is not None else {}
+    if entry is not None:
+        policy[AUDIO_RTCP_MIN_INTERVAL] = AUDIO_RTCP_INTERVAL_FIELD.validate(data[AUDIO_RTCP_MIN_INTERVAL])
+        policy[LOCAL_REDIRECT_MAX_HOPS] = LOCAL_REDIRECT_HOPS_FIELD.validate(data[LOCAL_REDIRECT_MAX_HOPS])
     return {
+        **policy,
         EXTERNAL_CALL_BLOCKED_ENDPOINTS: tuple(data.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ())),
         CONF_REGISTRAR_ENABLED: bool(data.get(CONF_REGISTRAR_ENABLED, False)),
+        "default_ringing_timeout": data.get("default_ringing_timeout"),
+        CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES: data.get(CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES),
         "sip_port": int(data.get("sip_port", VOIP_STACK_SIP_PORT)),
         "rtp_port": int(data.get("rtp_port", VOIP_STACK_RTP_PORT)),
         "advertise_host": (data.get("advertise_host") or "").strip(),
@@ -77,26 +82,28 @@ def entry_trunk_config(entry: ConfigEntry | None = None) -> dict:
 
 def normalized_trunk_config(data) -> dict:
     """Normalize one persisted trunk independently of its HA storage record."""
-    from .core.codec_policy import CodecPolicy
-    codecs = CodecPolicy.from_config(data)
-    raw_dtmf_value = data.get(CONF_TRUNK_DTMF_TIMEOUT_MS)
-    raw_dtmf_timeout = 3000 if raw_dtmf_value in (None, "") else int(raw_dtmf_value)
-    dtmf_timeout_ms = (
-        raw_dtmf_timeout * 1000 if 0 <= raw_dtmf_timeout <= 10 else raw_dtmf_timeout
-    )
-    legacy_dtmf = bool(data.get(CONF_TRUNK_DTMF_ENABLED, False)) and dtmf_timeout_ms > 0
-    inbound_mode = str(data.get(CONF_TRUNK_INBOUND_MODE) or "").strip().lower()
-    if inbound_mode not in {TRUNK_INBOUND_MODE_DIRECT, TRUNK_INBOUND_MODE_DTMF}:
-        inbound_mode = (
-            TRUNK_INBOUND_MODE_DTMF if legacy_dtmf else TRUNK_INBOUND_MODE_DIRECT
-        )
-    dtmf_enabled = inbound_mode == TRUNK_INBOUND_MODE_DTMF and dtmf_timeout_ms > 0
+    from .core.codec_policy import AUDIO_CODECS, VIDEO_CODECS, CodecPolicy, normalize_codec_rows
+    from .inbound_identity import normalized_did_config
+    from .outbound_identity import identity_text, normalized_outbound_identity_config
+    CodecPolicy.from_config(data)
+    codecs = {key: list(normalize_codec_rows(data[key], supported))
+              for key, supported in (("trunk_audio_codecs", AUDIO_CODECS), ("trunk_video_codecs", VIDEO_CODECS))
+              if data.get(key) is not None}
+    from .sip_registration_policy import TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD
+    options = ({TRUNK_OPTIONS_INTERVAL: TRUNK_OPTIONS_FIELD.validate(data[TRUNK_OPTIONS_INTERVAL])}
+               if TRUNK_OPTIONS_INTERVAL in data else {})
     return {
+        **options,
+        **normalized_did_config(data),
+        **normalized_outbound_identity_config(data),
+        "trunk_inbound_account": identity_text(data.get("trunk_inbound_account", ""), "inbound account"),
         CONF_TRUNK_ENABLED: bool(data.get(CONF_TRUNK_ENABLED, False)),
-        "trunk_audio_codecs": list(codecs.audio),
-        "trunk_video_codecs": list(codecs.video),
+        **codecs,
         "trunk_registration_id": int(data.get("trunk_registration_id") or 1),
         "trunk_outbound_media_address": str(data.get("trunk_outbound_media_address") or "").strip(),
+        "trunk_media_nat": str(data.get("trunk_media_nat") or (
+            "manual" if data.get("trunk_outbound_media_address") else "auto"
+        )),
         CONF_TRUNK_REGISTER: bool(data.get(CONF_TRUNK_REGISTER, True)),
         CONF_TRUNK_ALLOWED_IPS: data.get(CONF_TRUNK_ALLOWED_IPS, []),
         CONF_TRUNK_TRANSPORT: str(data.get(CONF_TRUNK_TRANSPORT) or "udp")
@@ -112,19 +119,10 @@ def normalized_trunk_config(data) -> dict:
         CONF_TRUNK_OUTBOUND_PROXY: str(
             data.get(CONF_TRUNK_OUTBOUND_PROXY) or ""
         ).strip(),
-        CONF_TRUNK_INBOUND_DEFAULT_TARGET: str(
-            data.get(CONF_TRUNK_INBOUND_DEFAULT_TARGET) or "HA"
-        ).strip()
-        or "HA",
-        CONF_TRUNK_INBOUND_MODE: inbound_mode,
+        CONF_TRUNK_INBOUND_DEFAULT_TARGET: inbound_trunk_destination(data),
         CONF_AUTOMATION_ROUTING_ENABLED: bool(
             data.get(CONF_AUTOMATION_ROUTING_ENABLED, False)
         ),
-        CONF_TRUNK_DTMF_ENABLED: dtmf_enabled,
-        CONF_TRUNK_DTMF_TIMEOUT_MS: max(0, min(10000, dtmf_timeout_ms)),
-        CONF_TRUNK_DTMF_TERMINATOR: str(
-            data.get(CONF_TRUNK_DTMF_TERMINATOR) or ""
-        ).strip(),
     }
 
 
@@ -177,22 +175,6 @@ def trunk_enabled(cfg: dict) -> bool:
         and (
             (cfg.get(CONF_TRUNK_USERNAME) and cfg.get(CONF_TRUNK_PASSWORD))
             if cfg.get(CONF_TRUNK_REGISTER, True)
-            else cfg.get(CONF_TRUNK_ALLOWED_IPS)
+            else cfg.get("trunk_inbound_account") or cfg.get(CONF_TRUNK_ALLOWED_IPS)
         )
     )
-
-
-def trunk_leg_identity(cfg: dict, fallback: str = "") -> str:
-    """Return the provider-facing identity for an outbound trunk leg."""
-
-    return str(cfg.get(CONF_TRUNK_USERNAME) or fallback).strip()
-
-
-def trunk_identity_uri(cfg: dict) -> str:
-    """Return the provider identity URI using the documented domain fallback."""
-
-    username = trunk_leg_identity(cfg)
-    domain = str(
-        cfg.get(CONF_TRUNK_DOMAIN) or cfg.get(CONF_TRUNK_SERVER) or ""
-    ).strip()
-    return f"sip:{username}@{domain}" if username and domain else ""

@@ -17,12 +17,15 @@ MODULE = ROOT / "custom_components" / "voip_stack" / "bridge_media_updates.py"
 
 class _Registry:
     def __init__(self) -> None:
-        self.sessions = {"call-1": SimpleNamespace(generation=7)}
+        self.sessions = {"call-1": SimpleNamespace(call_id="call-1", generation=7)}
         self.current = True
         self.relay = None
 
     def resource_for(self, call_id, kind):
         return self.relay if call_id == "call-1" and kind == "relay" else None
+
+    def get_session(self, call_id):
+        return self.sessions.get(call_id)
 
     @staticmethod
     def resolve_session_id(call_id: str) -> str:
@@ -152,9 +155,19 @@ class _SourceEndpoint:
         self.calls.append((call_id, kwargs))
         return self.prepared
 
+    def local_sdp_for_call(self, _call_id):
+        # This boundary tests converter settlement, without a held SIP offer.
+        return ""
+
+    def dialog_key(self, _call_id):
+        return None
+
 
 @pytest.fixture
 def bridge_media_updates(monkeypatch):
+    from .voip_phase1_support import _load_intercom_module
+
+    discard_audio = _load_intercom_module("sip_rtp_bridge").discard_peer_reconfiguration
     package_name = "voip_stack_bridge_media_updates_test"
     package = ModuleType(package_name)
     package.__path__ = [str(MODULE.parent)]
@@ -191,16 +204,21 @@ def bridge_media_updates(monkeypatch):
             answer_video_format=None,
             answer_video_rtp_port=None,
             on_committed=None,
+            answer_media_endpoints=None,
         ) -> None:
             self.commit = commit
             self.on_committed = on_committed
             self.rollback = rollback
             self.answer_video_format = answer_video_format
             self.answer_video_rtp_port = answer_video_rtp_port
+            self.answer_media_endpoints = answer_media_endpoints
 
     dependencies = {
         "call_projection": {
-            "publish_esp_media_route": lambda *_args: None,
+            "publish_bridge_projection": lambda *_args, **_kwargs: None,
+        },
+        "counterpart_display": {
+            "connected_display_name": lambda _client: "",
         },
         "endpoint_lifecycle": {
             "call_registry": lambda hass: hass.registry,
@@ -215,6 +233,12 @@ def bridge_media_updates(monkeypatch):
         "runtime_data": {
             "sip_endpoint_manager": lambda hass: getattr(hass, "endpoint", None),
         },
+        "sip_video_relay": {
+            "VideoTranscodeRestoreError": type("VideoTranscodeRestoreError", (RuntimeError,), {}),
+        },
+        "sip_rtp_bridge": {
+            "discard_peer_reconfiguration": discard_audio,
+        },
         "core.sdp": {
             "video_answer_contract": lambda offered, answered: answered,
             "remote_can_send": lambda fmt: fmt.direction in {"sendrecv", "sendonly"},
@@ -222,6 +246,7 @@ def bridge_media_updates(monkeypatch):
                 not connection_held and fmt.direction in {"sendrecv", "recvonly"}
             ),
         },
+        "core.sip": {},
         "sip_bridge": {
             "build_pending_invite_video_relay": lambda *_args, **_kwargs: None,
             "configure_answered_invite_video_relay": lambda *_args, **_kwargs: None,
@@ -268,8 +293,10 @@ def test_audio_update_stays_staged_until_generation_checked(
     relay = _Relay(old_peer)
     registry.relay = relay
     client = SimpleNamespace(
+        dialog=SimpleNamespace(video_format=None),
         dialog_ids=SimpleNamespace(call_id="dest-1"),
         on_media_update=None,
+        on_connected_identity=None,
     )
     updated = SimpleNamespace(
         audio_peer=new_peer,
@@ -284,7 +311,7 @@ def test_audio_update_stays_staged_until_generation_checked(
 
     commit = asyncio.run(
         client.on_media_update(
-            SimpleNamespace(video_format=None),
+            client.dialog,
             updated,
             "INVITE",
         )
@@ -294,7 +321,7 @@ def test_audio_update_stays_staged_until_generation_checked(
     assert relay.right is old_peer
 
     registry.current = True
-    pending = asyncio.run(client.on_media_update(SimpleNamespace(video_format=None), updated, "UPDATE"))
+    pending = asyncio.run(client.on_media_update(client.dialog, updated, "UPDATE"))
     registry.relay = object()
     with pytest.raises(RuntimeError, match="owner changed"):
         asyncio.run(pending.commit())
@@ -307,7 +334,7 @@ def test_audio_update_stays_staged_until_generation_checked(
     registry.current = False
     stale_commit = asyncio.run(
         client.on_media_update(
-            SimpleNamespace(video_format=None),
+            client.dialog,
             updated,
             "UPDATE",
         )
@@ -351,8 +378,10 @@ def test_audio_and_video_commit_share_one_owner_check(
         old_video,
     )
     client = SimpleNamespace(
+        dialog=SimpleNamespace(video_format=video_format),
         dialog_ids=SimpleNamespace(call_id="dest-2"),
         on_media_update=None,
+        on_connected_identity=None,
     )
     updated = SimpleNamespace(
         audio_peer=new_audio,
@@ -370,7 +399,7 @@ def test_audio_and_video_commit_share_one_owner_check(
 
     commit = asyncio.run(
         client.on_media_update(
-            SimpleNamespace(video_format=video_format),
+            client.dialog,
             updated,
             "INVITE",
         )
@@ -418,8 +447,10 @@ def test_cross_codec_video_direction_change_uses_owned_transcoders(
         transcode_from=frozenset({"left", "right"}),
     )
     client = SimpleNamespace(
+        dialog=SimpleNamespace(video_format=video_format),
         dialog_ids=SimpleNamespace(call_id="dest-cross-codec"),
         on_media_update=None,
+        on_connected_identity=None,
     )
     updated = SimpleNamespace(
         audio_peer=object(),
@@ -456,7 +487,7 @@ def test_cross_codec_video_direction_change_uses_owned_transcoders(
 
     commit = asyncio.run(
         client.on_media_update(
-            SimpleNamespace(video_format=video_format),
+            client.dialog,
             updated,
             "INVITE",
         )
@@ -476,9 +507,14 @@ def test_cross_codec_video_direction_change_uses_owned_transcoders(
     assert relay.video_relay.right is new_video
 
 
+@pytest.mark.parametrize("nat,outcome", [(False, "commit"), (True, "commit"),
+    (False, "rollback"), (True, "rollback"), (False, "restore_failure"), (True, "restore_failure"),
+    (True, "discovery_failure"), (True, "cancel")])
 def test_destination_reinvite_can_add_video_to_audio_only_bridge(
     bridge_media_updates,
     monkeypatch,
+    nat,
+    outcome,
 ) -> None:
     registry = _Registry()
     source_video = SimpleNamespace(
@@ -542,9 +578,31 @@ def test_destination_reinvite_can_add_video_to_audio_only_bridge(
     monkeypatch.setitem(sys.modules, const.__name__, const)
 
     client = SimpleNamespace(
+        dialog=SimpleNamespace(video_format=None),
         dialog_ids=SimpleNamespace(call_id="dest-add-video"),
+        media_endpoints={}, discover_media_sockets=None,
         on_media_update=None,
+        on_connected_identity=None,
     )
+    discovered = {}
+    if nat:
+        client.media_endpoints = {"audio": object(), "video": SimpleNamespace(local_port=staged.right_port)}
+        sockets = {"video": SimpleNamespace(getsockname=lambda: ("127.0.0.1", staged.right_port)),
+                   "video_rtcp": SimpleNamespace(getsockname=lambda: ("127.0.0.1", staged.right_port + 1))}
+        def pending(side):
+            assert side == "right" and not staged.started
+            return sockets
+        staged.pending_media_sockets = pending
+        async def discover(actual):
+            assert actual is sockets and not staged.started
+            if outcome == "discovery_failure":
+                raise OSError("injected STUN failure")
+            if outcome == "cancel":
+                raise asyncio.CancelledError
+            discovered.update({kind: SimpleNamespace(local_port=sock.getsockname()[1], host="198.51.100.23", port=55001 + index * 17)
+                               for index, (kind, sock) in enumerate(actual.items())})
+            return discovered
+        client.discover_media_sockets = discover
     updated_video = SimpleNamespace(direction="sendrecv", passthrough=True)
     updated = SimpleNamespace(
         audio_peer=object(),
@@ -574,13 +632,17 @@ def test_destination_reinvite_can_add_video_to_audio_only_bridge(
         source_video_receive_format=original_source_receive,
     )
 
-    prepared = asyncio.run(
-        client.on_media_update(
-            SimpleNamespace(video_format=None),
-            updated,
-            "INVITE",
-        )
-    )
+    if outcome == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(client.on_media_update(client.dialog, updated, "INVITE"))
+        assert staged.stopped and not staged.started and relay.video_relay is None
+        assert endpoint.prepared.restored and not endpoint.prepared.committed
+        return
+    prepared = asyncio.run(client.on_media_update(client.dialog, updated, "INVITE"))
+    if outcome == "discovery_failure":
+        assert prepared is None and staged.stopped and not staged.started
+        assert relay.video_relay is None and endpoint.prepared.restored
+        return
 
     assert prepared is not None
     assert endpoint.prepared.committed is True
@@ -589,6 +651,23 @@ def test_destination_reinvite_can_add_video_to_audio_only_bridge(
     assert staged.started is True
     assert relay.video_relay is None
     assert prepared.answer_video_rtp_port == staged.right_port
+    if nat:
+        assert prepared.answer_media_endpoints == {**client.media_endpoints, **discovered}
+        assert prepared.answer_media_endpoints["video"].port == 55001
+    else:
+        assert prepared.answer_media_endpoints is None
+    if outcome != "commit":
+        if outcome == "restore_failure":
+            async def failed_restore(**_kwargs):
+                return False
+            endpoint.prepared.restore = failed_restore
+            with pytest.raises(RuntimeError, match="compensate unsent media answer"):
+                asyncio.run(prepared.rollback())
+        else:
+            asyncio.run(prepared.rollback())
+            assert endpoint.prepared.restored
+        assert staged.stopped and relay.video_relay is None
+        return
     asyncio.run(prepared.commit())
     assert relay.video_relay is staged
     assert staged.stopped is False
@@ -613,8 +692,10 @@ def test_destination_reinvite_removes_video_from_both_bridge_legs(
     )
     relay.video_relay = old_video
     client = SimpleNamespace(
+        dialog=SimpleNamespace(video_format=SimpleNamespace(direction="sendrecv")),
         dialog_ids=SimpleNamespace(call_id="dest-remove-video"),
         on_media_update=None,
+        on_connected_identity=None,
     )
     updated = SimpleNamespace(
         audio_peer=object(),
@@ -632,7 +713,7 @@ def test_destination_reinvite_removes_video_from_both_bridge_legs(
 
     prepared = asyncio.run(
         client.on_media_update(
-            SimpleNamespace(video_format=SimpleNamespace(direction="sendrecv")),
+            client.dialog,
             updated,
             "INVITE",
         )

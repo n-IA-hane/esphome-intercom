@@ -81,8 +81,11 @@ class _PolyphaseResampler:
         if self._identity:
             return
 
-        out_samples = (in_samples * self._up) // self._down
-        taps = _RESAMPLER_TAPS_PER_PHASE
+        # The transition band is set by the lower Nyquist rate. Decimation
+        # therefore needs proportionally more source taps than interpolation.
+        # Round to complete phases so every branch retains the same history.
+        taps = (_RESAMPLER_TAPS_PER_PHASE * max(self._up, self._down)
+                + self._up - 1) // self._up
         filter_len = taps * self._up
         n = np.arange(filter_len) - (filter_len - 1) / 2.0
         cutoff = _ROLLOFF * min(1.0 / self._up, 1.0 / self._down)
@@ -95,21 +98,39 @@ class _PolyphaseResampler:
         kernel /= kernel.reshape(taps, self._up).sum(axis=0).max()
 
         self._history = taps
-        out_index = np.arange(out_samples)
-        upsampled = out_index * self._down
+        self._kernel = kernel
+        self._tap_index = np.arange(taps)
+        # Position of the next output sample, measured in upsampled source
+        # units relative to the next input block. Keep its fractional phase
+        # across blocks whose durations contain a fractional output sample.
+        self._position = 0
+        self._plan_key: tuple[int, int] | None = None
+        self._prepare_plan(in_samples)
+        self._tail = np.zeros((channels, self._history), dtype=np.float64)
+
+    def _prepare_plan(self, in_samples: int) -> None:
+        plan_key = (in_samples, self._position)
+        if plan_key == self._plan_key:
+            return
+        out_samples = max(
+            0, (in_samples * self._up - self._position + self._down - 1) // self._down
+        )
+        upsampled = self._position + np.arange(out_samples) * self._down
         phase = upsampled % self._up
         center = upsampled // self._up
-        tap_index = np.arange(taps)
-        self._gather = self._history + center[:, None] - tap_index[None, :]
-        self._coeffs = kernel[phase[:, None] + tap_index[None, :] * self._up]
-        self._tail = np.zeros((channels, self._history), dtype=np.float64)
+        self._gather = self._history + center[:, None] - self._tap_index[None, :]
+        self._coeffs = self._kernel[phase[:, None] + self._tap_index[None, :] * self._up]
+        self._plan_key = plan_key
 
     def process(self, channels: np.ndarray) -> np.ndarray:
         if self._identity:
             return channels
+        self._prepare_plan(channels.shape[1])
         x = np.concatenate([self._tail, channels], axis=1)
         self._tail = x[:, -self._history:]
-        return np.einsum("ot,cot->co", self._coeffs, x[:, self._gather], optimize=True)
+        output = np.einsum("ot,cot->co", self._coeffs, x[:, self._gather], optimize=True)
+        self._position += output.shape[1] * self._down - channels.shape[1] * self._up
+        return output
 
 
 class PcmFrameConverter:
@@ -118,27 +139,39 @@ class PcmFrameConverter:
     def __init__(self, src: AudioFormat, dst: AudioFormat) -> None:
         self.src = src
         self.dst = dst
-        if (src.frame_ms * dst.sample_rate) % 1000:
-            raise ValueError(
-                f"{src.wire_token()} cannot be reframed exactly at {dst.sample_rate} Hz"
-            )
         self._resampler = _PolyphaseResampler(
             src.sample_rate, dst.sample_rate, src.nominal_frame_samples, dst.channels
         )
         self._pending = np.empty((dst.channels, 0), dtype=np.float64)
 
     def _same_pcm_contract(self) -> bool:
+        return self.same_pcm_format(self.src, self.dst)
+
+    @staticmethod
+    def same_pcm_format(source, target) -> bool:
         return (
-            self.src.sample_rate == self.dst.sample_rate
-            and self.src.pcm_format is self.dst.pcm_format
-            and self.src.channels == self.dst.channels
+            source.sample_rate == target.sample_rate
+            and source.pcm_format is target.pcm_format
+            and source.channels == target.channels
         )
 
-    def convert(self, data: bytes) -> list[bytes]:
-        variable_packet = self._same_pcm_contract()
+    @property
+    def requires_fixed_input(self) -> bool:
+        """Whether PCM conversion requires the negotiated input quantum."""
+        return not self._same_pcm_contract()
+
+    @property
+    def has_pending_pcm(self) -> bool:
+        return bool(self._pending.shape[1])
+
+    def convert(self, data: bytes, *, final_fragment=False) -> list[bytes]:
+        """Convert a quantum; retirement may supply one aligned final fragment."""
+        variable_packet = not self.requires_fixed_input or final_fragment
         if variable_packet:
             stride = self.src.container_bytes_per_sample * self.src.channels
             valid_length = bool(data) and len(data) % stride == 0
+            if final_fragment:
+                valid_length = valid_length and len(data) <= self.src.nominal_frame_bytes
         else:
             valid_length = len(data) == self.src.nominal_frame_bytes
         if not valid_length:
@@ -146,7 +179,7 @@ class PcmFrameConverter:
                 f"audio frame length {len(data)} does not match {self.src.wire_token()} "
                 f"({self.src.nominal_frame_bytes} bytes)"
             )
-        if self.src == self.dst and len(data) == self.dst.nominal_frame_bytes:
+        if self.src == self.dst and len(data) == self.dst.nominal_frame_bytes and not self.has_pending_pcm:
             return [data]
 
         channels = _map_channels(_decode_frame(data, self.src), self.dst.channels)
@@ -161,3 +194,17 @@ class PcmFrameConverter:
             out.append(_encode_frame(self._pending[:, :frame_samples], self.dst))
             self._pending = self._pending[:, frame_samples:]
         return out
+
+    def drain_pending_pcm(self) -> bytes:
+        """Retire only converted samples, without zero padding or filter flushing."""
+        data = _encode_frame(self._pending, self.dst)
+        self._pending = np.empty((self.dst.channels, 0), dtype=np.float64)
+        return data
+
+    def prepend_pending_pcm(self, data: bytes) -> None:
+        """Carry a retired converter's target fragment into the same target FIFO."""
+        stride = self.dst.container_bytes_per_sample * self.dst.channels
+        if len(data) % stride or len(data) >= self.dst.nominal_frame_bytes:
+            raise ValueError("retired target fragment must fit below one complete output quantum")
+        if data:
+            self._pending = np.concatenate([_decode_frame(data, self.dst), self._pending], axis=1)

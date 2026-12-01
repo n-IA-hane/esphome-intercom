@@ -1,22 +1,45 @@
 # Complete standalone phone operation and its local controls.
 voip_stack:
-  use_ha_as_first_contact: true
+  initial_contact: ${ voip_initial_contact | default('') }
+  calling_timeout: ${ voip_calling_timeout | default('120s') }
   id: phone
   transport: udp
   microphone: mic_afe
   speaker: voip_speaker_input
   buffers_in_psram: true
   audio:
-    tx:
-      sample_rate: 16000
-      pcm_format: s16le
-      channels: 1
-      frame_ms: 20
-    rx:
-      sample_rate: 16000
-      pcm_format: s16le
-      channels: 1
-      frame_ms: 20
+    codecs:
+      - codec: pcm
+        tx:
+          - sample_rate: 16000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 20
+          - sample_rate: 16000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 10
+          - sample_rate: 48000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 10
+        rx:
+          - sample_rate: 48000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 10
+          - sample_rate: 48000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 20
+          - sample_rate: 16000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 20
+          - sample_rate: 16000
+            pcm_format: s16le
+            channels: 1
+            frame_ms: 10
 packages:
   voip_transport: !include '../../../voip/transport.yaml'
 external_components:

@@ -11,7 +11,7 @@ from .const import DOMAIN
 from .device_resolver import get_resolver
 from .phone_endpoint import EndpointKind
 from .runtime_data import endpoint_directory
-from .websocket_api import _get_voip_devices
+from .esphome_phone_inventory import _get_voip_devices
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,7 +141,9 @@ async def async_resolve_source_device(
     if not source:
         return None
     devices = await _get_voip_devices(hass)
-    wanted = source.lower()
+    endpoint = _registry_endpoint(hass, source)
+    hardware = endpoint is not None and (endpoint.kind is EndpointKind.ESPHOME or bool(endpoint.account_device_id))
+    wanted = (endpoint.device_id if hardware else source).lower()
     for device in devices:
         if (
             str(device.get("device_id") or "").lower() == wanted
@@ -153,8 +155,7 @@ async def async_resolve_source_device(
 
     # The registry keeps the ESP identity while its live endpoint is missing.
     # Do not pass that physical phone to the browser adapter.
-    endpoint = _registry_endpoint(hass, source)
-    if endpoint is not None and getattr(endpoint, "kind", None) is EndpointKind.ESPHOME:
+    if hardware:
         name = str(getattr(endpoint, "name", "") or "ESPHome phone")
         raise ServiceValidationError(
             translation_domain=DOMAIN,

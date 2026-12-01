@@ -40,38 +40,44 @@ const entityIds = await import(pathToFileURL({json.dumps(str(CARD.with_name("voi
 
 let source = fs.readFileSync({json.dumps(str(CARD))}, "utf8");
 source = source
-  .replace(/const \{{ VoipEntityIds \}} = await import\(`\.\/voip-stack-entity-ids\.js[^;]+;/, "const {{ VoipEntityIds }} = globalThis.__entityIds;")
+  .replace(/import\(`\.\/voip-stack-entity-ids\.js[^`]+`\)/, "Promise.resolve(globalThis.__entityIds)")
   .replace(
-    /const \{{ voipStackTranslate \}} = await import\(`\.\/voip-stack-i18n\.js[^;]+;/,
-    "const {{ voipStackTranslate }} = globalThis.__i18n;",
+    /import\(`\.\/voip-stack-i18n\.js[^`]+`\)/,
+    "Promise.resolve(globalThis.__i18n)",
   )
-  .replace(/await import\(`\.\/voip-phonebook-card\.js[^;]+;/, "")
+  .replace(/import\(`\.\/voip-phonebook-card\.js[^`]+`\)/, "Promise.resolve({{}})")
   .replace(/await import\(`\.\/voip-stack-card-editor\.js[^;]+;/, "")
   .replace(
-    /const \{{\s*buildMainCardSkeleton[\s\S]*?\}} = await import\(`\.\/voip-stack-card-view\.js[^;]+;/,
-    "const {{ buildMainCardSkeleton, buildUnconfiguredCardSkeleton }} = globalThis.__cardView;",
+    /import\(`\.\/voip-stack-card-view\.js[^`]+`\)/,
+    "Promise.resolve(globalThis.__cardView)",
   )
   .replace(
-    /const \{{ voipStackEngine \}} = await import\(`\.\/voip-stack-engine\.js[^;]+;/,
-    "const {{ voipStackEngine }} = globalThis.__engine;",
+    /import\(`\.\/voip-stack-engine\.js[^`]+`\)/,
+    "Promise.resolve(globalThis.__engine)",
   )
   .replace(
-    /const \{{\s*audioModeLabel[\s\S]*?\}} = await import\(`\.\/voip-stack-card-model\.js[^;]+;/,
-    `const {{
-      audioModeLabel, formatCallDuration, formatEndReason,
-      formatKnownReason, formatListFromMetadata, formatVideoFailureReason,
-      mirroredEndpointPeerLabel, normaliseAudioMode, normaliseTransport, reasonKey,
-      softphoneSnapshotSupersedes, targetFromRosterEntry, terminalPeerLabel,
-    }} = globalThis.__cardModel;`,
+    /import\(`\.\/voip-stack-card-model\.js[^`]+`\)/,
+    "Promise.resolve(globalThis.__cardModel)",
   )
+  .replace(/await import[^;]*voip-stack-dashboard-card[^;]*;/, "")
   .replace("class VoipStackCard extends HTMLElement", "export class VoipStackCard extends HTMLElement");
 
 const serviceCalls = [];
 const engineEvents = [];
+const destinationPhones = new Map();
+const destinationListeners = new Set();
 let cameraPermissionChecks = 0;
 let audioPermissionChecks = 0;
 const engine = {{
   configure() {{}},
+  rememberSoftphoneState() {{}},
+  phoneStateFor(endpointId, deviceId) {{
+    return destinationPhones.get(endpointId) || [...destinationPhones.values()].find(phone => phone.device_id === deviceId) || null;
+  }},
+  subscribePhoneStates(listener) {{ destinationListeners.add(listener); return () => destinationListeners.delete(listener); }},
+  subscribeSoftphoneState() {{ return () => {{}}; }},
+  subscribeCallEvents() {{ return () => {{}}; }},
+
   async terminateSoftphoneCall(service, scope) {{
     const {{ endpoint_id, ...data }} = scope;
     serviceCalls.push(["voip_stack", service, data]);
@@ -100,6 +106,7 @@ const engine = {{
   clearRingtoneRequest() {{}},
   setRingtoneRequest() {{}},
   statsText() {{ return ""; }},
+  canMuteMicrophone() {{ return false; }},
   ownsSoftphoneSession(callId, endpointId = "default") {{
     return this.ownedSoftphoneCalls.get(endpointId) === callId;
   }},
@@ -155,11 +162,28 @@ const engine = {{
   async resumeSession() {{ return true; }},
   async prepareVideoCameraPermission() {{ cameraPermissionChecks++; return false; }},
   async prepareAudioCall() {{ audioPermissionChecks++; return true; }},
+  // Mirrors the engine's page-wide cache. A pending promise in autoAnswerMedia
+  // stands for a permission prompt that is still open.
+  autoAnswerMedia: {{ audio: {{ ready: true }}, video: {{ ready: true }} }},
+  autoAnswerMediaChecks: [],
+  autoAnswerMediaSettled: new Map(),
+  async checkAutoAnswerMedia(kind) {{
+    this.autoAnswerMediaChecks.push(kind);
+    if (this.autoAnswerMediaSettled.has(kind)) return this.autoAnswerMediaSettled.get(kind);
+    const result = await this.autoAnswerMedia[kind];
+    this.autoAnswerMediaSettled.set(kind, result);
+    return result;
+  }},
+  autoAnswerMediaResult(kind) {{ return this.autoAnswerMediaSettled.get(kind) || null; }},
+  recordAutoAnswerMedia(kind, ready) {{
+    this.autoAnswerMediaSettled.set(kind, {{ ready }});
+  }},
   async startHaSoftphone() {{ throw new Error("not configured"); }},
 }};
 
 class FakeClassList {{
   constructor() {{ this.values = new Set(); }}
+  add(...names) {{ for (const name of names) this.values.add(name); }}
   toggle(name, wanted) {{
     if (wanted) this.values.add(name);
     else this.values.delete(name);
@@ -175,14 +199,27 @@ class FakeElement {{
     this.value = "";
     this.className = "";
     this.classList = new FakeClassList();
-    this.style = {{ display: "", setProperty() {{}} }};
+    const properties = new Map();
+    this.style = {{ display: "", setProperty(name, value) {{ properties.set(name, String(value)); }},
+      getPropertyValue(name) {{ return properties.get(name) || ""; }} }};
     this.attributes = new Map();
     this.dataset = {{}};
   }}
   setAttribute(name, value) {{ this.attributes.set(name, String(value)); }}
   replaceChildren(...children) {{
+    for (const child of this.children || []) {{
+      if (!children.includes(child)) {{
+        child.parentNode = null;
+        child.disconnectedCallback?.();
+      }}
+    }}
     this.children = children;
-    for (const child of children) child.parentNode = this;
+    for (const child of children) {{
+      if (child.parentNode !== this) {{
+        child.parentNode = this;
+        child.connectedCallback?.();
+      }}
+    }}
   }}
   appendChild(child) {{ (this.children ||= []).push(child); child.parentNode = this; return child; }}
   addEventListener() {{}}
@@ -261,6 +298,8 @@ const context = vm.createContext({{
   window: {{
     customCards: [],
     innerHeight: 800,
+    addEventListener() {{}},
+    removeEventListener() {{}},
     location: {{ href: "https://ha.example/", protocol: "https:", host: "ha.example" }},
     scrollBy() {{}},
   }},
@@ -269,6 +308,93 @@ const module = new vm.SourceTextModule(source, {{ context }});
 await module.link(() => {{ throw new Error("unexpected import"); }});
 await module.evaluate();
 const Card = module.namespace.VoipStackCard;
+
+// A stale legacy endpoint sensor must not hide a phone discovered by state.
+const stateOnly = new Card();
+stateOnly.config = {{ mode: "esp_mirror", device_id: "state-phone" }};
+stateOnly._availableDevices = [{{ device_id: "state-phone", entities: {{
+  voip_state: "sensor.phone_state", voip_endpoint: "sensor.old_endpoint",
+}} }}];
+stateOnly._hass = {{ states: {{
+  "sensor.phone_state": {{ state: "idle" }},
+  "sensor.old_endpoint": {{ state: "unavailable" }},
+}} }};
+assert.equal(stateOnly._isEspUnavailable(), false);
+stateOnly._hass.states["sensor.phone_state"].state = "unavailable";
+stateOnly._hass.states["sensor.old_endpoint"].state = "legacy route";
+assert.equal(stateOnly._isEspUnavailable(), true);
+stateOnly._hass.states["sensor.phone_state"].state = "idle";
+delete stateOnly._hass.states["sensor.old_endpoint"];
+assert.equal(stateOnly._isEspUnavailable(), false);
+
+// The compact card alone observes authoritative phone state. A roster can
+// retain an enabled ESP while list_devices omits it and the monitor is offline.
+const offlineEntry = {{id:"ws3-route",name:"WS3 LCD",enabled:true,
+  metadata:{{endpoint_id:"esphome:ws3",device_id:"ws3",endpoint_kind:"esphome",
+    call_policy:{{unavailable:{{action:"voicemail"}}}}}}}};
+const logicalBrowser = {{id:"browser-route",name:"Browser without open card",enabled:true,
+  metadata:{{endpoint_id:"browser:logical",device_id:"logical",endpoint_kind:"browser",local_ha:true}}}};
+const staticContact = {{id:"external-route",name:"Static contact",enabled:true,metadata:{{}}}};
+destinationPhones.set("esphome:ws3",{{endpoint_id:"esphome:ws3",device_id:"ws3",availability:"offline",state:"unavailable"}});
+destinationPhones.set("browser:logical",{{endpoint_id:"browser:logical",device_id:"logical",availability:"available",state:"idle",connected_cards:0}});
+function destinationCard() {{
+  const card=new Card();card.config={{mode:"ha_softphone",device_id:"owner"}};
+  card._softphoneSnapshot={{endpoint_id:"browser:owner"}};
+  card._rosterEntries=[offlineEntry,logicalBrowser,staticContact];card._availableDevices=[];
+  card._softphoneDestination="WS3 LCD";
+  card._testSelect=new FakeElement();
+  card._render=()=>card._renderSoftphoneDestinationSelect(card._testSelect);
+  return card;
+}}
+const destinationOne=destinationCard(),destinationTwo=destinationCard();
+await destinationOne._subscribeBusEvents();await destinationTwo._subscribeBusEvents();
+assert.equal(destinationListeners.size,2);
+for(const listener of destinationListeners)listener({{kind:"snapshot"}});
+for(const card of [destinationOne,destinationTwo]) {{
+  assert.equal(card._getSoftphoneTargetDevice(),null);
+  assert.equal(card._testSelect.children[0].value,"");
+  assert.equal(card._testSelect.children[0].selected,true);
+  assert.equal(card._testSelect.children.some(option=>option.value==="ws3"),false);
+  assert.equal(card._testSelect.children[1].textContent,"Browser without open card");
+  assert.equal(card._testSelect.children[2].textContent,"Static contact");
+  await assert.rejects(card._startHaSoftphoneCall({{}},0),/No endpoint available/);
+}}
+destinationOne.disconnectedCallback();assert.equal(destinationListeners.size,1);
+destinationPhones.set("esphome:ws3",{{endpoint_id:"esphome:ws3",device_id:"ws3",availability:"available",state:"idle"}});
+for(const listener of destinationListeners)listener({{kind:"delta"}});
+assert.equal(destinationTwo._testSelect.children[0].textContent,"WS3 LCD");
+assert.equal(destinationTwo._getSoftphoneTargetDevice().name,"WS3 LCD");
+assert.equal(destinationTwo._getSoftphoneTargetDevice().route_id,"ws3-route");
+destinationTwo.disconnectedCallback();assert.equal(destinationListeners.size,0);
+destinationPhones.clear();
+
+// A handset REGISTER on the calling account must not put that account in
+// its own dial list. Another account bound only to a card can still be called.
+const officeCard = destinationCard();
+const makeAccount = (endpointId, deviceId, metadata) => ({{
+  id: endpointId, name: endpointId, enabled: true,
+  metadata: {{ endpoint_kind: "sip_account", endpoint_id: endpointId, device_id: deviceId, ...metadata }},
+}});
+const officeRoster = [
+  makeAccount("browser:owner", "owner", {{ registered: true, local_ha: false, availability: "available" }}),
+  makeAccount("reception", "reception-device", {{ registered: false, ha_binding: true, availability: "available" }}),
+  makeAccount("legacy-card", "legacy-card-device", {{ local_ha: true }}),
+  makeAccount("offline", "offline-device", {{ registered: false, availability: "offline" }}),
+  makeAccount("legacy-offline", "legacy-device", {{ registered: false }}),
+];
+officeCard._sharedEntityIds = {{ phonebook: "sensor.office_phonebook" }};
+officeCard._hass = {{ states: {{ "sensor.office_phonebook": {{ attributes: {{
+  roster_json: JSON.stringify({{ contacts: officeRoster }}),
+}} }} }} }};
+assert.equal(officeCard._loadSharedRoster(), true);
+const officeOptions = () => Array.from(officeCard._softphoneTargets(), (item) => item.device_id);
+const expectedOfficeOptions = ["reception-device", "legacy-card-device"];
+assert.deepEqual(officeOptions(), expectedOfficeOptions);
+officeCard._softphoneSnapshot = null;
+assert.deepEqual(officeOptions(), expectedOfficeOptions); // Device selected, first snapshot still pending.
+officeCard.config.device_id = "";
+officeCard._softphoneSnapshot = {{ endpoint_id: "browser:owner" }};
+assert.deepEqual(officeOptions(), expectedOfficeOptions);
 
 assert.equal(cardModel.terminalPeerLabel({{
   direction: "incoming",
@@ -298,6 +424,8 @@ assert.equal(cardModel.mirroredEndpointPeerLabel({{
 
 function elements() {{
   const names = [
+    "audioCallSummary", "audioCallDuration",
+    "microphoneBtn", "microphoneLabel", "microphoneIcon",
     "answerBtn", "autoAnswerCheckbox", "autoAnswerRow", "callBtn", "card",
     "declineBtn", "destRow", "destSelect", "destValue", "destValueWrap",
     "dndCheckbox", "dndRow", "err", "hangupBtn", "hangupDuration",
@@ -339,6 +467,16 @@ function makeCard() {{
   return card;
 }}
 
+// Audio activity belongs only to the button subtree. A custom property on the
+// card root would invalidate style through unrelated tiles/options as well.
+const meterScope = makeCard();
+for (const [level, expected] of [[0, "1.0000"], [.25, "1.1200"], [1, "1.2400"], [0, "1.0000"]]) {{
+  meterScope._applyHangupAudioLevel(level);
+  assert.equal(meterScope._els.hangupBtn.style.getPropertyValue("--voip-hangup-scale"), expected);
+  assert.equal(meterScope._els.card.style.getPropertyValue("--voip-hangup-scale"), "",
+    "Audio level must not write an inherited property on the whole card");
+}}
+
 const activityIdentity = makeCard();
 activityIdentity._getSoftphoneEndpointId = () => "office";
 activityIdentity._getConfigDeviceId = () => "device-office";
@@ -359,10 +497,16 @@ assert.deepEqual(JSON.parse(activityIdentity._els.phoneActivity.dataset.rows), [
 
 const manualIdentity = makeCard();
 manualIdentity._softphoneTargets = () => [{{device_id: "ball", name: "Spotpear"}}];
-manualIdentity._softphoneTargetDeviceId = "ball";
+manualIdentity._softphoneDestination = "Spotpear";
 manualIdentity._softphoneSnapshot = {{state:"remote_ringing",direction:"outgoing",call_id:"new",dialed_target:"426"}};
 assert.equal(manualIdentity._getDestination(), "426", "Use the current call, not the idle picker");
 assert.equal(manualIdentity._activeSoftphonePeerDevice(), null, "Do not attach the previously selected ESP camera");
+manualIdentity._softphoneSnapshot = {{...manualIdentity._softphoneSnapshot, connected_party_name:"Reception"}};
+assert.equal(manualIdentity._getDestination(), "Reception");
+manualIdentity._softphoneSnapshot = {{state:"remote_ringing",direction:"outgoing",call_id:"new",dialed_target:"0123456789abcdef0123456789abcdef"}};
+assert.equal(manualIdentity._getDestination(), "0123456789abcdef0123456789abcdef", "Typed SIP usernames retain their spelling");
+manualIdentity._softphoneSnapshot = {{state:"ringing",direction:"incoming",call_id:"new",caller:"+39123456789"}};
+assert.equal(manualIdentity._getDestination(), "+39123456789", "An unlisted SIP caller keeps its typed identity");
 manualIdentity._softphoneSnapshot = {{state:"remote_ringing",direction:"outgoing",call_id:"new"}};
 assert.equal(manualIdentity._getDestination(), "Unknown");
 manualIdentity._softphoneSnapshot = {{state:"idle"}};
@@ -379,6 +523,25 @@ ws3Mirror._onMirroredBridgeStateEvent({{ data: {{
   peer_name: "Waveshare S3 Audio", dest_device_id: "device-ws3",
 }} }});
 assert.equal(ws3Mirror._mirroredConnectedPeer, "CG Casa");
+// Mirror labels follow the actual answering endpoint during establishment,
+// hold and answer progress, and retire it when the next call starts ringing.
+for (const state of ["in_call", "held", "answering"]) {{
+  const groupMirror = makeCard();
+  groupMirror.config = {{mode:"esp_mirror", name:"Kitchen"}};
+  groupMirror._activeDeviceInfo = {{device_id:"device-kitchen",name:"Kitchen",softphone:false}};
+  groupMirror._getEspState = () => state;
+  groupMirror._mirroredConnectedPeer = "Family Ring";
+  groupMirror._onMirroredBridgeStateEvent({{data:{{scope:"sip_bridge",state,
+    call_id:"group-answer",direction:"outgoing",caller:"Kitchen",callee:"Family Ring",
+    connected_party:"Office",answered_by:"Office",source_device_id:"device-kitchen"}}}});
+  assert.equal(groupMirror._mirroredConnectedPeer,"Office");
+  if (state !== "answering") assert.equal(groupMirror._mirroredCallId,"group-answer");
+  assert.equal(groupMirror._lastEndInfo,null);
+  groupMirror._onMirroredBridgeStateEvent({{data:{{scope:"sip_bridge",state:"ringing",
+    call_id:"next-call",source_device_id:"device-kitchen"}}}});
+  assert.equal(groupMirror._mirroredConnectedPeer,"");
+  assert.equal(groupMirror._mirroredCallId,"");
+}}
 ws3Mirror._videoSendSwitchEntityId = "switch.p4_send_video";
 ws3Mirror._hass.states["switch.p4_send_video"] = {{ state: "on" }};
 const mirrorVideoCallsBefore = serviceCalls.length;
@@ -471,7 +634,7 @@ await routingCard._setPhoneRouting("outbound_trunk", "work");
 assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.pop())), [
   "voip_stack", "set_phone_settings", {{ device_id: "device-kitchen", outbound_trunk: "work" }},
 ]);
-// Enabling a timeout requires an explicit outcome; disabling sends only zero.
+// Explicit zero is unlimited; disabling the override inherits the PBX limit.
 routingCard._ringingDraft = {{ deviceId: "device-kitchen", enabled: true,
   seconds: "25", action: "", destination: "Renamed bedroom" }};
 await routingCard._saveRingingPolicy();
@@ -502,7 +665,16 @@ routingCard._ringingDraft = {{ deviceId: "device-kitchen", enabled: false,
   seconds: "25", action: "forward", destination: "Renamed bedroom" }};
 await routingCard._saveRingingPolicy();
 assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.at(-1))), [
-  "voip_stack", "set_phone_settings", {{ device_id: "device-kitchen", ringing_timeout: 0 }},
+  "voip_stack", "set_phone_settings", {{ device_id: "device-kitchen", ringing_timeout: null,
+    no_answer_action: "forward", no_answer_to: "Renamed bedroom" }},
+]);
+// Zero must survive the public action and must not clear the saved fallback.
+routingCard._ringingDraft = {{ deviceId: "device-kitchen", enabled: true,
+  seconds: "0", action: "forward", destination: "Renamed bedroom" }};
+await routingCard._saveRingingPolicy();
+assert.deepEqual(JSON.parse(JSON.stringify(routingRequests.at(-1))), [
+  "voip_stack", "set_phone_settings", {{device_id: "device-kitchen", ringing_timeout: 0,
+    no_answer_action: "forward", no_answer_to: "Renamed bedroom"}},
 ]);
 const antiAliasPreference = makeCard();
 // Mailbox timeout controls use the same public settings action, including
@@ -529,10 +701,11 @@ routingCard._hass.callWS = async (request) => {{
   parkRequests.push(request);
   return {{response: {{slot: "705", call_id: "retained-call", generation: 3}}}};
 }};
+routingCard._softphoneSnapshot = {{state:"in_call",call_id:"routing-park-call",generation:3}};
 await routingCard._parkCall();
 assert.deepEqual(JSON.parse(JSON.stringify(parkRequests[0])), {{
   type: "call_service", domain: "voip_stack", service: "park",
-  service_data: {{device_id: "device-kitchen"}}, return_response: true,
+  service_data: {{device_id: "device-kitchen",call_id:"routing-park-call",expected_generation:3}}, return_response: true,
 }});
 routingCard._onCallEvent({{event_type: "voip_stack.activity", data: {{parked: ["705"], phones: []}}}});
 assert.deepEqual(routingCard._phoneActivity.parked, ["705"]);
@@ -606,6 +779,129 @@ nativePreview._softphoneSnapshot = {{
 nativePreview._availableDevices[0].name = "Waveshare P4 Touch";
 assert.equal(nativePreview._activeNativeCameraEntityId("in_call"), "camera.p4");
 
+// A native HA live camera owns media until it leaves the DOM. Switching to
+// negotiated SIP video or the transfer form must retire that previous owner,
+// including a mount whose helper was still loading when the view changed.
+const savedPreviewEngine = {{
+  endpointId: engine.endpointId,
+  videoVisible: engine.videoVisible,
+  claimVideoCanvas: engine.claimVideoCanvas,
+}};
+const cameraOwners = new Set();
+let cameraCreations = 0;
+const cameraHelpers = {{ createCardElement(config) {{
+  assert.equal(config.camera_view, "live");
+  const camera = new FakeElement();
+  cameraCreations++;
+  camera.connectedCallback = () => cameraOwners.add(camera);
+  camera.disconnectedCallback = () => cameraOwners.delete(camera);
+  return camera;
+}} }};
+context.window.loadCardHelpers = async () => cameraHelpers;
+engine.endpointId = "camera-preview-owner";
+engine.claimVideoCanvas = () => true;
+const cameraView = makeCard();
+cameraView.config.device_id = "camera-preview-device";
+cameraView._getSoftphoneEndpointId = () => "camera-preview-owner";
+cameraView._isSoftphoneController = () => true;
+cameraView._hass.states["camera.entry"] = {{ state: "idle" }};
+cameraView._availableDevices = [{{ device_id: "entry-device", name: "Entry",
+  capabilities: ["audio", "camera_preview"], camera_entity_id: "camera.entry" }}];
+const cameraCall = {{ state: "in_call", call_id: "camera-call", generation: 1,
+  target_device_id: "entry-device", peer_name: "Entry" }};
+cameraView._softphoneSnapshot = {{...cameraCall}};
+for (const nextView of ["sip-video", "transfer", "idle", "disconnected"]) {{
+  cameraView.isConnected = true;
+  engine.videoVisible = false;
+  cameraView._transferDraft = null;
+  cameraView._softphoneSnapshot = {{...cameraCall}};
+  cameraView._render();
+  await cameraView._nativeCameraMountTask;
+  assert.equal(cameraOwners.size, 1, `Native camera must mount before ${{nextView}}`);
+  const retained = cameraView._nativeCameraCard;
+  const creations = cameraCreations;
+  for (let i = 0; i < 50; i++) cameraView._render();
+  assert.equal(cameraCreations, creations, "Unchanged renders reuse the native camera");
+  assert.equal(cameraView._nativeCameraCard, retained);
+  if (nextView === "sip-video") engine.videoVisible = true;
+  if (nextView === "transfer") cameraView._transferDraft = {{ callId: "camera-call", destination: "" }};
+  if (nextView === "idle") cameraView._softphoneSnapshot = {{ state: "idle" }};
+  if (nextView === "disconnected") {{
+    cameraView.isConnected = false;
+    cameraView.disconnectedCallback();
+  }} else cameraView._render();
+  assert.equal(cameraOwners.size, 0, `${{nextView}} must release the native camera media owner`);
+  assert.equal(cameraView._els.nativeCameraHost.hidden, true);
+  assert.equal(cameraView._els.nativeCameraHost.children.length, 0);
+  assert.equal(cameraView._nativeCameraCard, null);
+}}
+for (const nextView of ["sip-video", "transfer", "idle", "disconnected"]) {{
+  let finishHelpers;
+  context.window.loadCardHelpers = () => new Promise(resolve => {{ finishHelpers = resolve; }});
+  cameraView.isConnected = true;
+  engine.videoVisible = false;
+  cameraView._transferDraft = null;
+  cameraView._softphoneSnapshot = {{...cameraCall}};
+  cameraView._render();
+  const pendingMount = cameraView._nativeCameraMountTask;
+  assert.equal(typeof finishHelpers, "function");
+  if (nextView === "sip-video") engine.videoVisible = true;
+  if (nextView === "transfer") cameraView._transferDraft = {{ callId: "camera-call", destination: "" }};
+  if (nextView === "idle") cameraView._softphoneSnapshot = {{ state: "idle" }};
+  if (nextView === "disconnected") {{
+    cameraView.isConnected = false;
+    cameraView.disconnectedCallback();
+  }} else cameraView._render();
+  finishHelpers(cameraHelpers);
+  await pendingMount;
+  assert.equal(cameraOwners.size, 0, `Late helper cannot restore camera after ${{nextView}}`);
+  assert.equal(cameraView._els.nativeCameraHost.hidden, true);
+  assert.equal(cameraView._els.nativeCameraHost.children.length, 0);
+  assert.equal(cameraView._nativeCameraMountTask, null);
+}}
+delete context.window.loadCardHelpers;
+Object.assign(engine, savedPreviewEngine);
+
+// Dialling a parked slot follows the normal card originate contract. Preserve
+// canonical identity and receive-only video, and recheck camera intent if the
+// user or account settings changed while the permission prompt was open.
+const savedSlotOriginate = engine.startHaSoftphone;
+const savedSlotPermission = engine.prepareVideoCameraPermission;
+for (const scenario of ["camera-on", "camera-off", "permission-denied",
+  "preference-off", "camera-disabled", "audio-only", "video-revoked"]) {{
+  const slotCard = makeCard();
+  slotCard.config.device_id = "slot-canonical-device";
+  slotCard._softphoneSnapshot = {{ state: "idle", endpoint_id: "slot-account",
+    device_id: "legacy-device", send_video: scenario !== "camera-off",
+    video_camera_send_enabled: true,
+    capabilities: scenario === "audio-only" ? ["audio"] : ["audio", "video"] }};
+  const commands = [];
+  let permissions = 0;
+  engine.startHaSoftphone = async (callee, owner, intent) => {{
+    commands.push({{ callee, owner, intent }});
+    return null;
+  }};
+  engine.prepareVideoCameraPermission = async () => {{
+    permissions++;
+    if (scenario === "preference-off") slotCard._softphoneSnapshot.send_video = false;
+    if (scenario === "camera-disabled") slotCard._softphoneSnapshot.video_camera_send_enabled = false;
+    if (scenario === "video-revoked") slotCard._softphoneSnapshot.capabilities = ["audio"];
+    return scenario !== "permission-denied";
+  }};
+  await slotCard._startHaSoftphoneCall({{ device_id: "retired-device" }}, 0, "701");
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].callee, "701");
+  assert.equal(commands[0].owner.device_id, "slot-canonical-device");
+  assert.equal(commands[0].intent.device_id, "slot-canonical-device");
+  assert.equal(commands[0].intent.endpoint_id, "slot-account");
+  assert.equal(commands[0].intent.sendVideo, scenario === "camera-on", `Slot camera intent: ${{scenario}}`);
+  assert.equal(commands[0].intent.receiveVideo, !["audio-only", "video-revoked"].includes(scenario),
+    `Remote video is independent of local camera: ${{scenario}}`);
+  assert.equal(permissions, ["camera-off", "audio-only"].includes(scenario) ? 0 : 1);
+}}
+engine.startHaSoftphone = savedSlotOriginate;
+engine.prepareVideoCameraPermission = savedSlotPermission;
+
 // Engine cleanup emits before HA's terminal snapshot necessarily arrives.
 // A card already dispatching Hangup must not reconnect the same audio socket
 // from the briefly stale in-call snapshot.
@@ -653,13 +949,17 @@ autoAnswerCard._rosterEntries = [{{
     audio_mode: "mic_only",
   }},
 }}];
-autoAnswerCard._softphoneTargetDeviceId = "device-test";
+autoAnswerCard._softphoneDestination = "Test";
+assert.equal(autoAnswerCard._getSoftphoneTargetDevice().audio_mode, "mic_only");
 let automaticAnswer = null;
 autoAnswerCard._answer = async (options) => {{ automaticAnswer = options; }};
+// The toggle saves its microphone success for the page-wide check, which the
+// ringing call below reuses.
+engine.autoAnswerMediaSettled.delete("audio");
 await autoAnswerCard._toggleAutoAnswer();
 assert.equal(microphonePermissionRequests, 1);
 assert.equal(autoAnswerCard._autoAnswer, true);
-assert.equal(autoAnswerCard._autoAnswerMicReady, true);
+assert.deepEqual(engine.autoAnswerMediaResult("audio"), {{ ready: true }});
 assert.equal(serviceCalls.at(-1)[0], "voip_stack");
 assert.equal(serviceCalls.at(-1)[1], "set_auto_answer");
 assert.equal(serviceCalls.at(-1)[2].device_id, "device-casa");
@@ -675,8 +975,8 @@ autoAnswerCard._applySoftphoneSnapshot({{
   audio_direction: "sendrecv",
   sequence: 1,
 }});
-await Promise.resolve();
-await Promise.resolve();
+// _tryAutoAnswer now awaits the page media check before answering.
+await settle();
 assert.equal(automaticAnswer?.callId, "auto-answer-A");
 
 // A denied permission cannot leave a checked preference that will silently
@@ -689,13 +989,151 @@ deniedAutoAnswerCard.config = {{
 }};
 microphonePermissionError = new Error("permission denied");
 const deniedServiceCount = serviceCalls.length;
+// A failed toggle leaves Auto Answer off, so it saves nothing for the check.
+engine.autoAnswerMediaSettled.delete("audio");
 await deniedAutoAnswerCard._toggleAutoAnswer();
 microphonePermissionError = null;
 assert.equal(deniedAutoAnswerCard._autoAnswer, false);
-assert.equal(deniedAutoAnswerCard._autoAnswerMicReady, false);
+assert.equal(engine.autoAnswerMediaResult("audio"), null);
 assert.equal(storage.has("voip_auto_answer_device-denied"), false);
 assert.equal(serviceCalls.length, deniedServiceCount);
 assert.match(deniedAutoAnswerCard._errorMsg, /was not enabled.*permission denied/i);
+
+// A WebView reports "prompt" forever, so after a reload or a view change the
+// card can't rely on the permission state. The page-wide media check settles
+// the microphone and camera as soon as the phone has a controller, and the
+// ringing call then answers with video. The card itself doesn't consult the
+// Permissions API, so a "prompt" state here must not stop the answer.
+microphonePermissionState = "prompt";
+function ringingWebviewCard() {{
+  const webview = makeCard();
+  webview.config = {{ mode: "ha_softphone", device_id: "device-webview" }};
+  const answers = [];
+  webview._answer = async (options) => {{ answers.push(options); }};
+  return {{ webview, answers }};
+}}
+const webviewIdle = {{
+  endpoint_id: "default",
+  device_id: "device-webview",
+  auto_answer: true,
+  state: "idle",
+  capabilities: ["audio", "video"],
+  video_camera_send_enabled: true,
+  send_video: true,
+  sequence: 1,
+}};
+const webviewRinging = {{
+  ...webviewIdle,
+  state: "ringing",
+  direction: "incoming",
+  call_id: "webview-call",
+  audio_direction: "sendrecv",
+  video_offered: true,
+  sequence: 2,
+}};
+// Enough microtask turns for the media check, the answer guards and _answer.
+async function settle() {{
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+}}
+engine.autoAnswerMediaChecks.length = 0;
+const recreated = ringingWebviewCard();
+recreated.webview._applySoftphoneSnapshot(webviewIdle);
+assert.deepEqual(engine.autoAnswerMediaChecks, ["audio", "video"]);
+recreated.webview._applySoftphoneSnapshot(webviewRinging);
+await settle();
+assert.equal(recreated.answers.length, 1);
+assert.equal(recreated.answers[0].callId, "webview-call");
+assert.equal(recreated.answers[0].videoPermission, true);
+assert.equal(recreated.webview._autoAnswerMediaWarning(), "");
+
+// A permission prompt still open keeps the call ringing. Granting permission
+// while the call is ringing answers the call; granting it after the call stops
+// ringing does not answer the ended call.
+let allowMicrophone;
+engine.autoAnswerMediaSettled.clear();
+engine.autoAnswerMedia.audio = new Promise((resolve) => {{ allowMicrophone = resolve; }});
+const prompted = ringingWebviewCard();
+prompted.webview._applySoftphoneSnapshot(webviewRinging);
+await settle();
+assert.equal(prompted.answers.length, 0);
+// This call ends before the prompt is answered.
+const ended = ringingWebviewCard();
+ended.webview._applySoftphoneSnapshot(webviewRinging);
+await settle();
+ended.webview._applySoftphoneSnapshot({{
+  ...webviewRinging, state: "idle", terminal_reason: "cancelled", sequence: 3,
+}});
+// Disarming Auto Answer while the same permission prompt is open must also
+// invalidate the automatic attempt, even if the call keeps ringing.
+const disarmedPending = ringingWebviewCard();
+disarmedPending.webview._applySoftphoneSnapshot(webviewRinging);
+await settle();
+disarmedPending.webview._applySoftphoneSnapshot({{
+  ...webviewRinging, auto_answer: false, sequence: 3,
+}});
+allowMicrophone({{ ready: true }});
+await settle();
+assert.equal(prompted.answers.length, 1);
+assert.equal(ended.answers.length, 0);
+assert.equal(disarmedPending.answers.length, 0);
+
+// Phones without Auto Answer never open media unattended.
+engine.autoAnswerMediaChecks.length = 0;
+const disarmed = ringingWebviewCard();
+disarmed.webview._applySoftphoneSnapshot({{ ...webviewIdle, auto_answer: false }});
+assert.equal(engine.autoAnswerMediaChecks.length, 0);
+assert.equal(disarmed.webview._autoAnswerMediaWarning(), "");
+
+// An unavailable camera answers receive-only; an unavailable microphone leaves
+// the call ringing for a manual answer. Both explain themselves on the card
+// instead of in a dialog.
+engine.autoAnswerMedia = {{
+  audio: {{ ready: true }},
+  video: {{ ready: false }},
+}};
+engine.autoAnswerMediaSettled.clear();
+const noCamera = ringingWebviewCard();
+noCamera.webview._applySoftphoneSnapshot(webviewIdle);
+noCamera.webview._applySoftphoneSnapshot(webviewRinging);
+await settle();
+assert.equal(noCamera.answers.length, 1);
+assert.equal(noCamera.answers[0].videoPermission, false);
+assert.match(noCamera.webview._autoAnswerMediaWarning(), /camera/);
+assert.equal(noCamera.webview._errorMsg, "");
+engine.autoAnswerMedia = {{
+  audio: {{ ready: false }},
+  video: {{ ready: true }},
+}};
+engine.autoAnswerMediaSettled.clear();
+const noMicrophone = ringingWebviewCard();
+noMicrophone.webview._applySoftphoneSnapshot(webviewIdle);
+noMicrophone.webview._applySoftphoneSnapshot(webviewRinging);
+await settle();
+assert.equal(noMicrophone.answers.length, 0);
+assert.match(noMicrophone.webview._autoAnswerMediaWarning(), /microphone could not be opened/);
+
+// Enabling Auto Answer by hand proves the microphone with a user gesture,
+// which replaces the remembered failure.
+noMicrophone.webview._autoAnswer = false;
+await noMicrophone.webview._toggleAutoAnswer();
+assert.deepEqual(engine.autoAnswerMediaResult("audio"), {{ ready: true }});
+assert.equal(noMicrophone.webview._autoAnswerMediaWarning(), "");
+// The fake engine is shared, so restore working media for the tests below.
+engine.autoAnswerMedia = {{
+  audio: {{ ready: true }},
+  video: {{ ready: true }},
+}};
+engine.autoAnswerMediaSettled.clear();
+
+// ESP mirror cards answer by pressing the ESP's Call button, so the browser's
+// microphone permission must not stop them auto-answering.
+microphonePermissionState = "prompt";
+const espAutoAnswer = makeCard();
+espAutoAnswer.config = {{ mode: "esp_mirror", device_id: "device-esp" }};
+let espAnswers = 0;
+espAutoAnswer._answer = async () => {{ espAnswers++; }};
+await espAutoAnswer._tryAutoAnswer();
+assert.equal(espAnswers, 1);
 
 // Cache-local state cannot override the logical phone. Two cards project the
 // same backend preference even with an empty browser storage.
@@ -728,10 +1166,13 @@ engine.prepareVideoCameraPermission = async () => {{
 await sharedPreferenceA._toggleVideoCamera(false);
 assert.equal(serviceCalls.at(-1)[1], "set_send_video");
 assert.equal(serviceCalls.at(-1)[2].send_video, false);
+// Preference acknowledgement, rather than a local optimistic copy, completes idle controls.
+sharedPreferenceA._onSoftphoneState({{...sharedPreferenceA._softphoneSnapshot,send_video:false}});
 await sharedPreferenceA._toggleVideoCamera(true);
 assert.equal(serviceCalls.at(-1)[1], "set_send_video");
 assert.equal(serviceCalls.at(-1)[2].device_id, "device-shared");
 assert.equal(serviceCalls.at(-1)[2].send_video, true);
+sharedPreferenceA._onSoftphoneState({{...sharedPreferenceA._softphoneSnapshot,send_video:true}});
 assert.equal(cameraPermissionChecks, 1);
 assert.equal(
   [...storage.keys()].some((key) => key.includes("video_camera")),
@@ -852,6 +1293,38 @@ assert.equal(hall._els.answerBtn.disabled, true);
 await hall._answer();
 assert.equal(serviceCalls.length, blockedActionCount);
 engine.releaseSoftphoneSession("kitchen-call", "kitchen");
+
+// A failed outbound service request must not erase the selected phone. The
+// real engine rejects an empty endpoint before sending another service call.
+const failedStart = makeCard();
+failedStart.config = {{ mode: "ha_softphone", device_id: "device-casa" }};
+failedStart._applySoftphoneSnapshot({{
+  endpoint_id: "browser:casa", device_id: "device-casa", state: "idle",
+  name: "Casa", capabilities: ["audio", "video"], sequence: 1,
+}});
+const failedStartSnapshot = failedStart._softphoneSnapshot;
+const priorStartHaSoftphone = engine.startHaSoftphone;
+const startAttempts = [];
+engine.startHaSoftphone = async (target, session, options) => {{
+  startAttempts.push({{ target, session, options }});
+  throw new Error("could not start SIP call to Waveshare P4 Touch");
+}};
+await failedStart._startCall("Waveshare P4 Touch");
+assert.match(failedStart._errorMsg, /could not start SIP call to Waveshare P4 Touch/);
+assert.equal(failedStart._softphoneSnapshot, failedStartSnapshot);
+assert.equal(failedStart._getSoftphoneEndpointId(), "browser:casa");
+assert.equal(failedStart._starting, false);
+assert.equal(engine.mediaIntent, null);
+assert.equal(engine.ownedSoftphoneCalls.size, 0);
+await failedStart._startCall("Another endpoint");
+assert.equal(startAttempts.length, 2, "Retry must reach the call service again");
+assert.equal(startAttempts[0].options.receiveVideo, true, "A normal call accepts the peer camera without a second action");
+assert.equal(startAttempts[0].options.sendVideo, false, "Receiving video must not enable the local camera");
+assert.deepEqual(startAttempts.map(item => item.options.endpoint_id), ["browser:casa", "browser:casa"]);
+assert.deepEqual(startAttempts.map(item => item.options.device_id), ["device-casa", "device-casa"]);
+assert.equal(engine.mediaIntent, null);
+assert.doesNotMatch(failedStart._errorMsg, /already handling another phone call/);
+engine.startHaSoftphone = priorStartHaSoftphone;
 
 // The page-level reservation is atomic across awaits: two cards cannot both
 // answer after observing an initially free engine.
@@ -989,11 +1462,30 @@ engine.startHaSoftphone = async (target, session, options) => {{
 }};
 const cameraChecksBeforeAudioOnly = cameraPermissionChecks;
 await audioOnly._startCall();
-assert.equal(audioOnlyStart.target.endpoint_kind, "esphome");
-assert.deepEqual(audioOnlyStart.target.capabilities, ["audio", "dtmf"]);
+assert.equal(audioOnlyStart.target, "waveshare-s3");
 assert.equal(audioOnlyStart.options.sendVideo, false);
 assert.equal(cameraPermissionChecks, cameraChecksBeforeAudioOnly);
 engine.releaseSoftphoneSession("audio-only", "default");
+
+// Labels stay readable while selection and calls retain a public account address.
+const duplicateNames = makeCard();
+duplicateNames._rosterEntries = [
+  {{id:"alice",name:"Kitchen",extension:"201",enabled:true,metadata:{{endpoint_kind:"sip_account",local_ha:true}}}},
+  {{id:"bob",name:"Kitchen",extension:"202",enabled:true,metadata:{{endpoint_kind:"sip_account",local_ha:true}}}},
+];
+duplicateNames._softphoneDestination = "bob";
+const duplicateSelect = new FakeElement();
+Card.prototype._renderSoftphoneDestinationSelect.call(duplicateNames,duplicateSelect);
+assert.equal(duplicateSelect.children.map(option=>option.value).join(","),"alice,bob");
+assert.equal(duplicateSelect.children.map(option=>option.textContent).join(","),"Kitchen,Kitchen");
+assert.equal(duplicateNames._getSoftphoneTargetDevice().id,"bob");
+await duplicateNames._startCall();
+assert.equal(audioOnlyStart.target,"bob");
+assert.equal(audioOnlyStart.options.callee,"bob");
+duplicateNames._softphoneDestination = "Kitchen";
+assert.equal(duplicateNames._getSoftphoneTargetDevice(),null,"An ambiguous saved label cannot choose the first account");
+duplicateNames._rosterEntries.pop();
+assert.equal(duplicateNames._getSoftphoneTargetDevice().id,"alice","Unique saved display aliases remain compatible");
 
 // The local Call action may publish only the backend's provisional result.
 // It must not optimistically promote the card to in_call.
@@ -1010,7 +1502,7 @@ engine.startHaSoftphone = async (target, session, options) => {{
   return {{ ...base, state: "calling", sequence: 1 }};
 }};
 await outbound._startCall();
-assert.equal(outboundStart.target.name, "Home HA");
+assert.equal(outboundStart.target, "Home HA");
 assert.equal(outboundStart.options.callee, "Home HA");
 assert.equal(outbound._softphoneSnapshot.state, "calling");
 outbound._render();
@@ -1037,7 +1529,7 @@ acknowledged._hass.connection={{sendMessagePromise:async request=>{{
 acknowledged._softphoneKeypadOpen = true;
 acknowledged._softphoneManualTarget = "426";
 engine.startHaSoftphone=async(target, session, options)=>{{
- assert.equal(target.name, "426");
+ assert.equal(target, "426");
  assert.equal(options.callee, "426");
  assert.equal(acknowledged._softphoneKeypadOpen, false);
  return {{schema_version:2,success:true,call_id:base.call_id,
@@ -1062,7 +1554,7 @@ assert.deepEqual(acknowledged._softphoneSnapshot.capabilities,["audio","video"])
 const transfer = makeCard();
 transfer.config.device_id = "phone-device";
 transfer._softphoneSnapshot = {{...base, state:"in_call",call_id:"transfer-original"}};
-transfer._softphoneTargets=()=>[{{device_id:"desk",name:"Reception"}}];
+transfer._softphoneTargets=()=>[{{id:"desk_1",username:"desk_1",endpoint_kind:"sip_account",device_id:"desk",name:"Studio"}}];
 transfer._els.transferBtn=new FakeElement();
 transfer._els.transferHangupBtn=new FakeElement();
 transfer._toggleTransfer();
@@ -1085,7 +1577,7 @@ assert.equal(transfer._softphoneSnapshot.state,"in_call");
 transfer._toggleKeypad();
 transfer._hass.callWS=async request=>{{transferRequests.push(request);return {{response:{{success:true}}}}}};
 await transfer._submitTransfer();
-assert.equal(transferRequests[1].service_data.destination,"Reception");
+assert.equal(transferRequests[1].service_data.destination,"desk_1");
 assert.equal(transfer._transferDraft,null);
 transfer._toggleTransfer();
 transfer._toggleTransfer();
@@ -1112,17 +1604,162 @@ assert.equal(transfer._softphoneSnapshot.call_id,"next-call");
 assert.equal(transfer._transferDraft,null);
 
 
-// Video parking is unsupported and must not expose an actionable Park button.
+// The backend owns the negotiated video parking capability. Missing/false
+// capability still protects browser-local media that cannot be parked.
 const videoParking = makeCard();
+videoParking.config.device_id = "video-parking-device";
 videoParking._els.parkBtn = new FakeElement();
 videoParking._els.parkingNotice = new FakeElement();
-videoParking._softphoneSnapshot = {{...base,state:"in_call",parking:{{enabled:true}},video_active:true}};
+videoParking._softphoneSnapshot = {{...base,state:"in_call",call_id:"video-parking-call",
+  device_id:"stale-snapshot-device",parking:{{enabled:true}},video_active:true}};
+for (const parking of [{{enabled:true}}, {{enabled:true,video_supported:false}}]) {{
+  videoParking._softphoneSnapshot.parking = parking;
+  videoParking._render();
+  assert.equal(videoParking._els.parkBtn.hidden, false);
+  assert.equal(videoParking._els.parkBtn.disabled, true);
+  assert.equal(videoParking._els.parkBtn.title, "Parking requires an audio-only call");
+}}
+videoParking._softphoneSnapshot.parking.video_supported = true;
+videoParking._render();
+assert.equal(videoParking._els.parkBtn.hidden, false);
+assert.equal(videoParking._els.parkBtn.disabled, false,
+  "A backend-supported established video call must expose Park");
+assert.equal(videoParking._els.parkBtn.title, "Park call");
+let finishVideoParking;
+const videoParkRequests = [];
+videoParking._hass.callWS = request => {{
+  videoParkRequests.push(request);
+  return new Promise(resolve => {{ finishVideoParking = resolve; }});
+}};
+const pendingVideoParking = videoParking._parkCall();
+assert.equal(videoParking._els.parkBtn.disabled, true);
+await videoParking._parkCall();
+assert.equal(videoParkRequests.length, 1);
+assert.deepEqual(JSON.parse(JSON.stringify(videoParkRequests[0])), {{
+  type:"call_service",domain:"voip_stack",service:"park",
+  service_data:{{device_id:"video-parking-device",call_id:"video-parking-call"}},return_response:true,
+}});
+assert.equal(videoParking._softphoneSnapshot.call_id,"video-parking-call");
+finishVideoParking({{response:{{slot:"701",call_id:"retained-video-call",generation:1}}}});
+await pendingVideoParking;
+assert.equal(videoParking._parkingBusy, false);
+assert.equal(videoParking._els.parkBtn.disabled, false);
+videoParking._softphoneSnapshot.parking.unavailable_reason = "address_conflict";
 videoParking._render();
 assert.equal(videoParking._els.parkBtn.disabled, true);
-assert.equal(videoParking._els.parkBtn.title, "Parking requires an audio-only call");
+assert.equal(videoParking._els.parkBtn.title, "Configure parking in VoIP Stack settings");
+videoParking._softphoneSnapshot.parking = {{enabled:true}};
 videoParking._softphoneSnapshot.video_active = false;
 videoParking._render();
 assert.equal(videoParking._els.parkBtn.disabled, false);
+
+// Early media does not start the duration clock. The final answer starts a
+// ticking clock even when the media path already opened for a selected 183.
+const earlyDuration = makeCard();
+const realDateNow = Date.now;
+const realSetInterval = context.setInterval;
+const realClearInterval = context.clearInterval;
+let durationTick = null;
+let durationClock = 1800000000;
+let durationMonotonic = 1000;
+context.performance = {{now: () => durationMonotonic}};
+Date.now = () => durationClock * 1000;
+context.setInterval = callback => {{ durationTick = callback; return 123456; }};
+context.clearInterval = () => {{ durationTick = null; }};
+try {{
+  const earlyCall = {{...base,call_id:"early-duration",early_media:true,
+    state:"remote_ringing",connected_at:0,connected_elapsed:0,can_attach_media:true,media_owner:"self",sequence:1}};
+  assert.equal(earlyDuration._applySoftphoneSnapshot(earlyCall),true);
+  earlyDuration._render();
+  assert.equal(earlyDuration._els.hangupDuration.textContent,"00:00");
+  assert.equal(Boolean(earlyDuration._videoDurationTimer),false);
+  durationClock += 20;
+  assert.equal(earlyDuration._applySoftphoneSnapshot({{...earlyCall,
+    state:"in_call",early_media:false,connected_at:durationClock + 3600,connected_elapsed:0,sequence:2}}),true);
+  earlyDuration._render();
+  assert.equal(earlyDuration._els.hangupDuration.textContent,"00:00");
+  assert.equal(typeof durationTick,"function");
+  durationMonotonic += 7000;
+  durationTick();
+  assert.equal(earlyDuration._els.hangupDuration.textContent,"00:07");
+  assert.equal(earlyDuration._els.audioCallDuration.textContent,"00:07");
+  earlyDuration._applySoftphoneSnapshot({{...earlyCall,state:"held",
+    connected_at:durationClock + 3600,connected_elapsed:6,sequence:3}});
+  durationMonotonic += 2000;
+  durationTick();
+  assert.equal(earlyDuration._els.hangupDuration.textContent,"00:08");
+  const partialHeld = {{...earlyCall,state:"held",connected_at:0,sequence:4}};
+  delete partialHeld.connected_elapsed;
+  earlyDuration._applySoftphoneSnapshot(partialHeld);
+  earlyDuration._render();
+  durationMonotonic += 1000;
+  durationTick();
+  assert.equal(earlyDuration._els.hangupDuration.textContent,"00:09");
+  const reconnectedDuration = makeCard();
+  reconnectedDuration._applySoftphoneSnapshot({{...earlyCall,state:"in_call",
+    connected_at:durationClock + 3600,connected_elapsed:40,sequence:4}});
+  durationMonotonic += 2000;
+  assert.equal(reconnectedDuration._formatVideoCallDuration(),"00:42");
+  earlyDuration._applySoftphoneSnapshot({{...earlyCall,call_id:"new-early-duration",sequence:6}});
+  earlyDuration._render();
+  assert.equal(earlyDuration._els.hangupDuration.textContent,"00:00");
+  assert.equal(Boolean(earlyDuration._videoDurationTimer),false);
+}} finally {{
+  earlyDuration._syncVideoDurationTimer(false);
+  Date.now = realDateNow;
+  context.setInterval = realSetInterval;
+  context.clearInterval = realClearInterval;
+}}
+
+// An account observed from HA retains the same duration UI when a native SIP
+// Contact owns media. The existing timer updates its text without a rerender.
+const sipDurationObserver = makeCard();
+sipDurationObserver._applySoftphoneSnapshot({{
+  endpoint_id: "casa", device_id: "device-casa", call_id: "shared-sip-winner",
+  state: "in_call", direction: "incoming", peer_name: "Fanvil X3U Pro",
+  connected_at: Date.now() / 1000 - 65, can_attach_media: false, sequence: 3,
+}});
+sipDurationObserver._render();
+assert.equal(sipDurationObserver._els.hangupBtn.hidden, false);
+assert.equal(sipDurationObserver._els.audioCallSummary.hidden, false);
+assert.equal(sipDurationObserver._els.audioCallDuration.textContent, "01:05");
+assert.ok(sipDurationObserver._videoDurationTimer);
+sipDurationObserver._render = () => {{ throw new Error("duration tick rerendered the card"); }};
+sipDurationObserver._softphoneSnapshot.connected_at -= 1;
+sipDurationObserver._updateCallDuration();
+assert.equal(sipDurationObserver._els.audioCallDuration.textContent, "01:06");
+sipDurationObserver._syncVideoDurationTimer(false);
+
+// Hold is an established presentation for native observers and browser owners.
+// It retains its clock, Hangup and media ownership until the actual terminal.
+for (const localMedia of [false, true]) {{
+  const heldCard = makeCard();
+  const clock = Date.now() / 1000 - 65;
+  const heldBase = {{endpoint_id:"casa", device_id:"device-casa", call_id:"held-card",
+    state:"in_call", direction:"incoming", connected_at:clock, can_attach_media:localMedia,
+    can_control:true, sequence:10, revision:1}};
+  heldCard._applySoftphoneSnapshot(heldBase);
+  if (localMedia) engine.claimSoftphoneSession("held-card", "casa");
+  const beforeHoldEvents = engineEvents.length;
+  heldCard._applySoftphoneSnapshot({{...heldBase,state:"held",revision:2}});
+  heldCard._render();
+  assert.equal(heldCard._softphoneSnapshot.state,"held");
+  assert.equal(heldCard._softphoneSnapshot.connected_at,clock);
+  assert.equal(heldCard._els.hangupBtn.hidden,false);
+  assert.equal(heldCard._els.callBtn.hidden,true);
+  assert.equal(heldCard._els.audioCallSummary.hidden,false);
+  assert.equal(heldCard._els.audioCallDuration.textContent,"01:05");
+  assert.equal(heldCard._lastEndInfo,null);
+  assert.equal(engineEvents.length,beforeHoldEvents);
+  if (localMedia) assert.equal(engine.ownsSoftphoneSession("held-card","casa"),true);
+  heldCard._applySoftphoneSnapshot({{...heldBase,revision:3}});
+  heldCard._render();
+  assert.equal(heldCard._els.hangupBtn.hidden,false);
+  assert.equal(heldCard._els.audioCallSummary.hidden,false);
+  assert.equal(heldCard._softphoneSnapshot.connected_at,clock);
+  heldCard._syncVideoDurationTimer(false);
+  engine.releaseSoftphoneSession("held-card","casa");
+}}
 
 // Provisional SIP responses never render as an answered call. Only the
 // authoritative final state can switch the card to "In Call".
@@ -1155,6 +1792,43 @@ assert.equal(card._softphoneSnapshot.state, "in_call");
 assert.equal(card._applySoftphoneSnapshot({{
   ...base, state: "idle", call_id: base.call_id, sequence: 0, revision: 0,
 }}), true);
+
+// After HA restarts, a fresh endpoint query may legitimately have no terminal
+// Call-ID history. Only an explicitly reconciled read of this card's old call
+// may clear it; delayed pushes and reads for a different/new call stay blocked.
+const resetView=makeCard();
+resetView._applySoftphoneSnapshot({{...base,state:"in_call",sequence:50}});
+assert.equal(resetView._applySoftphoneSnapshot({{...base,state:"idle",call_id:""}},
+  {{authoritative:true,previousCallId:"another-call"}}),false);
+resetView._starting=true;
+assert.equal(resetView._applySoftphoneSnapshot({{...base,state:"idle",call_id:""}},
+  {{authoritative:true,previousCallId:base.call_id}}),false);
+resetView._starting=false;
+assert.equal(resetView._applySoftphoneSnapshot({{...base,state:"idle",call_id:""}},
+  {{authoritative:true,previousCallId:base.call_id}}),true);
+assert.equal(resetView._softphoneSnapshot.state,"idle");
+
+// An ended call must retire every temporary presentation, including a service
+// reply still pending in this card. Stale idle from a different call remains
+// excluded by the identity/reconciliation witnesses directly above.
+for (const phase of ["calling", "connecting", "remote_ringing", "ringing", "answering", "terminating"]) {{
+  const endedView = makeCard();
+  endedView._isSoftphoneController = () => true;
+  endedView._softphoneSnapshot = {{...base, state: phase, call_id: "end-presentation", sequence: 10}};
+  endedView._starting = ["calling", "connecting", "answering"].includes(phase);
+  endedView._stopping = phase === "terminating";
+  endedView._render();
+  assert.match(endedView._els.statusIndicator.className, /ringing|transitioning/);
+  assert.equal(endedView._applySoftphoneSnapshot({{...base, state: "idle", call_id: "end-presentation", sequence: 11}}), true);
+  endedView._render();
+  assert.equal(endedView._starting, false);
+  assert.equal(endedView._stopping, false);
+  assert.equal(endedView._els.statusIndicator.className, "status-indicator idle");
+  assert.equal(endedView._els.answerBtn.hidden, true);
+  assert.equal(endedView._els.declineBtn.hidden, true);
+  assert.equal(endedView._els.hangupBtn.hidden, true);
+  assert.equal(endedView._els.callBtn.hidden, false);
+}}
 
 // Pressing Answer sends the exact call service but does not invent an
 // in-call state before the backend publishes a final 200/answer snapshot.
@@ -1242,6 +1916,78 @@ releaseLookup({{ device_id: "__voip_stack_ha_softphone__" }});
 await pendingAnswer;
 assert.equal(serviceCalls.length, serviceCount);
 assert.equal(race._softphoneSnapshot.call_id, "race-B");
+
+// The phone's no-answer route may commit while microphone/worklet preflight
+// is still pending. The retired receiver must not send an Answer or Hangup.
+const forwardedPreflight = makeCard();
+forwardedPreflight.config.device_id = "device-casa";
+const ringingCasa = {{
+  endpoint_id: "browser:casa", device_id: "device-casa",
+  state: "ringing", direction: "incoming", call_id: "local-deadline",
+  caller: "Test", callee: "Casa", sequence: 10, revision: 3,
+}};
+forwardedPreflight._applySoftphoneSnapshot(ringingCasa);
+const preflightCommands = [];
+forwardedPreflight._hass.callService = async (...args) => preflightCommands.push(args);
+let enterPreflight, releasePreflight;
+const preflightEntered = new Promise(resolve => {{ enterPreflight = resolve; }});
+const previousPrepareAudioCall = engine.prepareAudioCall;
+engine.prepareAudioCall = async () => {{
+  audioPermissionChecks++;
+  enterPreflight();
+  await new Promise(resolve => {{ releasePreflight = resolve; }});
+  return true;
+}};
+const preparingAnswer = forwardedPreflight._answer();
+await preflightEntered;
+forwardedPreflight._onSoftphoneState({{
+  ...ringingCasa, state: "idle", terminal_reason: "forwarded",
+  last_sip_event: "ROUTE_FORWARD", sequence: 11, revision: 4,
+}});
+releasePreflight();
+await preparingAnswer;
+assert.equal(preflightCommands.length, 0);
+assert.equal(forwardedPreflight._softphoneSnapshot.state, "idle");
+assert.equal(forwardedPreflight._starting, false);
+assert.equal(engine.ownsSoftphoneSession("local-deadline", "browser:casa"), false);
+assert.equal(engine.mediaIntent, null);
+engine.prepareAudioCall = previousPrepareAudioCall;
+
+// The final local ringing check cannot reserve backend state. If voicemail
+// wins after the request is sent, the rejection releases only Casa's intent;
+// it must not compensate with Hangup or acquire the caller's application media.
+const forwardedRequest = makeCard();
+forwardedRequest.config.device_id = "device-casa";
+forwardedRequest._applySoftphoneSnapshot({{ ...ringingCasa, call_id: "local-in-flight" }});
+const requestCommands = [];
+let enterAnswerRequest, rejectAnswerRequest;
+const answerRequestEntered = new Promise(resolve => {{ enterAnswerRequest = resolve; }});
+forwardedRequest._hass.callService = async (...args) => {{
+  requestCommands.push(args);
+  assert.equal(args[1], "answer");
+  enterAnswerRequest();
+  await new Promise((_resolve, reject) => {{ rejectAnswerRequest = reject; }});
+}};
+const inFlightAnswer = forwardedRequest._answer();
+await answerRequestEntered;
+assert.equal(requestCommands.length, 1);
+assert.equal(requestCommands[0][2].device_id, "device-casa");
+assert.equal(requestCommands[0][2].call_id, "local-in-flight");
+forwardedRequest._onSoftphoneState({{
+  ...ringingCasa, call_id: "local-in-flight", state: "idle",
+  terminal_reason: "forwarded", last_sip_event: "ROUTE_FORWARD",
+  sequence: 12, revision: 5,
+}});
+const lateAnswerError = new Error("call_id local-in-flight belongs to another phone endpoint");
+rejectAnswerRequest(lateAnswerError);
+await inFlightAnswer;
+assert.equal(requestCommands.length, 1, "late Answer must not issue a compensating Hangup");
+assert.equal(forwardedRequest._softphoneSnapshot.state, "idle");
+assert.equal(forwardedRequest._starting, false);
+assert.equal(forwardedRequest._errorMsg, lateAnswerError.message);
+assert.equal(engine.ownsSoftphoneSession("local-in-flight", "browser:casa"), false);
+assert.equal(engine.ownsSoftphoneSession("local-in-flight", "browser:test"), false);
+assert.equal(engine.mediaIntent, null);
 
 // Home Assistant may recreate the Lovelace element while an Answer request is
 // in flight.  The page-level engine owns the media session, so the detached
@@ -1504,6 +2250,59 @@ await pagedMailbox._loadMailbox(true);
 assert.deepEqual(offsets, [0, 2]);
 assert.equal(pagedMailbox._mailboxMessages.map((item) => item.id).join(","), "one,two,three");
 assert.equal(pagedMailbox._mailboxOffset, 4);
+
+// An audio-only incoming offer preserves the Send Camera preference for later
+// renegotiation without opening the camera while answering the current offer.
+const originalCameraPreflight = engine.prepareVideoCameraPermission;
+for (const [offered, permission, suppliedPermission, expectedChecks, expectedAnswer] of [
+  [false, true, undefined, 0, true],
+  [true, true, undefined, 1, true],
+  [true, false, undefined, 1, false],
+  [true, new Error("camera fixture failure"), undefined, 1, null],
+  [false, true, false, 0, false],
+  [false, true, true, 0, true],
+]) {{
+  engine.ownedSoftphoneCalls.clear();
+  engine.active = false;
+  engine.callId = "";
+  engine.mediaIntent = null;
+  const answer = makeCard();
+  answer.config.device_id = "camera-preference-device";
+  answer._softphoneSnapshot = {{
+    endpoint_id: "camera-preference", device_id: "camera-preference-device",
+    state: "ringing", direction: "incoming", call_id: `camera-${{offered}}-${{expectedAnswer}}`,
+    capabilities: ["audio", "video"], video_offered: offered,
+    video_camera_send_enabled: true, send_video: true,
+  }};
+  answer._loadSoftphoneState = async () => {{}};
+  answer._ensureHaSoftphoneAudioPath = () => {{}};
+  const commands = [];
+  answer._hass.callService = async (...args) => commands.push(args);
+  let permissionChecks = 0;
+  engine.prepareVideoCameraPermission = async () => {{
+    permissionChecks++;
+    if (permission instanceof Error) throw permission;
+    return permission;
+  }};
+  await answer._answer(typeof suppliedPermission === "boolean"
+    ? {{ videoPermission: suppliedPermission }} : {{}});
+  assert.equal(permissionChecks, expectedChecks, "Camera acquisition follows the current offer");
+  assert.equal(answer._softphoneSnapshot.send_video, true, "Answer must preserve the logical phone preference");
+  assert.equal(answer._starting, false);
+  assert.equal(engine.mediaIntent, null);
+  if (expectedAnswer === null) {{
+    assert.equal(commands.length, 0);
+    assert.equal(answer._errorMsg, "camera fixture failure");
+    assert.equal(engine.ownsSoftphoneSession(answer._sessionCallId(), "camera-preference"), false);
+  }} else {{
+    assert.equal(commands.length, 1, "Answer must not persist a setting");
+    assert.equal(commands[0][1], "answer");
+    assert.equal(commands[0][2].send_video, expectedAnswer);
+  }}
+}}
+engine.prepareVideoCameraPermission = originalCameraPreflight;
+engine.ownedSoftphoneCalls.clear();
+
 """
     completed = subprocess.run(
         [
@@ -1534,6 +2333,14 @@ const model = await import(pathToFileURL({json.dumps(str(CARD_MODEL))}));
 assert.deepEqual(model.formatListFromMetadata("audio; video ;"), ["audio", "video"]);
 assert.deepEqual(model.formatListFromMetadata(["audio", 8, ""]), ["audio", "8"]);
 assert.deepEqual(model.formatListFromMetadata(null), []);
+assert.equal(model.publicDialTarget({{device_id:"opaque-device",endpoint_id:"esphome:opaque"}}),"");
+assert.equal(model.publicDialTarget({{id:"queue:opaque",metadata:{{virtual_endpoint:"queue"}}}}),"");
+assert.equal(model.publicDisplayName({{name:"Kitchen",extension:"201"}}),"Kitchen");
+for (const username of ["Meeting room", "réception", "接待", "desk+night"]) {{
+  const row = {{id: username, name: "Studio", metadata: {{endpoint_kind: "sip_account", username}}}};
+  assert.equal(model.publicDialTarget(row), username);
+  assert.equal(model.publicDialTarget(model.targetFromRosterEntry(row)), username);
+}}
 
 const esp = model.targetFromRosterEntry({{
   id: "ws3",
@@ -1554,6 +2361,10 @@ assert.equal(esp.endpoint_kind, "esphome");
 assert.deepEqual(esp.capabilities, ["audio", "dtmf"]);
 assert.equal(esp.camera_entity_id, "camera.kitchen_esp");
 assert.equal(esp.sip_video_codec, "");
+assert.equal(model.targetFromRosterEntry({{metadata:{{sip_video_codec:null,capabilities:["audio","dtmf"]}}}}).sip_video_codec,null);
+assert.equal(model.targetFromRosterEntry({{metadata:{{sip_video_codec:" JPEG "}}}}).sip_video_codec,"jpeg");
+assert.equal(model.targetFromRosterEntry({{metadata:{{capabilities:["audio","video"]}}}}).sip_video_codec,undefined);
+
 
 assert.equal(model.normaliseTransport("sip_tcp"), "TCP");
 assert.equal(model.normaliseTransport(" UDP "), "UDP");
@@ -1710,3 +2521,96 @@ if (resolver._pending) await resolver._pending;
 assert.equal(resolver.phonebook, "sensor.new_server");
 '''
     subprocess.run(["node", "--input-type=module", "-e", script], check=True, capture_output=True, text=True)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_native_editors_and_section_strategy_preserve_canonical_selections():
+    """Control only the native ha-form boundary, execute the actual editors."""
+    script = r'''
+import assert from 'node:assert/strict';
+class Element extends EventTarget {
+  constructor(){super();this.children=[];this.style={};this.hidden=false;}
+  append(...items){this.children.push(...items);}
+  appendChild(item){this.append(item);return item;}
+  replaceChildren(...items){this.children=[...items];}
+  attachShadow(){this.shadowRoot=new Element();return this.shadowRoot;}
+  get childElementCount(){return this.children.length;}
+}
+globalThis.HTMLElement=Element;
+globalThis.window=globalThis;
+if(!globalThis.CustomEvent)globalThis.CustomEvent=class extends Event{constructor(type,init={}){super(type,init);this.detail=init.detail;}};
+const definitions=new Map();
+globalThis.customElements={get:name=>definitions.get(name),define:(name,value)=>definitions.set(name,value)};
+globalThis.document={createElement:name=>{const Type=definitions.get(name);const item=Type?new Type():new Element();item.localName=name;return item;}};
+let nativeLoads=0;
+globalThis.loadCardHelpers=async()=>({createCardElement:()=>({constructor:{async getConfigElement(){nativeLoads++;customElements.define('ha-form',class extends Element{});}}})});
+const base=__FRONTEND__;
+const {ensureNativeForm}=await import(base+'/voip-stack-form.js');
+await Promise.all([ensureNativeForm(),ensureNativeForm()]);
+assert.equal(nativeLoads,1);
+const requests=[];
+let devices=[{endpoint_id:'account-A',device_id:'device-A',kind:'sip_account',name:'Reception',extension:'201'},
+ {endpoint_id:'esp-A',device_id:'esp-device',kind:'esphome',name:'Kitchen',audio_mode:'full_duplex'}];
+const connection={sendMessagePromise:async request=>{requests.push(request);assert.equal(request.type,'voip_stack/list_devices');return{devices};}};
+const hass={connection,language:'en',config:{components:['voip_stack']},callWS:request=>connection.sendMessagePromise(request)};
+await import(base+'/voip-stack-card-editor.js');
+const Editor=customElements.get('voip-stack-card-editor');const editor=new Editor();
+editor.setConfig({type:'custom:voip-stack-card',mode:'ha_softphone',device_id:'device-A',name:'Original',show_extended_info:true,custom_user_option:{keep:true}});
+editor.hass=hass;await new Promise(resolve=>setImmediate(resolve));
+const form=editor._els.form;
+assert.equal(form.localName,'ha-form');
+assert.equal(form.data.device_id,'device-A');
+const choices=form.schema.find(field=>field.name==='device_id').selector.select.options;
+assert(choices.some(option=>option.value==='device-A'&&option.label.includes('Reception')));
+assert(!choices.some(option=>option.value==='esp-device'));
+assert.equal(form.schema.find(field=>field.name==='show_recording_controls').visible.value,'ha_softphone');
+const changes=[];editor.addEventListener('config-changed',event=>changes.push(event.detail.config));
+form.dispatchEvent(new CustomEvent('value-changed',{detail:{value:{name:'Renamed'}}}));
+assert.equal(changes.at(-1).device_id,'device-A');assert.equal(changes.at(-1).show_extended_info,true);
+assert.deepEqual(changes.at(-1).custom_user_option,{keep:true});assert.equal(changes.at(-1).name,'Renamed');
+editor.setConfig({...changes.at(-1),device_id:'missing-device'});
+assert.equal(editor._els.form.data.device_id,'missing-device');
+assert(editor._els.form.schema.find(field=>field.name==='device_id').selector.select.options.some(option=>option.value==='missing-device'&&option.label==='Missing phone'));
+await import(base+'/voip-stack-dashboard-card-editor.js');
+const DashEditor=customElements.get('voip-stack-dashboard-card-editor');const dash=new DashEditor();
+dash.setConfig({type:'custom:voip-stack-dashboard-card',device_id:'device-A',title:'Calls'});dash.hass=hass;await new Promise(resolve=>setImmediate(resolve));
+assert.equal(dash._form.localName,'ha-form');
+const dashboardChanges=[];dash.addEventListener('config-changed',event=>dashboardChanges.push(event.detail.config));
+dash._form.dispatchEvent(new CustomEvent('value-changed',{detail:{value:{title:'Operator'}}}));
+assert.equal(dashboardChanges.at(-1).device_id,'device-A');assert.equal(dashboardChanges.at(-1).title,'Operator');
+await import(base+'/voip-stack-section-strategy.js');
+const strategy=customElements.get('ll-strategy-section-voip-stack');
+assert.equal(window.customStrategies.filter(item=>item.type==='voip-stack'&&item.strategyType==='section').length,1);
+assert.deepEqual(strategy.getStubConfig(),{type:'custom:voip-stack',account_ids:[]});
+const config={type:'custom:voip-stack',account_ids:['account-A']};
+let section=await strategy.generate(config,hass);
+assert.deepEqual(section.cards,[{type:'custom:voip-stack-card',mode:'ha_softphone',device_id:'device-A'}]);
+devices=[{...devices[0],device_id:'new-device-A',name:'Reception renamed'}];
+section=await strategy.generate(config,hass);
+assert.equal(section.cards[0].device_id,'new-device-A');assert.deepEqual(config.account_ids,['account-A']);
+devices=[];section=await strategy.generate(config,hass);
+assert.equal(section.cards.length,1);assert.equal(section.cards[0].type,'markdown');
+assert(requests.every(request=>request.type==='voip_stack/list_devices'));
+editor.disconnectedCallback();
+'''.replace("__FRONTEND__", json.dumps(CARD.parent.as_uri()))
+    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_peer_labels_keep_literal_sip_names_and_never_use_control_ids():
+    script = r'''
+import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+const model=await import(pathToFileURL(MODEL));
+assert.equal(model.terminalPeerLabel({direction:'incoming',caller_name:'Caffè, Office',caller:'account'}),'Caffè, Office');
+assert.equal(model.terminalPeerLabel({direction:'outgoing',connected_party_name:'Desk @ East',connected_party:'DeskEast'}),'Desk @ East');
+assert.equal(model.terminalPeerLabel({direction:'outgoing',target:'legacy-ha-device-uuid'}),'');
+assert.equal(model.terminalPeerLabel({direction:'outgoing',target:'legacy-ha-device-uuid',dialed_target:'entity_id'}),'entity_id');
+assert.equal(model.mirroredEndpointPeerLabel({direction:'outgoing',caller:'Desk@East',callee:'DeskEast'},'Desk@East'),'DeskEast');
+assert.equal(model.mirroredEndpointPeerLabel({direction:'incoming',caller:'desk@East',callee:'Desk@East'},'Desk@East'),'desk@East');
+assert.equal(model.mirroredEndpointPeerLabel({direction:'outgoing',callee:'Sala, Nord 20%'},'SalaNord20'),'Sala, Nord 20%');
+'''.replace("MODEL", json.dumps(str(CARD_MODEL)))
+    result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr or result.stdout

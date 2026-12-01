@@ -25,6 +25,41 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+async def async_wait_for_media_workers(
+    *, critical_tasks, browser_task, lifetime_task, websocket,
+    websocket_transport=None, call_id: str, channel: str,
+) -> None:
+    """Stop the browser reader when its call or a required media worker ends."""
+    done, _pending = await asyncio.wait(critical_tasks, return_when=asyncio.FIRST_COMPLETED)
+    failed_workers = done - {browser_task, lifetime_task}
+    for task in failed_workers:
+        if not task.cancelled() and (error := task.exception()) is not None:
+            _LOGGER.warning("HA softphone %s media task failed call_id=%s task=%s error=%s",
+                            channel, call_id, task.get_name(), error)
+    if lifetime_task in done or failed_workers:
+        websocket.force_close()
+        if websocket_transport is not None:
+            websocket_transport.close()
+        browser_task.cancel()
+        await asyncio.gather(browser_task, return_exceptions=True)
+    if browser_task in done and not browser_task.cancelled():
+        browser_task.result()
+
+
+async def async_stop_media_workers(tasks, transports) -> bool:
+    """Close I/O before joining workers; report deferred caller cancellation."""
+    for task in tasks:
+        task.cancel()
+    for transport in transports:
+        if transport is not None:
+            transport.close()
+    try:
+        await async_wait_for_cleanup(asyncio.gather(*tasks, return_exceptions=True))
+    except asyncio.CancelledError:
+        return True
+    return False
+
+
 @dataclass(slots=True)
 class MediaWebSocketSession:
     """One claimed audio/video owner plus an optional local bridge lease."""
@@ -169,6 +204,20 @@ class ClaimedMediaWebSocket:
     websocket: Any
     owner: MediaWebSocketOwner
     media_session: MediaWebSocketSession
+    validate: Callable[[], None]
+
+    async def prepare(self, request):
+        from aiohttp import web
+        from homeassistant.exceptions import Unauthorized
+
+        self.validate()
+        await self.websocket.prepare(request)
+        try:
+            self.validate()
+        except (Unauthorized, web.HTTPException):
+            self.owner.revoke()
+            return False
+        return True
 
 
 @asynccontextmanager
@@ -195,22 +244,70 @@ async def async_claimed_media_websocket(
         client_id=context.client_id,
     )
     media = require_runtime_data(context.hass).media
-    async with async_media_websocket_session(
-        media,
-        registry,
-        context.call_id,
-        context.endpoint_id,
-        owner,
-        channel=channel,
-        timeout=timeout,
-        shutdown_event=media.shutdown,
-        pin_client_identity=local_call is None,
-        local_bridge=(
-            context.local_bridge if local_call is not None else None
-        ),
-        publish_state=publish_state,
-    ) as media_session:
-        yield ClaimedMediaWebSocket(ws, owner, media_session)
+    from homeassistant.auth import EVENT_USER_REMOVED
+    from homeassistant.core import callback
+    from homeassistant.exceptions import Unauthorized
+
+    from .authorization import POLICY_CONTROL, POLICY_READ, require_http_control, require_user_endpoint_permission
+    from .phone_state import phone_state_observer
+    from .runtime_data import runtime_data
+
+    runtime = require_runtime_data(context.hass)
+    call = registry.get_session(context.call_id)
+    generation = call.generation if call is not None else None
+    revoked = False
+
+    def validate():
+        if revoked:
+            raise Unauthorized(user_id=context.user_id)
+        require_http_control(request)
+        for policy in (POLICY_READ, POLICY_CONTROL):
+            require_user_endpoint_permission(context.hass, request.get("hass_user"),
+                runtime.endpoints.get(context.endpoint_id), policy)
+        current = registry.get_session(context.call_id)
+        if (runtime_data(context.hass) is not runtime or runtime.sip is not registry
+                or runtime.media.shutdown.is_set() or current is not call
+                or current is None or current.generation != generation or not current.live):
+            raise web.HTTPConflict(text="media call changed before attachment")
+
+    @callback
+    def access_changed(update):
+        nonlocal revoked
+        event = update.access_event
+        if (event is not None and event.event_type == EVENT_USER_REMOVED
+                and event.data.get("user_id") == context.user_id):
+            revoked = True
+        try:
+            if update.closed:
+                raise Unauthorized(user_id=context.user_id)
+            validate()
+        except (Unauthorized, web.HTTPException):
+            # Only this request's owner is retired; existing token-based cleanup
+            # cannot remove another user's or a later generation's lease.
+            owner.revoke()
+
+    validate()
+    detach_access = phone_state_observer(context.hass).subscribe(access_changed, kind="projection")
+    try:
+        async with async_media_websocket_session(
+            media,
+            registry,
+            context.call_id,
+            context.endpoint_id,
+            owner,
+            channel=channel,
+            timeout=timeout,
+            shutdown_event=media.shutdown,
+            pin_client_identity=local_call is None,
+            local_bridge=(
+                context.local_bridge if local_call is not None else None
+            ),
+            publish_state=publish_state,
+        ) as media_session:
+            validate()
+            yield ClaimedMediaWebSocket(ws, owner, media_session, validate)
+    finally:
+        detach_access()
 
 
 def resolve_media_websocket_request(request: Any) -> MediaWebSocketRequestContext:
@@ -226,7 +323,7 @@ def resolve_media_websocket_request(request: Any) -> MediaWebSocketRequestContex
     except ValueError as err:
         raise web.HTTPBadRequest(text=str(err)) from err
 
-    from .websocket_api import _endpoint_id_from_selector
+    from .browser_phone_data import _endpoint_id_from_selector
 
     hass = request.app["hass"]
     try:
@@ -262,7 +359,10 @@ async def async_authorize_media_websocket_request(
 
     from aiohttp import web
 
-    from .authorization import async_require_media_controller
+    from .authorization import POLICY_CONTROL, POLICY_READ, async_require_media_controller, require_user_endpoint_permission
+    endpoint = require_runtime_data(context.hass).endpoints.get(context.endpoint_id)
+    for policy in (POLICY_READ, POLICY_CONTROL):
+        require_user_endpoint_permission(context.hass, request.get("hass_user"), endpoint, policy)
     registry = call_projection(context.hass)
     if registry is None:
         raise web.HTTPConflict(text="HA softphone call registry is unavailable")
@@ -272,6 +372,7 @@ async def async_authorize_media_websocket_request(
         context.call_id,
         request.get("hass_user"),
         endpoint_id=context.endpoint_id,
+        endpoint=endpoint,
     )
     return registry
 

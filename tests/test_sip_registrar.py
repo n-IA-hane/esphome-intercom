@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from .support.sip_policy import configured_registrar_policy
+
 from .voip_phase1_support import (
     router,
     sip,
@@ -13,9 +15,69 @@ from .voip_phase1_support import (
 
 
 class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
+    def test_new_invite_admission_rejects_reused_or_expired_credentials(self):
+        from dataclasses import replace
+
+        account = sip_registrar.SipAccount("phone", "Phone", "test-only")
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[account],
+            local_ip="127.0.0.1", local_sip_port=5060)
+        addr = ("127.0.0.1", 5062)
+        request = sip.SipMessage(method="INVITE", uri="sip:desk@127.0.0.1",
+            headers=(("From", "<sip:phone@127.0.0.1>;tag=a"), ("To", "<sip:desk@127.0.0.1>"),
+                     ("Call-ID", "admission"), ("CSeq", "1 INVITE")))
+        _, challenge, _ = registrar.authorize_invite(request, addr, "UDP")
+
+        def signed(password, count=1, method="INVITE"):
+            authorization = sip_auth.build_digest_authorization(challenge_header=challenge,
+                username=account.username, password=password, method=method, uri=request.uri,
+                nonce_count=count, cnonce="caller")
+            return replace(request, headers=(*request.headers, ("Authorization", authorization)))
+
+        for wrong in (signed("wrong"), signed(account.password, method="REGISTER")):
+            principal, retry, _ = registrar.authorize_invite(wrong, addr, "UDP")
+            self.assertIsNone(principal)
+            self.assertNotIn("stale=true", retry)
+        accepted = signed(account.password)
+        self.assertIs(registrar.authorize_invite(accepted, addr, "UDP")[0], account)
+        # The listener serves live retransmissions from its own transaction.
+        # A fresh application admission cannot spend the same nonce-count twice.
+        self.assertIsNone(registrar.authorize_invite(accepted, addr, "UDP")[0])
+        altered = replace(accepted, body=b"different offer")
+        principal, retry, _ = registrar.authorize_invite(altered, addr, "UDP")
+        self.assertIsNone(principal)
+        self.assertIn("stale=true", retry)
+        nonce = sip_auth.parse_digest_challenge(challenge)["nonce"]
+        registrar.nonces[nonce] = 0
+        principal, retry, _ = registrar.authorize_invite(signed(account.password, count=2), addr, "UDP")
+        self.assertIsNone(principal)
+        self.assertIn("stale=true", retry)
+        self.assertFalse(registrar.registrations)
+
+    def test_shared_flow_identity_requires_one_enabled_registered_account(self) -> None:
+        from dataclasses import replace
+
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(), enabled=True,
+            accounts=[sip_registrar.SipAccount(name, name, "test-only") for name in ("alice", "bob")],
+            local_ip="192.0.2.1", local_sip_port=5060)
+        address = ("192.0.2.50", 5062)
+        for name in ("alice", "bob"):
+            registrar.registrations[name] = sip_registrar.SipRegistration(
+                name, f"sip:{name}@192.0.2.50:5062", *address, "UDP", 9999999999)
+        self.assertIsNone(registrar.account_for_source(address, "UDP"))
+        self.assertEqual(registrar.account_for_source(address, "UDP", username="BOB").username, "bob")
+        self.assertIsNone(registrar.account_for_source(address, "UDP", username="unknown"))
+        self.assertIsNone(registrar.account_for_source((address[0], 5063), "UDP", username="bob"))
+        self.assertIsNone(registrar.account_for_source(address, "TCP", username="bob"))
+        registrar.accounts["bob"] = replace(registrar.accounts["bob"], enabled=False)
+        self.assertIsNone(registrar.account_for_source(address, "UDP", username="bob"))
+        self.assertEqual(registrar.account_for_source(address, "UDP").username, "alice")
+        registrar.registrations["alice#2"] = replace(registrar.registrations["alice"],
+            contact_uri="sip:alice-other@192.0.2.50:5062")
+        self.assertEqual(registrar.account_for_source(address, "UDP").username, "alice")
+
     def test_closed_flow_removes_only_its_bindings(self) -> None:
         changes: list[tuple[str, bool]] = []
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
             local_ip="192.168.1.10",
@@ -100,7 +162,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         ]
         for request_uri, digest_uri, expected in cases:
             with self.subTest(request_uri=request_uri, digest_uri=digest_uri):
-                registrar = sip_registrar.SipRegistrar(
+                registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
                     enabled=True,
                     accounts=[sip_registrar.SipAccount("door", "Door", "secret")],
                     local_ip="192.168.1.10", local_sip_port=5060,
@@ -114,7 +176,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.status, expected)
 
     def test_digest_nonce_cache_is_bounded(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[],
             local_ip="192.168.1.10",
@@ -123,6 +185,29 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         for _ in range(sip_registrar.MAX_ACTIVE_NONCES + 20):
             registrar._challenge()
         self.assertEqual(len(registrar.nonces), sip_registrar.MAX_ACTIVE_NONCES)
+
+    def test_replay_cache_retires_the_nonce_with_its_counter(self) -> None:
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        account = sip_registrar.SipAccount("phone", "Phone", "test-only")
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[account],
+            local_ip="127.0.0.1", local_sip_port=5060)
+        request = sip.SipMessage(method="INVITE", uri="sip:desk@127.0.0.1")
+        signed = []
+        with patch.object(sip_registrar, "MAX_NONCE_USE_RECORDS", 1):
+            for address in (("127.0.0.2", 5060), ("127.0.0.3", 5060)):
+                _, challenge, _ = registrar.authorize_invite(request, address, "UDP")
+                header = sip_auth.build_digest_authorization(challenge_header=challenge,
+                    username=account.username, password=account.password, method="INVITE", uri=request.uri)
+                call = replace(request, headers=(("Authorization", header),))
+                self.assertIs(registrar.authorize_invite(call, address, "UDP")[0], account)
+                signed.append((call, address))
+            old, old_address = signed[0]
+            principal, challenge, _ = registrar.authorize_invite(old, old_address, "UDP")
+            self.assertIsNone(principal)
+            self.assertIn("stale=true", challenge)
+            self.assertEqual(len(registrar.nonce_uses), 1)
 
     def test_register_aor_comes_from_to_not_request_uri_or_from(self) -> None:
         request = sip.parse_message(
@@ -142,7 +227,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_register_challenge_hides_accounts_and_reuses_source_nonce(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Known", "Known", "secret")],
             local_ip="192.168.1.10",
@@ -217,7 +302,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_register_challenge_then_binding_roster_entry(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("SmartphoneDany", "Smartphone Dany", "secret")],
             local_ip="192.168.1.10",
@@ -291,7 +376,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
     async def test_dahua_refresh_replay_rotates_nonce_with_stale_and_recovers(
         self,
     ) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("100", "Dahua VTO", "secret")],
             local_ip="192.168.1.10",
@@ -394,7 +479,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_bad_register_password_does_not_claim_stale_nonce(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("100", "Dahua VTO", "secret")],
             local_ip="192.168.1.10",
@@ -437,7 +522,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("stale=true", dict(result.headers)["WWW-Authenticate"])
 
     async def test_register_contact_is_pinned_to_authenticated_source_flow(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Pivot", "Pivot", "secret")],
             local_ip="192.168.1.10",
@@ -494,7 +579,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_password_rotation_revokes_case_variant_registration(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("DeskPhone", "Desk", "old-secret")],
             local_ip="192.168.1.10",
@@ -519,7 +604,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         changes: list[tuple[str, bool]] = []
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("deskphone", "Desk", "secret")],
             local_ip="192.168.1.10",
@@ -550,7 +635,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
 
     def test_account_removal_emits_one_offline_event(self) -> None:
         changes: list[tuple[str, bool]] = []
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("DeskPhone", "Desk", "secret")],
             local_ip="192.168.1.10",
@@ -575,7 +660,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
 
     def test_expired_final_binding_emits_offline_event(self) -> None:
         changes: list[tuple[str, bool]] = []
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("DeskPhone", "Desk", "secret")],
             local_ip="192.168.1.10",
@@ -599,7 +684,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changes, [("DeskPhone", False)])
 
     def test_next_expiration_returns_nearest_live_contact(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("DeskPhone", "Desk", "secret")],
             local_ip="192.168.1.10",
@@ -625,7 +710,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registrar.next_expiration_at(), 9999999000)
 
     async def test_registration_identity_requires_exact_signaling_flow(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("DeskPhone", "Desk", "secret")],
             local_ip="192.168.1.10",
@@ -670,48 +755,46 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
             "auth-int",
         )
 
-    async def test_registrar_accepts_advertised_sha256_digest(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+    async def test_registrar_rejects_an_unadvertised_digest_algorithm_without_creating_a_binding(self) -> None:
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Desk", "Desk", "secret")],
             local_ip="192.168.1.10",
             local_sip_port=5060,
         )
-        _nonce, legacy = registrar._challenge("UDP:192.0.2.50")
-        modern = registrar._modern_challenges(legacy)[0]
-        authorization = sip_auth.build_digest_authorization(
-            challenge_header=modern,
-            username="Desk",
-            password="secret",
-            method="REGISTER",
-            uri="sip:192.168.1.10",
-        )
-        request = sip.parse_message(
-            sip.build_request(
-                "REGISTER",
-                "sip:192.168.1.10",
-                [
-                    ("Via", "SIP/2.0/UDP 192.0.2.50:5062;branch=z9hG4bKsha;rport"),
-                    ("From", "<sip:Desk@192.168.1.10>;tag=a"),
-                    ("To", "<sip:Desk@192.168.1.10>"),
-                    ("Call-ID", "sha-register"),
-                    ("CSeq", "1 REGISTER"),
-                    ("Contact", "<sip:Desk@192.0.2.50:5062>"),
-                    ("Authorization", authorization),
-                ],
+        uri = "sip:192.168.1.10"
+        headers = [
+            ("Via", "SIP/2.0/UDP 192.0.2.50:5062;branch=z9hG4bKsha;rport"),
+            ("From", "<sip:Desk@192.168.1.10>;tag=a"),
+            ("To", "<sip:Desk@192.168.1.10>"),
+            ("Call-ID", "sha-register"),
+            ("CSeq", "1 REGISTER"),
+            ("Contact", "<sip:Desk@192.0.2.50:5062>"),
+        ]
+        unsigned = sip.parse_message(sip.build_request("REGISTER", uri, headers))
+        challenge_result = await registrar.handle_register(unsigned, ("192.0.2.50", 5062), "UDP")
+        self.assertEqual(challenge_result.status, 401)
+        challenge = next(value for name, value in challenge_result.headers if name.lower() == "www-authenticate")
+        self.assertEqual(sip_auth.parse_digest_challenge(challenge)["algorithm"], "MD5")
+
+        async def authenticate(challenge_header):
+            authorization = sip_auth.build_digest_authorization(
+                challenge_header=challenge_header, username="Desk", password="secret",
+                method="REGISTER", uri=uri,
             )
-        )
+            request = sip.parse_message(sip.build_request("REGISTER", uri,
+                [*headers, ("Authorization", authorization)]))
+            return await registrar.handle_register(request, ("192.0.2.50", 5062), "UDP")
 
-        result = await registrar.handle_register(request, ("192.0.2.50", 5062), "UDP")
-
-        self.assertEqual(result.status, 200)
-        self.assertEqual(
-            sip_auth.parse_digest_challenge(authorization)["algorithm"],
-            "SHA-256",
-        )
+        rejected = await authenticate(challenge.replace("algorithm=MD5", "algorithm=SHA-256"))
+        self.assertEqual(rejected.status, 401)
+        self.assertFalse(registrar.registrations)
+        accepted = await authenticate(challenge)
+        self.assertEqual(accepted.status, 200)
+        self.assertEqual(len(registrar.registered_contacts("Desk")), 1)
 
     async def test_stale_unregister_does_not_remove_active_binding(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Zoiper", "Zoiper", "secret")],
             local_ip="192.168.1.10",
@@ -756,7 +839,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entries[0].sip_uri, "sip:Zoiper@192.168.1.50:5062;transport=tcp")
 
     async def test_registered_softphone_roster_entry_carries_group_membership(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[
                 sip_registrar.SipAccount(
@@ -788,7 +871,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entries[0].metadata["ring_group"], "RG Casa")
 
     async def test_register_with_active_and_expired_contacts_keeps_active_binding(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Zoiper", "Zoiper", "secret")],
             local_ip="192.168.1.10",
@@ -830,7 +913,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entries[0].sip_uri, "sip:Zoiper@192.168.1.50:5062;transport=tcp")
 
     def test_sip_account_does_not_publish_as_phonebook_contact_when_not_registered(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Zoiper", "Zoiper", "secret")],
             local_ip="192.168.1.10",
@@ -841,7 +924,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registrar.registered_roster_entries(), [])
 
     def test_registered_softphone_entry_is_sip_uri_contact(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Zoiper", "Zoiper", "secret", extension="201")],
             local_ip="192.168.1.10",
@@ -872,7 +955,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(by_extension.sip_uri, "sip:Zoiper@192.168.1.50:5062;transport=tcp")
 
     def test_account_without_registration_is_not_a_callable_roster_entry(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Zoiper", "Zoiper", "secret")],
             local_ip="192.168.1.10",
@@ -896,7 +979,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dict(parsed.params)["transport"], "udp")
 
     async def test_register_accepts_host_only_request_uri_from_baresip(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("SmartphoneDany", "Smartphone Dany", "secret")],
             local_ip="192.168.1.10",
@@ -933,7 +1016,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_outbound_instance_rebinds_one_logical_tcp_flow(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
             local_ip="192.168.1.10",
@@ -992,7 +1075,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(contacts[0].instance_id, instance)
 
     async def test_outbound_capability_does_not_require_flow_parameters(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
             local_ip="192.168.1.10",
@@ -1029,7 +1112,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(transport=transport):
                 # Linphone advertises Supported: outbound and sends +sip.instance for
                 # GRUU without reg-id. RFC 5626 treats that as a non-outbound binding.
-                registrar = sip_registrar.SipRegistrar(
+                registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
                     enabled=True,
                     accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
                     local_ip="192.168.1.10",
@@ -1064,7 +1147,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("Require", dict(result.headers))
 
     async def test_outbound_reg_id_without_instance_is_rejected(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
             local_ip="192.168.1.10",
@@ -1095,7 +1178,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
     async def test_outbound_capability_without_reg_id_preserves_gruu(self) -> None:
         for transport in ("UDP", "TCP"):
             with self.subTest(transport=transport):
-                registrar = sip_registrar.SipRegistrar(
+                registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
                     enabled=True,
                     accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
                     local_ip="192.168.1.10",
@@ -1135,7 +1218,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_outbound_reg_id_with_instance_remains_rejected(self) -> None:
         for reg_id in ("0", "-1", "2147483648", "invalid", "1.0"):
             with self.subTest(reg_id=reg_id):
-                registrar = sip_registrar.SipRegistrar(
+                registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
                     enabled=True,
                     accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
                     local_ip="192.168.1.10",
@@ -1166,7 +1249,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
     async def test_instance_parameter_without_outbound_remains_an_ordinary_contact(
         self,
     ) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
             local_ip="192.168.1.10",
@@ -1200,7 +1283,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_multiple_contacts_are_independent_and_all_returned(self) -> None:
         changes: list[tuple[str, bool]] = []
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Multi", "Multi", "secret")],
             local_ip="192.168.1.10",
@@ -1261,7 +1344,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_unregister_one_contact_preserves_other_and_presence(self) -> None:
         changes: list[tuple[str, bool]] = []
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Multi", "Multi", "secret")],
             local_ip="192.168.1.10",
@@ -1302,7 +1385,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_register_query_and_wildcard_use_complete_binding_set(self) -> None:
         changes: list[tuple[str, bool]] = []
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Multi", "Multi", "secret")],
             local_ip="192.168.1.10",
@@ -1373,7 +1456,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changes, [("Multi", True), ("Multi", False)])
 
     async def test_lower_cseq_and_invalid_batch_do_not_mutate_bindings(self) -> None:
-        registrar = sip_registrar.SipRegistrar(
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(),
             enabled=True,
             accounts=[sip_registrar.SipAccount("Multi", "Multi", "secret")],
             local_ip="192.168.1.10",
@@ -1427,7 +1510,7 @@ class SipRegistrarTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_gruu_targets_instance_and_preserves_temporary_tokens_until_expiry(self):
-        registrar = sip_registrar.SipRegistrar(enabled=True,
+        registrar = sip_registrar.SipRegistrar(policy=configured_registrar_policy(), enabled=True,
             accounts=[sip_registrar.SipAccount("Phone", "Phone", "secret")],
             local_ip="192.168.1.10", local_sip_port=5060)
         instances = ("urn:uuid:12345678-1234-5678-1234-567812345678",

@@ -31,11 +31,25 @@ class RosterEntry:
 
 
 def _entry_from_mapping(raw: dict[str, Any]) -> RosterEntry:
+    for key in ("id", "name", "extension", "number", "address", "host", "sip_uri"):
+        value = str(raw.get(key) or "")
+        budget = 2048 if key in {"address", "host", "sip_uri"} else 1024
+        if len(value.encode("utf-8")) > budget or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise RosterError(f"Invalid {key}: control characters or excessive UTF-8 length")
     entry_id = str(raw.get("id") or raw.get("name") or "").strip()
     if not entry_id:
         raise RosterError("roster entry missing id")
     address = str(raw.get("address") or raw.get("host") or "").strip()
     sip_uri = str(raw.get("sip_uri") or "").strip()
+    if sip_uri:
+        from .core.sip import SipError, parse_sip_uri
+
+        try:
+            sip_uri = str(parse_sip_uri(sip_uri))
+        except SipError:
+            raise RosterError("Invalid SIP URI") from None
+        if len(sip_uri.encode("utf-8")) > 2048:
+            raise RosterError("Encoded SIP URI exceeds its wire byte budget")
     extension = str(raw.get("extension") or "").strip()
     number = str(raw.get("number") or "").strip()
     metadata = dict(raw.get("metadata") or {})
@@ -44,10 +58,14 @@ def _entry_from_mapping(raw: dict[str, Any]) -> RosterEntry:
             raise RosterError("An automation extension must be numeric")
         if address or sip_uri or number or raw.get("port") or raw.get("sip_port"):
             raise RosterError("An automation contact cannot declare a physical address or trunk number")
-        timeout = float(metadata.get("automation_timeout", 30))
-        if not 1 <= timeout <= 300:
-            raise RosterError("Automation timeout must be between 1 and 300 seconds")
-        metadata["automation_timeout"] = timeout
+        from .duration_policy import validate_duration
+
+        try:
+            metadata["automation_timeout"] = validate_duration(
+                metadata.get("automation_timeout"), "automation_timeout"
+            )
+        except ValueError as error:
+            raise RosterError(str(error)) from error
     port = _parse_port(raw.get("port") or raw.get("sip_port") or metadata.get("port") or metadata.get("sip_port"))
     return RosterEntry(
         id=entry_id,
@@ -115,7 +133,7 @@ def dump_roster_json(entries: list[RosterEntry]) -> str:
 
 
 def normalize_roster_key(value: str) -> str:
-    return "".join(ch for ch in unquote(value).strip().lower() if ch.isalnum())
+    return "".join(ch for ch in unquote(value).strip().casefold() if ch.isalnum())
 
 
 def entry_matches_extension(entry: RosterEntry, target: str) -> bool:
@@ -143,27 +161,21 @@ def find_entry(
     *,
     include_extension: bool = True,
     include_number: bool = True,
+    literal_only: bool = False,
+    include_internal_ids: bool = False,
 ) -> RosterEntry | None:
-    wanted = normalize_roster_key(target)
-    for entry in entries:
-        keys = {normalize_roster_key(entry.id), normalize_roster_key(entry.name)}
-        if include_extension:
-            keys.add(normalize_roster_key(entry.extension))
-        keys.discard("")
-        if wanted in keys:
-            return entry
-    if include_number:
-        for entry in entries:
-            if wanted and wanted == normalize_roster_key(entry.number):
-                return entry
-    return None
+    """Resolve public dial strings; persisted membership references opt in explicitly."""
+    from .phone_directory import PhoneDirectory
+
+    return PhoneDirectory.resolve_entries(entries, target,
+        include_extension=include_extension, include_number=include_number,
+        literal_only=literal_only, include_internal_ids=include_internal_ids)
 
 
 def merge_roster_overrides(entries: list[RosterEntry], overrides: list[RosterEntry]) -> list[RosterEntry]:
     """Apply manual phonebook overlays without duplicating discovered endpoints."""
 
-    def norm(value: str) -> str:
-        return "".join(ch for ch in unquote(value).strip().lower() if ch.isalnum())
+    norm = normalize_roster_key
 
     merged = list(entries)
     for override in overrides:
@@ -173,7 +185,11 @@ def merge_roster_overrides(entries: list[RosterEntry], overrides: list[RosterEnt
         for pos, entry in enumerate(merged):
             entry_keys = {norm(entry.id), norm(entry.name)}
             entry_keys.discard("")
-            if override_keys & entry_keys:
+            same_device = (override.metadata.get("device_id") and
+                           override.metadata["device_id"] == entry.metadata.get("device_id"))
+            same_endpoint = (override.metadata.get("endpoint_id") and
+                             override.metadata["endpoint_id"] == entry.metadata.get("endpoint_id"))
+            if override_keys & entry_keys or same_device or same_endpoint:
                 index = pos
                 break
         if index < 0:

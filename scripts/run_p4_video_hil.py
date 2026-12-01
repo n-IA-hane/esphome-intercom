@@ -12,6 +12,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 
 from live_voip_qualification import DEFAULT_ESPS, EspApi, norm  # noqa: E402
@@ -59,6 +60,29 @@ async def wait_state(esp: EspApi, wanted: set[str], timeout: float) -> None:
 
 
 async def run(args: argparse.Namespace) -> dict[str, object]:
+    if os.environ.get("HIL_MEASUREMENT_RECEIPT"):
+        # The simple legacy actor has no native runtime, serial or capture
+        # owner. HIL uses the maintained measured actor with the JPEG codec.
+        from run_p4_h264_reinvite_hil import run as run_measured
+        required = ("HIL_HA_URL", "HIL_HA_TOKEN_FILE", "HIL_P4_SERIAL_PORT")
+        if any(not os.environ.get(key) for key in required):
+            raise RuntimeError("Measured P4 JPEG actor requires " + ", ".join(required))
+        measured_args = argparse.Namespace(**vars(args))
+        measured_args.ha_url = os.environ["HIL_HA_URL"]
+        measured_args.ha_device_id = os.environ.get("HIL_HA_DEVICE_ID", "")
+        measured_args.ha_entry_id = os.environ.get("HIL_HA_ENTRY_ID", "")
+        measured_args.token = None
+        measured_args.token_file = Path(os.environ["HIL_HA_TOKEN_FILE"])
+        measured_args.auth_file = Path("/nonexistent")
+        measured_args.insecure = os.environ.get("HIL_HA_INSECURE") == "1"
+        measured_args.p4_host = args.esp_host or DEFAULT_ESPS["p4"].host
+        measured_args.p4_api_port = int(os.environ.get("HIL_P4_API_PORT", "6053"))
+        measured_args.p4_extension = args.target
+        measured_args.serial_port = os.environ["HIL_P4_SERIAL_PORT"]
+        measured_args.cycles = 2
+        measured_args.video_hold_seconds = float(os.environ.get("HIL_VIDEO_HOLD_SECONDS", "20"))
+        measured_args.out_dir = args.output.parent
+        return await run_measured(measured_args)
     output = args.output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     peer_output = output.parent / "peer.json"
@@ -103,6 +127,9 @@ async def run(args: argparse.Namespace) -> dict[str, object]:
             "--out",
             str(peer_output),
         ]
+        credentials = getattr(args, "sip_credentials_file", None)
+        if credentials is not None:
+            command.extend(["--credentials-file", str(credentials)])
         started = time.monotonic()
         process = await asyncio.create_subprocess_exec(
             *command,
@@ -146,6 +173,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sip-host", required=True)
     parser.add_argument("--sip-port", type=int, default=5060)
+    parser.add_argument("--sip-credentials-file", "--credentials-file", type=Path,
+                        help="private SIP account JSON retained by the measured JPEG actor")
     parser.add_argument("--local-ip", required=True)
     parser.add_argument("--codec", choices=("h264", "jpeg"), default="h264")
     parser.add_argument("--target", default="Waveshare P4 Touch")

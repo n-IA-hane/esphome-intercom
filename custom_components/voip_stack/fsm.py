@@ -13,6 +13,7 @@ class CallState(StrEnum):
     RINGING = "ringing"
     CONNECTING = "connecting"
     IN_CALL = "in_call"
+    HELD = "held"
     TERMINATING = "terminating"
     BUSY = "busy"
     DECLINED = "declined"
@@ -29,6 +30,7 @@ class TerminalReason(StrEnum):
     CANCELLED = "cancelled"
     FORWARDED = "forwarded"
     TIMEOUT = "timeout"
+    NO_ANSWER = "no_answer"
     BUSY = "busy"
     TRANSPORT_UNREACHABLE = "transport_unreachable"
     MEDIA_INCOMPATIBLE = "media_incompatible"
@@ -81,6 +83,7 @@ def sip_public_state(state: str) -> str:
         "calling": CallState.CALLING.value,
         "answered": CallState.IN_CALL.value,
         "in_call": CallState.IN_CALL.value,
+        "held": CallState.HELD.value,
         "ringing": CallState.RINGING.value,
         "remote_ringing": CallState.REMOTE_RINGING.value,
         "connecting": CallState.CONNECTING.value,
@@ -102,8 +105,10 @@ def sip_public_state(state: str) -> str:
         "sip_407": CallState.AUTH_REQUIRED_UNSUPPORTED.value,
         "local_hangup": CallState.IDLE.value,
         "remote_hangup": CallState.IDLE.value,
+        "forwarded": CallState.IDLE.value,
         "not_in_call": CallState.IDLE.value,
         "timeout": CallState.TRANSPORT_UNREACHABLE.value,
+        "no_answer": CallState.IDLE.value,
         "error": CallState.TRANSPORT_UNREACHABLE.value,
         "protocol_error": CallState.TRANSPORT_UNREACHABLE.value,
     }
@@ -120,6 +125,7 @@ def sip_terminal_reason(result: str, public_state: str | None = None) -> str:
     reason_mapping = {
         "local_hangup": TerminalReason.LOCAL_HANGUP.value,
         "remote_hangup": TerminalReason.REMOTE_HANGUP.value,
+        "forwarded": TerminalReason.FORWARDED.value,
         "not_in_call": TerminalReason.LOCAL_HANGUP.value,
         "sip_486": TerminalReason.BUSY.value,
         "sip_603": TerminalReason.DECLINED.value,
@@ -128,6 +134,7 @@ def sip_terminal_reason(result: str, public_state: str | None = None) -> str:
         "sip_401": TerminalReason.AUTH_REQUIRED_UNSUPPORTED.value,
         "sip_407": TerminalReason.PROXY_AUTH_REQUIRED_UNSUPPORTED.value,
         "dnd": "dnd",
+        "no_answer": TerminalReason.NO_ANSWER.value,
     }
     if value in reason_mapping:
         return reason_mapping[value]

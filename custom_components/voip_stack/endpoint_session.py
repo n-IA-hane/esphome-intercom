@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, fields
 from enum import IntEnum, StrEnum
 import inspect
 import logging
 from typing import Any, TypeAlias, TYPE_CHECKING
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, ref
 
 from .fsm import sip_public_state
 from .session_cleanup import async_wait_for_cleanup
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
 
 
 _LOGGER = logging.getLogger(__name__)
+_TASK_LINEAGE = ContextVar("voip_owned_task_lineage", default=())
 
 AsyncCloser: TypeAlias = Callable[[str], Awaitable[None] | None]
 TerminationSignaler: TypeAlias = Callable[
@@ -96,6 +98,7 @@ class TerminationIntent:
     public_state: str = ""
     sip_disposition: SipTerminationDisposition = SipTerminationDisposition.AUTO
     response_status: int = 0
+    response_reason: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "reason", str(self.reason or "terminated").strip())
@@ -123,12 +126,15 @@ class TerminationIntent:
         reason: str,
         status: int,
         initiator: TerminationInitiator = TerminationInitiator.ROUTING,
+        *,
+        response_reason: str = "",
     ) -> "TerminationIntent":
         return cls(
             reason,
             initiator=initiator,
             sip_disposition=SipTerminationDisposition.FINAL_RESPONSE,
             response_status=status,
+            response_reason=response_reason,
         )
 
 
@@ -232,11 +238,14 @@ class CallEventContext:
     state: str = ""
     previous_state: str = ""
     route_history: list[dict[str, Any]] = field(default_factory=list)
+    route_hops: int = field(default=0, kw_only=True)
     connected_at: float = 0.0
     duration_seconds: int | None = None
     terminal_summary_claimed: bool = False
     terminal_endpoint_ids: frozenset[str] = field(default_factory=frozenset)
+    terminal_identity_fields: dict[str, Any] = field(default_factory=dict)
     trigger_sequences: WeakKeyDictionary[object, tuple[int, str]] | None = field(default=None, repr=False)
+    connected_at_epoch: float = 0.0
 
     def accept_trigger(self, subscriber: object, sequence: int, destination: str) -> bool:
         """Publish a call transition once per native subscription and destination."""
@@ -259,7 +268,6 @@ class CallArtifacts:
     video_parameter_sets: tuple[bytes, ...] | None = None
     forward_claim: bool = False
     answer_commit: bool = False
-    trunk_info_queue: asyncio.Queue[Any] | None = None
     trunk_closed: bool = False
     delayed_offer_ports: Any | None = None
 
@@ -286,7 +294,6 @@ class CallArtifacts:
         self.video_parameter_sets = None
         self.forward_claim = False
         self.answer_commit = False
-        self.trunk_info_queue = None
         self.trunk_closed = True
         delayed_offer_ports = self.delayed_offer_ports
         self.delayed_offer_ports = None
@@ -338,6 +345,7 @@ class EndpointCallSession:
         self.resources: list[ManagedResource] = []
         self.tasks: set[asyncio.Task[Any]] = set()
         self.named_tasks: dict[str, asyncio.Task[Any]] = {}
+        self.video_intent_lock = asyncio.Lock()
         self.endpoint_claims: dict[str, str] = {}
         self.event_context = CallEventContext()
         self.committed_state: CallStateSnapshot | None = None
@@ -503,9 +511,18 @@ class EndpointCallSession:
         if clean_name:
             current = self.named_tasks.get(clean_name)
             if current is not None and current is not task:
-                raise ValueError(f"duplicate task name {clean_name!r}")
+                if not current.done():
+                    raise ValueError(f"duplicate task name {clean_name!r}")
+                self.tasks.discard(current)
             self.named_tasks[clean_name] = task
         self.tasks.add(task)
+        # Child cleanup tasks inherit this context. Weak references keep an
+        # inherited dependency from extending either owner's lifetime.
+        lineage = (ref(self), ref(task))
+        if task is asyncio.current_task(loop=task.get_loop()):
+            _TASK_LINEAGE.set((*_TASK_LINEAGE.get(), lineage))
+        elif (context := task.get_context()) is not None:
+            context.run(_TASK_LINEAGE.set, (*context.get(_TASK_LINEAGE, ()), lineage))
 
         def _forget(completed: asyncio.Task[Any]) -> None:
             self.tasks.discard(completed)
@@ -530,11 +547,12 @@ class EndpointCallSession:
     def cleanup_waits_for(self, task: asyncio.Task[Any] | None) -> bool:
         """Return whether the terminal barrier is currently draining ``task``."""
 
-        return bool(
-            task is not None
-            and self._termination_task is not None
-            and task in self.tasks
-        )
+        if task is None or self._termination_task is None:
+            return False
+        if task is self._termination_task or task in self.tasks:
+            return True
+        return any(session() is self and (owner() is self._termination_task or owner() in self.tasks)
+                   for session, owner in _TASK_LINEAGE.get())
 
     def create_task(
         self,
@@ -542,7 +560,8 @@ class EndpointCallSession:
         *,
         name: str,
     ) -> asyncio.Task[Any]:
-        return self.own_task(asyncio.create_task(coroutine, name=name))
+        self.ensure_live()
+        return self.own_task(asyncio.create_task(coroutine, name=name, eager_start=False), name=name)
 
     async def _close_resources(
         self,
@@ -568,6 +587,7 @@ class EndpointCallSession:
         self,
         intent: TerminationIntent,
     ) -> SessionTerminationResult:
+        _TASK_LINEAGE.set((*_TASK_LINEAGE.get(), (ref(self), ref(asyncio.current_task()))))
         errors: list[str] = []
         closed_legs: list[str] = []
         closed_resources: list[str] = []
@@ -726,6 +746,7 @@ class EndpointCallSession:
                     public_state=intent.public_state,
                     sip_disposition=current.sip_disposition,
                     response_status=current.response_status,
+                    response_reason=current.response_reason,
                 )
             self._termination_initiator = asyncio.current_task()
             if self._termination_initiator is not None:

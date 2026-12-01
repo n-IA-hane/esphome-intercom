@@ -2,11 +2,10 @@
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
-  min_version: 2026.10.0
-  platformio_options:
-    board_build.flash_mode: dio
+  min_version: 2026.11.0
 esp32:
   board: esp32s3box
+  flash_mode: dio
   flash_size: 16MB
   cpu_frequency: 240MHz
   framework:

@@ -1,6 +1,7 @@
 """Outgoing browser calls keep their session while a SIP destination is replaced."""
 
 import asyncio
+import logging
 import re
 import socket
 import struct
@@ -29,7 +30,7 @@ pytestmark = pytest.mark.ha
 
 @pytest.fixture
 async def browser_lab(lab, monkeypatch):
-    for name in ("sip:bedroom0", "sip:bedroom1"):
+    for name in ("bedroom0", "bedroom1"):
         lab.runtime.endpoints.update(name, availability="available")
     for name in ("browser", "kitchen"):
         lab.runtime.endpoints.register(PhoneEndpoint(
@@ -38,6 +39,7 @@ async def browser_lab(lab, monkeypatch):
         ))
         lab.roster.append(RosterEntry(name, metadata={"local_ha": True, "endpoint_id": name}))
     lab.hass.states.async_set("sensor.voip_phonebook", "4", {"roster_json": dump_roster_json(lab.roster)})
+    lab.runtime.directory.replace(lab.roster)
     monkeypatch.setattr(softphone_originate, "_ha_advertise_host", AsyncMock(return_value="127.0.0.1"))
     monkeypatch.setattr(softphone_originate, "_resolve_target_device", AsyncMock(return_value=None))
     monkeypatch.setattr(call_forwarder, "_async_build_peer_snapshot", AsyncMock(return_value=[]))
@@ -96,7 +98,7 @@ async def test_outgoing_browser_forward_preserves_caller_and_closes_old_sip_leg(
     if late_answer:
         assert first.bye.is_set()
     assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
-    assert lab.runtime.endpoints.require("sip:bedroom0").active_call_id == ""
+    assert lab.runtime.endpoints.require("bedroom0").active_call_id == ""
     assert lab.calls.sip_client_for(first.invites[0].header("Call-ID")) is None
     if destination == "Wakeup-Caller":
         app = automation_call(lab.hass, session.call_id)
@@ -158,15 +160,12 @@ async def test_two_no_answer_destinations_then_automation_keep_the_browser_calle
     from homeassistant.core import callback
     from custom_components.voip_stack.automation_call import automation_call
     from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.phone_policy_runtime import setup_phone_policy_events
-    from custom_components.voip_stack.store import config_entry
     from custom_components.voip_stack.websocket_api import CALL_EVENT
 
     lab = browser_lab
-    setup_phone_policy_events(lab.hass, config_entry(lab.hass))
-    for index, target in ((0, "sip:bedroom1"), (1, "Wakeup-Caller")):
+    for index, target in ((0, "bedroom1"), (1, "Wakeup-Caller")):
         lab.phones[index].auto_answer = False
-        lab.runtime.endpoints.update(f"sip:bedroom{index}", policy=PhonePolicy.from_data({
+        lab.runtime.endpoints.update(f"bedroom{index}", policy=PhonePolicy.from_data({
             "ringing_timeout": 1, "no_answer": {"kind": "contact", "target": target},
         }))
     ready = asyncio.Event()
@@ -280,7 +279,7 @@ async def test_forward_preserves_explicit_browser_camera_intent(browser_lab, des
 
     lab = browser_lab
     lab.runtime.transport_config.update({CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
-    for name in ("browser", "kitchen", "sip:bedroom0", "sip:bedroom1"):
+    for name in ("browser", "kitchen", "bedroom0", "bedroom1"):
         lab.runtime.endpoints.update(name, capabilities=frozenset({"audio", "video", "dtmf"}))
     for entry in lab.roster:
         if entry.id.startswith("bedroom"):
@@ -328,7 +327,7 @@ async def test_native_unanswered_action_can_speak_to_outgoing_browser_caller(bro
         assert execution.ringing_guard is None
         assert any(request.method == "CANCEL" for request in lab.phones[0].requests)
         assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
-        assert not lab.runtime.endpoints.require("sip:bedroom0").active_call_id
+        assert not lab.runtime.endpoints.require("bedroom0").active_call_id
         await voip_stack._handle_sip_hangup_service(automation_context.bind_call_action(
             ServiceCall(lab.hass, "voip_stack", "hangup", {}),
         ))
@@ -337,7 +336,8 @@ async def test_native_unanswered_action_can_speak_to_outgoing_browser_caller(bro
         automation_context.current_execution.reset(binding)
 
 
-async def test_failed_browser_forward_can_resume_original_destination_with_same_call(browser_lab, monkeypatch):
+async def test_failed_browser_forward_can_resume_original_destination_with_same_call(browser_lab, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.call_forwarder")
     lab = browser_lab
     first, second = lab.phones
     first.auto_answer = False
@@ -353,12 +353,50 @@ async def test_failed_browser_forward_can_resume_original_destination_with_same_
     monkeypatch.setattr(first, "datagram_received", observe_retry)
     session = await originate(lab)
     token = session.token
-    await lab.calls.forward_call(call_id=session.call_id, destination="bedroom1", on_failure="resume")
+    forward = await lab.calls.forward_call(call_id=session.call_id, destination="bedroom1", on_failure="resume")
+    if forward is not None:
+        await forward
     async with asyncio.timeout(3):
         await retried.wait()
     assert session.live and session.token == token
     assert len(second.invites) == 1
     assert first.invites[0].header("Call-ID") != first.invites[1].header("Call-ID")
     assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
+    decisions = [record for record in caplog.records
+                 if record.name == "custom_components.voip_stack.call_forwarder" and "Forward to bedroom1 failed" in record.getMessage()]
+    assert len(decisions) == 1
+    assert "failure policy=resume, original call resumed=True" in decisions[0].getMessage()
+    assert decisions[0].getMessage().endswith(f"[call_id={session.call_id}]")
+    await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+    assert not lab.calls.sessions
+
+
+async def test_named_core_automation_attributes_an_ordinary_unanswered_forward(
+    browser_lab, caplog, enable_custom_integrations,
+):
+    from homeassistant.setup import async_setup_component
+
+    lab = browser_lab
+    caplog.set_level(logging.DEBUG, logger="custom_components.voip_stack.automation_context")
+    assert await async_setup_component(lab.hass, "automation", {"automation": [{
+        "id": "office_unanswered_forward", "alias": "Office unanswered forwarding",
+        "triggers": [{"trigger": "voip_stack.call_unanswered",
+                      "options": {"destination": "bedroom0", "for": {"seconds": 1}}}],
+        "actions": [{"action": "voip_stack.forward", "data": {"destination": "bedroom1"}}],
+    }]})
+    await lab.hass.async_start()
+    await lab.hass.async_block_till_done()
+    lab.phones[0].auto_answer = False
+    session = await originate(lab)
+    async with asyncio.timeout(4):
+        while session.state != "in_call" or session.callee != "bedroom1":
+            await asyncio.sleep(.01)
+    assert len(lab.phones[1].invites) == 1
+    choices = [record.getMessage() for record in caplog.records
+               if record.name == "custom_components.voip_stack.automation_context"
+               and "requests forwarding" in record.getMessage()]
+    assert len(choices) == 1
+    assert 'Automation "Office unanswered forwarding" requests forwarding to bedroom1' in choices[0]
+    assert choices[0].endswith(f"[call_id={session.call_id}]")
     await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
     assert not lab.calls.sessions

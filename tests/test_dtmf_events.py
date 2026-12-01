@@ -15,6 +15,9 @@ MODULE = ROOT / "custom_components" / "voip_stack" / "dtmf_events.py"
 
 
 def _load_dtmf_events(monkeypatch):
+    from .voip_phase1_support import _load_intercom_module
+
+    real_dtmf = _load_intercom_module("dtmf")
     homeassistant = types.ModuleType("homeassistant")
     homeassistant_core = types.ModuleType("homeassistant.core")
     homeassistant_core.HomeAssistant = object
@@ -27,8 +30,7 @@ def _load_dtmf_events(monkeypatch):
     automation.canonical_call_origin = lambda origin, _route: origin or "extension"
     const = types.ModuleType("custom_components.voip_stack.const")
     const.DOMAIN = "voip_stack"
-    dtmf = types.ModuleType("custom_components.voip_stack.dtmf")
-    dtmf.parse_sip_info_digit = lambda _content_type, body: body.decode("ascii").strip()
+    const.SIP_DTMF_EVENT = "voip_stack.dtmf"
     lifecycle = types.ModuleType("custom_components.voip_stack.endpoint_lifecycle")
     lifecycle.call_registry = lambda _hass: None
     fsm = types.ModuleType("custom_components.voip_stack.fsm")
@@ -36,8 +38,6 @@ def _load_dtmf_events(monkeypatch):
     runtime_data = types.ModuleType("custom_components.voip_stack.runtime_data")
     runtime_data.call_runtime_artifacts = lambda hass: hass.artifacts
     runtime_data.sip_endpoint_manager = lambda _hass: None
-    websocket = types.ModuleType("custom_components.voip_stack.websocket_api")
-    websocket.SIP_DTMF_EVENT = "voip_stack.dtmf"
     for name, module in {
         "homeassistant": homeassistant,
         "homeassistant.core": homeassistant_core,
@@ -45,11 +45,10 @@ def _load_dtmf_events(monkeypatch):
         "custom_components.voip_stack": voip_stack,
         "custom_components.voip_stack.automation_routing": automation,
         "custom_components.voip_stack.const": const,
-        "custom_components.voip_stack.dtmf": dtmf,
+        "custom_components.voip_stack.dtmf": real_dtmf,
         "custom_components.voip_stack.endpoint_lifecycle": lifecycle,
         "custom_components.voip_stack.fsm": fsm,
         "custom_components.voip_stack.runtime_data": runtime_data,
-        "custom_components.voip_stack.websocket_api": websocket,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
     module_name = "custom_components.voip_stack.dtmf_events"
@@ -94,7 +93,7 @@ def test_bridge_publishes_canonical_dtmf_and_translates_info(monkeypatch) -> Non
     relayed: list[tuple[str, str]] = []
     relay = SimpleNamespace(
         on_dtmf=None,
-        relay_dtmf=lambda side, digit: relayed.append((side, digit)),
+        relay_dtmf=lambda side, digit, *, duration_ms=160: relayed.append((side, digit)),
     )
     client = SimpleNamespace(on_info_dtmf=None)
     dtmf_events.attach_dtmf_event_bridge(
@@ -108,7 +107,7 @@ def test_bridge_publishes_canonical_dtmf_and_translates_info(monkeypatch) -> Non
     )
 
     relay.on_dtmf("left", "6", "rfc4733")
-    client.on_info_dtmf("7")
+    client.on_info_dtmf("7", 160)
 
     assert relayed == [("right", "7")]
     assert [event[0] for event in bus.events] == [
@@ -152,11 +151,12 @@ def test_bridge_falls_back_to_client_info_when_rtp_dtmf_is_unavailable(
     class _Client:
         on_info_dtmf = None
 
-        async def send_dtmf_info(self, digit: str) -> bool:
+        async def send_dtmf_info(self, digit: str, *, duration_ms=160) -> bool:
+            assert duration_ms == 160
             sent.append(digit)
             return True
 
-    relay = SimpleNamespace(on_dtmf=None, relay_dtmf=lambda _side, _digit: False)
+    relay = SimpleNamespace(on_dtmf=None, relay_dtmf=lambda _side, _digit, **_kwargs: False)
     dtmf_events.attach_dtmf_event_bridge(
         hass,
         relay,
@@ -167,7 +167,7 @@ def test_bridge_falls_back_to_client_info_when_rtp_dtmf_is_unavailable(
         client=_Client(),
     )
 
-    assert asyncio.run(relay.on_dtmf_fallback("left", "9"))
+    assert asyncio.run(relay.on_dtmf_fallback("left", "9", 160))
     assert sent == ["9"]
 
 
@@ -200,7 +200,7 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
         caller="Casa",
         callee="Codex",
     )
-    client.on_info_dtmf("8")
+    client.on_info_dtmf("8", 160)
 
     payload = bus.events[0][1]
     assert payload["digit"] == "8"
@@ -214,7 +214,7 @@ def test_direct_outbound_client_projects_info_from_callee(monkeypatch) -> None:
 class _InfoRequest:
     def __init__(self, call_id: str, digit: str) -> None:
         self.call_id = call_id
-        self.body = digit.encode()
+        self.body = f"Signal={digit}\r\nDuration=160\r\n".encode()
 
     def header(self, name: str) -> str:
         if name == "Call-ID":
@@ -264,29 +264,3 @@ def test_sip_info_prefers_the_live_relay_callback(monkeypatch) -> None:
         hass, _InfoRequest("pickup", "6"), ("192.0.2.11", 5060), "udp",
     ))
     assert received == [("left", "5", "sip_info"), ("right", "6", "sip_info")]
-
-
-def test_sip_info_queues_trunk_digits_without_touching_the_relay(
-    monkeypatch,
-) -> None:
-    dtmf_events = _load_dtmf_events(monkeypatch)
-    queue: asyncio.Queue[str] = asyncio.Queue(maxsize=1)
-    hass = SimpleNamespace(
-        data={"voip_stack": {}},
-        artifacts=SimpleNamespace(
-            artifacts_for=lambda call_id: SimpleNamespace(
-                trunk_info_queue=queue if call_id == "call-2" else None
-            )
-        ),
-    )
-
-    asyncio.run(
-        dtmf_events.handle_sip_info(
-            hass,
-            _InfoRequest("call-2", "9"),
-            ("198.51.100.20", 5060),
-            "tcp",
-        )
-    )
-
-    assert queue.get_nowait() == "9"

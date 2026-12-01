@@ -1,25 +1,503 @@
 # Changelog
 
-## 2026.11.0-dev
+## 2026.12.0-dev
+
+- Start another call after cancelling a pending transfer. The original
+  transfer action completes with its cancellation result and cannot leave
+  the card's Call button disabled or interfere with a later transfer.
+- Keep the caller's name and extension together during a transfer, and show
+  the retained phone as busy while the new destination rings. Parked callers
+  show their parking destination instead of the phone that has left the call.
+- Retrieve parked calls and pick up ringing extensions after a routing
+  automation has finished, without an incorrect busy response.
+- Refresh the dashboard after navigating back to an active call, and show
+  remote hold changes without reloading the page. Answer with video uses the
+  camera choice for that call while preserving your saved Send video preference.
+- Hold an established video stream before moving its media endpoint when
+  parking. A failed move restores the original call; an immediate pickup cannot
+  be ended by the previous parking task finishing late.
+- Enable the card's Park action for video calls supported by the PBX. Retrieve
+  the call on an audio-only SIP phone, or keep video with a compatible phone.
+  Parking it again preserves the source's video offer for a later video pickup.
+  This also supports video calls between two HA phones, keeping the retained
+  browser's camera control independent of the other phone's video.
+- Keep the resumed video's directions tied to the current phones. The previous
+  browser's camera choice no longer limits a new videophone after pickup;
+  the retained SIP phone's own video preferences are respected.
+- Keep audio calls connected when a Home Assistant pickup action rings a SIP
+  phone, reusing the parked call's existing audio and RTCP connections.
+- Restore the card's video when retrieving a parking slot through an automation
+  route, keeping late notifications from an earlier call away from its media.
+- Reconnect the retained browser's audio when pickup returns to a local call,
+  preserving its running video. Migrated account identities keep their media
+  lifetime checks, and browser pickup drains the previous audio receiver first.
+- Request a fresh picture from compatible video sources after pickup, so the
+  new receiver can decode promptly. Failed recovery feedback does not stop RTP.
+- Keep audio connected when a hostname or outbound proxy sends symmetric RTP
+  from the selected SIP peer. Media source filtering uses that peer's numeric
+  address while retaining the logical SIP destination and rejecting strangers.
+- Wait for audio shutdown before changing AEC mode. If shutdown times out,
+  keep the current mode instead of reconfiguring a processor still in use.
+- Complete the Italian account-recovery Repair instructions, including explicit
+  retirement of a duplicate legacy call-state sensor.
+- Start a Welcome menu once when the call reaches that Automation contact.
+  Forwarding to a ringing phone no longer starts the IVR again; a call sent
+  back to Welcome can enter the menu again.
+- Keep the other camera running when one party switches Send video off or on,
+  without an unnecessary camera restart on the opposite side.
+- Show readable field names in native Home Assistant Repairs, keep advanced
+  settings collapsed initially and open the form without a spurious error.
+- Handle empty legacy parent settings during migration and preserve pending
+  retired-trunk-menu notices until their native Repair is saved. Preserve the
+  existing account, subentry, device and entity
+  identities, credentials, mailbox and card references. Clear completed retry
+  Repairs and keep credential values and raw exceptions out of Repair guidance.
+- Recover an upgrade blocked by duplicate historical call-state sensors through
+  Home Assistant Repairs. Review the old and current sensor, update references
+  to the current one, then explicitly confirm retirement of the old sensor.
+  The account, current sensor, device and SIP credentials are retained.
+- Preserve each legacy provider's settings and enabled state when creating
+  named trunk entries. Keep an explicit default or no-default choice, and do
+  not merge a separate existing provider into the migrated line.
+- Offer native VoIP Stack devices and entities in the incoming trunk destination
+  selector, alongside manually entered routes. Propose the preferred HA account
+  for a new trunk and preserve existing explicit destinations. Ordinary incoming
+  calls route without automatic digit collection.
+- Give Automation contacts their own native HA device and call-event entity.
+  Select either in the call-received trigger, then play TTS or recorded audio,
+  collect menu choices or a full extension, and forward that same call. The
+  Welcome recipe waits for a pause between digits and optionally accepts `#`.
+- Accept explicit zero for unlimited parking residence, queue maximum wait,
+  conversation recording duration and voicemail message duration. Keep finite
+  initial values and saved positive limits. Other input, preparation, no-agent
+  and retry waits retain their finite constraints; storage quotas still apply.
+- Expand the PBX and upgrade guides with shared SIP registrations, managed ESP
+  provisioning, direct incoming routing and explicit Welcome menus. Preserve
+  the earlier hardware evidence separately from acceptance of this candidate.
+
+- Keep legacy incoming-trunk aliases attached to the original account after
+  login migration. Deleting that account no longer rings another account
+  selected in a Home Assistant card.
+- Preserve disabled audio RTCP when the browser updates its negotiated media,
+  including Dahua calls that change audio format.
+
+- Add new programmable phone keys at the end of the draggable list without a
+  manual position field. Use the sole configured SIP account automatically,
+  or choose a named account when the phone has several lines.
+- Offer the complete PBX directory for speed-dial keys, including ring groups,
+  queues, conferences, paging, Assist and automations. Preserve the destination
+  through validation and the generated Fanvil or Snom configuration. Keep BLF
+  limited to destinations that support phone-state subscriptions.
+- Clarify what updating a telephone model's configuration instructions does.
+  Use dark backgrounds in the existing call diagrams and replace the mobile
+  notification animation with a real Android Companion recording.
+
+- Edit queue membership and distribution order in one native, draggable list
+  of Home Assistant phone devices. Explain the queue's ring, retry and waiting
+  timers separately from each phone's personal no-answer policy.
+- Reorder programmable phone keys directly in their main list. Preserve
+  explicit position changes, new assignments and unmanaged gaps, and remove
+  the separate key-order page.
+
+- Deliver incoming trunk calls to the mailbox selected by the phone's forwarding
+  policy and keep the same call and media owner through recording and hangup.
+- Resolve a selected local phone by its identity before interpreting names
+  containing an at-sign or a trunk service-code prefix.
+- Freeze coordinated component and catalog revisions once per CI run. Include
+  uncovered mutations in the test-effectiveness score and check the ESPHome
+  test interpreter before starting firmware-backed software tests.
+
+- S3 profiles now set the flash mode through ESPHome's native `esp32.flash_mode`
+  option. WS2812 status lights use `channel_colors` and keep each board's color order.
+- Phone provisioning tests now use the catalog revision recorded with the
+  release candidate. The Snom 360 profile supports twelve SIP lines and twelve
+  programmable keys. Update the model profile to use them on an existing phone.
+- A saved automatic ring group no longer produces a collision warning when
+  its member phones publish the same group with the same membership.
+- Incoming trunk calls to a shared SIP account now ring its registered desk
+  phone and its Home Assistant card. Either can answer, including when the
+  account has the same name as the Home Assistant installation.
+- Updated ESP firmware can register again after a managed password change even
+  when the PBX rejects the old phone-status subscriptions. During a call,
+  **VoIP Diagnostics** shows current packet counters on demand. Periodic
+  sampling in device activity is reserved for firmware with `audio_debug` enabled.
+- The HA softphone card excludes its own account from the destination list
+  even when a desk phone shares the line. Other available card-only accounts
+  can be dialed from the same list.
+- Snom 360 BLF keys use the selected line's SIP address when monitoring a
+  name containing spaces, so dialing and monitoring reach the same account.
+- Maintained firmware recipes are built with ESPHome 2026.11.1. The shared packages load
+  the selected voice and playback backports when the profile uses those features.
+- Choose a device by its Home Assistant name and icon when assigning a desk
+  phone line or BLF key. Single-position profiles show
+  both selections directly in the form. An automatically generated key label
+  fits the phone's display, even when the device name is longer.
+- An existing Home Assistant softphone named `Casa` becomes a SIP account
+  with the username `Casa` on upgrade. Its extension and dashboard references
+  stay on the same record. Spaces and capital letters in the softphone name
+  are preserved in a newly assigned login. Existing SIP credentials are preserved.
+- Managed ESP phones have a SIP account device in VoIP Stack. Open it to see
+  registration and call state. The ESPHome hardware device retains its audio
+  controls, sensors and existing dashboard references.
+- A [new managed ESP phone](docs/ESP_REGISTRATION.md#how-the-esp-gets-its-sip-username)
+  uses its ESPHome friendly name, falling back to the node name. With MAC
+  suffixes enabled, it uses the node name already suffixed by ESPHome.
+  Previously enrolled ESP phones keep their saved login and password.
+
+- Configure a discovered desk phone with an optional first SIP account. A
+  DHCP change leaves the manual address field empty. The physical device's
+  configuration link lets administrators copy the complete provisioning URL.
+- Deliver the model's correct file or directory through SIP PnP or DHCP.
+  A confirmed DHCP discovery can now reach its first file download after HA
+  restarts. Add DHCP detection for 26 documented Yealink models. Document
+  [how switch port timing can affect provisioning at boot](docs/PHONE_PROVISIONING.md#phone-discovered-but-still-waiting-for-its-file-after-boot)
+  using a verified Snom 360 case.
+- Distinguish a file waiting on the PBX, a download and a registration from
+  the physical phone. The updated Snom 360 profile supports configuration
+  refresh, alongside the existing Fanvil X3U Pro application method.
+
+- Offer Snom 360 handsets already known to Home Assistant's DHCP discovery,
+  including on networks where the phone's SIP multicast is not delivered.
+  DHCP and SIP use one discovery card and require explicit adoption.
+
+- Keep the caller's card and dashboard in outgoing progress while a local
+  application or remote destination rings. Incoming answer controls, popups
+  and automatic answer follow the offer for the selected account.
+- Allow an administrator to choose existing paging groups in the phone card's
+  options. Both editors update the same group records, including empty groups.
+- Run the dashboard snapshot check against the shipped JavaScript modules.
+  Verify that each queue offer ends on the same attempt that started it,
+  including when a browser and a SIP handset share an account.
+- Fix conference shutdown when the last participants hang up together and the
+  mixer is finishing its last tick. The hangup actions complete and free the
+  accounts for the next call. Reported in [#166](https://github.com/n-IA-hane/esphome-intercom/issues/166).
+
+- Discover SIP phones independently of provisioning. An unadopted handset
+  appears in Home Assistant without receiving a configuration URL. Recognize
+  the percent-encoded MAC announced by Snom 360 firmware.
+
+- Show the parties in completed call activity for the PBX and its SIP accounts.
+  Enable Home Assistant debug logging to follow number normalization, routing
+  decisions, phone policies, queue offers and fallbacks by Call-ID.
+- Refresh the portrait Companion screenshot using Frosted Glass Dark and
+  clean up the print texture of the illustrated doorbell call flow.
+
+- Validate the desk-phone provisioning address when enabling provisioning.
+  When the automatic address is unavailable, the form and phone status explain
+  how to configure HTTPS or allow HTTP on a trusted LAN.
+- Use consistent Italian call controls in the compact card, popup and
+  dashboard. Keypad buttons retain keyboard focus, and voicemail actions
+  identify the caller and date for screen readers.
+- Document the HA upgrade and backup restore paths, the matching ESPHome
+  preview builder, and optional G.722 on compatible ESP phones.
+
+### Official component alignment and independent rendering
+
+- Offer an experimental [adaptive speaker volume switch](docs/ESP_ENTITY_SURFACE.md#optional-adaptive-volume)
+  in the YAML profiles that include the shared Audio Stack controls.
+- Opt in to the experimental **Stop** command to silence a ringing timer on ESP profiles with
+  local wake-word detection and timers. Active calls and Assist keep their
+  normal behavior. [Setup and recognition results](docs/DEPLOYMENT_GUIDE.md#stop-a-ringing-timer-by-voice)
+- Build coordinated Intercom recipes with ESPHome 2026.11.1 and the shared
+  platform packages. Standalone components retain their declared minimums.
+- Align the remaining wake-word, Voice Assistant and playback providers with
+  one complete official ESPHome revision. Keep only the documented lifecycle
+  corrections until their upstream replacements are qualified.
+- Publish the focused HTTP completion proposal as
+  [PR22787](https://github.com/esphome/esphome/pull/22787) and contribute the
+  broader player error/replacement policy to
+  [existing PR22118](https://github.com/esphome/esphome/pull/22118#issuecomment-6914576261).
+  MWW [PR22781](https://github.com/esphome/esphome/pull/22781) and Voice Assistant
+  [PR22782](https://github.com/esphome/esphome/pull/22782) remain separate proposals;
+  publication does not mean integration or a qualified official replacement.
+- Record the selected H.264 candidate fork at `176cda6`, on official `08a0b658`,
+  with one default-off Kconfig DB-buffer preference and allocation diagnostic.
+  On the qualified P4 it recovers about 240 KB of internal memory and restores
+  audio-task creation and networking. Duplex H.264 data was verified; the
+  optional vendor Unity case is compiled but not presented as hardware-executed.
+  Propose the narrow allocation option in [Espressif PR28](https://github.com/espressif/esp-h264-component/pull/28).
+- Select the official Espressif GMF provider while retaining ESP-SR 2.6.0.
+  Record renderer and screenshot repositories in the shared qualification
+  catalog and identify development ESPHome installations by their Git commit.
+- Follow ESPHome's recommended P4 SDK without a source pin. Apply the official
+  PPA and SDMMC fixes to checksummed build-local sources for the exact supported
+  5.5.6 and 6.0.3 tags, preserving the installed SDK and original build targets.
+  Keep the official CSI correction in the camera dependency.
+- Apply Espressif's rotated DMA block fix to the P4 display driver. A small
+  rotated redraw, such as the Hang Up button during a video call, can otherwise
+  stall the display and trigger a watchdog reset. In one repeat on an ESP32-P4,
+  the same button ended a minute-long two-way JPEG call and returned to idle.
+- Declare P4 PSRAM execution through the official framework option so the
+  display and camera drivers share the correct interrupt memory policy.
+- Capture P4's composed UI/video through the display owner's public readback,
+  selected automatically from `lvgl_id` without a forced redraw. Preserve S3
+  LVGL capture, legacy selectors, native actions and one additional output rotation.
+- Move P4 rendering into the independent renderer repository and create the
+  VoIP adapter from the ordinary sink reference. The renderer no longer owns
+  telephone formats, negotiation or transport lifecycle.
+- Retain a minimal upstream-aligned MIPI display adaptation as the single
+  owner of RGB/YUV transforms, framebuffer writes and UI/video serialization.
+  P4 uses its public pixel transaction; S3 retains LVGL image presentation.
+  Propose the generic display API in [PR22789](https://github.com/esphome/esphome/pull/22789)
+  with its [developer documentation](https://github.com/esphome/developers.esphome.io/pull/348).
+- Record default-SDK receive-video windows of 9.696 and 9.941 FPS. Preserve the
+  repeat's strict browser failure with 24 startup audio-playout drops. A matching
+  true-SDK 6.0.3 call measured 9.824 FPS, with strict browser audio passing and
+  no RTP loss. Restore the recommended-SDK candidate after that forward check;
+  physical white flashes and acoustic quality remain unverified.
+
+### Home Assistant configuration and lifecycle
+
+- Wait for the actual browser audio device clock before starting a call or
+  answering, and retain the prepared microphone graph through media setup.
+  The original Casa-to-WS3 path now has zero startup playout drops, with the
+  transmitted tone and received PCM verified independently. No buffer, jitter
+  target, DSP setting or ESP firmware change is required for this correction.
+- Follow only the relevant ESPHome entity changes through HA's indexed state
+  listeners. Preserve device and entity identity during registry changes.
+- Remove entry-owned persistent Stores only when the integration is deleted;
+  ordinary reloads preserve their data and pending saves cannot recreate
+  deleted storage.
+- Use shared native HA form controls in the card editors. Persist VoIP section
+  strategy account selections so configured cards remain callable with every
+  browser closed.
+- Keep native physical-phone forms readable: named model choices and account
+  name/extension summaries replace raw configuration references. Existing
+  canonical associations are unchanged. Refresh actual native form screenshots.
+- Retain an explicit December stable-release checkpoint for the newer Repair
+  ownership and Assist processing APIs. Qualify development Core separately;
+  do not require a household Core development installation.
+
+
+### Preview camera sources and documentation
+
+- Distinguish stable and preview setup instructions using their actual account
+  and card labels. Document physical-phone provisioning as an available preview
+  feature, and align BOX V2 profile headers with the existing ESPHome 2026.12
+  minimum.
+- Include the real Chromium decoder-recovery regression in the browser CI
+  catalog, so the browser job executes it alongside the other media checks.
+- Build Dev P4 camera profiles and coordinated CI from the project camera fork,
+  including shared admission before hardware JPEG processing. Camera
+  [upstream PR9](https://github.com/Psix-anp/esphome-esp-video-camera/pull/9) is
+  ready for review with 99 local software checks; those checks do not establish
+  a physical frame-rate gain. Main/stable keep
+  the upstream camera source. The C++ already used by the qualified private P4
+  firmware is now selected by public Dev profiles as well.
+- Keep queue operator controls available in a standalone ESP mirror card, using
+  the existing shared phone-state subscription. Changing to a passive phonebook
+  or removing the card releases its observer without adding another runtime.
+- Add a portrait VoIP Dashboard capture from the official Companion app with
+  illustrative call states. Refresh account/queue documentation and current
+  option screenshots, while retaining labelled historical captures.
+
+### Consistent transfer targets and administrative updates
+
+- Transfer an enabled offline SIP account through the PBX, allowing its normal
+  always/unavailable forwarding policy to run. Disabled and ambiguous targets
+  remain rejected. Resolve built-in parking destinations through the configured
+  parking parser before constructing REFER, including custom access codes.
+- Settle an already-dispatched phone update when only its administrator
+  credentials change. The existing worker tracks its active application task;
+  an orphaned requesting state can be recovered by an explicit administrator
+  retry without automatically repeating a command with an uncertain result.
+- Enforce current account read/control permission on audio and video attachment,
+  including reconnects. Access changes retire only the affected media owners,
+  using the existing lease cleanup and keeping other participants connected.
+- Report rejected ESPHome renames with the existing device Repair. Preserve the
+  issue across unrelated directory refreshes and clear it after a successful
+  correction or device removal.
+- Reuse the display-control descriptors for refresh actions as well as widgets
+  and callbacks. Expanded configuration and generated runtime code are unchanged.
+
+### Call and provisioning lifecycle
+
+- Route transfers to queues, ring groups and paging through the PBX listener,
+  using the same destination resolution as ordinary calls. Preserve restrictions
+  on delegated transfers and share the reduction of failed call attempts.
+- Revoke existing account-state subscriptions when their user loses read access.
+  Cards and popups retract the private call data, while unrelated subscriptions
+  and calls keep running. Control-only changes preserve authorized observation.
+- Resume deferred phone updates from the HA event loop. A single cancellable
+  60-second check exists only while an unsent update waits for an idle phone,
+  including calls on a line that this PBX does not manage.
+- Track a provisioning command once it may have reached the phone. A call or
+  configuration change after dispatch cannot silently replay that revision;
+  an uncertain response is reported for an explicit administrator retry.
+- Request Fanvil updates through its documented, authenticated `AutoP` command.
+  Keep native identity and idle checks, and avoid relying on a GUI login session
+  for configuration writes. Suppress automatic HTTP retries for this command,
+  including the client's normal retry of a GET after a connection failure.
+- Isolate conflicting ESPHome phone names and report the affected device through
+  HA Repairs, allowing other phones and directory updates to continue.
+- Surface supported diagnostic codes, including incompatible LDAP transport,
+  on the provisioning sensor without exposing arbitrary exception details.
+- End the camera fallback reader when its selected video track ends, releasing
+  pending reads and browser resources through the existing sender cleanup.
+- Require the native MasterVolume integration tests against a pinned Audio Stack
+  checkout in CI. Share compatible on-device Switch controls at configuration
+  generation time while retaining their existing owners and behavior.
+
+### Browser camera frame sources
+
+- Supply camera frames through a muted video element when the current browser
+  context has no `MediaStreamTrackProcessor`. Preserve the existing encoder and
+  media ownership paths. Thanks to [Cybul3000](https://github.com/n-IA-hane/esphome-intercom/pull/163)
+  for the contribution and Safari, iOS and Firefox checks.
+- Detect camera encoders that greatly exceed their requested bitrate and try
+  the supported software configuration without changing the negotiated codec.
+  Thanks to [Matt Sullivan](https://github.com/n-IA-hane/esphome-intercom/pull/158)
+  for the contribution and Android tablet measurements.
+- Keep fallback camera timestamps monotonic, preserve image proportions during
+  rotation, and cancel pending playback when its sender is retired. Capture
+  callbacks run only while the encoder is waiting for a frame.
+
+### Account controls
+
+- Update existing HA phones to shared SIP accounts in place, preserving their
+  extensions, dashboards, devices, entity names, preferences and credentials.
+  New records use native HA subentry identities; migration validates the full
+  namespace and reports conflicting saved identities through Repairs.
+- Validate account edits before saving and persist only the requested fields.
+  Concurrent preference changes no longer restore stale extensions or groups.
+  An account name retained by a terminating call cannot be recreated until its
+  aliases are released, without leaving an unusable saved account behind.
+- Preserve the account's no-answer policy and ringing deadline when SIP phones
+  and HA clients share it, including forwarding and late browser answers.
+  A busy SIP terminal no longer ends the whole queue offer while HA can answer;
+  queue outcomes, missed responses and automatic pause follow the account result.
+- Keep the preferred HA account out of unrelated trunk calls, so an outgoing
+  call does not make another extension appear busy.
+- Keep DND feature subscriptions synchronized when a phone addresses its
+  account by extension instead of its SIP username.
+- Accept opaque CSTA device references, including the terminal MAC sent by
+  Fanvil DND controls. Keep authorization on the authenticated SIP account and
+  addressed endpoint, with explicit foreign SIP references still rejected.
+- Finish resolving the latest popup account after an older pending lookup,
+  without requiring a page reload or a second selection.
+- Share the initial account snapshot through the existing page subscription,
+  removing duplicate startup requests. Read-only cards receive their control
+  capability and do not probe microphones or automatically answer calls.
+- Keep an unrelated trunk's last SIP failure out of another account's status.
+  Reuse native device/entity lookup and removal, and update configured HA
+  associations from configuration changes rather than rescanning on call events.
+
+### Managed desk phones
+
+- Adopt a discovered or manually entered physical phone in one native HA form,
+  with an optional existing SIP account. Advanced properties, line assignments
+  and key ordering have separate controls; account and physical-phone entries
+  are labelled distinctly.
+- Choose associated phone lines from the selected model's real capabilities.
+  Reorder keys through their explicit physical positions, preserving unmanaged
+  slots. Share the key-function contract between resolution and rendering,
+  including the action that parks the current call without a BLF subscription.
+- Prepare and request configuration application through the existing worker
+  for qualified profiles with administrator credentials and an idle phone.
+  Preparation, file delivery and an accepted application request remain
+  separate observations. Unqualified models retain their manual application
+  path. Idle systems do not poll phone configuration; the pending-only busy
+  check is described above.
+- Qualify automatic configuration application for Fanvil X3U Pro firmware
+  2.12.20, including physical BLF key reordering without a manual provisioning
+  command or reboot. Existing phones need the updated pinned catalog profile.
+- Expose the application request status and safe error codes on the existing
+  provisioning sensor, without treating an accepted request as device adoption.
+- Label native HA configuration rows explicitly and show readable phone and
+  PBX models while preserving customized account and device names.
+- Preserve LDAP transport mode in provisioning and reject modes the selected
+  model cannot configure. Reuse verified cached profiles without rewriting
+  them and publish new cache files through unique atomic temporary files.
+- Keep provisioning optional: editing an account while it is disabled does
+  not download phone profiles. Redact administrative credentials and private
+  provisioning tokens from diagnostic exports.
+
+### On-device settings
+
+- Show the microphone, AEC-reference and call-transmission gain controls that
+  the selected profile actually provides. The display and Home Assistant use
+  the same controls, including their fractional steps and hardware limits.
+- Share supported audio controls and camera JPEG quality with the P4
+  VoIP-only Options screen. Profiles without a JPEG camera do not present a
+  camera encoding control.
+- Keep display updates event-driven and avoid rewriting unchanged control
+  values. On-device changes require rebuilding the corresponding firmware.
+
+### Coordinated ESP firmware
+
+- Correct DC-filter overflow, idle master-volume alias updates and packed
+  PCM sample alignment in the coordinated Audio and VoIP components.
+- Compact queued Runtime Controller updates and use fixed circular queues
+  while preserving event order, reentrancy limits and feature gates.
+  These device changes require rebuilding and uploading ESP firmware;
+  updating the HA integration alone does not install them.
+
+### Generic I2S microphone wiring
+
+- Expose `audio_mic_channel: left/right` consistently in the generic single-bus,
+  dual-bus and native-I2S microphone profiles. Preserve each profile's existing
+  default and select the same input for Voice Assistant, wake word and VoIP.
+  Thanks to [apaneiro](https://github.com/n-IA-hane/esphome-intercom/issues/162)
+  for the report.
+
+Rolling development preview, recovered incrementally from stable `2026.11.0`.
+Existing PBX functions, including parking, pickup, voicemail,
+BLF and MWI, retain their normal owners and interfaces.
+
+- Add optional global incoming-call popups for an existing HA browser phone,
+  configured per browser or Companion app. X, Esc and Back minimize the same
+  call; the small caller/timer bar reopens it. Restore that bar when an audio
+  call resumes after parking or pickup. Companion uses its existing WebView.
+- Integrate the VoIP Dashboard with shared extension status, contacts and the
+  selected HA or ESP phone's controls. Keep actions visible in portrait layouts
+  and when a video view hides its embedded toolbar. The compact card retains
+  its HA softphone, ESP mirror and phonebook modes.
+- Keep enabled logical HA phones reachable without an open card, and retain
+  browser media through dashboard changes. Browser audio and auto-answer still
+  need a running receiving frontend and media permissions. Scope notification
+  Answer and Decline to the original phone and Call-ID.
+- Restore the canonical shared directory and standard LDAP delivery from
+  existing phone owners. Preserve SIP presence composition, authenticated
+  subscription lifecycles and owned TCP notification retries. Recover managed
+  ESP accounts through the existing private ESPHome API.
+- Preserve negotiated directional audio, receive-packet capacity, per-Contact
+  capabilities and bound RTP socket ownership through routing and media
+  changes. Keep optional browser camera intent separate from receiving video,
+  and recover decoding when a video client reconnects.
+- Include the standard mono 16 kHz PCM, 20 ms alternative in both directions
+  of WS3 Audio FULL, preserving its preferred HA formats. Qualify this offer
+  against the resolved device profile, separately from calls translated by HA.
+- Integrate the maintained S3 JPEG receive profile, preserve source aspect and
+  receiver geometry, and align P4 camera frame rate with the selected profile.
+  P4 display rotation is composed by the declared display owner. Add optional
+  LVGL coordinate-tap diagnostics through the existing device action path.
+- Keep coordinated preview component references and the browser, HA and media
+  regression witnesses in CI. Document the explicit
+  [preview firmware overrides](docs/DEPLOYMENT_GUIDE.md#development-preview-firmware).
+
+Physical checks cover the exercised S3 and P4 profiles and call routes,
+including P4 popup video and S3 audio parking/pickup. They do not establish
+universal hardware, codec or acoustic qualification. Active-video endpoint
+retargeting on ESP is outside this preview's added contract. See the
+[qualification rules](docs/voip_test_matrix.md#incremental-recovery-from-2026110).
+
+## 2026.11.0
+
+> **VoIP Stack for Home Assistant does not require ESPHome or ESP devices.** You can use the integration with browser softphones and standard SIP phones.
+>
+> **For ESP firmware builds only: ESPHome 2026.10.0 or newer is required.**
+>
+> Audio Stack, ESP VoIP Stack, Runtime Controller and the maintained device YAMLs now follow ESPHome 2026.10's audio interfaces. Upgrade your ESPHome builder before compiling this firmware; older builder versions are no longer supported.
+>
+> ESPHome 2026.10 includes substantial audio improvements and several of our accepted contributions. Thank you to the ESPHome team for your work, reviews and accepted PRs! <3
 
 > **Recommended: update your ESP firmware too.** Rebuild and upload the current
-> board YAML with the coordinated development components for all device-side
+> board YAML with the coordinated components for all device-side
 > features and fixes. Updating the HA integration through HACS does not update
 > the firmware running on an ESP.
 
-> **Attention: ESPHome 2026.10.0 or newer is required.**
->
-> ESPHome 2026.10 brings substantial audio changes, including several of our
-> accepted contributions. Thank you to the ESPHome team for your work, reviews
-> and accepted PRs! <3
->
-> We have aligned Audio Stack, ESP VoIP Stack, Runtime Controller and the
-> maintained device packages with this release. Older ESPHome versions are no
-> longer supported and their operation is not guaranteed. Upgrade the builder
-> before compiling the new firmware.
 
-
-Development preview with changes since stable 2026.10.1.
+Changes since stable 2026.10.1.
 
 ### ESP32-S3 camera video calls
 

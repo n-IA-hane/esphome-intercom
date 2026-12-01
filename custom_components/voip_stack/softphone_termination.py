@@ -12,7 +12,7 @@ from .endpoint_session import TerminationInitiator, TerminationIntent
 from .fsm import TerminalReason
 from .route_decisions import set_pending_route_decision
 from .softphone_commands import BrowserCallCommand
-from .websocket_api import _ha_softphone_store
+from .browser_phone_data import _ha_softphone_store
 
 
 async def async_terminate_sip_bridge_session(
@@ -28,6 +28,9 @@ async def async_terminate_sip_bridge_session(
 
     del endpoint_id, session_device_id
     registry = call_registry(hass)
+    owner = registry.get_session(registry.resolve_session_id(call_id))
+    if owner is not None and call_id != owner.call_id and call_id not in owner.legs:
+        return False, "", "", False, False
     source_call_id, dest_call_id = registry.bridge_for(call_id)
     if not source_call_id:
         return False, "", "", False, False
@@ -67,6 +70,16 @@ async def async_hangup_browser_call(
 
     routes = pending_routes(hass)
     if call_id and call_id in routes:
+        session = registry.get_session(call_id)
+        if (session is not None
+                and session.metadata.get("source_endpoint_id") == endpoint_id
+                and session.endpoint_claims.get(endpoint_id) == "source"):
+            await EndpointTerminationHandler(hass).terminate(
+                call_id,
+                TerminationIntent(TerminalReason.LOCAL_HANGUP.value,
+                                  initiator=TerminationInitiator.LOCAL_USER),
+            )
+            return
         future = routes[call_id].get("future")
         if future is not None and future.done():
             take_pending_route(hass, call_id)

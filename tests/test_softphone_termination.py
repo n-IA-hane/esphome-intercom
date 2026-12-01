@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import types
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
@@ -104,12 +104,7 @@ def termination(monkeypatch):
             "sip_servers": Mock(return_value=[]),
         },
         "softphone_commands": {"BrowserCallCommand": object},
-        "websocket_api": {
-            "_ha_softphone_store": Mock(return_value={}),
-            "_set_ha_softphone_call_state": Mock(),
-            "_set_sip_bridge_call_state": Mock(),
-            "_sip_bridge_store": Mock(return_value={}),
-        },
+        "browser_phone_data": {"_ha_softphone_store": Mock(return_value={})},
         "local_softphone_bridge": {
             "LocalBridgeError": type("LocalBridgeError", (Exception,), {})
         },
@@ -144,7 +139,8 @@ def test_pending_ring_group_hangup_cancels_only_its_leg(termination) -> None:
         endpoint_id="kitchen",
         device_id="device-kitchen",
         call_id="call-1",
-        registry=SimpleNamespace(),
+        registry=SimpleNamespace(get_session=lambda _call_id: SimpleNamespace(
+            metadata={"source_endpoint_id": "caller"}, endpoint_claims={"kitchen": "destination"})),
     )
 
     asyncio.run(termination.async_hangup_browser_call(hass, command))
@@ -208,6 +204,8 @@ def test_bridge_termination_delegates_projection_to_session_owner(termination) -
     termination.call_registry = Mock(
         return_value=SimpleNamespace(
             bridge_for=Mock(return_value=("source-call", "dest-call")),
+            get_session=Mock(return_value=None),
+            resolve_session_id=lambda value: value,
             sip_clients={"dest-call": object()},
             sip_client_for=lambda call_id: object() if call_id == "dest-call" else None,
         )
@@ -235,6 +233,7 @@ def test_bridge_termination_rejects_stale_generation(termination) -> None:
     registry = SimpleNamespace(
         bridge_for=Mock(return_value=("source-call", "dest-call")),
         get_session=Mock(return_value=None),
+        resolve_session_id=lambda value: value,
         sip_client_for=Mock(),
     )
     termination.call_registry = Mock(return_value=registry)
@@ -248,6 +247,6 @@ def test_bridge_termination_rejects_stale_generation(termination) -> None:
     )
 
     assert result == (False, "", "", False, False)
-    registry.get_session.assert_called_once_with("source-call", generation=7)
+    assert registry.get_session.call_args == call("source-call", generation=7)
     registry.sip_client_for.assert_not_called()
     termination.terminate.assert_not_awaited()

@@ -1,5 +1,7 @@
 """Application handoff and mailbox persistence through real SIP/RTP calls."""
 
+from .support.sip_policy import configured_registrar_policy
+
 import asyncio
 import re
 import struct
@@ -19,9 +21,12 @@ from custom_components.voip_stack.store import config_entry
 from custom_components.voip_stack.websocket_api import CALL_EVENT
 
 
-from .test_automation_originate_ha import lab as lab, simple_sequence, tts_fixture, dial
+from .test_automation_originate_ha import PHONE_PASSWORD, lab as lab, simple_sequence, tts_fixture, dial
 from .test_browser_phone_policy_ha import browser_lab as browser_lab, originate
-from .test_trunk_calls_ha import trunks as trunks
+from .test_trunk_calls_ha import trunks as trunks, sip_test_account
+
+from .support.ha_frontend import prepare_frontend_dependency
+
 
 pytestmark = pytest.mark.ha
 
@@ -251,17 +256,23 @@ def mailbox_lab(lab, tmp_path, monkeypatch):
     }})
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
         subentry_type="phone", title="Kitchen", unique_id="phone:kitchen",
-        data={"endpoint_id": "kitchen", "name": "Kitchen", "kind": "browser",
+        data={"endpoint_id": "kitchen", "name": "Kitchen", "kind": "sip_account",
+              "username": "kitchen", "username_source": "user", "password": PHONE_PASSWORD,
               "voicemail": {"enabled": True, "max_seconds": 2}},
     ))
-    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="kitchen", name="Kitchen", kind=EndpointKind.BROWSER,
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="kitchen", name="Kitchen", username="kitchen", kind=EndpointKind.SIP_ACCOUNT,
                                                device_id="mailbox-device", availability="available"))
     return lab
 
 
-@pytest.mark.parametrize("termination", ["remote", "limit", "removed", "remote_then_removed", "lookup_then_removed"])
+@pytest.mark.parametrize("termination", ["remote", "limit", "removed", "remote_then_removed", "lookup_then_removed", "unlimited_remote"])
 async def test_tts_then_voicemail_reuses_media_and_saves_received_pcm(mailbox_lab, monkeypatch, termination):
     lab = mailbox_lab
+    if termination == "unlimited_remote":
+        from custom_components.voip_stack.mailbox import mailbox_settings
+        await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {
+            "device_id": "mailbox-device", "max_seconds": 0}, blocking=True)
+        assert mailbox_settings(lab.hass, "kitchen")["max_seconds"] == 0
     stream = tts_fixture(monkeypatch, lab)
     recording, saved = asyncio.Event(), asyncio.Event()
     saved_events = []
@@ -307,7 +318,10 @@ async def test_tts_then_voicemail_reuses_media_and_saves_received_pcm(mailbox_la
             await asyncio.wait_for(received.wait(), 2)
         finally:
             detach()
-        if termination == "remote":
+        if termination in {"remote", "unlimited_remote"}:
+            if termination == "unlimited_remote":
+                assert voicemail.settings["max_seconds"] == 0
+                assert session.live and not saved.is_set()
             lab.phones[0].remote_hangup()
         if termination in {"removed", "remote_then_removed", "lookup_then_removed"}:
             from custom_components.voip_stack.mailbox import async_remove_mailbox
@@ -379,6 +393,10 @@ async def test_tts_then_voicemail_reuses_media_and_saves_received_pcm(mailbox_la
             assert wav.getframerate() == 16000
             assert wav.readframes(wav.getnframes()) == struct.pack("<1920h", *([2300] * 1920))
         assert not archive._active and archive._reserved == 0
+        from custom_components.voip_stack.core.media_archive import MediaArchive
+        restored = MediaArchive(archive.root, archive.run_io)
+        await restored.load()
+        assert restored.message(entry["id"], "kitchen") == entry
     finally:
         unsubscribe()
         unsubscribe_saved()
@@ -472,20 +490,23 @@ async def test_reinvite_during_voicemail_keeps_recording_at_each_native_rate(mai
         unsub_saved()
 
 
-@pytest.mark.parametrize("kind", ["browser", "sip_account"])
-async def test_native_phone_flow_can_enable_mailbox(mailbox_lab, custom_integrations, kind):
+@pytest.mark.parametrize("credentials", ["generated", "explicit"])
+async def test_native_phone_flow_can_enable_mailbox(mailbox_lab, custom_integrations, credentials):
+    from custom_components.voip_stack.phone_config import phone_endpoint_id
     lab = mailbox_lab
     entry = config_entry(lab.hass)
     lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(lab.hass)
     form = await lab.hass.config_entries.subentries.async_init(
         (entry.entry_id, "phone"), context={"source": "user"},
     )
-    form = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], {"kind": kind})
+    # The native account editor creates the account and its mailbox together.
+    assert form["step_id"] == "sip_account"
     values = {"name": "Study", "extension": "202", "voicemail_enabled": True}
-    if kind == "sip_account":
+    if credentials == "explicit":
         values.update(username="study", password="test-only")
         invalid = await lab.hass.config_entries.subentries.async_configure(
-            form["flow_id"], form["data_schema"]({**values, "username": "invalid user"}),
+            form["flow_id"], form["data_schema"]({**values, "username": "invalid\ruser"}),
         )
         assert invalid["type"] == "form"
         assert invalid["errors"] == {"username": "phone_username_invalid"}
@@ -493,10 +514,14 @@ async def test_native_phone_flow_can_enable_mailbox(mailbox_lab, custom_integrat
     result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], form["data_schema"](values))
     assert result["type"] == "create_entry"
     created = next(item for item in entry.subentries.values() if item.title == "Study")
-    assert created.data["voicemail"] == {"enabled": True}
+    assert created.data["kind"] == "sip_account"
+    assert created.data["voicemail"] == {"enabled": True, "max_seconds": 180}
+    from custom_components.voip_stack.mailbox import mailbox_settings
+    assert mailbox_settings(lab.hass, phone_endpoint_id(created)) == {"enabled": True, "max_seconds": 180}
 
 
 async def test_phone_rename_preserves_private_mailbox_settings(mailbox_lab, custom_integrations):
+    from custom_components.voip_stack.phone_config import phone_endpoint_id
     lab = mailbox_lab
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": {
@@ -504,6 +529,7 @@ async def test_phone_rename_preserves_private_mailbox_settings(mailbox_lab, cust
     }})
     child = next(item for item in entry.subentries.values() if item.data.get("endpoint_id") == "kitchen")
     lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(lab.hass)
     form = await lab.hass.config_entries.subentries.async_init(
         (entry.entry_id, "phone"), context={"source": "reconfigure", "subentry_id": child.subentry_id},
     )
@@ -514,7 +540,7 @@ async def test_phone_rename_preserves_private_mailbox_settings(mailbox_lab, cust
     updated = entry.subentries[child.subentry_id]
     assert updated.data["name"] == "New kitchen"
     assert updated.data["voicemail"] == {"enabled": True, "max_seconds": 2}
-    assert updated.data["endpoint_id"] == "kitchen"
+    assert phone_endpoint_id(updated) == "kitchen"
 
 
 
@@ -524,7 +550,6 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
     from unittest.mock import AsyncMock
     from custom_components import voip_stack
     from custom_components.voip_stack.phone_config import _add_phone_subentry
-    from custom_components.voip_stack.phone_policy_runtime import setup_phone_policy_events
     from custom_components.voip_stack.endpoint_session import TerminationIntent
 
     lab = browser_lab
@@ -536,18 +561,22 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
     }})
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
         subentry_type="phone", title="Kitchen", unique_id="phone:kitchen",
-        data={"endpoint_id": "kitchen", "name": "Kitchen", "kind": "browser",
+        data={"endpoint_id": "kitchen", "name": "Kitchen", "kind": "sip_account",
+              "username": "kitchen", "username_source": "user", "password": PHONE_PASSWORD,
               "voicemail": {"enabled": True, "max_seconds": 10}},
     ))
-    setup_phone_policy_events(lab.hass, entry)
     lab.phones[0].auto_answer = False
-    for identity in ("browser", "sip:bedroom0", "sip:bedroom1"):
+    registrar = lab.calls.component("registrar")
+    assert registrar.registered_contacts("bedroom0") and registrar.registered_contacts("bedroom1")
+    for identity in ("browser", "bedroom0", "bedroom1"):
         endpoint = lab.runtime.endpoints.require(identity)
-        _add_phone_subentry(lab.hass, entry, title=endpoint.name, data={
-            "endpoint_id": endpoint.endpoint_id, "name": endpoint.name,
-            "kind": endpoint.kind.value, "username": endpoint.username,
-        })
-    monkeypatch.setattr(voip_stack, "_refresh_and_push_phonebook", AsyncMock())
+        if not any(row.subentry_type == "phone" and row.data.get("username") == endpoint.username
+                   for row in entry.subentries.values()):
+            _add_phone_subentry(lab.hass, entry, title=endpoint.name, data={
+                "endpoint_id": endpoint.endpoint_id, "name": endpoint.name,
+                "kind": endpoint.kind.value, "username": endpoint.username,
+            })
+    monkeypatch.setattr(voip_stack, "_refresh_directory", AsyncMock())
     await lab.hass.services.async_call("voip_stack", "set_phone_settings", {
         "device_id": "device-bedroom0", "ringing_timeout": 1,
         "no_answer_action": "voicemail", "no_answer_to": "kitchen",
@@ -578,7 +607,7 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
         assert session.token == token and session.owner == "voicemail"
         assert len(lab.phones[0].invites) == 1 and not lab.phones[1].invites
         assert any(request.method == "CANCEL" for request in lab.phones[0].requests)
-        assert not lab.runtime.endpoints.require("sip:bedroom0").active_call_id
+        assert not lab.runtime.endpoints.require("bedroom0").active_call_id
         assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
         received = asyncio.Event()
         detach = app.media.decoder.add_pcm_observer(lambda *_args: received.set())
@@ -627,7 +656,9 @@ async def test_sip_phone_deposits_through_real_listener_without_browser(trunks, 
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))
     audio.setblocking(False)
-    client = SipCallClient(local_ip="127.0.0.2", local_name="Caller", local_uri_user="caller",
+    account = sip_test_account(lab, "bedroom1")
+    client = SipCallClient(local_ip="127.0.0.2", local_name="Caller", local_uri_user=account.username,
+                           username=account.username, password=account.password,
                            local_sip_port=5060, local_rtp_port=audio.getsockname()[1],
                            supported_formats=[AudioFormat(sample_rate=16000, frame_ms=20)])
     client.transport, client.protocol = await lab.hass.loop.create_datagram_endpoint(
@@ -708,7 +739,7 @@ async def test_enabled_mailbox_reserves_contact_aliases_and_can_be_reconfigured(
 
     lab = mailbox_lab
     await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {
-        "device_id": "mailbox-device", "max_seconds": 60,
+        "device_id": "Kitchen", "max_seconds": 60,
     }, blocking=True)
     assert mailbox_settings(lab.hass, "kitchen")["max_seconds"] == 60
     with pytest.raises(ValueError, match="conflicts"):
@@ -818,6 +849,7 @@ async def test_global_voicemail_configuration_requires_tts_and_language(mailbox_
             data={"id": "feature-conflict", "name": conflict, "number": "12345"},
         ))
     lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(lab.hass)
     monkeypatch.setattr(config_module, "voice_engine", lambda *_args: None)
     form = await lab.hass.config_entries.flow.async_init(
         "voip_stack", context={"source": "reconfigure", "entry_id": entry.entry_id},
@@ -878,6 +910,7 @@ async def test_voicemail_voice_selection_uses_ha_catalog_and_persists(mailbox_la
     entry = config_entry(lab.hass)
     lab.hass.config_entries.async_update_entry(entry, data={})
     lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(lab.hass)
     engine = SimpleNamespace(available=True, supported_languages=["it"], default_language="it",
         async_get_supported_voices=lambda language: [SimpleNamespace(voice_id="raffa_reference", name="Raffa")])
     monkeypatch.setattr(config_module, "voice_engine", lambda *_args: engine)
@@ -959,7 +992,8 @@ async def test_feature_code_does_not_shadow_plain_numeric_extension(mailbox_lab)
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("digits_transport", ["info", "rtp"])
 @pytest.mark.parametrize("other_mailbox", [False, True])
-async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_path, monkeypatch, caplog, digits_transport, other_mailbox):
+@pytest.mark.parametrize("mailbox_id", ["source", "esphome:fixture-device"])
+async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_path, monkeypatch, caplog, digits_transport, other_mailbox, mailbox_id):
     import socket
     from homeassistant.components import tts
     from custom_components.voip_stack.core.audio_format import AudioFormat
@@ -973,17 +1007,17 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
     lab.hass.config.config_dir = str(tmp_path)
     lab.hass.config.media_dirs = {"local": str(tmp_path / "media")}
     entry = config_entry(lab.hass)
-    lab.hass.config_entries.async_update_entry(entry, data={"voicemail": {
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "voicemail": {
         "enabled": True, "tts_entity_id": "tts.test", "language": "en",
     }})
     lab.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
-        subentry_type="phone", title="Source", unique_id="phone:source",
-        data={"endpoint_id": "source", "name": "Source", "kind": "sip_account",
+        subentry_type="phone", title="Source", unique_id="phone:" + mailbox_id,
+        data={"endpoint_id": mailbox_id, "name": "Source", "kind": "sip_account",
               "username": "source", "extension": "101", "voicemail": {"enabled": True, "pin_hash": _pin_hash(pin)}},
     ))
-    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="source", name="Source", username="source",
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=mailbox_id, name="Source", username="source",
                                                extension="101", kind=EndpointKind.SIP_ACCOUNT, availability="available"))
-    lab.roster.append(RosterEntry("source", address="127.0.0.2", metadata={"endpoint_id": "source"}))
+    lab.roster.append(RosterEntry("source", address="127.0.0.2", metadata={"endpoint_id": mailbox_id}))
     spoken = []
     class Speech:
         def async_set_message(self, text):
@@ -994,14 +1028,21 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
     archive = await get_archive(lab.hass)
     messages = []
     for caller, value in (("Older", 1100), ("Newer", 2200)):
-        writer = await archive.begin("source", caller=caller)
+        writer = await archive.begin(mailbox_id, caller=caller)
         for _ in range(10):
             assert writer.offer(struct.pack("<3200h", *([value] * 3200)), AudioFormat(16000, frame_ms=20))
         messages.append(await writer.finish())
     audio = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     audio.bind(("127.0.0.2", 0))
     audio.setblocking(False)
-    client = SipCallClient(local_ip="127.0.0.2", local_name="Source", local_uri_user="other" if other_mailbox else "source",
+    caller_endpoint_id = mailbox_id
+    if other_mailbox:
+        caller_endpoint_id = "voicemail-other-source"
+        lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=caller_endpoint_id, name="Other", username="other",
+            kind=EndpointKind.SIP_ACCOUNT, availability="available"))
+    account = sip_test_account(lab, caller_endpoint_id)
+    client = SipCallClient(local_ip="127.0.0.2", local_name="Source", local_uri_user=account.username,
+                           username=account.username, password=account.password,
                            local_sip_port=5060, local_rtp_port=audio.getsockname()[1],
                            supported_formats=[AudioFormat(sample_rate=16000, frame_ms=20)])
     client.transport, client.protocol = await lab.hass.loop.create_datagram_endpoint(
@@ -1030,12 +1071,16 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
                     sequence += 1
                     await lab.hass.loop.sock_sendto(audio, raw, (client.dialog.remote_rtp_host, client.dialog.remote_rtp_port))
     try:
-        result = await client.invite(target="mailbox.source" if other_mailbox else "*97", remote_host="127.0.0.1",
+        result = await client.invite(target=f"mailbox.{mailbox_id}" if other_mailbox else "*97", remote_host="127.0.0.1",
                                      remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3)
         if result == "ringing":
             result = await client.wait_for_final(timeout=3)
         assert result == "in_call"
         session = lab.calls.get_session(client.dialog_ids.call_id)
+        assert session.callee == "Voicemail: Source"
+        assert sip.parse_sip_uri(session.metadata["sip_uri"]).user == (f"mailbox.{mailbox_id}" if other_mailbox else "*97")
+        if other_mailbox and ":" in mailbox_id:
+            assert "%3A" in session.metadata["sip_uri"]
         if other_mailbox:
             await press("0000#" + pin + "#")
         async with asyncio.timeout(3):
@@ -1048,20 +1093,20 @@ async def test_standard_phone_own_mailbox_play_delete_and_hangup(trunks, tmp_pat
             assert not any("PIN" in text for text in spoken)
             from custom_components.voip_stack.mailbox_api import _call_selections
 
-            selections = await _call_selections(lab.hass, session.call_id, "source")
+            selections = await _call_selections(lab.hass, session.call_id, mailbox_id)
             assert selections == {messages[1]["id"]: "01#", messages[0]["id"]: "02#"}
             with pytest.raises(ValueError, match="own mailbox"):
                 await _call_selections(lab.hass, session.call_id, "another-phone")
-            writer = await archive.begin("source", caller="Arrived during playback")
+            writer = await archive.begin(mailbox_id, caller="Arrived during playback")
             assert writer.offer(bytes(640), AudioFormat(16000, frame_ms=20))
             added = await writer.finish()
-            assert await _call_selections(lab.hass, session.call_id, "source") == selections
-            await archive.delete(added["id"], "source")
+            assert await _call_selections(lab.hass, session.call_id, mailbox_id) == selections
+            await archive.delete(added["id"], mailbox_id)
         assert pin not in caplog.text
         await press("01#2")
         await asyncio.wait_for(deleted.wait(), 3)
         assert results[0]["message_id"] == messages[1]["id"]
-        assert [item["id"] for item in archive.list("source")] == [messages[0]["id"]]
+        assert [item["id"] for item in archive.list(mailbox_id)] == [messages[0]["id"]]
         assert session.live
         assert client.bye()
         await asyncio.wait_for(session.termination_started.wait(), 3)
@@ -1085,7 +1130,7 @@ async def test_mwi_uses_existing_subscription_lifecycle_and_mailbox_counts(mailb
 
     lab = mailbox_lab
     lab.runtime.endpoints.update("kitchen", kind=EndpointKind.SIP_ACCOUNT, username="kitchen")
-    registrar = SipRegistrar(enabled=True, accounts=[SipAccount("kitchen", "Kitchen", "test-only")],
+    registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("kitchen", "Kitchen", "test-only")],
                              local_ip="127.0.0.1", local_sip_port=5060)
     registrar.registrations["kitchen"] = SipRegistration(
         username="kitchen", contact_uri="sip:kitchen@127.0.0.2:5060", source_host="127.0.0.2",
@@ -1178,7 +1223,7 @@ async def test_removing_phone_without_voicemail_needs_no_media_directory(lab):
 
     lab.hass.config.media_dirs = {}
     assert lab.calls.component("media_archive") is None
-    await async_remove_mailbox(lab.hass, "sip:bedroom0")
+    await async_remove_mailbox(lab.hass, "bedroom0")
     assert lab.calls.component("media_archive") is None
 
 
@@ -1239,18 +1284,29 @@ async def test_removing_integration_deletes_its_mailboxes_after_shutdown(mailbox
 
 async def test_permanent_esphome_device_removal_purges_mailbox(mailbox_lab):
     from homeassistant.helpers import device_registry as dr
-    from custom_components.voip_stack.mailbox import async_setup_mailboxes, EVENT_VOICEMAIL_CHANGED
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.voip_stack.mailbox import async_setup_mailboxes, EVENT_VOICEMAIL_CHANGED, mailbox_settings
     from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.phone_config import _add_phone_subentry, sync_registry_from_entry
 
     lab = mailbox_lab
     entry = config_entry(lab.hass)
     devices = dr.async_get(lab.hass)
-    device = devices.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("esphome", "test-esp")})
-    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="esp-test", name="ESP", kind=EndpointKind.ESPHOME,
-                                               device_id=device.id, availability="offline"))
-    lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
-        "esphome_mailboxes": {"esp-test": {"enabled": True, "pin_hash": "test-placeholder"}}})
+    native = MockConfigEntry(domain="esphome")
+    native.add_to_hass(lab.hass)
+    device = devices.async_get_or_create(config_entry_id=native.entry_id,
+        identifiers={("esphome", "test-esp")}, connections={(dr.CONNECTION_NETWORK_MAC, "84:c7:bb:00:00:02")})
+    _add_phone_subentry(lab.hass, entry, title="ESP", data={
+        "kind": "sip_account", "name": "ESP", "username": "esp-test", "username_source": "user",
+        "password": PHONE_PASSWORD, "enabled": True, "device_id": device.id,
+        "origin_entry_id": native.entry_id, "mac": "84c7bb000002", "route_id": "test-esp",
+        "managed_esphome": True, "managed_exclusive": True,
+        "voicemail": {"enabled": True, "pin_hash": "test-placeholder"},
+    })
+    sync_registry_from_entry(lab.hass, entry)
+    assert mailbox_settings(lab.hass, "esp-test") == {"enabled": True, "pin_hash": "test-placeholder"}
     await async_setup_mailboxes(lab.hass, entry)
+    await lab.hass.async_block_till_done(wait_background_tasks=True)
     archive = await get_archive(lab.hass)
     writer = await archive.begin("esp-test")
     assert writer.offer(bytes(640), AudioFormat(16000, frame_ms=20))
@@ -1265,7 +1321,7 @@ async def test_permanent_esphome_device_removal_purges_mailbox(mailbox_lab):
         devices.async_remove_device(device.id)
         await asyncio.wait_for(deleted.wait(), 2)
         assert not archive.list("esp-test")
-        assert "esp-test" not in entry.data["esphome_mailboxes"]
+        assert mailbox_settings(lab.hass, "esp-test") == {}
     finally:
         remove()
 
@@ -1289,6 +1345,7 @@ async def test_disabling_mailbox_deletes_only_its_messages_and_recreates_empty(
         entry = config_entry(lab.hass)
         child = next(item for item in entry.subentries.values() if item.data.get("endpoint_id") == "kitchen")
         lab.hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+        prepare_frontend_dependency(lab.hass)
         form = await lab.hass.config_entries.subentries.async_init(
             (entry.entry_id, "phone"), context={"source": "reconfigure", "subentry_id": child.subentry_id},
         )
@@ -1310,7 +1367,7 @@ async def test_disabling_mailbox_deletes_only_its_messages_and_recreates_empty(
     await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {
         "device_id": "mailbox-device", "enabled": True,
     }, blocking=True)
-    assert mailbox_settings(lab.hass, "kitchen") == {"enabled": True}
+    assert mailbox_settings(lab.hass, "kitchen") == {"enabled": True, "max_seconds": 180}
     assert archive.counts("kitchen") == (0, 0)
 
 

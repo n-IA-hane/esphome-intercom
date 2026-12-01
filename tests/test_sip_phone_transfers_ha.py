@@ -6,14 +6,17 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import socket
 import struct
 import wave
 
 import pytest
+from homeassistant.config_entries import ConfigSubentry
 
 from custom_components.voip_stack.endpoint_routing import roster_from_peers
 from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
 from custom_components.voip_stack.sip_registrar import SipAccount
+from custom_components.voip_stack.store import config_entry
 from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
 from tools.ha_softphone_matrix import BareSip
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
@@ -24,14 +27,17 @@ pytestmark = [pytest.mark.ha, pytest.mark.skipif(shutil.which("baresip") is None
 @pytest.fixture
 async def registered_phones(trunks, tmp_path, request):
     lab = trunks
+    entry = config_entry(lab.hass)
     # Keep the PBX relay pool separate from peer RTP and OS ephemeral sockets.
     assert not lab.runtime.rtp_port_pool.get("used")
     lab.runtime.transport_config["rtp_port"] = 12000 + 2 * secrets.randbelow(2000)
     video_names = getattr(request, "param", {}).get("video", ())
+    module_path = Path(os.environ.get("VOIP_TEST_BARESIP_MODULE_PATH", "/usr/lib/baresip/modules"))
     if video_names:
-        module_path = Path(os.environ.get("VOIP_TEST_BARESIP_MODULE_PATH", "/usr/lib/baresip/modules"))
         for module in ("avcodec.so", "fakevideo.so"):
             assert (module_path / module).is_file(), f"Video peer requires {module_path / module}"
+        lab.hass.config_entries.async_update_entry(entry,
+            data={**entry.data, "experimental_sip_video": True})
         lab.runtime.transport_config["experimental_sip_video"] = True
         for endpoint in lab.calls.component("udp_listener")._dialog_endpoints():
             endpoint.enable_video = True
@@ -42,25 +48,43 @@ async def registered_phones(trunks, tmp_path, request):
     registrar = lab.calls.component("registrar")
     registrar.enabled = True
     names = ("transfer_a", "transfer_b", "transfer_c")
-    registrar.update_accounts([SipAccount(name, name, "isolated-test-only") for name in names])
+    registrar.update_accounts([*registrar.accounts.values(),
+        *(SipAccount(name, name, "isolated-test-only") for name in names)])
+    from custom_components.voip_stack.phone_config import endpoint_from_subentry
     for name in names:
-        lab.runtime.endpoints.register(PhoneEndpoint(
-            endpoint_id=name, name=name, username=name, kind=EndpointKind.SIP_ACCOUNT,
-        ))
+        configured = ConfigSubentry(subentry_type="phone", title=name, unique_id="phone:" + name,
+            data={"kind": "sip_account", "name": name, "username": name,
+                  "username_source": "user", "password": "isolated-test-only",
+                  "video_enabled": name in video_names})
+        lab.hass.config_entries.async_add_subentry(entry, configured)
+        lab.runtime.endpoints.register(endpoint_from_subentry(entry, configured))
     peers = []
     try:
         for index, name in enumerate(names):
             config = tmp_path / name
             config.mkdir(mode=0o700)
+            # Port zero gives UDP and TCP different listeners. The advertised
+            # Contact must accept the RFC 3261 upgrade for a large request.
+            for _ in range(128):
+                sip_port = 31000 + secrets.randbelow(1000)
+                try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_probe, socket.socket() as tcp_probe:
+                        udp_probe.bind(("127.0.0.1", sip_port))
+                        tcp_probe.bind(("127.0.0.1", sip_port))
+                except OSError:
+                    continue
+                break
+            else:
+                raise RuntimeError("No free UDP/TCP port in the registered phone range")
             (config / "config").write_text(f"""net_interface 127.0.0.1
-sip_listen 127.0.0.1:0
+sip_listen 127.0.0.1:{sip_port}
 call_max_calls 2
 rtp_ports 20000-30000
 audio_player aubridge,nil
 audio_source ausine,{450 + index * 100}
 audio_alert aubridge,nil
 snd_path {config}
-module_path /usr/lib/baresip/modules
+module_path {module_path}
 module stdio.so
 module menu.so
 module g711.so
@@ -76,6 +100,17 @@ module_app account.so
                     stream.write("video_source fakevideo,nil\nvideo_display fakevideo,nil\n"
                                  "video_size 160x120\nvideo_fps 5\nvideo_bitrate 128000\n"
                                  "avcodec_keyint 5\nmodule avcodec.so\nmodule fakevideo.so\n")
+            if name in getattr(request, "param", {}).get("l16", ()):
+                with (config / "config").open("a") as stream:
+                    stream.write("module l16.so\n")
+            codecs = getattr(request, "param", {}).get("audio_codecs", {}).get(name, "")
+            if codecs:
+                with (config / "config").open("a") as stream:
+                    stream.write("module g722.so\nmodule opus.so\n")
+            h264_profile = getattr(request, "param", {}).get("h264_profile_level_id", "")
+            if name in video_names and h264_profile:
+                with (config / "config").open("a") as stream:
+                    stream.write(f"avcodec_profile_level_id {h264_profile}\n")
             accounts = config / "accounts"
             manual = getattr(request, "param", {}).get("manual", ())
             manual = (manual,) if isinstance(manual, str) else manual
@@ -84,11 +119,14 @@ module_app account.so
                 f'<sip:{name}@127.0.0.1:{lab.runtime.transport_config["sip_port"]}>'
                 f';auth_user={name};auth_pass=isolated-test-only;regint=60;answermode={answer_mode}\n'
             )
+            if codecs:
+                accounts.write_text(accounts.read_text().rstrip() + f";audio_codecs={codecs}\n")
             if name in video_names:
                 accounts.write_text(accounts.read_text().replace(">;auth_user=", ";video_codecs=H264>;auth_user="))
             accounts.chmod(0o600)
             peers.append(await asyncio.to_thread(BareSip, config))
         lab.roster[:] = roster_from_peers(lab.hass, [], registrar.registered_roster_entries())
+        lab.runtime.directory.replace(lab.roster)
         yield peers
     finally:
         for peer in peers:
@@ -113,6 +151,49 @@ module_app account.so
                 await asyncio.to_thread(peer.close)
         assert not lab.calls.endpoint_claims_snapshot()
         assert not lab.calls.relays_snapshot()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_registered_phone_contact_serves_udp_and_tcp(registered_phones, trunks):
+    from custom_components.voip_stack.core import sip
+    from custom_components.voip_stack.sip_tcp_io import read_sip_stream_message
+
+    registrar = trunks.calls.component("registrar")
+    loop = asyncio.get_running_loop()
+    for name in ("transfer_a", "transfer_b", "transfer_c"):
+        contact = registrar.registered_contacts(name)[0]
+        uri = sip.parse_sip_uri(contact.contact_uri)
+        assert uri.host == "127.0.0.1" and 31000 <= uri.port < 32000
+        for transport in ("UDP", "TCP"):
+            call_id = f"contact-{name}-{transport}"
+
+            def request(port):
+                return sip.build_request("OPTIONS", uri, [
+                    ("Via", f"SIP/2.0/{transport} 127.0.0.1:{port};branch=z9hG4bK-{call_id};rport"),
+                    ("From", "<sip:probe@127.0.0.1>;tag=contact-probe"),
+                    ("To", f"<{contact.contact_uri}>"), ("Call-ID", call_id),
+                    ("CSeq", "1 OPTIONS"), ("Max-Forwards", "70"),
+                ])
+
+            async with asyncio.timeout(2):
+                if transport == "UDP":
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                        sock.bind(("127.0.0.1", 0))
+                        sock.setblocking(False)
+                        await loop.sock_sendto(sock, request(sock.getsockname()[1]), (uri.host, uri.port))
+                        raw, _address = await loop.sock_recvfrom(sock, 65535)
+                else:
+                    reader, writer = await asyncio.open_connection(uri.host, uri.port)
+                    try:
+                        writer.write(request(writer.get_extra_info("sockname")[1]))
+                        await writer.drain()
+                        raw = await read_sip_stream_message(reader)
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+            response = sip.parse_message(raw)
+            assert response.status_code == 200
+            assert response.header("Call-ID") == call_id and response.header("CSeq") == "1 OPTIONS"
 
 
 async def establish_consultation(lab, peers):
@@ -331,7 +412,7 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
             ])
             raise
     monkeypatch.setattr(lab.calls, "claim_endpoint", traced_claim)
-    from custom_components.voip_stack import endpoint_runtime, invite_router, outbound_bridge_commit
+    from custom_components.voip_stack import invite_router, outbound_bridge_commit
 
     first_media_started = asyncio.Event()
     release_first_media = asyncio.Event()
@@ -343,14 +424,14 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
         return await start_media(relay)
     monkeypatch.setattr(outbound_bridge_commit, "async_start_sip_bridge_media", staged_media)
 
-    monkeypatch.setattr(endpoint_runtime, "_roster_from_peers", roster_from_peers)
+    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", roster_from_peers)
     monkeypatch.setattr(invite_router, "_roster_from_peers", roster_from_peers)
     registrar = lab.calls.component("registrar")
-    if origin == "caller":
+    if origin == "caller" or represented:
         registrar.update_accounts([*registrar.accounts.values(), SipAccount("legacy", "Legacy", "isolated-test-only")])
     if represented:
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="legacy", name="Legacy", username="legacy",
-                                                   kind="sip_account" if origin == "caller" else "esphome", availability="available"))
+                                                   kind="sip_account", availability="available"))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -362,15 +443,28 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
         from custom_components.voip_stack.peer import Peer
 
         monkeypatch.setattr(peer_snapshot.async_build_peer_snapshot, "return_value", [Peer(
-            name="legacy", host="127.0.0.1", endpoint_id="legacy", endpoint_kind="esphome",
+            name="legacy", host="127.0.0.1", endpoint_id="legacy", endpoint_kind="sip_account",
+            sip_uri_user="legacy",
             sip_port=port, rtp_port=media_port, device={"sip_transport": "udp"},
-            tx_formats=["16000:s16le:1:20"], rx_formats=["16000:s16le:1:20"],
         )])
-    scenario = Path(__file__).parent / f"fixtures/sipp/legacy-{origin}.xml"
+    scenarios = Path(__file__).parent / "fixtures/sipp"
+    peer_args = ["-i", "127.0.0.1", "-p", str(port), "-m", "1"]
+    remote = f"127.0.0.1:{lab.runtime.transport_config['sip_port']}"
+    if origin == "caller" or represented:
+        import subprocess
+
+        # SIPp 3.x has one Digest URI override per process. REGISTER signs the
+        # registrar URI; INVITE signs the dialed user. Keep one UDP Contact.
+        await asyncio.to_thread(subprocess.run, [executable, remote, "-sf", str(scenarios / "legacy-register.xml"),
+            *peer_args, "-trace_msg", "-message_file", str(tmp_path / "legacy-register.log")],
+            cwd=tmp_path, capture_output=True, timeout=5, check=True)
+        binding, = registrar.registered_contacts("legacy")
+        assert (binding.source_host, binding.source_port) == ("127.0.0.1", port)
+    scenario = scenarios / f"legacy-{origin}.xml"
     trace = tmp_path / "legacy-sip.log"
     process = await asyncio.create_subprocess_exec(
-        executable, *([f'127.0.0.1:{lab.runtime.transport_config["sip_port"]}'] if origin == "caller" else []), "-sf", str(scenario),
-        "-i", "127.0.0.1", "-p", str(port), "-mi", "127.0.0.1", "-min_rtp_port", str(media_port), "-rtp_echo", "-m", "1",
+        executable, *([remote, "-auth_uri", "transfer_b@" + remote] if origin == "caller" else []), "-sf", str(scenario),
+        *peer_args, "-mi", "127.0.0.1", "-min_rtp_port", str(media_port), "-rtp_echo",
         "-trace_msg", "-message_file", str(trace), "-trace_err", "-error_file", str(tmp_path / "legacy-errors.log"),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, cwd=tmp_path,
     )
@@ -475,7 +569,7 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("failure", ["busy", "non2xx", "exception", "cancel", "rollback_exception", "rollback_twice", "original_ends", "send_failure", "send_exception", "sdp_exception", "cancel_cleanup", "generation_reuse", "handoff_register", "handoff_claim", "handoff_bind"])
+@pytest.mark.parametrize("failure", ["busy", "non2xx", "exception", "cancel", "rollback_exception", "rollback_twice", "original_ends", "send_failure", "send_exception", "sdp_exception", "cancel_cleanup", "cancel_commit", "generation_reuse", "handoff_register", "handoff_claim", "handoff_bind"])
 async def test_replacement_failure_releases_only_candidate(registered_phones, trunks, monkeypatch, failure):
     from dataclasses import replace
     from custom_components.voip_stack import media_renegotiation
@@ -515,6 +609,12 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
             started.set()
             await asyncio.Future()
         result = await real_prepare(*args)
+        if failure == "cancel_commit":
+            async def waiting_commit():
+                started.set()
+                await release.wait()
+                await result.commit()
+            return replace(result, commit=waiting_commit)
         if failure == "cancel_cleanup":
             async def slow_rollback():
                 rollback_calls.append(True)
@@ -596,6 +696,15 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
                 endpoint.connection_lost(None)
         elif failure == "cancel":
             task = asyncio.create_task(prepare_replacement(lab.hass, invite, "127.0.0.1"))
+            await asyncio.wait_for(started.wait(), 3)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        elif failure == "cancel_commit":
+            from custom_components.voip_stack.core.sip_dialog import apply_remote_offer_media
+            result = await prepare_replacement(lab.hass, invite, "127.0.0.1")
+            assert result.status == 200
+            task = asyncio.create_task(apply_remote_offer_media(result.commit, result.rollback))
             await asyncio.wait_for(started.wait(), 3)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -705,7 +814,7 @@ async def test_replaces_accepts_the_media_commit_identity(registered_phones, tru
         result = await prepare_media(*args)
         async def commit():
             await result.commit()
-            client._prepared_reinvite = (before, candidate, (), "inactive")
+            client._prepared_reinvite = (before, candidate, (), "inactive", client.media_endpoints)
             assert client.commit_prepared_reinvite(before, candidate)
         return replace(result, commit=commit, dialog_identity=PreparedDialogIdentity(client, before, candidate))
     monkeypatch.setattr(media_renegotiation, "async_prepare_media_update", prepare)
@@ -764,7 +873,10 @@ async def test_outside_refer_target_dialog_with_baresip_and_duplex_audio(registe
             ("From", from_header), ("To", "<sip:transfer_b@127.0.0.1>"),
             ("Call-ID", call_id), ("CSeq", "1 INVITE"),
             ("Contact", f"<sip:bedroom0@127.0.0.1:{source_port}>"), ("Content-Type", "application/sdp")]
-    source.transport.sendto(sip.build_request("INVITE", f"sip:transfer_b@127.0.0.1:{server_port}", base, offer), ("127.0.0.1", server_port))
+    request_uri = f"sip:transfer_b@127.0.0.1:{server_port}"
+    address = ("127.0.0.1", server_port)
+    raw = sip.build_request("INVITE", request_uri, base, offer)
+    source.transport.sendto(raw, address)
     async def wait_for(predicate):
         async with asyncio.timeout(8):
             while not predicate():
@@ -772,11 +884,17 @@ async def test_outside_refer_target_dialog_with_baresip_and_duplex_audio(registe
                     peer.read()
                 await asyncio.sleep(.01)
     try:
+        from .support.sip_invite_auth import authenticated_invite_retry
+        await wait_for(lambda: any(item.status_code == 401 and item.header("Call-ID") == call_id for item in source.requests))
+        challenge = next(item for item in source.requests if item.status_code == 401 and item.header("Call-ID") == call_id)
+        ack, retry = authenticated_invite_retry(sip.parse_message(raw), challenge, "bedroom0", "test-only")
+        source.transport.sendto(ack, address)
+        source.transport.sendto(retry, address)
         await wait_for(lambda: any(item.status_code == 200 and item.header("Call-ID") == call_id for item in source.requests))
         answer = next(item for item in source.requests if item.status_code == 200 and item.header("Call-ID") == call_id)
         tag = sip.extract_tag(answer.header("To"))
         ack_headers = [(key, answer.header(key)) for key in ("From", "To", "Call-ID")]
-        ack_headers += [("Via", f"SIP/2.0/UDP 127.0.0.1:{source_port};branch=z9hG4bK-controlled-ack"), ("CSeq", "1 ACK")]
+        ack_headers += [("Via", f"SIP/2.0/UDP 127.0.0.1:{source_port};branch=z9hG4bK-controlled-ack"), ("CSeq", "2 ACK")]
         source.transport.sendto(sip.build_request("ACK", f"sip:transfer_b@127.0.0.1:{server_port}", ack_headers), ("127.0.0.1", server_port))
         target = f"sip:transfer_c@127.0.0.1:{server_port}"
         refer = sip.build_request("REFER", f"sip:HA@127.0.0.1:{server_port}", [
@@ -805,7 +923,7 @@ async def test_outside_refer_target_dialog_with_baresip_and_duplex_audio(registe
         await wait_for(lambda: relay.left_tx_packets >= left + 30 and relay.right_tx_packets >= right + 30)
         if lab.calls.get_session(call_id) is not None:
             bye_headers = [(key, answer.header(key)) for key in ("From", "To", "Call-ID")]
-            bye_headers += [("Via", f"SIP/2.0/UDP 127.0.0.1:{source_port};branch=z9hG4bK-controlled-bye"), ("CSeq", "2 BYE")]
+            bye_headers += [("Via", f"SIP/2.0/UDP 127.0.0.1:{source_port};branch=z9hG4bK-controlled-bye"), ("CSeq", "3 BYE")]
             source.transport.sendto(sip.build_request("BYE", f"sip:HA@127.0.0.1:{server_port}", bye_headers), ("127.0.0.1", server_port))
         await asyncio.to_thread(registered_phones[2].hangup)
         await wait_for(lambda: not lab.calls.sessions)
@@ -1121,6 +1239,9 @@ async def test_replacement_waits_for_destination_remote_media_commit(registered_
     async def blocked_update(*args):
         entered.set()
         await release.wait()
+        # The barrier pauses the current owner without replacing its identity
+        # when the delegated preparation later validates its commit.
+        monkeypatch.setattr(client, "on_media_update", update)
         return await update(*args)
 
     monkeypatch.setattr(client, "on_media_update", blocked_update)
@@ -1170,7 +1291,7 @@ async def test_replacement_waits_for_destination_remote_media_commit(registered_
 async def test_blind_transfer_service_retains_opposite_phone(
     registered_phones, trunks, transferor_index, retained_kind, first_rejected, use_leg_id,
 ):
-    """The retained SIP peer can establish its referred dialog before BYE."""
+    """The PBX routes locally while preserving the role of the retained peer."""
     from homeassistant.core import ServiceCall
     from custom_components.voip_stack import _handle_sip_transfer_service
 
@@ -1212,7 +1333,8 @@ async def test_blind_transfer_service_retains_opposite_phone(
             for peer in registered_phones:
                 peer.read()
             sessions = tuple(lab.calls.sessions.values())
-            if len(sessions) == 1 and sessions[0].call_id != original_id:
+            if (len(sessions) == 1 and set(sessions[0].endpoint_claims) == {retained_id, "transfer_c"}
+                    and ((sessions[0].call_id != original_id) if transferor_index == 0 else sessions[0] is original)):
                 replacement = sessions[0]
                 break
             await asyncio.sleep(0.01)
@@ -1234,22 +1356,34 @@ async def test_blind_transfer_service_retains_opposite_phone(
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_legacy_esp_refer_rejection_keeps_original_busy(registered_phones, trunks, monkeypatch):
-    """A peer without REFER retains its original call and destination claim."""
+async def test_internal_transfer_anchors_peer_without_refer_and_preserves_its_busy_claim(registered_phones, trunks, monkeypatch):
+    """A peer without REFER stays connected to its newly routed internal target."""
+    from unittest.mock import AsyncMock
+
     from homeassistant.core import ServiceCall
     from custom_components.voip_stack import _handle_sip_transfer_service
     from custom_components.voip_stack.core import sip
+    from custom_components.voip_stack.device_resolver import get_resolver
     from custom_components.voip_stack.roster import RosterEntry
 
     lab = trunks
     caller, second, _target = registered_phones
     legacy = lab.phones[0]
-    lab.runtime.endpoints.update("sip:bedroom0", kind=EndpointKind.ESPHOME, availability="available")
+    lab.runtime.endpoints.update("bedroom0", kind=EndpointKind.ESPHOME, availability="available")
     port = legacy.transport.get_extra_info("sockname")[1]
-    lab.roster.append(RosterEntry(
+    endpoint = lab.runtime.endpoints.get("bedroom0")
+    # Discovery must see the same real legacy peer during registration refreshes.
+    monkeypatch.setattr(get_resolver(lab.hass), "list_devices", AsyncMock(return_value=[{
+        "device_id": endpoint.device_id, "endpoint_id": endpoint.endpoint_id,
+        "name": endpoint.name, "host": "127.0.0.1", "sip_port": port,
+        "sip_transport": "udp", "sip_uri_user": endpoint.username, "managed": False,
+    }]))
+    legacy_index = next(index for index, row in enumerate(lab.roster)
+                        if row.metadata.get("endpoint_id") == endpoint.endpoint_id)
+    lab.roster[legacy_index] = RosterEntry(
         "bedroom0", sip_uri=f"sip:bedroom0@127.0.0.1:{port}",
-        metadata={"endpoint_id": "sip:bedroom0", "endpoint_kind": "esphome"},
-    ))
+        metadata={"endpoint_id": "bedroom0", "endpoint_kind": "esphome"},
+    )
     original_dispatch = legacy.datagram_received
     refers = []
 
@@ -1265,19 +1399,23 @@ async def test_legacy_esp_refer_rejection_keeps_original_busy(registered_phones,
     monkeypatch.setattr(legacy, "datagram_received", dispatch)
     await asyncio.to_thread(caller.dial, "bedroom0")
     original_id = lab.runtime.endpoints.get("transfer_a").active_call_id
-    original = lab.calls.get_session(original_id)
     result = await _handle_sip_transfer_service(ServiceCall(
         lab.hass, "voip_stack", "transfer",
         {"device_id": "transfer_a", "call_id": original_id, "destination": "transfer_c"},
     ))
-    assert not result["success"] and result["status"] == 501, result
-    assert len(refers) == 1
-    assert original.live and original.state == "in_call"
-    assert set(original.endpoint_claims) == {"transfer_a", "sip:bedroom0"}
-    assert not legacy.bye.is_set()
+    assert result["success"], result
+    assert not refers, "An internal transfer belongs to this PBX rather than the provider's REFER implementation"
+    async with asyncio.timeout(5):
+        while True:
+            sessions = tuple(lab.calls.sessions.values())
+            if len(sessions) == 1 and set(sessions[0].endpoint_claims) == {"bedroom0", "transfer_c"}:
+                current = sessions[0]
+                break
+            await asyncio.sleep(.01)
+    assert current.live and current.state == "in_call" and not legacy.bye.is_set()
     await asyncio.to_thread(second.command, "/dial bedroom0")
     await asyncio.to_thread(second.wait_for, "486 Busy Here", 5)
     assert len(legacy.invites) == 1
-    assert lab.runtime.endpoints.get("sip:bedroom0").active_call_id == original_id
-    await asyncio.to_thread(caller.hangup)
-    await asyncio.wait_for(original.terminated.wait(), 3)
+    assert lab.runtime.endpoints.get("bedroom0").active_call_id == current.call_id
+    await asyncio.to_thread(_target.hangup)
+    await asyncio.wait_for(current.terminated.wait(), 3)

@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 
 from homeassistant.exceptions import ServiceValidationError
 
-from .call_scope import call_belongs_to_endpoint
+from .call_scope import call_belongs_to_endpoint, call_endpoint_id
+from .duration_policy import resolve_service_timeout
 from .endpoint_session import CleanupStage
 from .mailbox import get_archive, message_audio_reference
 from .runtime_data import require_runtime_data
@@ -13,11 +14,11 @@ from .runtime_data import require_runtime_data
 
 def _publish_recording_state(hass, session):
     from .call_scope import call_endpoint_ids
-    from .websocket_api import _publish_ha_softphone_state
+    from .browser_phone_runtime import _publish_ha_softphone_state
     runtime = require_runtime_data(hass)
     for identity in call_endpoint_ids(runtime.sip, session.call_id):
         endpoint = runtime.endpoints.get(identity)
-        if endpoint is not None and endpoint.kind.is_softphone:
+        if endpoint is not None and endpoint.supports_ha_client:
             _publish_ha_softphone_state(hass, endpoint_id=identity)
 
 
@@ -28,7 +29,7 @@ class CallRecording:
     endpoint: object
     archive: object
     writer: object
-    max_seconds: float
+    max_seconds: float | None
     detach: object = None
     task: object = None
     stopped: asyncio.Event = field(default_factory=asyncio.Event)
@@ -95,6 +96,38 @@ class CallRecording:
             await async_wait_for_cleanup(self.task)
 
 
+def _browser_media_endpoint(runtime, session):
+    """Use the call's existing browser transport owner, never its archive owner."""
+    if (not session.live or session.owner != "ha_softphone"
+            or session.route_kind == "conference"
+            or not runtime.sip.is_generation_current(session.call_id, session.generation)):
+        return ""
+    identity = call_endpoint_id(runtime.sip, session.call_id)
+    endpoint = runtime.endpoints.get(identity)
+    if (endpoint is None or not endpoint.supports_ha_client
+            or not call_belongs_to_endpoint(runtime.sip, session.call_id, identity)):
+        return ""
+    return identity
+
+
+def bind_browser_recording(runtime, media, endpoint_id):
+    """Bind one current call recording when its canonical audio adapter opens."""
+    registry = runtime.sip
+    if registry is None:
+        return False
+    session = registry.get_session(registry.resolve_session_id(media.call_id))
+    recording = registry.resource_for(media.call_id, "recording")
+    if (session is None or recording is None or recording.session is not session
+            or recording.stopped.is_set() or media.call_token != session.token
+            or _browser_media_endpoint(runtime, session) != endpoint_id
+            or runtime.media.sessions_for("audio").get((media.call_id, endpoint_id)) is not media
+            or runtime.endpoints.get(recording.endpoint.endpoint_id) is None
+            or not call_belongs_to_endpoint(registry, session.call_id, recording.endpoint.endpoint_id)):
+        return False
+    recording.bind_media(media.observe_audio)
+    return True
+
+
 def _media_observer(runtime, session, endpoint_id):
     """Select the existing media adapter, without starting another receiver."""
     bridge = runtime.local_bridge
@@ -109,12 +142,13 @@ def _media_observer(runtime, session, endpoint_id):
     relay = runtime.sip.resource_for(session.call_id, "relay")
     if relay is not None and hasattr(relay, "observe_audio"):
         return lambda recording: relay.observe_audio(recording.capture, recording.end)
-    audio = runtime.media.sessions_for("audio").get((session.call_id, endpoint_id))
+    browser_endpoint = _browser_media_endpoint(runtime, session)
+    audio = runtime.media.sessions_for("audio").get((session.call_id, browser_endpoint))
     if audio is not None and audio.observe_audio is not None:
+        if audio.call_token != session.token:
+            raise ServiceValidationError("Call audio belongs to a previous call generation")
         return lambda recording: audio.observe_audio(recording.capture, recording.end)
-    endpoint = runtime.endpoints.get(endpoint_id)
-    if (endpoint is not None and endpoint.kind.is_softphone
-            and session.owner == "ha_softphone" and session.route_kind != "conference"):
+    if browser_endpoint:
         # The connected event can precede the browser media attachment.
         # The existing adapter binds this session-owned tap when it starts.
         return lambda _recording: None
@@ -150,9 +184,7 @@ async def async_start_recording(call):
 
 
 async def _start_recording(call, runtime, session, endpoint):
-    maximum = float(call.data.get("max_seconds", 3600))
-    if not 1 <= maximum <= 3600:
-        raise ServiceValidationError("Recording duration must be between 1 and 3600 seconds")
+    maximum = resolve_service_timeout(call.hass, "recording_timeout", call.data.get("max_seconds"))
     if session.state != "in_call" or session.owner not in {"bridge", "ha_softphone", "local_bridge"}:
         raise ServiceValidationError("Select an established conversation to record")
     if runtime.sip.resource_for(session.call_id, "recording") is not None:
@@ -160,7 +192,7 @@ async def _start_recording(call, runtime, session, endpoint):
     _media_observer(runtime, session, endpoint.endpoint_id)
     archive = await get_archive(call.hass)
     writer = await archive.begin(endpoint.endpoint_id, kind="recording", caller=session.caller)
-    recording = CallRecording(call.hass, session, endpoint, archive, writer, maximum)
+    recording = CallRecording(call.hass, session, endpoint, archive, writer, maximum if maximum else None)
     try:
         if (not runtime.sip.is_generation_current(session.call_id, session.generation)
                 or session.state != "in_call" or session.owner not in {"bridge", "ha_softphone", "local_bridge"}

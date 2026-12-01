@@ -1,10 +1,10 @@
-"""Session-owned no-answer defaults driven by existing HA call events."""
+"""Session-owned no-answer defaults applied to committed call state."""
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
 import logging
-
-from homeassistant.core import callback
 
 from .automation_routing import automation_event_type, matches_call
 from .call_deadlines import CallDeadline
@@ -12,9 +12,10 @@ from .call_state import CallPrecondition
 from .call_scope import has_ringing_destination
 from .endpoint_session import TerminationIntent
 from .inbound_routing.automation import SIP_ROUTE_DECISION_TIMEOUT
-from .phone_policy import DestinationKind
+from .phone_policy import DestinationKind, PhonePolicy
+from .ringing_policy import resolve_ringing_timeout
 from .runtime_data import registration_data, runtime_data
-from .websocket_api import CALL_EVENT
+from .const import CALL_EVENT
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -22,17 +23,8 @@ _TIMER = "deadline:phone_policy"
 _DECISION = "deadline:phone_policy_decision"
 
 
-def setup_phone_policy_events(hass, entry) -> None:
-    """Observe call events without adding polling or a second call registry."""
-
-    @callback
-    def receive(event):
-        apply_phone_policy_event(hass, dict(event.data))
-
-    entry.async_on_unload(hass.bus.async_listen(CALL_EVENT, receive))
-
-
-def apply_phone_policy_event(hass, payload: dict) -> None:
+def apply_phone_policy_state(hass, payload: dict) -> None:
+    """Arm one deadline from the committed call state, before HA delivery."""
     runtime = runtime_data(hass)
     registry = runtime.sip if runtime is not None else None
     if registry is None:
@@ -40,7 +32,7 @@ def apply_phone_policy_event(hass, payload: dict) -> None:
     session = registry.get_session(str(payload.get("call_id") or ""))
     if session is None or not session.live or session.generation != payload.get("generation"):
         return
-    if payload.get("scope") == "phone_policy":
+    if payload.get("scope") == "phone_policy" or session.metadata.get("application_ringing_owned"):
         return
     if not has_ringing_destination(session) or automation_event_type(payload) == "forwarding":
         for name in (_TIMER, _DECISION):
@@ -51,12 +43,18 @@ def apply_phone_policy_event(hass, payload: dict) -> None:
         return
     if session.route_kind in {"group", "ring", "ring_group", "conference"}:
         return
+    if (session.route_kind == "transfer"
+            and (forward := registry.task_for(session.call_id, "forward")) is not None
+            and not forward.done()):
+        # The forward task owns the target's configured answer deadline.
+        return
     endpoint_id = str(session.metadata.get("dest_endpoint_id")
                       or session.metadata.get("target_endpoint_id") or "")
     endpoint = runtime.endpoints.get(endpoint_id) if endpoint_id else runtime.endpoints.resolve(session.callee)
-    if endpoint is None:
+    if endpoint is None and session.owner not in {"router", "ha_softphone", "automation"}:
         return
-    target = (endpoint.endpoint_id, session.callee)
+    target_id = endpoint.endpoint_id if endpoint is not None else ""
+    target = (target_id, session.callee)
     if session.metadata.get("phone_policy_ringing_target") == target:
         return
     for name in (_TIMER, _DECISION):
@@ -66,18 +64,20 @@ def apply_phone_policy_event(hass, payload: dict) -> None:
     # Snapshot even an unset rule, so a later settings edit cannot affect a
     # call that was already ringing before that edit.
     session.metadata["phone_policy_ringing_target"] = target
-    policy = endpoint.policy
-    if policy.ringing_timeout is None:
+    policy = endpoint.policy if endpoint is not None else PhonePolicy()
+    timeout = resolve_ringing_timeout(runtime.transport_config, account=endpoint,
+        override=session.metadata.get("route_ringing_timeout"))
+    if timeout is None:
         return
     token, owner, callee = session.token, session.owner, session.callee
 
     def current():
         candidate = registry.get_session(token.call_id, generation=token.generation)
         if (candidate is not session or not session.live or session.owner != owner
-                or not has_ringing_destination(session, endpoint.endpoint_id) or session.callee != callee):
+                or not has_ringing_destination(session, target_id) or session.callee != callee):
             return False
         destination_id = registry.bridge_link_for(token.call_id)
-        client = registry.sip_client_for(destination_id) if destination_id else None
+        client = registry.sip_client_for(destination_id or token.call_id)
         if client is not None and client.dialog is not None:
             # A final SIP answer wins even while the bridge prepares media.
             # Provisional SDP lives in early_dialogs, not this confirmed dialog.
@@ -89,14 +89,14 @@ def apply_phone_policy_event(hass, payload: dict) -> None:
         if not current() or not precondition.matches(session) or context is None or context.sequence != sequence:
             return
         destination = policy.no_answer
-        if destination.kind is DestinationKind.HANGUP:
+        if destination is None or destination.kind is DestinationKind.HANGUP:
             registry.request_termination(
                 token.call_id, TerminationIntent("no_answer", public_state="idle", response_status=480),
                 generation=token.generation,
             )
             return
         target_endpoint = runtime.endpoints.get(destination.target)
-        target_name = target_endpoint.name if target_endpoint is not None else destination.target
+        target_name = target_endpoint.username if target_endpoint is not None else destination.target
         if destination.kind is DestinationKind.VOICEMAIL:
             target_name = f"voicemail.{destination.target}"
         try:
@@ -128,10 +128,10 @@ def apply_phone_policy_event(hass, payload: dict) -> None:
         sequence = context.sequence
         precondition = CallPrecondition.capture(session)
         event = {**payload, "scope": "phone_policy", "event_type": "ringing_timeout_requested",
-                 "reason": "no_answer", "sequence": sequence, "timeout": policy.ringing_timeout}
+                 "reason": "no_answer", "sequence": sequence, "timeout": timeout}
         interested = any(
-            matches_call(event, options)
-            and (options.get("for") is None or options["for"].total_seconds() <= policy.ringing_timeout)
+            matches_call(event, options, hass=hass)
+            and (options.get("for") is None or options["for"].total_seconds() <= timeout)
             for options in registration_data(hass).unanswered_trigger_filters.values()
         )
         hass.bus.async_fire(CALL_EVENT, event, context=registry.ha_context(token.call_id))
@@ -142,7 +142,7 @@ def apply_phone_policy_event(hass, payload: dict) -> None:
             commit(sequence, precondition)
 
     deadline = CallDeadline(registry, session, f"{_TIMER}:{session.call_id}", expired)
-    deadline.arm(hass.loop, policy.ringing_timeout)
+    deadline.arm(hass.loop, timeout)
 
 
 def phone_failure_destination(endpoint, status):
@@ -156,39 +156,60 @@ def phone_failure_destination(endpoint, status):
     return None
 
 
-def dispatch_phone_failure(hass, session, endpoint, destination):
+def dispatch_phone_failure(hass, session, endpoint, destination, *, on_failure="terminate",
+                           failed_forward: asyncio.Task | None = None,
+                           restore_source: Callable[[], Awaitable[bool]] | None = None):
     """Continue the retained caller after one failed destination leg.
 
     The SIP watcher returns before the shared forwarder retires that watcher.
     The new work remains a task of the same session and generation.
     """
     if (destination is None or destination.kind is DestinationKind.HANGUP
-            or session is None or not session.live or session.state == 'in_call'
+            or session is None or not session.live
             or session.route_kind in {'group', 'ring', 'ring_group', 'conference'}):
+        return False
+    if session.state == 'in_call' and failed_forward is None:
+        return False
+    registry = runtime_data(hass).sip
+    if session.state == 'in_call' and not (
+        session.owner == 'router' and session.route_kind == 'transfer'
+        and registry.task_for(session.call_id, 'forward') is failed_forward
+        and failed_forward is asyncio.current_task() and not failed_forward.done()
+        and endpoint is not None
+        and session.metadata.get('dest_endpoint_id') == endpoint.endpoint_id
+    ):
         return False
     key = (endpoint.endpoint_id, destination.kind.value, destination.target)
     attempted = tuple(session.metadata.get('phone_failure_routes', ()))
     if key in attempted or len(attempted) >= 8:
         return False
     session.metadata['phone_failure_routes'] = (*attempted, key)
-    registry = runtime_data(hass).sip
     token, owner, state = session.token, session.owner, session.state
     async def forward():
         if not registry.is_generation_current(token.call_id, token.generation) or session.owner != owner or session.state != state:
             return
+        current_owner, current_state = owner, state
         target_endpoint = runtime_data(hass).endpoints.get(destination.target)
-        target = target_endpoint.name if target_endpoint is not None else destination.target
+        target = target_endpoint.username if target_endpoint is not None else destination.target
         if destination.kind is DestinationKind.VOICEMAIL:
             target = f'voicemail.{destination.target}'
         try:
+            if restore_source is not None:
+                if not await restore_source():
+                    return
+                if not session.live or not registry.is_generation_current(token.call_id, token.generation):
+                    return
+                current_owner, current_state = session.owner, session.state
             context = registry.event_context(token.call_id)
-            await registry.forward_call(call_id=token.call_id, destination=target,
+            task = await registry.forward_call(call_id=token.call_id, destination=target,
                                         expected_state=context.state if context else '',
                                         expected_sequence=context.sequence if context else 0,
-                                        on_failure='terminate')
+                                        on_failure=on_failure)
+            if task is not None:
+                from .forward_plan import await_forward_result
+                return await await_forward_result(task)
         except Exception:
             _LOGGER.exception('Phone failure route failed call_id=%s', token.call_id)
-            if session.live and session.owner == owner and session.state == state:
+            if session.live and session.owner == current_owner and session.state == current_state:
                 registry.request_termination(token.call_id, TerminationIntent('route_failed'), generation=token.generation)
-    session.create_task(forward(), name='phone-failure-route')
-    return True
+    return session.create_task(forward(), name=f'phone-failure-route:{len(attempted)}')

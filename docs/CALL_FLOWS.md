@@ -19,8 +19,10 @@ Every call has these layers:
 - SIP identity: URI users provide stable routes, quoted display names preserve
   human names, and RFC 4916 can report the selected callee after answer.
 
-Incoming caller text always comes from the standard SIP `From` identity. The
-phonebook helps route the call but does not rename the caller. If an endpoint
+An incoming call shows the SIP `From` display name when the peer supplies one.
+If the name is absent or repeats the calling number, a unique phonebook match
+supplies the name. An unmatched number keeps its original spelling, including
+a leading `+`. Anonymous and privacy-marked calls keep their SIP presentation. If an endpoint
 answers a call that was dialed by extension, its canonical name can be returned
 in a connected-identity UPDATE after the initial ACK.
 
@@ -58,8 +60,8 @@ session, HA returns `486 Busy Here`.
 ## HA/Card to ESP
 
 1. The card sends `voip_stack.call` with the selected target.
-2. HA resolves the target from `sensor.voip_phonebook`.
-3. If the target is an ESP, HA creates a SIP client leg to the ESP.
+2. HA resolves the target from the canonical directory. The phonebook sensor is a diagnostic projection.
+3. For a SIP account, HA uses its current registered Contact bindings and configured call policy.
 4. The HA softphone state moves to `calling`.
 5. If the ESP rings, HA state becomes `remote_ringing`.
 6. If the ESP answers, HA state becomes `in_call`.
@@ -69,7 +71,7 @@ session, HA returns `486 Busy Here`.
 The card does not decide routing and does not filter the phonebook. It displays
 the central roster and mirrors HA softphone state.
 
-![Home Assistant calling an ESP endpoint](images/call-from-home-assistant-to-esp.gif)
+See the [historical recording of Home Assistant calling an ESP endpoint](https://github.com/n-IA-hane/esphome-intercom/blob/ded4014ab83e1c73333b377e867490450afaa24b/docs/images/call-from-home-assistant-to-esp.gif).
 
 ## ESP mirror card to target
 
@@ -113,28 +115,35 @@ Unexpected log shape:
 - `SIP route requested ...` for ordinary registered endpoint calls. That means
   the call left the canonical dial plan and went into the automation fallback.
 
-![SIP bridge across transport boundaries](images/cross-transport-bridge.gif)
+See the [historical recording of a SIP bridge across transport boundaries](https://github.com/n-IA-hane/esphome-intercom/blob/ded4014ab83e1c73333b377e867490450afaa24b/docs/images/cross-transport-bridge.gif).
 
 ## Unknown or unregistered caller
 
-1. Any SIP peer with network reachability sends INVITE to the ESP or HA
-   listener; no phonebook or registration lookup is used as a source allowlist.
-2. The receiver validates the SIP transaction, Request-URI, current busy/DND
-   state and SDP media.
-3. A directly addressed idle ESP rings when media is compatible. HA resolves
-   the destination using the same dial plan used for registered callers.
-4. The call proceeds or receives the normal routing/media/status response.
+1. The listener validates the request transaction and determines its admission
+   path before allocating a new call.
+2. HA identifies a configured trunk, a current locally owned SIP leg or an
+   account authenticated by SIP Digest. A network-reachable unknown peer does
+   not gain access through the destination phonebook.
+3. An ESP checks its recognized PBX bindings. A direct peer requires the
+   explicit `registration.accept_direct_calls` option.
+4. An admitted request proceeds through destination routing, busy/DND checks
+   and SDP negotiation. An idle direct ESP rings for manual answer when its
+   configured direct-call policy and media contract permit the call.
 
-The HA registrar authenticates REGISTER and publishes the endpoint's current
-Contact. It does not make registered accounts the only callers HA or an ESP can
-receive. Use network policy when an installation needs that restriction.
+Registration publishes reachability. Admission determines whether a new
+request may use it. See the [architecture](ARCHITECTURE.md) and
+[registered ESP accounts](ESP_REGISTRATION.md) for the current owners.
 
 ## In-dialog hold or media update
 
 1. A call is already established with its original negotiated media.
 2. One peer sends an in-dialog INVITE or UPDATE carrying an SDP offer.
-3. An ESP endpoint returns `488 Not Acceptable Here`; its original dialog and
-   RTP selection remain active.
+3. An ESP endpoint rejects changes to its established audio contract with
+   `488 Not Acceptable Here`, but can accept compatible video add/remove or
+   direction changes through its existing media owner. Active video retargets
+   and incompatible formats remain rejected. Use the
+   [compatibility table](ARCHITECTURE.md#in-dialog-media-compatibility) for the
+   exact scope; a rejected offer preserves the original dialog and media.
 4. An HA-owned dialog validates the offer against the live media owner. A
    compatible audio change or direction/hold/resume update is answered and
    committed once without rerunning the dial plan or creating a second call.
@@ -224,71 +233,66 @@ except itself.
 
 1. Caller dials an external number or a contact with `number`.
 2. HA checks that no internal `extension` owns that target.
-3. HA requires a registered trunk.
+3. HA requires the selected trunk to be enabled and ready: a current
+   registration for a registered trunk, or an active runtime with configured
+   trusted networks for a static trunk.
 4. HA creates a trunk SIP client leg and a relay.
 5. RTP is relayed between local caller and trunk endpoint.
 
-If trunk is not registered, HA rejects with `trunk_unavailable`.
+If the selected trunk is unavailable, HA rejects with `trunk_unavailable`.
+There is no implicit fallback to another provider. See [SIP trunks](SIP_TRUNK.md).
 
-## Trunk inbound: direct mode
+## Trunk inbound
 
-1. A provider or PBX sends an INVITE to the registered HA trunk account.
-2. HA replaces the provider Request-URI with the configured inbound default
-   target.
-3. With automation routing disabled, HA resolves that target immediately
-   through the phonebook.
-4. The result can ring HA, bridge to an ESP or registered phone, join a ring or
-   conference group, or start the configured Assist destination.
+1. A provider or PBX sends an INVITE through its configured registered or
+   static trunk. Static ingress must match the configured trusted sources.
+2. HA applies the existing DID and called-address routing rules, then selects
+   the named trunk's configured inbound destination when needed.
+3. An applicable routing automation can select a different destination through
+   the normal bounded decision window.
+4. The result can ring an account or registered phone, join a group or queue,
+   call Assist, or reach an Automation contact.
 5. HA negotiates and bridges the source and destination media legs when the
    route needs a bridge.
 
-There is no DTMF collection and no pre-answer delay in Direct mode.
-
-## Trunk inbound: DTMF mode
-
-1. HA answers the trunk leg with its negotiated audio, telephone-event and,
-   when offered and enabled, compatible video formats. Video sockets are
-   pre-bound before the answer.
-2. HA collects RTP telephone-event and SIP INFO digits for the configured
-   timeout.
-3. Explicit digits are resolved only as canonical phonebook extensions.
-4. A valid extension routes to its entry. An HA browser phone inherits the
-   pre-bound video sockets; an audio-only target releases them. An unknown
-   explicit extension ends as `route_not_found`, releases every reservation
-   and never falls back to another destination.
-5. If the caller enters no digits, HA follows the configured default target.
-
-The initial extension digits are route selection, not established-call DTMF
-events. Once a bridged call is connected, later negotiated keys are published
-as individual `dtmf` occurrences without interrupting media.
+The trunk has no implicit pre-answer digit collector. An Automation contact
+can answer with a greeting and run [an explicit keypad menu](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu).
+Its input action owns the total wait, inter-digit timeout and end key; forwarding
+keeps the existing logical call. Once connected, later negotiated keys remain
+ordinary in-call DTMF events without restarting initial routing.
 
 ## Optional automation decision
 
-Automation routing is an experimental, independently configurable override.
-It is disabled by default.
+Use the native VoIP Stack routing triggers for new automations; their matching
+filters can enable the decision window without the legacy event-routing
+option. See the [automation cookbook](AUTOMATION_DIALPLAN.md). The older
+event-based override remains a separately configurable compatibility path and
+is disabled by default.
 
-When enabled, HA publishes one `route_requested` occurrence and waits up to
-1.5 seconds for a decision:
+When the dispatcher admits an applicable override, HA publishes one
+`route_requested` occurrence and waits up to 1.5 seconds for a decision:
 
-- before the default route in Direct mode;
-- before the no-digits fallback in DTMF mode.
-
-Explicit DTMF extensions never enter this decision path. If no automation
-acts, the original phonebook decision continues. A forward action moves the
+The decision occurs before the configured destination when the ingress and
+matching policy admit the override. If no automation acts, the original
+phonebook decision continues. A forward action moves the
 same logical source call and does not create a second inbound call.
 
-The public surface is the `route_requested` type on
+The legacy public surface is the `route_requested` type on
 `event.voip_stack_call`, consumed through Home Assistant's native
 `event.received` trigger. Raw event-bus messages are integration plumbing, not
 a second automation API.
 
-The decision point is not expected for:
+The dispatcher does not open this window for every target or group. In
+particular, the legacy path does not open it for:
 
 - registered endpoint calling another roster target;
 - HA/card calling a roster target;
 - ESP calling a known roster target;
-- an explicit DTMF extension;
-- any inbound call while automation routing is disabled.
+- an inbound call without an enabled legacy option or matching native override.
+
+A matching native routing trigger can admit a registered caller to the window;
+registration alone is not a universal exclusion. Trusted-ingress checks and
+the earlier DID, called-address and routing branches still apply.
 
 ## Unanswered HA forward
 

@@ -18,6 +18,7 @@ from .endpoint_session import (
     TerminationIntent,
 )
 from .automation_routing import CALL_EVENT_SCHEMA_VERSION
+from .inbound_identity import INBOUND_IDENTITY_KEYS, identity_fields
 from .media_reservation import release_media_reservation
 from .session_cleanup import async_cleanup_sip_runtime, async_wait_for_cleanup
 
@@ -55,6 +56,7 @@ _EVENT_IDENTITY_KEYS = (
     "endpoint_id", "source_endpoint_id", "dest_endpoint_id", "target_endpoint_id",
     "device_id", "source_device_id", "dest_device_id", "target_device_id",
     "ingress", "origin",
+    *INBOUND_IDENTITY_KEYS, "outbound_trunk_id",
 )
 
 
@@ -87,6 +89,7 @@ class CallRuntimeApi:
             context.sequence += 1
         if state == "in_call" and not context.connected_at:
             context.connected_at = time.monotonic()
+            context.connected_at_epoch = time.time()
         if state in TERMINAL_STATES and context.connected_at and context.duration_seconds is None:
             context.duration_seconds = max(
                 0, round(time.monotonic() - context.connected_at)
@@ -99,7 +102,9 @@ class CallRuntimeApi:
         fields = {
             key: metadata[key]
             for key in _EVENT_IDENTITY_KEYS
-            if metadata.get(key) not in (None, "")
+            if key in metadata and (
+                key in INBOUND_IDENTITY_KEYS or metadata[key] not in (None, "")
+            )
         }
         participants = {
             str(fields[key]).strip()
@@ -220,6 +225,7 @@ class CallRuntimeApi:
             self.upsert(call_id, state="connecting", owner="router")
 
         self._set_artifact(call_id, "pending_route", route)
+        self.remember_invite_identity(call_id, route.get("invite"))
 
     def take_pending_route(self, call_id: str) -> dict[str, Any] | None:
         """Detach route state from its authoritative call generation."""
@@ -230,8 +236,24 @@ class CallRuntimeApi:
         """Attach an INVITE to the sole current call owner."""
 
         self._set_artifact(call_id, "pending_invite", invite)
+        self.remember_invite_identity(call_id, invite)
+
+    def remember_invite_identity(self, call_id: str, invite: Any) -> None:
+        """Retain the first ingress identity while routing changes destinations."""
         session = self.get_session(call_id)
         if session is not None:
+            if getattr(invite, "received_via_trunk", False):
+                session.metadata.setdefault("ingress", "trunk")
+                session.metadata.setdefault("origin", "trunk")
+            if (getattr(invite, "authenticated_username", "")
+                    and not getattr(invite, "received_via_trunk", False)
+                    and not getattr(invite, "identified_source_endpoint_id", "")):
+                session.metadata.setdefault("registration_only_caller", invite.authenticated_username)
+            for key, value in identity_fields(invite).items():
+                if value or (
+                    getattr(invite, "received_via_trunk", False) and hasattr(invite, key)
+                ):
+                    session.metadata.setdefault(key, value)
             inbound = str(getattr(invite, "trunk_id", "") or "")
             outbound = str(getattr(invite, "outbound_trunk_id", "") or "")
             if inbound:
@@ -250,6 +272,7 @@ class CallRuntimeApi:
         call_id = session.call_id
         self._remember_terminated(call_id, generation=session.generation)
         context = session.event_context
+        context.terminal_identity_fields = self._event_identity_fields(session.metadata, session.endpoint_claims)
         terminal_endpoints = set(
             self._event_identity_fields(session.metadata, session.endpoint_claims).get(
                 "participant_endpoint_ids", ()
@@ -427,7 +450,7 @@ class CallRuntimeApi:
             generation = terminal[0] if terminal is not None else 0
             phase = SessionPhase.TERMINATED.value
             owner = "terminal"
-            metadata = {}
+            metadata = context.terminal_identity_fields
         else:
             context = session.event_context
             revision = session.revision
@@ -454,7 +477,7 @@ class CallRuntimeApi:
         fields.update(
             self._event_identity_fields(
                 metadata,
-                session.endpoint_claims if session is not None else (),
+                session.endpoint_claims if session is not None else context.terminal_endpoint_ids,
             )
         )
         return fields
@@ -492,6 +515,8 @@ class CallRuntimeApi:
         if session is None:
             session = self.ensure_session(call_id, event_only=True)
         context = session.event_context
+        if str(action or "").strip() in {"forward", "bridge"}:
+            context.route_hops += 1
         context.route_history.append(
             {
                 "action": str(action or "").strip(),
@@ -577,7 +602,7 @@ class CallRuntimeApi:
                 continue
             if directory is not None and hasattr(directory, "get"):
                 endpoint = directory.get(candidate)
-                if endpoint is None or not endpoint.kind.is_softphone:
+                if endpoint is None or not endpoint.supports_ha_client:
                     continue
             endpoint_id = candidate
             break
@@ -1218,32 +1243,45 @@ class CallRuntimeApi:
                 count += 1
         return count
 
-    def snapshot(self) -> dict[str, Any]:
-        pending_routes = dict(self.artifact_items("pending_route"))
-        pending_invites = dict(self.artifact_items("pending_invite"))
-        preanswered = self.resources_snapshot("preanswered")
-        media = self.resources_snapshot("softphone_media")
-        bridges = self.bridge_links_snapshot()
-        claims = self.endpoint_claims_snapshot()
+    def snapshot(self, *, call_ids: Iterable[str] | None = None) -> dict[str, Any]:
+        """Describe the registry, optionally limited to existing call owners."""
+        scope = None if call_ids is None else frozenset(call_ids)
+        identities = None if scope is None else scope | frozenset(
+            identity for call_id in scope if (session := self.sessions.get(call_id)) is not None
+            for leg in session.legs.values() for identity in (leg.leg_id, leg.sip_call_id)
+            if identity
+        )
+
+        def scoped(items):
+            return {key: value for key, value in dict(items).items()
+                    if identities is None or key in identities or self.resolve_session_id(key) in scope}
+
+        sessions = scoped(self.sessions)
+        pending_routes = scoped(self.artifact_items("pending_route"))
+        pending_invites = scoped(self.artifact_items("pending_invite"))
+        preanswered = scoped(self.resources_snapshot("preanswered"))
+        media = scoped(self.resources_snapshot("softphone_media"))
+        bridges = scoped(self.bridge_links_snapshot())
+        claims = scoped(self.endpoint_claims_snapshot())
         resource_counts = {
-            "sessions": len(self.sessions),
-            "legs": sum(len(session.legs) for session in self.sessions.values()),
+            "sessions": len(sessions),
+            "legs": sum(len(session.legs) for session in sessions.values()),
             "pending_routes": len(pending_routes),
             "pending_invites": len(pending_invites),
             "preanswered": len(preanswered),
             "softphone_media": len(media),
-            "sip_clients": len(self.sip_clients_snapshot()),
-            "client_watchers": len(self.client_watchers_snapshot()),
-            "relays": len(self.relays_snapshot()),
+            "sip_clients": len(scoped(self.sip_clients_snapshot())),
+            "client_watchers": len(scoped(self.client_watchers_snapshot())),
+            "relays": len(scoped(self.relays_snapshot())),
             "bridges": len(bridges),
             "endpoint_claims": sum(len(item) for item in claims.values()),
         }
         return {
-            "sessions": len(self.sessions),
-            "active_sessions": self.active_count(),
-            "terminated_calls": len(self.terminated_call_ids),
+            "sessions": len(sessions),
+            "active_sessions": sum(session.live for session in sessions.values()) if scope is not None else self.active_count(),
+            "terminated_calls": 0 if scope is not None else len(self.terminated_call_ids),
             "resource_counts": resource_counts,
-            "call_ids": sorted(self.sessions),
+            "call_ids": sorted(sessions),
             "pending_call_ids": sorted(pending_invites),
             "media_call_ids": sorted(media),
             "bridge_call_ids": sorted(bridges),

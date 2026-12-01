@@ -13,6 +13,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from .support.module_loader import load_voip_stack_module
+
+legacy_pcm_compatibility = load_voip_stack_module("peer_media_profile").legacy_pcm_compatibility
+PhonePolicy = load_voip_stack_module("phone_policy").PhonePolicy
+initialize_duration_config = load_voip_stack_module("duration_config").initialize_duration_config
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "custom_components" / "voip_stack" / "softphone_originate.py"
@@ -67,6 +73,7 @@ class _OfflinePolicy(Enum):
 
 @pytest.fixture
 def softphone_originate(monkeypatch):
+    session_contract = load_voip_stack_module("endpoint_session")
     package_name = "voip_stack_softphone_originate_test"
     package = types.ModuleType(package_name)
     package.__path__ = [str(MODULE.parent)]
@@ -82,8 +89,16 @@ def softphone_originate(monkeypatch):
     monkeypatch.setitem(sys.modules, "homeassistant", homeassistant)
     monkeypatch.setitem(sys.modules, "homeassistant.core", core)
     monkeypatch.setitem(sys.modules, "homeassistant.exceptions", exceptions)
+    helpers = types.ModuleType("homeassistant.helpers")
+    helpers.__path__ = []
+    devices = types.ModuleType("homeassistant.helpers.device_registry")
+    monkeypatch.setitem(sys.modules, helpers.__name__, helpers)
+    monkeypatch.setitem(sys.modules, devices.__name__, devices)
 
     dependencies = {
+        # Transport-fork policy is qualified with the real HA runtime separately.
+        "account_dialing": {"account_dial_decision": lambda _hass, decision: decision},
+        "directory_runtime": {"routing_snapshot": lambda runtime: list(runtime.directory.snapshot())},
         "entity_identity": {"phonebook_state": lambda hass: hass.states.get("sensor.voip_phonebook")},
         "trunk_selection": {
             "select_call_trunk": lambda hass, **_kwargs: SimpleNamespace(
@@ -101,17 +116,12 @@ def softphone_originate(monkeypatch):
         "audio_format": {"HA_TRUNK_AUDIO_FORMATS": []},
         "authorization": {"async_require_service_admin": AsyncMock()},
             "config": {
-                "transport_config": Mock(return_value={}),
+                "transport_config": Mock(return_value=initialize_duration_config({})),
                 "trunk_config": Mock(return_value={}),
                 "trunk_enabled": Mock(return_value=False),
-                "trunk_identity_uri": lambda cfg: (
-                    f"sip:{cfg['trunk_username']}@"
-                    f"{cfg.get('trunk_domain') or cfg.get('trunk_server')}"
-                ),
-                "trunk_leg_identity": lambda cfg, fallback="": str(
-                    cfg.get("trunk_username") or fallback
-                ).strip(),
+                "normalized_trunk_config": Mock(),
             },
+        "trunk_config": {"trunk_subentries": Mock()},
         "const": {
             "CONF_SIP_VIDEO": "sip_video",
             "CONF_TRUNK_AUTH_USERNAME": "trunk_auth_username",
@@ -133,22 +143,20 @@ def softphone_originate(monkeypatch):
         },
         "endpoint_termination": {"EndpointTerminationHandler": Mock()},
         "endpoint_session": {
-            "TerminationInitiator": SimpleNamespace(
-                LOCAL_USER="local_user",
-                RUNTIME="runtime",
-            )
+            "TerminationInitiator": session_contract.TerminationInitiator,
+            "TerminationIntent": session_contract.TerminationIntent,
         },
         "endpoint_registry": {
             "EndpointBusyError": type("EndpointBusyError", (Exception,), {})
         },
         "endpoint_routing": {
+            "EndpointRouteResolver": lambda hass, _ip, _port, **options: SimpleNamespace(
+                route=lambda target, entries: module.ha_router_decision(hass, target, entries, **options)),
             "ha_router_decision": Mock(),
+            "peer_video_codec": lambda _peer, entry: getattr(entry, "metadata", {}).get("sip_video_codec")
+                or ("" if getattr(entry, "metadata", {}).get("capabilities") else None),
             "device_formats": Mock(return_value=[]),
             "roster_entry_formats": Mock(return_value=[]),
-            "sip_target_audio_profile": Mock(return_value=([], [])),
-            "sip_target_rtp_audio_profile": Mock(return_value=None),
-            "sip_target_has_unspecified_audio": Mock(return_value=False),
-            "supports_directional_audio_payloads": Mock(return_value=False),
         },
         "esphome_actions": {
             "async_call_action": AsyncMock(),
@@ -198,6 +206,9 @@ def softphone_originate(monkeypatch):
             "sip_registrar": lambda hass: hass.data.get("voip_stack", {}).get(
                 "sip_registrar"
             ),
+            "sip_endpoint_manager": lambda hass: hass.data.get("voip_stack", {}).get(
+                "sip_endpoint_manager"
+            ),
             "sip_trunk": lambda hass: hass.data.get("voip_stack", {}).get(
                 "sip_trunk"
             ),
@@ -213,11 +224,9 @@ def softphone_originate(monkeypatch):
             "uri_transport": Mock(),
         },
         "softphone_commands": {"bind_service_call_controller": Mock()},
-        "websocket_api": {
-            "_fire_call_event": Mock(),
-            "_ha_softphone_store": Mock(return_value={}),
-            "_set_ha_softphone_call_state": Mock(),
-        },
+        "call_events": {"fire_call_event": Mock()},
+        "browser_phone_data": {"_ha_softphone_store": Mock(return_value={})},
+        "browser_phone_runtime": {"_set_ha_softphone_call_state": Mock()},
         "roster": {"parse_roster_json": Mock(return_value=[])},
         "sip": {"parse_sip_uri": Mock()},
         "sip_client": {"SIP_TIMER_B": 32.0, "SipCallClient": object},
@@ -232,10 +241,39 @@ def softphone_originate(monkeypatch):
             setattr(dependency, key, value)
         monkeypatch.setitem(sys.modules, dependency.__name__, dependency)
 
+    def production_module(name, filename):
+        fullname = f'{package_name}.{name}'
+        spec = importlib.util.spec_from_file_location(fullname, MODULE.parent / filename)
+        value = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, fullname, value)
+        spec.loader.exec_module(value)
+        return value
+
+    roster_contract = production_module('roster_contract', 'roster.py')
+    roster_adapter = sys.modules[f'{package_name}.roster']
+    for name in ('RosterEntry', 'RosterError', 'find_entry', 'normalize_roster_key', 'duplicate_numeric_extensions', 'entry_matches_extension'):
+        setattr(roster_adapter, name, getattr(roster_contract, name))
+    router_contract = production_module('router_contract', 'router.py')
+    sys.modules[f'{package_name}.router'].RouteDecision = router_contract.RouteDecision
+    sys.modules[f'{package_name}.config'].assist_config = lambda _hass: {}
+    runtime_adapter = sys.modules[f'{package_name}.runtime_data']
+    runtime_adapter.preferred_browser_phone = lambda _hass: None
+    runtime_adapter.runtime_data = lambda hass: getattr(hass, 'runtime', None)
+    store_adapter = types.ModuleType(f'{package_name}.store')
+    store_adapter.manual_roster_entries = lambda _hass: []
+    store_adapter.config_entry = Mock()
+    monkeypatch.setitem(sys.modules, store_adapter.__name__, store_adapter)
+    trunk_contract = production_module("trunk_selection_contract", "trunk_selection.py")
+    sys.modules[f"{package_name}.trunk_selection"].trunk_destination_uri = trunk_contract.trunk_destination_uri
+    routing_contract = production_module('routing_contract', 'endpoint_routing.py')
+    routing_adapter = sys.modules[f'{package_name}.endpoint_routing']
+    routing_adapter.sip_target_rtp_audio_profile = routing_contract.sip_target_rtp_audio_profile
+    routing_adapter.peer_video_codec = routing_contract.peer_video_codec
+
     call_projection = sys.modules[f"{package_name}.call_projection"]
 
     def publish_phone_projection(hass, session, endpoint_id, **details) -> bool:
-        sys.modules[f"{package_name}.websocket_api"]._set_ha_softphone_call_state(
+        sys.modules[f"{package_name}.browser_phone_runtime"]._set_ha_softphone_call_state(
             hass,
             session.state,
             endpoint_id=endpoint_id,
@@ -258,53 +296,18 @@ def softphone_originate(monkeypatch):
 
 
 def _call(hass, **data):
+    if not hasattr(hass, "runtime"):
+        hass.runtime = SimpleNamespace()
+    if not hasattr(hass.runtime, "directory"):
+        hass.runtime.directory = SimpleNamespace(snapshot=lambda: ())
+    if not hasattr(hass.runtime, "endpoints"):
+        hass.runtime.endpoints = SimpleNamespace(get=lambda _identity: None, by_username=lambda _username: None)
     return SimpleNamespace(hass=hass, data=data, context=object())
 
 
-def test_provider_leg_uses_trunk_account_identity(softphone_originate) -> None:
-    assert (
-        softphone_originate._trunk_leg_identity(
-            {"trunk_username": "+41440000000"},
-            "Kitchen tablet",
-        )
-        == "+41440000000"
-    )
-
-
-def test_direct_leg_preserves_local_display_name(softphone_originate) -> None:
-    assert softphone_originate._trunk_leg_identity({}, "Kitchen tablet") == (
-        "Kitchen tablet"
-    )
-
-
-def test_provider_identity_uri_uses_logical_domain(softphone_originate) -> None:
-    assert (
-        softphone_originate._trunk_identity_uri(
-            {
-                "trunk_username": "+41440000000",
-                "trunk_domain": "voip.example",
-                "trunk_server": "registrar.example",
-            },
-        )
-        == "sip:+41440000000@voip.example"
-    )
-
-
-def test_provider_identity_uri_falls_back_to_server(softphone_originate) -> None:
-    assert (
-        softphone_originate._trunk_identity_uri(
-            {
-                "trunk_username": "427",
-                "trunk_domain": "",
-                "trunk_server": "pbx.example",
-            },
-        )
-        == "sip:427@pbx.example"
-    )
-
-
+@pytest.mark.parametrize("camera", [False, True])
 def test_browser_to_browser_uses_local_bridge_before_network(
-    softphone_originate,
+    softphone_originate, camera,
 ) -> None:
     hass = SimpleNamespace(
         data={"voip_stack": {}},
@@ -319,10 +322,11 @@ def test_browser_to_browser_uses_local_bridge_before_network(
         supports=Mock(return_value=True),
     )
     destination_endpoint = SimpleNamespace(endpoint_id="test", name="Test")
-    route = SimpleNamespace(action=_RouteAction.ANSWER_HA, entry=object(), reason=None)
+    route = sys.modules[f"{softphone_originate.__package__}.router"].RouteDecision(
+        action=_RouteAction.ANSWER_HA, entry=object(), reason=None)
     softphone_originate._require_phone_service_control = AsyncMock()
     softphone_originate._get_transport_config = Mock(
-        return_value={"video_camera_send": True}
+        return_value=initialize_duration_config({"video_camera_send": True})
     )
     softphone_originate.ha_router_decision = Mock(return_value=route)
     softphone_originate._async_resolve_browser_destination = AsyncMock(
@@ -338,7 +342,8 @@ def test_browser_to_browser_uses_local_bridge_before_network(
         hass,
         destination="Test",
         media_client_id="browser-casa",
-        send_video=True,
+        send_video=camera,
+        receive_video=True,
     )
 
     asyncio.run(
@@ -354,7 +359,7 @@ def test_browser_to_browser_uses_local_bridge_before_network(
         "casa",
         "test",
         request_video=True,
-        enable_caller_video_send=True,
+        enable_caller_video_send=camera,
         caller_owner_id="browser-casa",
         context=call.context,
     )
@@ -374,7 +379,7 @@ def test_offline_browser_phone_remains_a_local_ringing_destination(
     )
     endpoint_registry = SimpleNamespace(get=Mock(return_value=destination))
     hass = SimpleNamespace(data={"voip_stack": {"endpoint_registry": endpoint_registry}})
-    route = SimpleNamespace(
+    route = sys.modules[f"{softphone_originate.__package__}.router"].RouteDecision(
         action=_RouteAction.ANSWER_HA,
         entry=SimpleNamespace(metadata={"endpoint_id": "casa"}),
     )
@@ -404,7 +409,8 @@ def test_offline_browser_phone_remains_a_local_ringing_destination(
         ('dahua', False, True, True, 'sip_account', False, True, 'audio_only'),
         ('', True, True, True, 'esphome', False, True, 'audio_only'),
         ('', True, True, True, 'esphome', True, True, 'sendrecv_mode1'),
-        ('dahua', False, True, True, 'esphome', True, True, 'recvonly_mode1'),
+        # Diagnostic device kind cannot override an explicit peer profile.
+        ('dahua', False, True, True, 'esphome', True, True, 'recvonly_mode0'),
         ('dahua', False, True, True, '', True, False, 'recvonly_mode0'),
         ('', True, True, True, '', True, False, 'recvonly_mode1'),
     ],
@@ -420,7 +426,8 @@ def test_outgoing_peer_video_offer_respects_camera_and_capabilities(
         availability=_Availability.AVAILABLE,
         supports=lambda capability: source_video if capability == 'video' else True,
     )
-    metadata = {'sip_profile': profile, 'sip_video_codec': video_codec, 'registered': True}
+    metadata = {'sip_profile': profile, 'sip_video_codec': video_codec if peer_video else '',
+                'registered': True, 'capabilities': ['audio', 'dtmf'] + (['video'] if peer_video else [])}
     if kind:
         metadata['endpoint_kind'] = kind
         metadata['endpoint_id'] = 'destination'
@@ -434,12 +441,13 @@ def test_outgoing_peer_video_offer_respects_camera_and_capabilities(
         states=SimpleNamespace(get=lambda _: None),
     )
     entry = SimpleNamespace(metadata=metadata, sip_uri='sip:door@192.0.2.10', display_name='Door')
-    route = SimpleNamespace(action=_RouteAction.DIRECT, reason=None, entry=entry, sip_uri=entry.sip_uri)
+    route = sys.modules[f"{module.__package__}.router"].RouteDecision(
+        action=_RouteAction.DIRECT, reason=None, entry=entry, sip_uri=entry.sip_uri)
     module.ha_router_decision = Mock(return_value=route)
     module._async_resolve_browser_destination = AsyncMock(return_value=(route, 'Door', None))
-    module._get_transport_config = Mock(return_value={
+    module._get_transport_config = Mock(return_value=initialize_duration_config({
         'sip_port': 5060, 'sip_video': global_video, 'video_camera_send': camera_allowed,
-    })
+    }))
     module.reserve_sip_video_media = Mock(return_value=(SimpleNamespace(ports=(40000, 40002)), object(), object()))
     captured = {}
     class OfferCaptured(Exception):
@@ -450,7 +458,7 @@ def test_outgoing_peer_video_offer_respects_camera_and_capabilities(
     sys.modules[f'{module.__package__}.sip_client'].SipCallClient = capture
     with pytest.raises(OfferCaptured):
         asyncio.run(module.async_originate_browser_call(
-            _call(hass, destination='Door', send_video=camera),
+            _call(hass, destination='Door', send_video=camera, receive_video=True),
             endpoint_id='caller', browser_endpoint=endpoint,
         ))
     if expected == 'audio_only':
@@ -482,8 +490,8 @@ def test_restricted_browser_rejects_trunk_before_call_start(softphone_originate,
     module = softphone_originate
     hass = SimpleNamespace(data={"voip_stack": {}}, states=SimpleNamespace(get=lambda _: None))
     source = SimpleNamespace(endpoint_id="caller", device_id="browser", availability=_Availability.AVAILABLE)
-    route = SimpleNamespace(action=action, sip_uri=uri, entry=None, reason=None)
-    module._get_transport_config = Mock(return_value={"external_call_blocked_endpoints": ["caller"]})
+    route = sys.modules[f"{module.__package__}.router"].RouteDecision(action=action, sip_uri=uri, entry=None, reason=None)
+    module._get_transport_config = Mock(return_value=initialize_duration_config({"external_call_blocked_endpoints": ["caller"]}))
     sys.modules[f"{module.__package__}.config"].trunk_config = Mock(return_value={"trunk_server": "provider.example"})
     hass.runtime = SimpleNamespace(trunk_configs={}, trunk_config=sys.modules[f"{module.__package__}.config"].trunk_config(hass), sip=None)
     module.ha_router_decision = Mock(return_value=route)
@@ -506,6 +514,7 @@ def test_static_dahua_contact_builds_full_offer_for_direct_and_trunk(
     module = softphone_originate
     endpoint = SimpleNamespace(
         endpoint_id="caller", device_id="browser", sip_uri_user="browser",
+        username="browser", policy=PhonePolicy(),
         availability=_Availability.AVAILABLE, supports=lambda _cap: True,
     )
     hass = SimpleNamespace(
@@ -514,13 +523,13 @@ def test_static_dahua_contact_builds_full_offer_for_direct_and_trunk(
     )
     metadata = {"sip_profile": "dahua", "dahua_audio": audio_choice}
     entry = SimpleNamespace(metadata=metadata, sip_uri="" if via_trunk else "sip:8001@192.0.2.10", display_name="Door")
-    route = SimpleNamespace(
+    route = sys.modules[f"{module.__package__}.router"].RouteDecision(
         action=_RouteAction.TRUNK if via_trunk else _RouteAction.DIRECT,
         reason=None, entry=entry, sip_uri=entry.sip_uri, target="8001",
     )
     module.ha_router_decision = Mock(return_value=route)
     module._async_resolve_browser_destination = AsyncMock(return_value=(route, "8001", None))
-    module._get_transport_config = Mock(return_value={"sip_port": 5060, "sip_video": True, "video_camera_send": True})
+    module._get_transport_config = Mock(return_value=initialize_duration_config({"sip_port": 5060, "sip_video": True, "video_camera_send": True}))
     sys.modules[f"{module.__package__}.config"].trunk_config = Mock(return_value={
         "trunk_server": "pbx.example.test", "trunk_port": 5060, "trunk_transport": "udp", "trunk_username": "ha",
     })
@@ -538,24 +547,26 @@ def test_static_dahua_contact_builds_full_offer_for_direct_and_trunk(
     sys.modules[f"{module.__package__}.sip_client"].SipCallClient = capture
     with pytest.raises(OfferCaptured):
         asyncio.run(module.async_originate_browser_call(
-            _call(hass, destination="8001", send_video=False), endpoint_id="caller", browser_endpoint=endpoint,
+            _call(hass, destination="8001", send_video=False, receive_video=True), endpoint_id="caller", browser_endpoint=endpoint,
         ))
     assert captured["include_dahua_pcm"] is expect_pcm
-    assert captured["include_common_codecs"] is True
-    assert captured["supported_send_rtp_formats"] is None
-    assert captured["supported_recv_rtp_formats"] is None
-    assert {fmt.frame_ms for fmt in captured["supported_send_formats"]} == {20}
+    assert captured["supported_send_rtp_formats"]
+    assert captured["supported_recv_rtp_formats"]
+    assert any(fmt.sample_rate == 16000 and fmt.frame_ms == 20
+               for fmt in captured["supported_send_formats"])
     assert captured["peer_user_agent"] == ""  # No fabricated registration/User-Agent.
     media = importlib.import_module(f"{module.__package__}.core.sdp")
     offer = media.build_offer_directional(
         captured["local_ip"], captured["local_ip"], captured["local_rtp_port"],
         captured["supported_send_formats"], captured["supported_recv_formats"],
+        send_rtp_formats=captured["supported_send_rtp_formats"],
+        recv_rtp_formats=captured["supported_recv_rtp_formats"],
         include_common_codecs=captured["include_common_codecs"],
-        include_dahua_pcm=captured["include_dahua_pcm"],
+        compatibility=legacy_pcm_compatibility(captured["include_dahua_pcm"]),
         video_port=captured["local_video_rtp_port"], video_formats=captured["video_formats"],
         video_direction=captured["video_direction"],
     )
-    audio = media.offered_pcm_formats(offer, allow_dahua_pcm=True)
+    audio = media.offered_pcm_formats(offer, optional_mappings=legacy_pcm_compatibility(True).optional_mappings)
     assert any(fmt.encoding == "PCMU" for fmt in audio)
     assert any(fmt.encoding == "PCMA" for fmt in audio)
     assert any(fmt.encoding == "L16" and fmt.sample_rate == 16000 for fmt in audio)
@@ -572,16 +583,18 @@ def test_trunk_video_reception_is_independent_from_camera_capture(softphone_orig
     module = softphone_originate
     endpoint = SimpleNamespace(
         endpoint_id="caller", device_id="browser", sip_uri_user="browser",
+        username="browser", policy=PhonePolicy(),
         availability=_Availability.AVAILABLE, supports=lambda _cap: True,
     )
     hass = SimpleNamespace(
         data={"voip_stack": {"sip_trunk": SimpleNamespace(ready=True)}},
         states=SimpleNamespace(get=lambda _: None),
     )
-    route = SimpleNamespace(action=_RouteAction.TRUNK, reason=None, entry=None, sip_uri="", target="441234567890")
+    route = sys.modules[f"{module.__package__}.router"].RouteDecision(
+        action=_RouteAction.TRUNK, reason=None, entry=None, sip_uri="", target="441234567890")
     module.ha_router_decision = Mock(return_value=route)
     module._async_resolve_browser_destination = AsyncMock(return_value=(route, route.target, None))
-    module._get_transport_config = Mock(return_value={"sip_port": 5060, "sip_video": True, "video_camera_send": True})
+    module._get_transport_config = Mock(return_value=initialize_duration_config({"sip_port": 5060, "sip_video": True, "video_camera_send": True}))
     sys.modules[f"{module.__package__}.config"].trunk_config = Mock(return_value={"trunk_server": "pbx.example.test", "trunk_port": 5060, "trunk_transport": "udp", "trunk_username": "ha", "trunk_video_codecs": ["H264"] if allow_video else []})
     module._trunk_enabled = Mock(return_value=True)
     module.reserve_sip_video_media = Mock(return_value=(SimpleNamespace(ports=(40000, 40002)), object(), object()))
@@ -597,37 +610,33 @@ def test_trunk_video_reception_is_independent_from_camera_capture(softphone_orig
     sys.modules[f"{module.__package__}.sip_client"].SipCallClient = capture
     with pytest.raises(OfferCaptured):
         asyncio.run(module.async_originate_browser_call(
-            _call(hass, destination=route.target, send_video=False), endpoint_id="caller", browser_endpoint=endpoint,
+            _call(hass, destination=route.target, send_video=False, receive_video=True), endpoint_id="caller", browser_endpoint=endpoint,
         ))
     assert bool(captured["video_formats"]) is allow_video
     assert captured["local_video_rtp_port"] == (40002 if allow_video else 0)
-    assert captured["video_direction"] == "recvonly"
+    assert captured["video_direction"] == ("recvonly" if allow_video else "inactive")
     assert captured["include_dahua_pcm"] is False
-    assert {fmt.frame_ms for fmt in captured["supported_send_formats"]} == {20}
+    assert captured["supported_send_rtp_formats"]
+    assert captured["supported_recv_rtp_formats"]
+    assert any(fmt.sample_rate == 16000 and fmt.frame_ms == 20
+               for fmt in captured["supported_send_formats"])
     if not allow_video:
         module.reserve_sip_video_media.assert_not_called()
 
 
 @pytest.mark.parametrize("action", [_RouteAction.ASSIST, _RouteAction.AUTOMATION, _RouteAction.VOICEMAIL, _RouteAction.PARKING])
 def test_every_local_application_uses_configured_pbx_listener_without_phonebook_hack(softphone_originate, action):
-    from dataclasses import dataclass
     import importlib
 
     module = softphone_originate
-    @dataclass
-    class Decision:
-        action: object
-        target: str = "application"
-        sip_uri: str = ""
-        entry: object = None
-        reason: object = None
-    route = Decision(action, entry=SimpleNamespace(display_name="Application", metadata={}, sip_uri=""))
+    route = sys.modules[f"{module.__package__}.router"].RouteDecision(
+        action, target="application", entry=SimpleNamespace(display_name="Application", metadata={}, sip_uri=""))
     hass = SimpleNamespace(data={"voip_stack": {}}, states=SimpleNamespace(get=lambda _: None))
     endpoint = SimpleNamespace(endpoint_id="caller", device_id="browser", sip_uri_user="browser",
                                availability=_Availability.AVAILABLE, supports=lambda _: False)
     module.ha_router_decision = Mock(return_value=route)
     module._async_resolve_browser_destination = AsyncMock(return_value=(route, route.target, None))
-    module._get_transport_config = Mock(return_value={"sip_port": 15060})
+    module._get_transport_config = Mock(return_value=initialize_duration_config({"sip_port": 15060}))
     core = importlib.import_module(f"{module.__package__}.core.sip")
     original = core.parse_sip_uri
     class Resolved(Exception):

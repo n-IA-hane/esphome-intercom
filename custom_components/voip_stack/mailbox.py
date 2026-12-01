@@ -11,10 +11,11 @@ from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
 from .core.media_archive import ArchiveError, MediaArchive
+from .mailbox_config import initial_mailbox_settings
+from .media_paths import archive_path
 from .phone_config import phone_subentry_by_endpoint_id, update_phone_subentry
-from .phone_endpoint import EndpointKind
 from .runtime_data import require_runtime_data
-from .service_endpoints import async_require_phone_service_control
+from .service_endpoints import async_require_phone_service_control, resolve_service_phone
 from .store import config_entry
 
 CONF_ESPHOME_MAILBOXES = "esphome_mailboxes"
@@ -22,10 +23,9 @@ EVENT_VOICEMAIL_RECEIVED = "voip_stack_voicemail_received"
 EVENT_VOICEMAIL_CHANGED = "voip_stack_voicemail_changed"
 
 
-def archive_path(hass):
-    directories = hass.config.media_dirs
-    directory = directories.get("local") or next(iter(directories.values()), None)
-    return Path(directory) / "voip_stack" if directory else None
+def mailbox_display_name(endpoint):
+    """Keep the mailbox service distinct from its owning phone."""
+    return f"Voicemail: {endpoint.name}" if endpoint is not None else "Voicemail"
 
 
 def mailbox_settings(hass, endpoint_id: str) -> dict:
@@ -35,7 +35,7 @@ def mailbox_settings(hass, endpoint_id: str) -> dict:
     record = phone_subentry_by_endpoint_id(entry, endpoint_id)
     if record is not None:
         return dict(record.data.get("voicemail", {}))
-    return dict(entry.data.get(CONF_ESPHOME_MAILBOXES, {}).get(endpoint_id, {}))
+    return {}
 
 
 def _pin_hash(pin: str) -> str:
@@ -72,6 +72,10 @@ async def get_archive(hass) -> MediaArchive:
                 await archive.close()
                 raise ServiceValidationError("VoIP Stack stopped while opening the media archive")
             owner.adopt_component("media_archive", archive, closer=archive.close)
+            from .repairs import async_sync_archive_record_issues
+            from .store import config_entry
+
+            await async_sync_archive_record_issues(hass, config_entry(hass), archive.recovery_faults)
         return archive
 
 
@@ -88,7 +92,7 @@ def message_audio_reference(hass, archive, message):
 
 async def selected_mailbox(call: ServiceCall, selector: str):
     runtime = require_runtime_data(call.hass)
-    endpoint = runtime.endpoints.by_device_id(selector) or runtime.endpoints.resolve(selector)
+    endpoint = resolve_service_phone(runtime.endpoints, selector, allow_internal=True, hass=call.hass)
     if endpoint is None:
         raise ServiceValidationError("Select an existing phone mailbox")
     await async_require_phone_service_control(call.hass, call, endpoint=endpoint)
@@ -103,10 +107,17 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
     if call.data.get("enabled") is False:
         await async_remove_mailbox(call.hass, endpoint.endpoint_id)
         return
-    settings = mailbox_settings(call.hass, endpoint.endpoint_id)
+    record = phone_subentry_by_endpoint_id(entry, endpoint.endpoint_id)
+    if record is None:
+        raise ServiceValidationError("Phone configuration is unavailable")
+    settings = dict(record.data.get("voicemail", {}))
     for key in ("enabled", "max_seconds"):
         if key in call.data:
             settings[key] = call.data[key]
+    try:
+        settings = initial_mailbox_settings(settings)
+    except ValueError as error:
+        raise ServiceValidationError(str(error)) from error
     if call.data.get("clear_greeting"):
         settings["greeting_media"] = ""
     elif "greeting_media" in call.data:
@@ -134,11 +145,7 @@ async def async_set_voicemail_settings(call: ServiceCall) -> None:
         if route_namespace_conflicts(candidate_mailbox_routes=mailbox_route_aliases(candidate),
                                      existing=(*existing, *contact_dicts(entry))):
             raise ServiceValidationError("A mailbox address conflicts with an existing phone, contact or group")
-    if endpoint.kind is EndpointKind.ESPHOME:
-        mailboxes = dict(entry.data.get(CONF_ESPHOME_MAILBOXES, {}))
-        mailboxes[endpoint.endpoint_id] = settings
-        call.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_ESPHOME_MAILBOXES: mailboxes})
-    elif not update_phone_subentry(call.hass, entry, endpoint.endpoint_id, {"voicemail": settings}):
+    if not update_phone_subentry(call.hass, entry, endpoint.endpoint_id, {"voicemail": settings}):
         if phone_subentry_by_endpoint_id(entry, endpoint.endpoint_id) is None:
             raise ServiceValidationError("Phone configuration is unavailable")
     if settings.get("enabled"):
@@ -172,7 +179,7 @@ def resolve_mailbox_route(hass, target: str, entries, *, source_endpoint_id=""):
         return RouteDecision(RouteAction.REJECT, target=raw, status=480, reason=RouteReason.TARGET_UNREACHABLE)
     if mode == "access" and endpoint is None:
         return RouteDecision(RouteAction.REJECT, target=raw, status=404, reason=RouteReason.ROUTE_NOT_FOUND)
-    entry = RosterEntry(raw, name=f"Voicemail: {endpoint.name}" if endpoint else "Voicemail",
+    entry = RosterEntry(raw, name=mailbox_display_name(endpoint),
                         metadata={"mailbox_endpoint_id": endpoint.endpoint_id if endpoint else "",
                                   "mailbox_mode": mode})
     return RouteDecision(RouteAction.VOICEMAIL, target=raw, entry=entry, reason=RouteReason.EXPLICIT_ROUTE)
@@ -232,10 +239,6 @@ async def _remove_mailbox(hass, endpoint_id):
     if archive is not None:
         await archive.remove_mailbox(endpoint_id)
     entry = config_entry(hass)
-    if entry is not None and endpoint_id in entry.data.get(CONF_ESPHOME_MAILBOXES, {}):
-        settings = dict(entry.data[CONF_ESPHOME_MAILBOXES])
-        settings.pop(endpoint_id)
-        hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_ESPHOME_MAILBOXES: settings})
     if entry is not None and phone_subentry_by_endpoint_id(entry, endpoint_id) is not None:
         update_phone_subentry(hass, entry, endpoint_id, {"voicemail": {}})
     hass.bus.async_fire(EVENT_VOICEMAIL_CHANGED, {"endpoint_id": endpoint_id, "removed": True})
@@ -244,39 +247,31 @@ async def _remove_mailbox(hass, endpoint_id):
 async def async_setup_mailboxes(hass, entry):
     """Observe persistent ownership and publish state without an idle polling task."""
     from homeassistant.core import callback
-    from homeassistant.helpers.device_registry import EVENT_DEVICE_REGISTRY_UPDATED
-    from .endpoint_lifecycle import create_runtime_task
     runtime = require_runtime_data(hass)
 
     @callback
     def changed(event):
-        from .websocket_api import _publish_ha_softphone_state, _ha_softphone_store
+        from .browser_phone_runtime import _publish_ha_softphone_state
+        from .browser_phone_data import _ha_softphone_store
 
         endpoint = runtime.endpoints.get(str(event.data.get("endpoint_id") or ""))
-        if endpoint is not None and endpoint.kind.is_softphone:
+        if endpoint is not None and endpoint.supports_ha_client:
             _ha_softphone_store(hass, endpoint.endpoint_id)["voicemail"] = mailbox_snapshot(hass, endpoint.endpoint_id)
             _publish_ha_softphone_state(hass, endpoint_id=endpoint.endpoint_id)
 
-    @callback
-    def device_removed(event):
-        if event.data.get("action") != "remove":
-            return
-        endpoint = runtime.endpoints.by_device_id(event.data["device_id"])
-        if endpoint is not None and endpoint.kind is EndpointKind.ESPHOME:
-            create_runtime_task(hass, async_remove_mailbox(hass, endpoint.endpoint_id))
-
     entry.async_on_unload(hass.bus.async_listen(EVENT_VOICEMAIL_CHANGED, changed))
-    entry.async_on_unload(hass.bus.async_listen(EVENT_DEVICE_REGISTRY_UPDATED, device_removed))
+    from .esphome_provisioning import setup_provisioning
+    setup_provisioning(hass, entry)
     await async_refresh_mailbox_state(hass)
 
 
 async def async_remove_entry_mailboxes(hass, entry):
     """Remove this entry's mailboxes after normal integration shutdown."""
-    from .phone_config import phone_subentries
+    from .phone_config import phone_endpoint_id, phone_subentries
     from .session_cleanup import async_wait_for_cleanup
 
     path = archive_path(hass)
-    identities = {str(item.data.get("endpoint_id") or "") for item in phone_subentries(entry)}
+    identities = {phone_endpoint_id(item) for item in phone_subentries(entry)}
     identities.update(entry.data.get(CONF_ESPHOME_MAILBOXES, {}))
     identities.discard("")
     if path is None or not identities:
@@ -301,16 +296,16 @@ async def async_remove_entry_mailboxes(hass, entry):
 
 async def async_refresh_mailbox_state(hass):
     from .phone_config import phone_subentries
-    from .websocket_api import _publish_ha_softphone_state, _ha_softphone_store
+    from .browser_phone_runtime import _publish_ha_softphone_state
+    from .browser_phone_data import _ha_softphone_store
 
     runtime = require_runtime_data(hass)
     if runtime.sip is None:
         return
     entry = config_entry(hass)
-    if entry is not None and (any(item.get("enabled") for item in entry.data.get(CONF_ESPHOME_MAILBOXES, {}).values())
-            or any(child.data.get("voicemail", {}).get("enabled") for child in phone_subentries(entry))):
+    if entry is not None and any(child.data.get("voicemail", {}).get("enabled") for child in phone_subentries(entry)):
         await get_archive(hass)
     for endpoint in runtime.endpoints.endpoints:
-        if endpoint.kind.is_softphone:
+        if endpoint.supports_ha_client:
             _ha_softphone_store(hass, endpoint.endpoint_id)["voicemail"] = mailbox_snapshot(hass, endpoint.endpoint_id)
             _publish_ha_softphone_state(hass, endpoint_id=endpoint.endpoint_id)

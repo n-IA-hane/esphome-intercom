@@ -6,21 +6,23 @@ import asyncio
 import contextlib
 from dataclasses import dataclass
 import logging
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from .core import sdp
 from .core.audio_format import AudioFormat
 from .session_cleanup import async_wait_for_cleanup
+from .sip_tcp_server import SipTcpServer
 from .sip_listener import (
     InfoHandler,
     ApplicationRequestRouter,
     InviteHandler,
+    InviteAuthorizer,
     OfferlessInviteHandler,
     MediaUpdateHandler,
     RequestHandler,
     ReferHandler,
     RegisterHandler,
-    SipTcpServer,
+    SipUdpEndpoint,
     SipInvite,
     SipUdpServer,
     TerminateHandler,
@@ -28,6 +30,9 @@ from .sip_listener import (
 
 
 _LOGGER = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from .sip_client import SipDialog
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,17 +57,23 @@ class PreparedEndpointVideoReinvite:
     """Locally accepted offer awaiting the bridge-wide commit decision."""
 
     endpoint: Any
-    call_id: str
-    previous: SipInvite
-    candidate: SipInvite
+    call_id: str | None
+    previous: SipInvite | SipDialog
+    candidate: SipInvite | SipDialog
     committed: bool = False
+    previous_video_direction: str | None = None
+    video_offer_formats_for_restore: (
+        Callable[[tuple[sdp.RtpVideoFormat, ...]], tuple[sdp.RtpVideoFormat, ...]] | None
+    ) = None
 
     def commit(self) -> bool:
         if self.committed:
             return True
-        self.committed = self.endpoint.commit_prepared_reinvite(
-            self.call_id, self.previous, self.candidate
+        args = (
+            (self.previous, self.candidate) if self.call_id is None
+            else (self.call_id, self.previous, self.candidate)
         )
+        self.committed = self.endpoint.commit_prepared_reinvite(*args)
         return self.committed
 
     async def restore(
@@ -70,12 +81,25 @@ class PreparedEndpointVideoReinvite:
         *,
         local_video_rtp_port: int,
         video_formats: tuple[sdp.RtpVideoFormat, ...],
+        video_direction: str | None = None,
     ) -> bool:
         """Compensate an accepted offer with the previous video topology."""
 
+        if self.call_id is None:
+            kwargs = ({"video_offer_formats": self.video_offer_formats_for_restore}
+                if self.video_offer_formats_for_restore is not None else {})
+            restored = await self.endpoint.restore_prepared_reinvite(
+                self.previous, self.candidate, **kwargs,
+            )
+            return restored is not None
         if not self.commit():
             return False
+        active = self.endpoint.active_dialogs.get(self.call_id)
+        if active is None or active.invite is not self.candidate:
+            return False
         restoring_video = self.previous.video_format is not None
+        if self.video_offer_formats_for_restore is not None:
+            video_formats = self.video_offer_formats_for_restore(video_formats)
         restored = await self.endpoint.async_prepare_video_reinvite(
             self.call_id,
             local_video_rtp_port=(
@@ -83,7 +107,8 @@ class PreparedEndpointVideoReinvite:
             ),
             video_formats=video_formats,
             video_direction=(
-                self.previous.video_format.direction
+                video_direction or self.previous_video_direction
+                or sdp.local_direction_for_remote(self.previous.video_format.direction)
                 if restoring_video
                 else "inactive"
             ),
@@ -119,6 +144,9 @@ class SipEndpointManager:
         on_invite: InviteHandler,
         on_offerless_invite: OfferlessInviteHandler | None = None,
         codec_policy_resolver=None,
+        codec_policy=None,
+        invite_identity_resolver=None,
+        invite_authorizer: InviteAuthorizer | None = None,
         on_terminated: TerminateHandler | None = None,
         on_register: RegisterHandler | None = None,
         on_info: InfoHandler | None = None,
@@ -143,6 +171,9 @@ class SipEndpointManager:
         self.on_invite = on_invite
         self.on_offerless_invite = on_offerless_invite
         self.codec_policy_resolver = codec_policy_resolver
+        self.codec_policy = codec_policy
+        self.invite_identity_resolver = invite_identity_resolver
+        self.invite_authorizer = invite_authorizer
         self.on_terminated = on_terminated
         self.on_register = on_register
         self.on_info = on_info
@@ -213,6 +244,9 @@ class SipEndpointManager:
                     on_invite=self.on_invite,
                     on_offerless_invite=self.on_offerless_invite,
                     codec_policy_resolver=self.codec_policy_resolver,
+                    codec_policy=self.codec_policy,
+                    invite_identity_resolver=self.invite_identity_resolver,
+                    invite_authorizer=self.invite_authorizer,
                     on_terminated=self.on_terminated,
                     on_register=self.on_register,
                     on_info=self.on_info,
@@ -229,6 +263,7 @@ class SipEndpointManager:
 
             if self.tcp_enabled:
                 tcp = SipTcpServer(
+                    endpoint_factory=SipUdpEndpoint,
                     host=self.host,
                     port=self.port,
                     local_ip=self.local_ip,
@@ -239,6 +274,9 @@ class SipEndpointManager:
                     on_invite=self.on_invite,
                     on_offerless_invite=self.on_offerless_invite,
                     codec_policy_resolver=self.codec_policy_resolver,
+                    codec_policy=self.codec_policy,
+                    invite_identity_resolver=self.invite_identity_resolver,
+                    invite_authorizer=self.invite_authorizer,
                     on_terminated=self.on_terminated,
                     on_register=self.on_register,
                     on_info=self.on_info,
@@ -258,6 +296,10 @@ class SipEndpointManager:
                 return False
             self.udp_server = udp
             self.tcp_server = tcp
+            if udp is not None and udp.endpoint is not None and tcp is not None:
+                udp.endpoint.application_tcp_endpoint = tcp.endpoint
+                if tcp.endpoint is not None:
+                    tcp.endpoint.application_udp_endpoint = udp.endpoint
             published = True
             transports = "+".join(
                 name
@@ -349,6 +391,7 @@ class SipEndpointManager:
         decline_reason: str = "",
         connected_identity_name: str = "",
         connected_identity_user: str = "",
+        media_contract=None,
     ) -> bool:
         preferred = self.server_for_pending_call(call_id)
         candidates = [preferred] if preferred is not None else self.servers
@@ -362,6 +405,7 @@ class SipEndpointManager:
                 decline_reason=decline_reason,
                 connected_identity_name=connected_identity_name,
                 connected_identity_user=connected_identity_user,
+                media_contract=media_contract,
             ):
                 return True
         return False
@@ -427,13 +471,22 @@ class SipEndpointManager:
             if dialog is None or dialog.invite is None:
                 continue
             previous = dialog.invite
+            local_description = (
+                getattr(dialog, "local_sdp_body", "")
+                or getattr(dialog, "answer_sdp", "")
+            )
+            local_video = (
+                sdp.parse_video_sdp(local_description)
+                if previous.video_format is not None and local_description else None
+            )
             candidate = await endpoint.async_prepare_video_reinvite(
                 call_id, **kwargs
             )
             if candidate is None:
                 return None
             return PreparedEndpointVideoReinvite(
-                endpoint, call_id, previous, candidate
+                endpoint, call_id, previous, candidate,
+                previous_video_direction=(str(local_video["direction"]) if local_video else None),
             )
         return None
 
@@ -478,15 +531,44 @@ class SipEndpointManager:
             return bool(callable(request) and await request(call_id))
         return False
 
-    async def async_send_dtmf_info(self, call_id: str, digit: str) -> bool:
+    def _contact_endpoint(self, transport):
+        if transport.upper() not in {"UDP", "TCP"}:
+            return None
+        server = self.tcp_server if transport.upper() == "TCP" else self.udp_server
+        return getattr(server, "endpoint", None)
+
+    async def async_options(self, uri: str, addr: tuple[str, int], transport: str, *, timeout: float = 3.0):
+        """Use the listener transport, including an already registered TCP flow."""
+        endpoint = self._contact_endpoint(transport)
+        return await endpoint.async_options(uri, addr, timeout=timeout) if endpoint is not None else None
+
+    async def async_snom_check_sync(self, uri, addr, transport, *, active, on_sent, timeout=3.0):
+        """Ask one registered flow to re-read its settings, without requesting a reboot."""
+        endpoint = self._contact_endpoint(transport)
+        if endpoint is None:
+            return None
+        return await endpoint.async_contact_request("NOTIFY", uri, addr,
+            headers=(("Event", "check-sync;reboot=false"), ("Subscription-State", "terminated")),
+            timeout=timeout, active=active, on_sent=on_sent)
+
+    async def async_send_dtmf_info(self, call_id: str, digit: str, *, duration_ms=160) -> bool:
         """Send DTMF INFO through the transport owning an inbound dialog."""
 
         for endpoint in self._dialog_endpoints():
             if call_id not in endpoint.active_dialogs:
                 continue
             send = getattr(endpoint, "send_dtmf_info", None)
-            return bool(callable(send) and await send(call_id, digit))
+            return bool(callable(send) and await send(call_id, digit, duration_ms=duration_ms))
         return False
+
+    async def async_update_connected_identity(
+        self, call_id: str, name: str, uri: str, *, expected_key=None, is_current=None,
+    ) -> bool:
+        """Use the sole inbound dialog owner for an RFC 4916 UPDATE."""
+        owners = [endpoint for endpoint in self._dialog_endpoints()
+                  if endpoint.dialog_key(call_id) is not None]
+        return bool(len(owners) == 1 and await owners[0].async_update_connected_identity(
+            call_id, name, uri, expected_key=expected_key, is_current=is_current))
 
     async def acquire_replacement_dialog(self, replaces):
         matches = [endpoint for endpoint in self._dialog_endpoints()
@@ -503,11 +585,36 @@ class SipEndpointManager:
                    if (invite := endpoint.invite_for_call(call_id)) is not None]
         return matches[0] if len(matches) == 1 else None
 
+    def peer_offer_for_call(self, call_id):
+        owners = [endpoint for endpoint in self._dialog_endpoints()
+                  if endpoint.invite_for_call(call_id) is not None]
+        return owners[0].peer_offer_for_call(call_id) if len(owners) == 1 else None
+
+    def local_sdp_for_call(self, call_id):
+        """Read the local description from the one existing dialog owner."""
+        dialogs = [dialog for endpoint in self._dialog_endpoints()
+                   if (dialog := endpoint.active_dialogs.get(call_id)) is not None]
+        return (dialogs[0].local_sdp_body or dialogs[0].answer_sdp) if len(dialogs) == 1 else ""
+
     def dialog_key(self, call_id):
         for endpoint in self._dialog_endpoints():
             if (key := endpoint.dialog_key(call_id)) is not None:
                 return key
         return None
+
+    def authenticated_refer_principal(self, call_id, flow):
+        """Read one existing UAS owner's authenticated flow principal."""
+        owners = [endpoint for endpoint in self._dialog_endpoints()
+                  if endpoint.dialog_key(call_id) is not None]
+        return owners[0].authenticated_refer_principal(call_id, flow) if len(owners) == 1 else ""
+
+    def refer_operation_for(self, call_id):
+        return next((task for endpoint in self._dialog_endpoints()
+                     if (task := endpoint.refer_operation_for(call_id)) is not None), None)
+
+    def observe_refer_operation(self, call_id, task):
+        owners = [endpoint for endpoint in self._dialog_endpoints() if endpoint.dialog_key(call_id) is not None]
+        return len(owners) == 1 and owners[0].observe_refer_operation(call_id, task)
 
     def local_uri_for_call(self, call_id: str) -> str:
         for endpoint in self._dialog_endpoints():

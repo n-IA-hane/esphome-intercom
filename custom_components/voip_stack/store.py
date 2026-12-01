@@ -8,14 +8,15 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
 
-from .const import CONF_SIP_ACCOUNTS, DOMAIN
+from .const import DOMAIN
 from .runtime_data import sip_registrar
 
 _LOGGER = logging.getLogger(__name__)
 
 
 def config_entry(hass: HomeAssistant) -> ConfigEntry | None:
-    return next(iter(hass.config_entries.async_entries(DOMAIN)), None)
+    return next((entry for entry in hass.config_entries.async_entries(DOMAIN)
+                 if getattr(entry, "source", None) != "ignore"), None)
 
 
 def sip_account_dicts(hass: HomeAssistant) -> list[dict]:
@@ -24,15 +25,7 @@ def sip_account_dicts(hass: HomeAssistant) -> list[dict]:
         return []
     from .phone_config import sip_account_dicts_from_subentries
 
-    configured = sip_account_dicts_from_subentries(entry)
-    if configured:
-        return configured
-    # Read compatibility for entries which have not reached migration setup.
-    return [
-        dict(item)
-        for item in entry.data.get(CONF_SIP_ACCOUNTS, [])
-        if isinstance(item, dict)
-    ]
+    return sip_account_dicts_from_subentries(entry)
 
 
 def sip_accounts(hass: HomeAssistant):
@@ -91,7 +84,6 @@ def store_manual_roster_entries(hass: HomeAssistant, entries) -> None:
     from .contact_config import replace_contacts
 
     replace_contacts(hass, entry, payload)
-    hass.data.setdefault(DOMAIN, {})["manual_roster_entries"] = contacts
 
 
 def update_sip_accounts(hass: HomeAssistant, accounts: list[dict]) -> None:

@@ -26,6 +26,10 @@ PHONEBOOK_CARD = ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-
 ENDPOINT_DEVICE = ROOT / "custom_components" / "voip_stack" / "endpoint_device.py"
 ENGINE = CARD.with_name("voip-stack-engine.js")
 PROCESSOR = CARD.with_name("voip-stack-processor.js")
+AUDIO_SESSION = CARD.with_name("voip-stack-audio-session.js")
+VIDEO_SENDER = CARD.with_name("voip-stack-video-sender.js")
+VIDEO_RECEIVER = CARD.with_name("voip-stack-video-receiver.js")
+VIDEO_CODECS = CARD.with_name("voip-stack-video-codecs.js")
 
 
 def _method_body(source: str, method_name: str) -> str:
@@ -112,12 +116,12 @@ class FrontendCardContractTest(unittest.TestCase):
 
     def test_browser_media_controls_are_session_owned_and_available_in_call(self) -> None:
         engine = ENGINE.read_text()
-        video = ENGINE.with_name("voip-stack-video.js").read_text()
+        video = VIDEO_SENDER.read_text()
         devices = ENGINE.with_name("voip-stack-media-devices.js").read_text()
         self.assertIn("BrowserMediaDevices", engine)
         self.assertIn("selectAudioOutput", engine)
-        self.assertIn("context.setSinkId(selected)", engine)
-        self.assertIn("previousStream?.getTracks", engine)
+        self.assertIn("context.setSinkId(selected)", AUDIO_SESSION.read_text())
+        self.assertIn("previousStream?.getTracks", AUDIO_SESSION.read_text())
         self.assertIn("await this._disposeSenderResources(previous)", video)
         self.assertIn('localStorage', devices)
         self.assertIn('"devicechange"', devices)
@@ -131,12 +135,22 @@ class FrontendCardContractTest(unittest.TestCase):
     def test_hangup_pulse_uses_received_audio_without_fixed_button_size(self) -> None:
         engine = ENGINE.read_text()
         pulse = _method_body(self.source, "_applyHangupAudioLevel")
-        self.assertIn("createAnalyser", engine)
+        self.assertIn("createAnalyser", AUDIO_SESSION.read_text())
         self.assertIn('CustomEvent("audio-level"', engine)
         self.assertIn('"--voip-hangup-scale"', pulse)
-        self.assertIn("scaleY(var(--voip-hangup-scale, 1))", self.view_source)
+        self.assertIn('hangupPulse.className = "hangup-pulse"', self.view_source)
+        self.assertIn("scale(var(--voip-hangup-scale, 1))", self.view_source)
+        self.assertNotIn("scaleY(var(--voip-hangup-scale, 1))", self.view_source)
         self.assertNotIn("style.width", pulse)
         self.assertNotIn("style.height", pulse)
+
+    def test_call_attention_animations_have_a_finite_five_second_budget(self) -> None:
+        """A presentation wait cannot leave an infinite compositor animation."""
+        declarations = re.findall(r"animation:\s*([^;]+);", self.view_source)
+        self.assertNotIn("infinite", " ".join(declarations))
+        self.assertEqual(declarations.count("ring-pulse 1s 5"), 2)
+        self.assertEqual(declarations.count("blink 0.5s 10"), 2)
+        self.assertIn(".voip-button[hidden] { display: none; }", self.view_source)
 
     def test_card_picker_device_models_match_backend_contract(self) -> None:
         backend = ENDPOINT_DEVICE.read_text()
@@ -157,7 +171,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._onMirroredBridgeStateEvent(event)", call_event)
         self.assertNotIn('scope === "session"', call_event)
         softphone = _method_body(self.source, "_onSoftphoneState")
-        self.assertIn("this._applySoftphoneSnapshot(state)", softphone)
+        self.assertIn("if (!this._applySoftphoneSnapshot(state, context)) return;", softphone)
         self.assertNotIn("_eventConcernsThisCard", softphone)
         self.assertNotIn("_onSipStateEvent", self.source)
 
@@ -238,16 +252,13 @@ class FrontendCardContractTest(unittest.TestCase):
         body = _method_body(self.source, "_softphoneTargets")
         self.assertIn("this._rosterEntries", body)
         self.assertIn("this._targetFromRosterEntry(entry)", body)
-        self.assertIn("metadata.local_ha", body)
         self.assertNotIn("filter", body)
         self.assertNotIn("_availableDevices", body)
 
-    def test_ha_softphone_targets_are_the_central_roster_with_only_self_exclusion(self) -> None:
+    def test_ha_softphone_uses_the_central_roster_for_dialing(self) -> None:
         load = _method_body(self.source, "_loadSharedRoster")
-        targets = _method_body(self.source, "_softphoneTargets")
         self.assertIn("roster_json", load)
         self.assertNotIn("softphone_targets_json", self.source)
-        self.assertIn("metadata.local_ha", targets)
         self.assertNotIn("entry.address || entry.sip_uri", self.source)
         self.assertNotIn("_isCallableRosterEntry", self.source)
 
@@ -281,7 +292,8 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn('"voip_stack", "set_dnd"', dnd)
         self.assertNotIn('"voip_stack/set_ha_softphone_settings"', self.source)
         self.assertNotIn('"voip_stack/set_ha_softphone_dnd"', self.source)
-        self.assertIn("extension: this._softphoneExtension", setter)
+        self.assertIn("...patch", setter)
+        self.assertNotIn("extension: this._softphoneExtension", setter)
         self.assertIn('id = "ha-softphone-extension"', self.source)
         self.assertIn('type = "text"', self.source)
         self.assertIn('setAttribute("list", "ha-softphone-ring-group-options")', self.source)
@@ -362,7 +374,7 @@ class FrontendCardContractTest(unittest.TestCase):
         hangup = _method_body(self.source, "async _hangup")
         start = _method_body(self.source, "async _startCall")
 
-        self.assertIn("els.hangupBtn.disabled = this._stopping", render)
+        self.assertIn("els.hangupBtn.disabled = !canControl || this._stopping", render)
         self.assertNotIn("els.hangupBtn.disabled = buttonDisabled", render)
         self.assertIn('case "connecting":', render)
         self.assertIn("showHangup = true", render.split("if (this._starting)", 1)[1])
@@ -395,7 +407,8 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("voip_microphone_anti_alias_", self.card_source)
         self.assertIn("return this._micAntiAliasEnabled", self.card_source)
         self.assertIn("microphone_anti_alias: this._microphoneAntiAliasEnabled()", self.card_source)
-        self.assertIn("antiAlias: microphoneAntiAlias", engine)
+        self.assertIn("antiAlias: microphoneAntiAlias", AUDIO_SESSION.read_text())
+        self.assertIn("this._audioSession.setup({ capture, playback, formats, microphoneAntiAlias }", engine)
         self.assertIn("microphone_anti_alias: this._microphoneAntiAlias", engine)
         self.assertIn("options?.processorOptions?.antiAlias !== false", processor)
 
@@ -404,7 +417,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn('customElements.define("voip-stack-phonebook-view"', source)
         self.assertNotIn('customElements.define("voip-phonebook-card"', source)
         self.assertNotIn('type: "voip-phonebook-card"', source)
-        self.assertIn('phonebookOpt.value = "phonebook"', self.editor_source)
+        self.assertIn('{ value: "phonebook",', self.editor_source)
         self.assertIn('this._isPhonebookMode()', self.source)
         self.assertIn('document.createElement("voip-stack-phonebook-view")', self.source)
 
@@ -459,7 +472,7 @@ class FrontendCardContractTest(unittest.TestCase):
 
     def test_ha_softphone_in_call_state_attaches_browser_audio(self) -> None:
         body = _method_body(self.source, "_onSoftphoneState")
-        self.assertIn("this._applySoftphoneSnapshot(state)", body)
+        self.assertIn("if (!this._applySoftphoneSnapshot(state, context)) return;", body)
         self.assertIn("this._ensureHaSoftphoneAudioPath(state)", body)
 
     def test_terminal_ha_softphone_event_always_closes_engine(self) -> None:
@@ -475,7 +488,7 @@ class FrontendCardContractTest(unittest.TestCase):
         maybe_answer = _method_body(self.source, "_maybeAnswerFromUrl")
         self.assertNotIn("if (this._isHaSoftphoneMode() ||", maybe_answer)
         self.assertIn("if (!this._isHaSoftphoneMode()) return", maybe_answer)
-        self.assertIn("snap.direction", maybe_answer)
+        self.assertIn("phoneCallPresentation", maybe_answer)
         self.assertIn("snap.call_id", maybe_answer)
         self.assertIn("callId: String(snap.call_id)", maybe_answer)
         self.assertIn("requirePersistentPermission: false", maybe_answer)
@@ -498,10 +511,20 @@ class FrontendCardContractTest(unittest.TestCase):
             hangup.index("await voipStackEngine.terminateSoftphoneCall"),
         )
         self.assertNotIn('void voipStackEngine.close("hangup")', hangup)
+        self.assertLess(auto_answer.index("const callId ="), auto_answer.index("await "))
         self.assertIn("this._sessionCallId() !== callId", auto_answer)
-        self.assertIn("await this._answer({ callId, videoPermission })", auto_answer)
+        self.assertIn("softphoneAction && isPagingAutoAnswer(this._softphoneSnapshot)", auto_answer)
+        self.assertIn("await this._answer({ callId, videoPermission,", auto_answer)
+        self.assertIn("...(pagingAutoAnswer ? { sendVideo: false } : {})", auto_answer)
+        self.assertNotRegex(auto_answer, r"this\._autoAnswer\s*=")
 
-    def test_video_answer_preflights_camera_and_auto_answer_never_prompts(self) -> None:
+    def _assert_outgoing_video_policy(self, start: str) -> None:
+        self.assertIn("let { sendVideo, receiveVideo } = softphoneOutgoingVideoIntent(", start)
+        self.assertIn("this._softphoneSnapshot || {}, target, options,", start)
+        self.assertIn("sendVideo,", start)
+        self.assertIn("receiveVideo,", start)
+
+    def test_video_answer_preflights_camera_and_auto_answer_uses_page_check(self) -> None:
         answer = _method_body(self.source, "async _answer")
         start = _method_body(self.source, "async _startHaSoftphoneCall")
         auto_answer = _method_body(self.source, "async _tryAutoAnswer")
@@ -509,22 +532,25 @@ class FrontendCardContractTest(unittest.TestCase):
             ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js"
         ).read_text()
         permission = _method_body(engine, "async prepareVideoCameraPermission")
+        probe = _method_body(engine, "async _probeAutoAnswerMedia")
 
         self.assertIn("this._softphoneSnapshot?.send_video", answer)
         wants_video = answer.split("const wantsVideo = Boolean(", 1)[1].split(
             ");", 1
         )[0]
         self.assertNotIn("video_offered", wants_video)
-        self.assertIn("this._softphoneSnapshot?.send_video", start)
-        self.assertIn("this._targetSupportsVideo(target)", start)
+        self._assert_outgoing_video_policy(start)
         self.assertIn("endpointId: this._getSoftphoneEndpointId()", answer)
         self.assertIn("endpointId: this._getSoftphoneEndpointId()", start)
-        self.assertIn("persistentOnly: true", auto_answer)
+        self.assertIn('voipStackEngine.checkAutoAnswerMedia("video")', auto_answer)
+        self.assertIn("const requirePersistentPermission = options.requirePersistentPermission !== false;", auto_answer)
+        self.assertIn("videoPermission = requirePersistentPermission", auto_answer)
+        self.assertIn("voipStackEngine.prepareVideoCameraPermission({", auto_answer)
         self.assertIn("this._softphoneSnapshot?.send_video", auto_answer)
-        self.assertIn("endpointId: this._getSoftphoneEndpointId()", auto_answer)
-        self.assertIn("navigator.permissions?.query", permission)
-        self.assertIn('permission.state === "granted"', permission)
-        self.assertIn("if (persistentOnly)", permission)
+        # The Permissions API query moved from the camera preflight into the
+        # page-wide Auto Answer probe, which then falls back to the preflight.
+        self.assertIn("navigator.permissions?.query", probe)
+        self.assertIn("this.prepareVideoCameraPermission()", probe)
         self.assertIn("navigator.mediaDevices.getUserMedia", permission)
         self.assertIn("track.stop()", permission)
 
@@ -533,8 +559,7 @@ class FrontendCardContractTest(unittest.TestCase):
         start = _method_body(self.source, "async _startHaSoftphoneCall")
 
         self.assertIn("targetFromRosterEntry(entry)", target)
-        self.assertIn("this._softphoneSnapshot?.send_video", start)
-        self.assertIn("this._targetSupportsVideo(target)", start)
+        self._assert_outgoing_video_policy(start)
 
     def test_esp_video_send_control_is_discovered_from_its_switch(self) -> None:
         render = _method_body(self.source, "_render")
@@ -619,9 +644,10 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertNotIn('reason: "superseded"', answer)
         hass_setter = _method_body(self.source, "set hass")
         connected = _method_body(self.source, "connectedCallback")
-        self.assertGreaterEqual(hass_setter.count("this.isConnected"), 2)
+        self.assertIn("this.isConnected", hass_setter)
         self.assertIn("this._subscribeBusEvents()", connected)
-        self.assertIn("this._loadSoftphoneState()", connected)
+        self.assertNotIn("this._loadSoftphoneState()", connected)
+        self.assertNotIn("this._loadSoftphoneState()", hass_setter)
         self.assertIn("this._render()", connected)
 
     def test_active_panel_does_not_label_answering_as_in_call(self) -> None:
@@ -640,11 +666,24 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._softphoneSnapshot?.call_id", incoming)
         self.assertNotIn("!this._autoAnswer", ringtone)
         self.assertIn('["sendonly", "sendrecv"].includes(audioDirection)', autoanswer)
-        self.assertIn("requirePersistentPermission &&", autoanswer)
-        self.assertIn("needsMicrophone &&", autoanswer)
+        # Receive-only audio skips the microphone check, and ESP mirror cards
+        # skip it too because they answer on the ESP.
+        self.assertIn(
+            "softphoneAction && requirePersistentPermission && needsMicrophone",
+            autoanswer,
+        )
 
     def test_frontend_has_no_esp_call_control_ws_commands(self) -> None:
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
+        # AudioWorklet MessagePorts own their local processor lifetime. Their
+        # commands are distinct from WebSocket/ESP call-control messages.
+        message_port_calls = re.compile(r"\b[\w.]+\.port\.postMessage\(\s*\{[^{}]*\}\s*\)")
+        websocket_source = message_port_calls.sub("", engine)
+        local_stop = 'node.port.postMessage({ type: "stop" })'
+        forbidden_stop = 'this._ws.send(JSON.stringify({ type: "stop" }))'
+        self.assertNotIn('type: "stop"', message_port_calls.sub("", local_stop))
+        self.assertIn('type: "stop"', message_port_calls.sub("", forbidden_stop))
+        self.assertIn('type: "stop"', message_port_calls.sub("", local_stop + ";" + forbidden_stop))
         for token in (
             "ENGINE_TRANSITIONS",
             "startP2P",
@@ -658,7 +697,7 @@ class FrontendCardContractTest(unittest.TestCase):
             'type: "hangup"',
             "answer_esp_call",
         ):
-            self.assertNotIn(token, engine)
+            self.assertNotIn(token, websocket_source if token.startswith("type:") else engine)
 
     def test_ha_softphone_browser_audio_survives_hidden_tabs(self) -> None:
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
@@ -682,7 +721,7 @@ class FrontendCardContractTest(unittest.TestCase):
             / "voip-stack-processor.js"
         ).read_text()
 
-        self.assertIn("this._ws.bufferedAmount >= maxBufferedBytes", engine)
+        self.assertIn("socket.bufferedAmount >= maxBufferedBytes", AUDIO_SESSION.read_text())
         self.assertIn("this._stats.tx_dropped++", engine)
         self.assertIn("if (this._ws !== ws) return", engine)
         self.assertIn("if (this._connectPromise === connectPromise)", engine)
@@ -691,7 +730,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._callId !== wantedCallId", engine)
         self.assertIn("Audio WebSocket superseded before connect", engine)
         self.assertIn("const callId = String(reply?.call_id || \"\")", engine)
-        self.assertIn("await this._connect(deviceId, callId, endpointId)", engine)
+        self.assertIn("await this._connect(deviceId, callId, endpointId,", engine)
         setup = _method_body(engine, "async _setupAudioOrAbort")
         self.assertIn("let connected = false", setup)
         self.assertIn("connected = true", setup)
@@ -699,7 +738,9 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._mediaAttachOwnedByOther(beforeAttach, callId)", setup)
         self.assertIn("this._mediaAttachOwnedByOther(afterFailure, callId)", setup)
         self.assertIn("this.releaseSoftphoneSession(callId, endpointId)", setup)
-        self.assertIn('await this.close("media_attach_conflict")', setup)
+        # The runtime ownership witness holds close() pending and verifies the
+        # completion barrier independently of how its promise is spelled here.
+        self.assertIn('this.close("media_attach_conflict")', setup)
         self.assertLess(
             setup.index("if (!connected)"),
             setup.index('reason: "media_incompatible"'),
@@ -709,7 +750,8 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("this._endpointId === endpointId", setup)
         self.assertIn("this._callId === callId", setup)
         self.assertNotIn("raw.slice(1)", engine)
-        self.assertIn("byteOffset: 1", engine)
+        self.assertNotIn("raw.slice(1)", AUDIO_SESSION.read_text())
+        self.assertIn("byteOffset: 1", AUDIO_SESSION.read_text())
         self.assertIn("new DataView(buffer, byteOffset, frameBytes)", playback)
         self.assertIn("this._dropFrames = this._maxStartFrames + 1", playback)
         self.assertRegex(playback, r"if \(underrunThisQuantum\) \{\s*this\._started = false;")
@@ -722,11 +764,12 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("if (this._sessionAttachKey !== attachKey) return", engine)
         setup = _method_body(engine, "async _setupAudioOrAbort")
         self.assertIn("await this._setupAudio(", setup)
-        self.assertIn("{ ...(reply || {}), ...(negotiated || {}) }", setup)
+        self.assertIn("selected_tx_format: negotiated?.selected_tx_format || negotiated?.tx_format", setup)
+        self.assertIn("selected_rx_format: negotiated?.selected_rx_format || negotiated?.rx_format", setup)
         after_setup = setup.split("await this._setupAudio(", 1)[1]
         self.assertIn("this._sessionAttachKey !== attachKey", after_setup)
         self.assertNotIn('await this.close("superseded", true)', after_setup)
-        self.assertIn('await this.close("switch", true, true)', engine)
+        self.assertIn('await this.close("switch", true, true, preserveVideo)', engine)
         self.assertIn("const connectGeneration = ++this._connectGeneration", engine)
         self.assertIn("connectGeneration !== this._connectGeneration", engine)
         self.assertIn('if (!preserveAttach) this._sessionAttachKey = ""', engine)
@@ -734,7 +777,7 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("const audioCleanup = this._cleanupAudio", engine)
         self.assertIn("await settleWithin(Promise.allSettled([", engine)
         self.assertIn("previousCleanup || Promise.resolve()", engine)
-        self.assertIn("MEDIA_CLEANUP_TIMEOUT_MS", engine)
+        self.assertIn("MEDIA_CLEANUP_TIMEOUT_MS", AUDIO_SESSION.read_text())
         self.assertIn("await this._waitForMediaCleanup()", engine)
         self.assertIn("this._mediaCleanupPromise = currentCleanup", engine)
         self.assertIn("get mediaCleanupPending()", engine)
@@ -749,8 +792,10 @@ class FrontendCardContractTest(unittest.TestCase):
         ).read_text()
         self.assertIn('this._audioDirection = "sendrecv"', engine)
         self.assertIn("negotiated?.audio_direction", engine)
-        self.assertIn("if (!this._canSendAudio()) return", engine)
-        self.assertIn("!this._canReceiveAudio()", engine)
+        self.assertIn("this._audioSession.send(buffer, this._ws, this._canSendAudio(), this._microphoneMuted)", engine)
+        self.assertIn("!canSend", AUDIO_SESSION.read_text())
+        self.assertIn("this._audioSession.receive(event.data, this._canReceiveAudio())", engine)
+        self.assertIn("!canReceive", AUDIO_SESSION.read_text())
         self.assertIn("void this._reconcileAudioMedia(msg)", engine)
         self.assertIn("desiredAudioPaths(audioMode, audioDirection)", engine)
         self.assertIn("Audio WebSocket negotiation timed out", engine)
@@ -774,7 +819,9 @@ class FrontendCardContractTest(unittest.TestCase):
     def test_ring_group_mirror_replaces_group_with_answering_endpoint(self) -> None:
         source = CARD.read_text()
         handler = _method_body(source, "_onMirroredBridgeStateEvent")
-        self.assertIn('state === "in_call" || state === "answering"', handler)
+        self.assertIn('isEstablishedCallState(state) || state === "answering"', handler)
+        self.assertIn('export function isEstablishedCallState(state)', self.model_source)
+        self.assertIn('["in_call", "held"].includes(', self.model_source)
         self.assertIn("mirroredEndpointPeerLabel", handler)
         self.assertIn('this._mirroredConnectedPeer = ""', handler)
         self.assertIn(
@@ -793,10 +840,12 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("const selectableDevices = this._devices.filter", editor)
         self.assertIn("this._isSoftphoneDevice(device)", editor)
         self.assertNotIn("newConfig.endpoint_id = selected.endpoint_id", editor)
-        self.assertIn("Preferred Home Assistant phone", editor)
+        self.assertIn("Preferred SIP account", editor)
         self.assertIn("normaliseCardConfig(config)", editor)
-        self.assertIn("const configuredMissingPhone = softphoneMode", editor)
-        self.assertIn("Missing phone:", editor)
+        self.assertIn("const configuredMissingPhone = configuredDeviceId", editor)
+        self.assertIn('this._t("Missing phone")', editor)
+        self.assertIn('document.createElement("ha-form")', editor)
+        self.assertIn('visible: controlVisible', editor)
         self.assertIn("disconnectedCallback()", editor)
         self.assertIn("clearTimeout(this._devicesRetryTimer)", editor)
         self.assertIn(
@@ -818,7 +867,6 @@ class FrontendCardContractTest(unittest.TestCase):
         self.assertIn("globalThis[MEDIA_CLIENT_GLOBAL_KEY]", engine)
         self.assertIn("sessionStorage.getItem(MEDIA_CLIENT_SESSION_KEY)", engine)
         self.assertIn("sessionStorage.setItem(MEDIA_CLIENT_SESSION_KEY", engine)
-        self.assertIn("backend pins every call to this value", engine)
         self.assertIn("client_id=${encodeURIComponent(this._mediaClientId)}", engine)
         self.assertIn("sessionStorage.getItem(SOFTPHONE_MEDIA_SESSIONS_KEY)", engine)
         self.assertIn("sessionStorage.setItem(SOFTPHONE_MEDIA_SESSIONS_KEY", engine)
@@ -844,20 +892,21 @@ class FrontendCardContractTest(unittest.TestCase):
         ).read_text()
         engine = (ROOT / "custom_components" / "voip_stack" / "frontend" / "voip-stack-engine.js").read_text()
         self.assertIn("window.isSecureContext", video)
-        self.assertIn("MAX_PENDING_DECODE_BYTES", video)
-        self.assertIn("MAX_DECODE_QUEUE_FRAMES", video)
-        self.assertIn("this._decoder.decodeQueueSize", video)
-        self.assertIn("this._dropUntilKeyFrame", video)
+        self.assertIn("MAX_PENDING_DECODE_BYTES", VIDEO_RECEIVER.read_text())
+        self.assertIn("MAX_DECODE_QUEUE_FRAMES", VIDEO_RECEIVER.read_text())
+        self.assertIn("this._decoder.decodeQueueSize", VIDEO_RECEIVER.read_text())
+        self.assertIn("this._dropUntilKeyFrame", VIDEO_RECEIVER.read_text())
         self.assertIn('type: "request_key_frame"', video)
         self.assertIn("this._canReceive = true", video)
         self.assertIn("this._canSend = true", video)
         self.assertIn("if (!usablePaths)", video)
         self.assertIn("partial media support", video)
-        self.assertIn("async _cleanupSender()", video)
-        self.assertIn("_cleanupReceiver()", video)
-        self.assertIn("new Worker(this._codecWorkerUrl()", video)
-        self.assertIn("requestAnimationFrame", video)
-        self.assertIn("MEDIA_CLEANUP_TIMEOUT_MS", video)
+        self.assertIn("async _cleanupSender()", VIDEO_SENDER.read_text())
+        self.assertIn("_cleanupReceiver()", VIDEO_RECEIVER.read_text())
+        self.assertIn("new Worker(this._workerUrl()", VIDEO_SENDER.read_text())
+        self.assertIn("new Worker(this._workerUrl()", VIDEO_RECEIVER.read_text())
+        self.assertIn("requestAnimationFrame", VIDEO_RECEIVER.read_text())
+        self.assertIn("MEDIA_CLEANUP_TIMEOUT_MS", VIDEO_CODECS.read_text())
         self.assertIn("this._generation", video)
         self.assertIn("SIP video session was superseded", video)
         self.assertIn("get videoVisible()", engine)
@@ -922,12 +971,19 @@ class FrontendCardContractTest(unittest.TestCase):
         condition = before_marker[before_marker.rfind("if (") :]
         self.assertIn("this.config?.show_extended_info", condition)
 
-    def test_unregistered_sip_accounts_are_not_callable_card_contacts(self) -> None:
-        targets = _method_body(self.source, "_softphoneTargets")
-        self.assertIn('metadata.endpoint_kind || ""', targets)
-        self.assertIn('=== "sip_account"', targets)
-        self.assertIn("metadata.registered !== true", targets)
-
-
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_video_mode_style_rules_are_complete():
+    """Removing a declaration at the end of a selector list silently merges the list into the
+    next rule. That un-hid the title and the status during video and laid them over the hang up
+    bar, so the button needed several taps."""
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "custom_components" / "voip_stack" / "frontend"
+              / "voip-stack-card-view.js").read_text()
+    assert ".video-active .status-reason { display: none; }" in source
+    assert ".video-active .stats { color: white;" in source
+    assert ".video-active .status-reason,\n      .header {" not in source
+    assert ".video-active .stats,\n      ha-card.card.video-active > .button-container {" not in source

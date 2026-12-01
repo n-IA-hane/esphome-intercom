@@ -215,7 +215,8 @@ def main() -> int:
     parser.add_argument(
         "--wildix-config",
         type=Path,
-        default=Path("/home/codex/.baresip-wildix-426-video"),
+        required=True,
+        help="private bareSIP video caller profile",
     )
     parser.add_argument("--audio-hold", type=float, default=17)
     parser.add_argument("--audio-only", action="store_true")

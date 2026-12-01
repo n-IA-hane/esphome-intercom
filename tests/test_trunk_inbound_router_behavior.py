@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
-from custom_components.voip_stack import endpoint_runtime, trunk_inbound_router
+from custom_components.voip_stack import endpoint_runtime
+from custom_components.voip_stack.core import sdp, sip
+from custom_components.voip_stack.sip_listener import SipInvite
 
 
 pytestmark = pytest.mark.ha
@@ -30,26 +31,31 @@ async def test_inbound_bridge_constructs_client_with_trunk_transport(
     captured = {}
 
     def client(**kwargs):
+        ports.bind_audio_sockets.assert_called_once_with()
         captured.update(kwargs)
         raise ClientObserved
 
-    ports = SimpleNamespace(ports=(44000, 44002))
+    ports = SimpleNamespace(ports=(44000, 44002), bind_audio_sockets=Mock())
     monkeypatch.setattr(bridge, "take_delayed_offer_ports", lambda *_: ports)
     monkeypatch.setattr(bridge, "SipCallClient", client)
     runtime = SimpleNamespace(
         hass=object(), config={"sip_port": 15060}, local_ip="192.0.2.10",
         sip_uri_transport=uri_transport, ha_peer_name=lambda *_: "HA",
     )
-    invite = SimpleNamespace(
-        trunk_id="",
-        call_id="esp-trunk-108", caller="ESP", routing_caller="ESP",
-        target="12345", routing_target="12345", source_host="192.0.2.20",
-        source_port=5060, signaling_transport=incoming_transport, video_format=None,
+    audio = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+    invite = SipInvite(
+        call_id="esp-trunk-108", caller="ESP", target="12345",
+        request_uri=sip.parse_sip_uri("sip:12345@192.0.2.10"),
+        caller_uri=sip.parse_sip_uri("sip:ESP@192.0.2.20"),
+        source_host="192.0.2.20", source_port=5060,
+        cseq="1 INVITE", remote_sdp=b"", send_format=audio, recv_format=audio,
+        remote_rtp_host="192.0.2.20", remote_rtp_port=40000,
+        signaling_transport=incoming_transport,
     )
     decision = SimpleNamespace(target="12345", entry=None, sip_uri="")
     with pytest.raises(ClientObserved):
         await bridge.route_sip_bridge(
-            runtime=runtime, invite=invite, decision=decision, peers=[],
+            runtime=runtime, invite=invite, decision=decision, peers=[], roster_entries=[],
             trunk_config={"trunk_server": "192.0.2.30", "trunk_port": 5060,
                           "trunk_transport": trunk_transport, "trunk_username": "account"},
             bridge_to_trunk=True, source_endpoint=None, target_endpoint=None,
@@ -112,277 +118,23 @@ def test_untrusted_or_unregistered_invite_is_not_classified_as_trunk() -> None:
     unregistered.accepts_inbound_source.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("offer_direction", "expected"),
-    (
-        ("sendrecv", "recvonly"),
-        ("sendonly", "recvonly"),
-        ("recvonly", "inactive"),
-        ("inactive", "inactive"),
-    ),
-)
-def test_dtmf_preanswer_video_direction_respects_offer_answer_contract(
-    offer_direction: str,
-    expected: str,
-) -> None:
-    from custom_components.voip_stack.inbound_routing import trunk
-
-    invite = SimpleNamespace(
-        trunk_id="",
-        video_format=SimpleNamespace(direction=offer_direction)
-    )
-
-    assert trunk._preanswer_video_direction(invite, 40004) == expected
 
 
-def test_dtmf_route_keeps_provisional_owner_until_bridge_commit() -> None:
-    source = Path(trunk_inbound_router.__file__).read_text()
-    direct_route = source.rsplit(
-        'preanswered = registry.resource_for(invite.call_id, "preanswered")', 1
-    )[1]
-    before_commit = direct_route.split("async_commit_outbound_bridge(", 1)[0]
-    assert "take_media(invite.call_id, provisional=True)" not in before_commit
-    assert "consume_pending_source=True" in direct_route
 
 
-def _runtime() -> trunk_inbound_router.TrunkInboundRuntime:
-    return trunk_inbound_router.TrunkInboundRuntime(
-        hass=SimpleNamespace(),
-        config={},
-        local_ip="192.0.2.1",
-        ha_peer_name="Casa",
-        route_resolver=Mock(),
-        forward_existing_call=AsyncMock(),
-        defer_invite_to_softphone=Mock(),
-        start_local_assist_bridge=AsyncMock(),
-    )
 
 
-@pytest.mark.asyncio
-async def test_source_bye_before_routing_leaves_cleanup_to_session_owner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    call_artifacts = SimpleNamespace(
-        trunk_closed=True,
-        trunk_info_queue=object(),
-    )
-    artifacts = SimpleNamespace(
-        artifacts_for=lambda call_id: call_artifacts,
-    )
-    registry = Mock()
-    ports = SimpleNamespace(ports=(40000, 40002), release=Mock())
-    invite = SimpleNamespace(call_id="call-1", caller="Alice", target="Casa", trunk_id="")
-    route = Mock()
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "call_runtime_artifacts",
-        lambda _hass: artifacts,
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "call_registry",
-        lambda _hass: registry,
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "trunk_config",
-        lambda _hass: {},
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "async_build_peer_snapshot",
-        AsyncMock(return_value=[]),
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "registered_roster_entries",
-        Mock(return_value=[]),
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "roster_from_peers",
-        Mock(return_value=[]),
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "dtmf_extension_routes",
-        Mock(return_value={}),
-    )
-    monkeypatch.setattr(trunk_inbound_router, "route_inbound_trunk", route)
-
-    await trunk_inbound_router.async_route_trunk_invite(
-        _runtime(), invite, bridge_ports=ports
-    )
-
-    ports.release.assert_not_called()
-    assert call_artifacts.trunk_closed
-    assert call_artifacts.trunk_info_queue is not None
-    route.assert_not_called()
-    registry.take_pending_invite.assert_not_called()
 
 
-@pytest.mark.asyncio
-async def test_unknown_route_terminates_answered_source_through_session_owner(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from custom_components.voip_stack.router import RouteAction
-
-    call_artifacts = SimpleNamespace(
-        trunk_closed=False,
-        trunk_info_queue=None,
-    )
-    artifacts = SimpleNamespace(artifacts_for=lambda _call_id: call_artifacts)
-    registry = Mock()
-    registry.resource_for.return_value = {"final_response_sent": True}
-    terminate = AsyncMock(return_value=True)
-    ports = SimpleNamespace(ports=(40000, 40002), release=Mock())
-    invite = SimpleNamespace(
-        trunk_id="",
-        call_id="call-reject",
-        caller="Wildix caller",
-        target="Casa",
-        source_host="192.0.2.10",
-    )
-    decision = SimpleNamespace(action=RouteAction.REJECT, target="")
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "call_runtime_artifacts",
-        lambda _hass: artifacts,
-    )
-    monkeypatch.setattr(trunk_inbound_router, "call_registry", lambda _hass: registry)
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "EndpointTerminationHandler",
-        lambda _hass: SimpleNamespace(terminate=terminate),
-    )
-    monkeypatch.setattr(trunk_inbound_router, "trunk_config", lambda _hass: {})
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "async_build_peer_snapshot",
-        AsyncMock(return_value=[]),
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "registered_roster_entries",
-        Mock(return_value=[]),
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "roster_from_peers",
-        Mock(return_value=[]),
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "dtmf_extension_routes",
-        Mock(return_value={}),
-    )
-    monkeypatch.setattr(
-        trunk_inbound_router,
-        "route_inbound_trunk",
-        Mock(return_value=decision),
-    )
-    monkeypatch.setattr(trunk_inbound_router, "trunk_default_target", lambda _cfg: "Casa")
-    await trunk_inbound_router.async_route_trunk_invite(
-        _runtime(), invite, bridge_ports=ports
-    )
-
-    registry.take_pending_invite.assert_not_called()
-    registry.take_media.assert_not_called()
-    ports.release.assert_not_called()
-    terminate.assert_awaited_once()
-    call_id, intent = terminate.await_args.args
-    assert call_id == invite.call_id
-    assert intent.sip_disposition.value == "bye"
-    assert intent.reason == "route_not_found"
 
 
-def test_dtmf_preanswer_creates_call_owner_before_attaching_artifacts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from custom_components.voip_stack import pbx_runtime
-    from custom_components.voip_stack.const import (
-        CONF_TRUNK_DTMF_ENABLED,
-        CONF_TRUNK_DTMF_TIMEOUT_MS,
-        CONF_TRUNK_INBOUND_DEFAULT_TARGET,
-        CONF_TRUNK_INBOUND_MODE,
-        TRUNK_INBOUND_MODE_DTMF,
-    )
-    from custom_components.voip_stack.inbound_routing import trunk
-
-    owner = pbx_runtime.SipEndpointRuntime(allow_dark_sessions=True)
-    ports = SimpleNamespace(ports=(40000, 40002), release=Mock())
-    audio_format = SimpleNamespace(wire_token=lambda: "PCMA/8000/1")
-    rtp_format = SimpleNamespace(
-        audio_format=audio_format,
-        wire_token=lambda: "pt=8:PCMA/8000/1",
-    )
-    invite = SimpleNamespace(
-        trunk_id="",
-        call_id="trunk-call-1",
-        caller="Wildix caller",
-        source_host="192.0.2.10",
-        send_format=rtp_format,
-        recv_format=rtp_format,
-        remote_sdp="v=0\r\n",
-        video_format=None,
-        answer_video_format=None,
-    )
-    config = {
-        CONF_TRUNK_INBOUND_MODE: TRUNK_INBOUND_MODE_DTMF,
-        CONF_TRUNK_DTMF_ENABLED: True,
-        CONF_TRUNK_DTMF_TIMEOUT_MS: 1000,
-        CONF_TRUNK_INBOUND_DEFAULT_TARGET: "Casa",
-    }
-    runtime = SimpleNamespace(
-        hass=SimpleNamespace(),
-        config={},
-        local_ip="192.0.2.1",
-        run_trunk_inbound_route_guarded=AsyncMock(),
-    )
-
-    monkeypatch.setattr(trunk, "call_runtime_artifacts", lambda _hass: owner)
-    monkeypatch.setattr(
-        trunk.RtpPortReservation,
-        "allocate",
-        classmethod(lambda cls, _hass: ports),
-    )
-    monkeypatch.setattr(trunk, "build_answer_directional", Mock(return_value="sdp"))
-    monkeypatch.setattr(trunk, "publish_bridge_projection", Mock())
-    monkeypatch.setattr(trunk.sip_sdp, "offered_dtmf_formats", Mock(return_value=[]))
-
-    owned_task = Mock()
-
-    def capture_task(_hass, coroutine):
-        coroutine.close()
-        return owned_task
-
-    monkeypatch.setattr(trunk, "create_runtime_task", capture_task)
-
-    result = trunk.prepare_trunk_preanswer(
-        runtime=runtime,
-        invite=invite,
-        trunk_config=config,
-        direct_route_preprocessed=False,
-        registry=owner,
-    )
-
-    assert result is not None
-    assert result.status == 200
-    session = owner.get_session(invite.call_id)
-    assert session is not None
-    assert session.artifacts.pending_invite is invite
-    assert any(
-        resource.name == f"preanswered:{invite.call_id}"
-        for resource in session.resources
-    )
-    assert session.named_tasks[f"trunk_route:{invite.call_id}"] is owned_task
 
 
 def test_static_trunk_classifies_only_explicitly_allowed_sources():
     from custom_components.voip_stack.sip_trunk import SipTrunkClient, SipTrunkConfig
 
     trunk = SipTrunkClient(
-        config=SipTrunkConfig(enabled=True, transport="udp", server="198.51.100.20",
+        config=SipTrunkConfig(options_interval=30, enabled=True, transport="udp", server="198.51.100.20",
                              port=5060, domain="", username="", auth_username="",
                              password="", expires=300, register=False,
                              allowed_ips=("198.51.100.20",)),

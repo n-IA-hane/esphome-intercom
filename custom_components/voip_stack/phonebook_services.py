@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import asdict, replace
+import json
 import logging
 from typing import Any
 
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
-
-from .entity_identity import phonebook_state
 
 from .config import assist_config
 from .config_validation import route_namespace_conflicts
@@ -17,12 +17,20 @@ from .const import (
     CONF_ASSIST_ENDPOINT_ENABLED,
     CONF_ASSIST_EXTENSION,
 )
-from .phonebook_runtime import push_roster_json_to_esps
-from .runtime_data import endpoint_directory, runtime_data
-from .roster import RosterEntry, normalize_roster_key, parse_roster_json
+from .directory_runtime import async_refresh_directory
+from .duration_policy import resolve_service_timeout, validate_duration
+from .runtime_data import endpoint_directory
+from .roster import RosterEntry, dump_roster_json, normalize_roster_key, parse_roster_json
 from .store import manual_roster_entries, store_manual_roster_entries
 
 _LOGGER = logging.getLogger(__name__)
+
+
+async def _async_directory_json(hass: Any) -> str:
+    entries = await async_refresh_directory(hass)
+    if entries is None:
+        raise ServiceValidationError("The VoIP phone directory is unavailable")
+    return dump_roster_json(entries)
 
 
 def _entry_mapping(entry: RosterEntry) -> dict[str, Any]:
@@ -67,6 +75,13 @@ def _runtime_route_mappings(hass: Any) -> list[Mapping[str, Any]]:
                 "extension": assist_extension,
             }
         )
+    from .store import config_entry
+    from .group_config import group_records
+    from .paging_config import paging_group_configs
+    entry = config_entry(hass)
+    if entry is not None:
+        mappings.extend(group_records(entry).values())
+        mappings.extend(paging_group_configs(entry).values())
     return mappings
 
 
@@ -106,6 +121,25 @@ def _validate_contact_namespace(
 
 class ContactProfileError(ValueError):
     """A contact's explicit SIP compatibility settings are inconsistent."""
+
+
+def _store_administrator_contacts(hass, entries, *, group_commands=()):
+    """Consume import membership commands into native groups before storing contacts."""
+    from .store import config_entry
+    from .group_config import contact_group_destination, prepare_contact_group_commands
+
+    entry = config_entry(hass)
+    if entry is None:
+        raise ServiceValidationError('VoIP Stack configuration is unavailable')
+    commands = list(group_commands)
+    cleaned = []
+    for contact in entries:
+        if 'ring_group' in contact.metadata:
+            commands.append((contact_group_destination(asdict(contact)), contact.metadata['ring_group']))
+        cleaned.append(replace(contact, metadata={key: value for key, value in contact.metadata.items() if key != 'ring_group'}))
+    commit = prepare_contact_group_commands(hass, entry, commands, contacts=[asdict(contact) for contact in cleaned])
+    store_manual_roster_entries(hass, cleaned)
+    commit()
 
 
 def contact_from_data(data: Mapping[str, Any]) -> RosterEntry:
@@ -158,7 +192,7 @@ def contact_from_data(data: Mapping[str, Any]) -> RosterEntry:
     extension = str(data.get("extension") or "").strip()
     number = str(data.get("number") or "").strip()
     port = int(data.get("port") or 0)
-    if data.get("type") == "automation":
+    if data.get("type") == "automation" or metadata.get("virtual_endpoint") == "automation":
         if not name:
             raise ValueError("An automation contact needs a name")
         if extension and not extension.isdigit():
@@ -167,8 +201,11 @@ def contact_from_data(data: Mapping[str, Any]) -> RosterEntry:
             raise ValueError("An automation contact has no physical address or external number")
         metadata.update(
             virtual_endpoint="automation",
-            fallback_destination=str(data.get("fallback_destination") or "").strip(),
-            automation_timeout=float(data.get("timeout", 30)),
+            fallback_destination=str(data.get("fallback_destination", metadata.get("fallback_destination")) or "").strip(),
+            automation_timeout=validate_duration(
+                data["timeout"] if "timeout" in data else metadata.get("automation_timeout"),
+                "automation_timeout",
+            ),
         )
     entry = RosterEntry(
         id=entry_id,
@@ -178,11 +215,27 @@ def contact_from_data(data: Mapping[str, Any]) -> RosterEntry:
         extension=extension,
         number=number,
         port=port,
-        ha_bridge=bool(data.get("ha_bridge", False) or data.get("type") == "automation"),
+        ha_bridge=bool(data.get("ha_bridge", False) or metadata.get("virtual_endpoint") == "automation"),
         enabled=bool(data.get("enabled", True)),
         metadata=metadata,
     )
     return entry
+
+
+def _new_contact_data(hass, data):
+    """Materialize a missing duration at the administrator input boundary."""
+    metadata = dict(data.get("metadata") or {})
+    if (
+        (data.get("type") == "automation" or metadata.get("virtual_endpoint") == "automation")
+        and "timeout" not in data
+        and "automation_timeout" not in metadata
+    ):
+        from .contact_config import materialize_contact_timeout
+
+        return materialize_contact_timeout(
+            data, resolve_service_timeout(hass, "automation_timeout")
+        )
+    return data
 
 
 def build_phonebook_service_handlers(
@@ -193,8 +246,8 @@ def build_phonebook_service_handlers(
     async def add_contact(call: ServiceCall) -> None:
         hass = call.hass
         try:
-            entry = contact_from_data(call.data)
-        except ContactProfileError as err:
+            entry = contact_from_data(_new_contact_data(hass, call.data))
+        except ValueError as err:
             raise ServiceValidationError(str(err)) from err
         entry_keys = {
             normalize_roster_key(entry.id),
@@ -212,7 +265,12 @@ def build_phonebook_service_handlers(
         ]
         _validate_contact_namespace(hass, [entry], existing_manual=entries)
         entries.append(entry)
-        store_manual_roster_entries(hass, entries)
+        commands = ()
+        if 'ring_group' in call.data:
+            from .group_config import contact_group_destination
+            commands = ((contact_group_destination(asdict(entry)), call.data['ring_group']),)
+            entries[-1] = replace(entry, metadata={key: value for key, value in entry.metadata.items() if key != 'ring_group'})
+        _store_administrator_contacts(hass, entries, group_commands=commands)
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook contact added: %s", entry.id)
 
@@ -230,48 +288,41 @@ def build_phonebook_service_handlers(
             and getattr(item, "extension", "").lower() != wanted
             and getattr(item, "number", "").lower() != wanted
         ]
-        store_manual_roster_entries(hass, entries)
+        _store_administrator_contacts(hass, entries)
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook contact removed: %s (%d removed)", name, before - len(entries))
 
     async def set_contacts(call: ServiceCall) -> None:
         hass = call.hass
-        entries = parse_roster_json(str(call.data.get("roster_json") or "[]"))
+        try:
+            raw = json.loads(str(call.data.get("roster_json") or "[]"))
+            if isinstance(raw, dict):
+                raw = raw.get("contacts") or raw.get("entries") or []
+            if isinstance(raw, list):
+                raw = [_new_contact_data(hass, item) if isinstance(item, dict) else item for item in raw]
+            entries = parse_roster_json(raw)
+        except (ValueError, TypeError) as error:
+            raise ServiceValidationError(str(error)) from error
         _validate_contact_namespace(hass, entries)
-        store_manual_roster_entries(hass, entries)
+        _store_administrator_contacts(hass, entries)
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook manual contacts replaced: %d entries", len(entries))
 
     async def clear_contacts(call: ServiceCall) -> None:
         hass = call.hass
-        store_manual_roster_entries(hass, [])
+        _store_administrator_contacts(hass, [])
         await refresh_and_push_phonebook(hass)
         _LOGGER.info("Phonebook manual contacts cleared")
 
     async def export_phonebook(call: ServiceCall) -> dict[str, str]:
-        hass = call.hass
-        runtime = runtime_data(hass)
-        sensor = runtime.phonebook_sensor if runtime is not None else None
-        if sensor is not None:
-            await sensor.async_update()
-            roster_json = sensor.extra_state_attributes.get("roster_json", "")
-        else:
-            roster_json = ""
+        roster_json = await _async_directory_json(call.hass)
         _LOGGER.info("Phonebook exported (%d bytes)", len(roster_json))
         return {"roster_json": str(roster_json)}
 
     async def push_phonebook(call: ServiceCall) -> None:
         hass = call.hass
-        runtime = runtime_data(hass)
-        sensor = runtime.phonebook_sensor if runtime is not None else None
-        if sensor is not None:
-            await sensor.async_update()
-            roster_json = sensor.extra_state_attributes.get("roster_json", "")
-        else:
-            state = phonebook_state(hass)
-            roster_json = str(state.attributes.get("roster_json") or "") if state is not None else ""
-        await push_roster_json_to_esps(hass, roster_json)
-        _LOGGER.info("Phonebook push requested (%d bytes)", len(roster_json))
+        await refresh_and_push_phonebook(hass)
+        _LOGGER.info("LDAP phone directory refresh requested")
 
     return {
         "add_contact": add_contact,

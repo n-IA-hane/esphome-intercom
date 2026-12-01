@@ -7,12 +7,15 @@ from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.setup import async_setup_component
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
+
+from .support.ha_frontend import prepare_frontend_dependency
 
 
 DOMAIN = "voip_stack"
 SERVICE = "set_external_call_access"
 BLOCKED = "external_call_blocked_endpoints"
+
 pytestmark = pytest.mark.ha
 
 
@@ -32,19 +35,24 @@ def _custom_integrations(enable_custom_integrations):
 @pytest.fixture
 async def phones(hass):
     """Load real service registration without opening SIP or media sockets."""
-    from custom_components.voip_stack.config import entry_transport_config
     from custom_components.voip_stack.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
     from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
     from custom_components.voip_stack.runtime_data import VoipStackRuntime
 
+    # Isolate the service boundary with the declared frontend owner ready.
+    # Its actual dependency ordering is covered by test_popup_frontend_ha.
     hass.config.components.update({"assist_pipeline", "http", "lovelace", "network"})
+    prepare_frontend_dependency(hass)
     hass.http = MagicMock()
     hass.http.async_register_static_paths = AsyncMock()
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    entry = MockConfigEntry(domain=DOMAIN, data={"sip_port": 5099})
+    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.config import entry_transport_config
+
+    entry = MockConfigEntry(domain=DOMAIN, data=initialize_duration_config({"sip_port": 5099}))
     entry.add_to_hass(hass)
     registry = EndpointRegistry()
     for kind in EndpointKind:
@@ -215,3 +223,52 @@ async def test_service_requires_one_explicit_phone_and_boolean(hass, phones, dat
     with pytest.raises(vol.Invalid):
         await hass.services.async_call(DOMAIN, SERVICE, data, blocking=True)
     assert dict(entry.data) == before
+
+
+async def test_native_switch_and_service_share_policy_and_authorization(
+    hass, phones, hass_admin_user, hass_read_only_user,
+):
+    import logging
+    from datetime import timedelta
+    from homeassistant.helpers.entity_platform import EntityPlatform
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.voip_stack.switch import PhoneEndpointExternalCallAccessSwitch
+
+    from homeassistant.auth.const import GROUP_ID_USER
+    from pytest_homeassistant.common import MockUser
+
+    member = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_USER)]).add_to_hass(hass)
+    entry, registry = phones
+    assert await async_setup_component(hass, "switch", {})
+    entity = PhoneEndpointExternalCallAccessSwitch(hass, registry.require("phone-sip_account"), registry)
+    platform = EntityPlatform(hass=hass, logger=logging.getLogger(__name__), domain="switch",
+                              platform_name=DOMAIN, platform=None, scan_interval=timedelta(seconds=30),
+                              entity_namespace=None)
+    platform.config_entry = entry
+    await platform.async_add_entities([entity])
+    try:
+        assert hass.states.get(entity.entity_id).state == "on"
+        # The existing service updates the same native switch after entry commit.
+        await _set(hass, "sip_account", False)
+        await hass.async_block_till_done()
+        assert hass.states.get(entity.entity_id).state == "off"
+        for user in (hass_read_only_user, member):
+            with pytest.raises(Unauthorized):
+                await hass.services.async_call("switch", "turn_on", {"entity_id": entity.entity_id},
+                    blocking=True, context=Context(user_id=user.id))
+        assert entry.data[BLOCKED] == ["phone-sip_account"]
+        await hass.services.async_call("switch", "turn_on", {"entity_id": entity.entity_id},
+            blocking=True, context=Context(user_id=hass_admin_user.id))
+        await hass.async_block_till_done()
+        assert not entry.data.get(BLOCKED)
+        stable = entity.unique_id
+        er.async_get(hass).async_update_entity(entity.entity_id, new_entity_id="switch.renamed_trunk_access")
+        await hass.async_block_till_done()
+        assert entity.unique_id == stable
+        assert registry.by_entity_id(entity.entity_id).endpoint_id == "phone-sip_account"
+        await hass.services.async_call("switch", "turn_off", {"entity_id": entity.entity_id}, blocking=True)
+        await hass.async_block_till_done()
+        assert hass.states.get(entity.entity_id).state == "off"
+        assert entry.runtime_data.transport_config[BLOCKED] == ("phone-sip_account",)
+    finally:
+        await platform.async_reset()

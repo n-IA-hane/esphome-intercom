@@ -15,26 +15,18 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from homeassistant.core import HomeAssistant
 
-from .trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS, external_call_denied, is_trunk_uri, trunk_available
-from .core import sdp as sip_sdp
+from .trunk_policy import external_call_denied, is_trunk_uri, trunk_available
+from .core import sdp as sip_sdp  # noqa: F401 - Preserve the routing adapter's public module export.
 from .call_scope import pending_routes as _pending_routes
-from .runtime_data import endpoint_directory, preferred_browser_phone, sip_trunk, registration_data
-from .automation_routing import matches_call
+from .runtime_data import endpoint_directory, initial_ha_phone, preferred_browser_phone, sip_trunk
+from .automation_routing import has_native_route_window
 from .const import (
     CONF_AUTOMATION_ROUTING_ENABLED,
-    CONF_TRUNK_DTMF_ENABLED,
-    CONF_TRUNK_DTMF_TIMEOUT_MS,
-    CONF_TRUNK_INBOUND_DEFAULT_TARGET,
-    CONF_TRUNK_INBOUND_MODE,
-    TRUNK_INBOUND_MODE_DTMF,
 )
 from .endpoint_lifecycle import call_registry as _call_registry
 from .endpoint_routing import (
-    peer_for_target as _peer_for_target,
     roster_from_peers as _roster_from_peers,
-    sip_target_rtp_audio_profile as _sip_target_rtp_audio_profile,
 )
-from .fsm import TerminalReason
 from .inbound_routing.automation import (
     automation_rejection,
     request_route_override,
@@ -50,10 +42,9 @@ from .inbound_routing.targets import (
     resolve_inbound_target,
     validate_target_endpoint,
 )
-from .inbound_routing.trunk import prepare_trunk_preanswer
-from .pbx_routing import roster_entry_for_target as _roster_entry_for_target
 from .phonebook_runtime import registered_roster_entries as _registered_roster_entries
-from .router import RouteAction
+from .pbx_trace import trace_call
+from .router import RouteAction, RouteDecision, RouteReason
 from .sip_listener import SipInviteResult
 
 if TYPE_CHECKING:
@@ -83,10 +74,8 @@ class InviteRuntime:
     browser_leg_for_member: Callable[..., Any]
     defer_invite_to_softphone: Callable[..., None]
     enable_reused_sip_tcp_connection: Callable[..., Any]
-    on_conference_inbound_timeout: Callable[..., Any]
     ring_conference_members: Callable[..., Any]
     run_ring_group_call: Callable[..., Any]
-    run_trunk_inbound_route_guarded: Callable[..., Any]
     send_final_response: Callable[..., Any]
     sip_uri_transport: Callable[..., Any]
     start_local_assist_bridge: Callable[..., Any]
@@ -112,36 +101,6 @@ async def route_invite(
     _async_build_peer_snapshot = runtime.build_peer_snapshot
     _defer_invite_to_ha_softphone = runtime.defer_invite_to_softphone
     peers = await _async_build_peer_snapshot(hass)
-    caller_identity = invite.routing_caller
-    caller_peer = _peer_for_target(caller_identity, peers)
-    if caller_peer is not None and str(caller_peer.host) != str(invite.source_host):
-        caller_peer = None
-    if caller_peer is not None:
-        caller_profile = _sip_target_rtp_audio_profile(caller_peer, None)
-        send_candidates = (
-            list(caller_profile.send_formats) if caller_profile is not None else []
-        )
-        recv_candidates = (
-            list(caller_profile.recv_formats) if caller_profile is not None else []
-        )
-        selected = sip_sdp.negotiate_directional(
-            invite.remote_sdp,
-            send_candidates,
-            recv_candidates,
-            allow_dahua_pcm=invite.peer_profile == "dahua",
-        )
-        if selected is None:
-            _LOGGER.info(
-                "SIP INVITE from %s rejected: roster directional PCM profile is incompatible",
-                invite.caller or invite.source_host,
-            )
-            return SipInviteResult(
-                488,
-                "Not Acceptable Here",
-                to_tag="",
-                decline_reason=TerminalReason.MEDIA_INCOMPATIBLE.value,
-            )
-        invite = replace(invite, send_format=selected.send, recv_format=selected.recv)
     application = _call_registry(hass).component("sip_application")
     gruu = dict(invite.request_uri.params).get("gr")
     local_instance = application is not None and gruu and gruu == application.gruu_id
@@ -155,104 +114,59 @@ async def route_invite(
     else:
         registered_entries = _registered_roster_entries(hass)
     roster_entries = _roster_from_peers(hass, peers, registered_entries)
-    registered_source = registrar.registration_matches_source(
-        caller_identity,
-        invite.source_host,
-        invite.source_port,
-        invite.signaling_transport,
-    )
-    caller_roster_entry = _roster_entry_for_target(caller_identity, roster_entries)
-    caller_is_known_roster_endpoint = bool(
-        caller_roster_entry is not None
-        and caller_roster_entry.address
-        and str(caller_roster_entry.address) == str(invite.source_host)
-    )
     trunk_invite = _is_trunk_invite(invite)
-    trunk_direct_preprocessed = False
-    local_ha_origin = bool(
-        _is_ha_target(caller_identity)
-        and invite.source_host in {local_ip, "127.0.0.1", "::1"}
-    )
-    caller_is_trusted_endpoint = bool(
-        registered_source
-        or caller_peer is not None
-        or caller_is_known_roster_endpoint
-        or trunk_invite
-        or local_ha_origin
-    )
+    direct_fallback_target = ""
     registry = _call_registry(hass)
     endpoint_registry = endpoint_directory(hass)
-    source_endpoint_id = str(
-        ((caller_roster_entry.metadata or {}).get("endpoint_id"))
-        if caller_roster_entry is not None
-        else ""
-    ).strip()
-    source_endpoint = (
-        endpoint_registry.get(source_endpoint_id) if source_endpoint_id else None
-    )
-    identified_source = source_endpoint_id if not trunk_invite and (
-        registered_source or caller_peer is not None or caller_is_known_roster_endpoint
-    ) else ""
-    from .esphome_origination import apply_correlated_invite, CorrelationError
-    try:
-        requested_trunk = apply_correlated_invite(registry, invite, identified_source)
-    except CorrelationError as err:
-        return SipInviteResult(err.status, "Forbidden" if err.status == 403 else "Call/Transaction Does Not Exist",
-                              decline_reason=err.reason)
+    source_endpoint_id = "" if trunk_invite else invite.identified_source_endpoint_id
+    source_endpoint = endpoint_registry.get(source_endpoint_id) if source_endpoint_id else None
+    registration_only = invite.authenticated_username if source_endpoint is None and not trunk_invite else ""
+    if not trunk_invite and source_endpoint is None and not registration_only:
+        return SipInviteResult(403, "Forbidden", decline_reason="unauthorized_caller")
+    if invite.routing_target.startswith(("queue-login+", "queue-pause+")):
+        from .queue_agent import route_queue_agent_call
+        return await route_queue_agent_call(runtime, invite, registry,
+                                            source_endpoint)
+    from .trunk_selection import parse_public_trunk_destination
+
+    requested_trunk, dial_target = (parse_public_trunk_destination(hass, invite.routing_target)
+                                    if not trunk_invite else ("", invite.routing_target))
     if requested_trunk:
-        invite = replace(invite, outbound_trunk_id=requested_trunk)
-    decision = _inbound_route_decision(invite, peers, roster_entries)
+        invite = replace(invite, target_route=dial_target, target=dial_target,
+                         outbound_trunk_id=requested_trunk)
+
+        decision = RouteDecision(RouteAction.TRUNK, target=dial_target,
+                                 trunk_id=requested_trunk, source="trunk")
+    else:
+        # The trusted trunk's configured DID owner already selected and
+        # normalized its destination. An intentionally empty DID must not
+        # fall back to the registration username in the raw Request-URI.
+        decision = (_inbound_route_decision(invite, peers, roster_entries,
+                                           lookup_target=invite.called_number)
+                    if trunk_invite else _inbound_route_decision(invite, peers, roster_entries))
     if getattr(decision, "trunk_id", ""):
         invite = replace(invite, outbound_trunk_id=decision.trunk_id)
-    if not caller_is_trusted_endpoint and decision.action is RouteAction.TRUNK:
-        _LOGGER.warning(
-            "SIP unauthenticated trunk route rejected caller=%s source=%s:%s target=%s",
-            caller_identity or "unknown",
-            invite.source_host,
-            invite.source_port,
-            invite.routing_target,
-        )
-        return SipInviteResult(
-            403,
-            "Forbidden",
-            to_tag="",
-            decline_reason="unauthenticated_trunk",
-        )
     if trunk_invite:
         trunk_cfg = _get_inbound_trunk_config(hass)
-        dtmf_timeout_ms = max(0, int(trunk_cfg.get(CONF_TRUNK_DTMF_TIMEOUT_MS) or 0))
-        dtmf_preanswer = bool(
-            trunk_cfg.get(CONF_TRUNK_INBOUND_MODE) == TRUNK_INBOUND_MODE_DTMF
-            and trunk_cfg.get(CONF_TRUNK_DTMF_ENABLED)
-            and dtmf_timeout_ms > 0
-        )
-        if not dtmf_preanswer:
-            _LOGGER.info(
-                "SIP trunk inbound skips DTMF pre-answer call_id=%s caller=%s",
-                invite.call_id,
-                invite.caller or invite.source_host,
-            )
-            default_target = (
-                str(trunk_cfg.get(CONF_TRUNK_INBOUND_DEFAULT_TARGET) or "HA").strip()
-                or "HA"
-            )
-            # Keep the original called address for routing automations. Only an
-            # unmatched destination uses the configured inbound fallback.
-            if decision.entry is None and not _is_ha_target(invite.routing_target):
-                fallback_invite = replace(
-                    invite, target=default_target, target_route=default_target
-                )
-                decision = _inbound_route_decision(fallback_invite, peers, roster_entries)
-            trunk_direct_preprocessed = True
-    local_client = registry.sip_client_for(invite.call_id)
-    local_session = registry.get_session(invite.call_id)
-    if local_client is not None and local_session is not None and invite.source_host in {local_ip, "127.0.0.1", "::1"}:
-        transport = getattr(local_client, "transport", None)
-        address = transport.get_extra_info("sockname") if transport is not None else None
-        if address and int(address[1]) == invite.source_port:
-            identified_source = str(local_session.metadata.get("source_endpoint_id") or "")
-    if identified_source:
-        invite = replace(invite, identified_source_endpoint_id=identified_source)
+        from .trunk_routing import trunk_default_target
+
+        default_target = trunk_default_target(trunk_cfg)
+        # Keep the original called address for routing automations. Only an
+        # unmatched destination uses the configured inbound fallback.
+        if (default_target and decision.entry is None and not decision.action.is_local_application
+                and not _is_ha_target(invite.called_number)):
+            direct_fallback_target = default_target
+            selected_target = default_target
+            if _is_ha_target(default_target):
+                from .roster import find_entry
+
+                explicit = endpoint_registry.resolve(default_target)
+                if explicit is None and find_entry(roster_entries, default_target) is None:
+                    initial = initial_ha_phone(hass)
+                    selected_target = (initial.username or initial.sip_uri_user) if initial is not None else ""
+            decision = (_ha_router_decision(selected_target, roster_entries) if selected_target else
+                        RouteDecision(RouteAction.REJECT, target=default_target, status=404,
+                                      reason=RouteReason.ROUTE_NOT_FOUND))
     if invite.replaces is not None:
         from .call_replaces import prepare_replacement
 
@@ -282,66 +196,29 @@ async def route_invite(
             to_tag="",
             decline_reason="capacity_exhausted",
         )
-    if not trunk_direct_preprocessed and decision.action is RouteAction.PARKING:
-        from .parking import route_parking_call
-        return await route_parking_call(runtime, invite, decision, registry, source_endpoint)
-    if not trunk_direct_preprocessed and decision.action is RouteAction.VOICEMAIL:
-        from .voicemail import route_voicemail_call
-        return await route_voicemail_call(runtime, invite, decision, registry, source_endpoint)
-    if not trunk_direct_preprocessed and decision.action is RouteAction.AUTOMATION:
-        from .automation_call import route_automation_call
-        return await route_automation_call(runtime, invite, decision, registry, source_endpoint)
-    if not trunk_direct_preprocessed and decision.action is RouteAction.ASSIST:
-        called_extension = (
-            str(decision.entry.extension or invite.routing_target)
-            if decision.entry is not None
-            else invite.routing_target
-        )
-        return await route_local_assist(
-            runtime=runtime,
-            invite=invite,
-            decision=decision,
-            roster_entries=roster_entries,
-            source_endpoint=source_endpoint,
-            registry=registry,
-            source="sip",
-            called_extension=called_extension,
-        )
-    if not trunk_direct_preprocessed and decision.action is RouteAction.GROUP:
-        return await route_local_group(
-            runtime=runtime,
-            invite=invite,
-            decision=decision,
-            peers=peers,
-            roster_entries=roster_entries,
-            source_endpoint=source_endpoint,
-            source_endpoint_id=source_endpoint_id,
-            registry=registry,
-        )
     if trunk_invite:
-        trunk_result = prepare_trunk_preanswer(
-            runtime=runtime,
-            invite=invite,
-            trunk_config=_get_inbound_trunk_config(hass),
-            direct_route_preprocessed=trunk_direct_preprocessed,
-            registry=registry,
+        trace_call(
+            _LOGGER, invite.call_id,
+            "Trunk %s received number %s, normalized to %s from %s; routing mode=direct",
+            trunk_cfg.get("name") or invite.trunk_id or "default",
+            getattr(invite, "called_number_raw", "") or "not available",
+            getattr(invite, "called_number", "") or "not available",
+            getattr(invite, "called_number_source", "") or "none",
         )
-        if trunk_result is not None:
-            return trunk_result
-    native_override = any(matches_call({
-        "caller": invite.caller,
-        "callee": decision.target or invite.target,
-        "destination": decision.entry.display_name if decision.entry is not None else invite.target,
-        "called_extension": invite.routing_target if trunk_invite else (decision.entry.extension if decision.entry is not None else invite.target),
-        "ingress": "trunk" if trunk_invite else "extension",
-    }, options) for options in registration_data(hass).route_trigger_filters.values())
+        if direct_fallback_target:
+            trace_call(
+                _LOGGER, invite.call_id,
+                "Trunk destination %s has no phonebook match; configured fallback is %s",
+                invite.routing_target, direct_fallback_target,
+            )
+    native_override = has_native_route_window(hass, invite, decision, trunk_invite=trunk_invite)
     automation_route = await request_route_override(
         runtime=runtime,
         invite=invite,
         decision=decision,
-        registered_source=registered_source,
+        authenticated_account=bool(invite.authenticated_username) and not trunk_invite,
         native_override=native_override,
-        caller_is_trusted_endpoint=caller_is_trusted_endpoint,
+        caller_is_trusted_endpoint=bool(source_endpoint or registration_only or trunk_invite),
         automation_routing_enabled=native_override or bool(
             _get_inbound_trunk_config(hass).get(
                 CONF_AUTOMATION_ROUTING_ENABLED,
@@ -358,18 +235,16 @@ async def route_invite(
         return rejected
     route_action = automation_route.action
     route_destination = automation_route.destination
+    if getattr(automation_route, "trunk_id", ""):
+        from .endpoint_routing import EndpointRouteResolver
 
-    fallback_destination = decision.target or invite.routing_target
+        invite = replace(invite, outbound_trunk_id=automation_route.trunk_id)
+        _ha_router_decision = EndpointRouteResolver(hass, local_ip, int(runtime.config.get("sip_port") or 5060),
+            source_endpoint_id=source_endpoint_id, trunk_id=automation_route.trunk_id).route
+        decision = _ha_router_decision(route_destination or decision.target, roster_entries)
+
     if route_action in {"forward", "bridge"} and route_destination:
         decision = _ha_router_decision(route_destination, roster_entries)
-        _LOGGER.info(
-            "SIP route override call_id=%s action=%s destination=%s route=%s uri=%s",
-            invite.call_id,
-            route_action,
-            route_destination,
-            decision.action.value,
-            decision.sip_uri or "-",
-        )
 
     if route_action != "answer_ha":
         target_resolution = resolve_inbound_target(
@@ -383,6 +258,16 @@ async def route_invite(
         if target_resolution.failure is not None:
             return target_resolution.failure
         decision = target_resolution.decision
+        decision = replace(decision, ringing_timeout=automation_route.ringing_timeout)
+        trace_call(
+            _LOGGER, invite.call_id,
+            "Target %s selects %s via %s; action=%s, reason=%s",
+            route_destination or invite.routing_target,
+            decision.entry.display_name if decision.entry is not None else decision.target,
+            "routing action" if route_action in {"forward", "bridge"} and route_destination
+            else "phone policy" if getattr(target_resolution, "forwarded_endpoint_ids", ()) else "central dialplan",
+            decision.action.value, decision.reason,
+        )
         forwarded_ids = getattr(target_resolution, "forwarded_endpoint_ids", ())
         if forwarded_ids:
             policy_session = registry.ensure_session(invite.call_id, event_only=True)
@@ -400,6 +285,11 @@ async def route_invite(
         if decision.action is RouteAction.AUTOMATION:
             from .automation_call import route_automation_call
             return await route_automation_call(runtime, invite, decision, registry, source_endpoint)
+        if decision.action in {RouteAction.QUEUE, RouteAction.PAGING}:
+            from .queue_call import route_queue_call
+            from .paging import route_paging_call
+            handler = route_queue_call if decision.action is RouteAction.QUEUE else route_paging_call
+            return await handler(runtime, invite, decision, registry, source_endpoint)
         if decision.action is RouteAction.ASSIST:
             called_extension = (
                 str(decision.entry.extension or route_destination)
@@ -433,18 +323,6 @@ async def route_invite(
                 registry=registry,
             )
 
-    _LOGGER.info(
-        "Inbound route selected call_id=%s source=%s destination=%s fallback=%s",
-        invite.call_id,
-        "automation"
-        if route_action in {"forward", "bridge"} and route_destination
-        else "fallback",
-        route_destination
-        if route_action in {"forward", "bridge"} and route_destination
-        else decision.target or invite.target,
-        fallback_destination,
-    )
-
     force_ha_softphone = route_action == "answer_ha"
     if force_ha_softphone:
         target_endpoint = (
@@ -455,6 +333,7 @@ async def route_invite(
         if target_endpoint is None:
             return SipInviteResult(480, "Temporarily Unavailable", to_tag="")
         resolved_callee = target_endpoint.name
+        trace_call(_LOGGER, invite.call_id, "Routing action selects browser phone %s", resolved_callee)
     else:
         target_endpoint = target_resolution.endpoint
         resolved_callee = str(
@@ -475,9 +354,9 @@ async def route_invite(
     bridge_to_trunk = bool(
         not force_ha_softphone and decision.action is RouteAction.TRUNK and trunk_ready
     )
-    if not force_ha_softphone and runtime.config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS) and external_call_denied(
+    if not force_ha_softphone and (registration_only or external_call_denied(
         runtime.config, source_endpoint_id, session=registry.get_session(invite.call_id)
-    ) and (
+    )) and (
         decision.action is RouteAction.TRUNK
         or is_trunk_uri(decision.sip_uri, trunk_cfg, getattr(trunk, "active_registrar_target", None))
     ):
@@ -489,6 +368,17 @@ async def route_invite(
         endpoint=target_endpoint,
     ):
         return invalid_target
+    if not force_ha_softphone:
+        from .account_dialing import account_dial_decision
+
+        account_decision = account_dial_decision(hass, decision)
+        if account_decision is not decision:
+            return await route_local_group(
+                runtime=runtime, invite=invite, decision=account_decision,
+                peers=peers, roster_entries=roster_entries,
+                source_endpoint=source_endpoint, source_endpoint_id=source_endpoint_id,
+                registry=registry,
+            )
     if not force_ha_softphone:
         route_session = registry.ensure_session(invite.call_id, event_only=True)
         if rejected_route := reject_route_decision(
@@ -516,10 +406,11 @@ async def route_invite(
             invite=invite,
             decision=decision,
             peers=peers,
+            roster_entries=roster_entries,
             trunk_config=trunk_cfg,
             bridge_to_trunk=bridge_to_trunk,
             source_endpoint=source_endpoint,
-            target_endpoint=target_endpoint or preferred_browser_phone(hass),
+            target_endpoint=target_endpoint,
             resolved_callee=resolved_callee,
             trunk_invite=trunk_invite,
             registry=registry,
@@ -546,5 +437,4 @@ async def route_invite(
         resolved_callee=resolved_callee,
         source_endpoint=source_endpoint,
         target_endpoint=target_endpoint or preferred_browser_phone(hass),
-        dtmf_format=sip_sdp.first_offered_dtmf_format(invite.remote_sdp),
     )

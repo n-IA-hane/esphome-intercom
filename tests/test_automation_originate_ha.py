@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import secrets
 import socket
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,11 +12,37 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers import config_validation as cv
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.voip_stack.core import rtp, sip
 
 pytestmark = pytest.mark.ha
+
+
+def assert_call_resources_released(lab):
+    """Account snapshots may remain; live call and media ownership may not."""
+    from custom_components.voip_stack.runtime_diagnostics import runtime_resource_snapshot
+    from custom_components.voip_stack.websocket_api import _ha_softphone_state
+    from custom_components.voip_stack.phone_state import phone_states
+
+    resources = runtime_resource_snapshot(lab.calls, rtp_port_pool=lab.runtime.rtp_port_pool,
+        call_artifacts=lab.calls, browser_media=lab.runtime.media, runtime_tasks=lab.runtime.tasks)
+    assert resources["call_scoped_quiescent"], resources
+    assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
+    for endpoint_id, cached in lab.runtime.softphones.items():
+        endpoint = lab.runtime.endpoints.require(endpoint_id)
+        assert endpoint.supports_ha_client
+        state = _ha_softphone_state(lab.hass, endpoint_id)
+        assert state["state"] in {"idle", "unavailable"}, (
+            f"{endpoint_id}: cache={cached.get('state')} public={state.get('state')} "
+            f"call_id={state.get('call_id')} can_attach_media={state.get('can_attach_media')} "
+            f"call_scoped_quiescent={resources['call_scoped_quiescent']}"
+        )
+        call_id = cached.get("call_id") or cached.get("last_terminal_call_id")
+        if call_id:
+            assert lab.calls.is_terminated(lab.calls.resolve_session_id(call_id))
+        assert phone_states(lab.hass)[endpoint_id]["calls"] == []
+        assert state["can_attach_media"] is False
 
 
 class Phone(asyncio.DatagramProtocol):
@@ -48,7 +75,8 @@ class Phone(asyncio.DatagramProtocol):
         if body:
             port = self.transport.get_extra_info("sockname")[1]
             headers += [("Content-Type", "application/sdp"), ("Contact", f"<sip:bedroom@127.0.0.1:{port}>")]
-        reason = {180: "Ringing", 200: "OK", 486: "Busy Here", 487: "Request Terminated"}[status]
+        reason = {180: "Ringing", 200: "OK", 486: "Busy Here", 487: "Request Terminated",
+                  503: "Service Unavailable", 603: "Decline"}[status]
         self.transport.sendto(sip.build_response(status, reason, headers, body), address)
 
     def answer(self):
@@ -59,7 +87,10 @@ class Phone(asyncio.DatagramProtocol):
         match = re.search(rb"a=rtpmap:(\d+) L16/16000(?:/1)?\r", request.body)
         assert match, request.body
         self.payload_type = int(match[1])
-        ptime = int(re.search(rb"a=ptime:(\d+)", request.body)[1])
+        # RFC 8866 makes ptime optional, including on a send-only offer.
+        # This independent test phone uses 20 ms when no preference is sent.
+        requested_ptime = re.search(rb"a=ptime:([0-9.]+)\r", request.body)
+        ptime = requested_ptime[1].decode() if requested_ptime else "20"
         body = (
             "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Phone\r\n"
             "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
@@ -107,6 +138,55 @@ class Phone(asyncio.DatagramProtocol):
         self.transport.sendto(sip.build_request("BYE", target, headers), self.remote)
 
 
+PHONE_PASSWORD = 'isolated-test-only'
+
+
+async def register_shared_phone(lab, index, *, network=False):
+    """Authenticate the existing peer Contact through the production registrar."""
+    from custom_components.voip_stack.core.sip_auth import build_digest_authorization
+    registrar = lab.calls.component('registrar')
+    peer = lab.phones[index]
+    address = peer.transport.get_extra_info('sockname')
+    username = f'bedroom{index}'
+    uri = f"sip:127.0.0.1:{lab.runtime.transport_config['sip_port']}"
+    identity = f'shared-bedroom-registration-{index}'
+    responses = asyncio.Queue()
+    if network:
+        previous = peer.datagram_received
+        def receive(raw, remote):
+            message = sip.parse_message(raw)
+            if message.is_response and message.header('Call-ID') == identity and message.header('CSeq').endswith(' REGISTER'):
+                responses.put_nowait(message)
+            elif message.method == 'OPTIONS':
+                peer.respond(message, remote, 200)
+            else:
+                previous(raw, remote)
+        peer.datagram_received = receive
+
+    async def exchange(cseq, authorization=''):
+        headers = [('Via', f'SIP/2.0/UDP {address[0]}:{address[1]};branch=z9hG4bK-shared-{index}-{cseq};rport'),
+            ('From', f'<sip:{username}@127.0.0.1>;tag=shared-{index}'), ('To', f'<sip:{username}@127.0.0.1>'),
+            ('Call-ID', identity), ('CSeq', f'{cseq} REGISTER'),
+            ('Contact', f'<sip:{username}@{address[0]}:{address[1]}>'), ('Expires', '120')]
+        if authorization:
+            headers.append(('Authorization', authorization))
+        raw = sip.build_request('REGISTER', uri, headers)
+        if network:
+            peer.transport.sendto(raw, ('127.0.0.1', lab.runtime.transport_config['sip_port']))
+            result = await asyncio.wait_for(responses.get(), 2)
+            return result.status_code, result.headers
+        result = await registrar.handle_register(sip.parse_message(raw), address, 'UDP')
+        return result.status, result.headers
+
+    status, headers = await exchange(1)
+    assert status == 401
+    challenge = next(value for key, value in headers if key.casefold() == 'www-authenticate')
+    authorization = build_digest_authorization(challenge_header=challenge, username=username,
+        password=PHONE_PASSWORD, method='REGISTER', uri=uri)
+    assert (await exchange(2, authorization))[0] == 200
+    assert registrar.registered_contacts(username)
+
+
 @pytest.fixture
 async def lab(hass, monkeypatch, socket_enabled):
     from custom_components import voip_stack
@@ -116,16 +196,17 @@ async def lab(hass, monkeypatch, socket_enabled):
     from custom_components.voip_stack.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
     from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
+    from custom_components.voip_stack.phone_directory import PhoneDirectory
     from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
     from custom_components.voip_stack.roster import RosterEntry
     from custom_components.voip_stack.runtime_data import VoipStackRuntime
 
+    from .sip_peer_sockets import bind_media_pair
+
     sockets, transports, phones, collectors = [], [], [], []
     for _ in range(2):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.bind(("127.0.0.1", 0))
-        sock.setblocking(False)
-        sockets.append(sock)
+        sock, rtcp_socket = bind_media_pair()
+        sockets.extend((sock, rtcp_socket))
         transport, phone = await hass.loop.create_datagram_endpoint(lambda: Phone(sock), local_addr=("127.0.0.1", 0))
         transports.append(transport)
         phones.append(phone)
@@ -139,16 +220,23 @@ async def lab(hass, monkeypatch, socket_enabled):
     for index, transport in enumerate(transports):
         name = f"bedroom{index}"
         endpoints.register(PhoneEndpoint(
-            endpoint_id=f"sip:{name}", name=name, kind=EndpointKind.SIP_ACCOUNT,
+            endpoint_id=name, name=name, kind=EndpointKind.SIP_ACCOUNT,
             username=name, device_id=f"device-{name}",
         ))
         roster.append(RosterEntry(name, sip_uri=f"sip:{name}@127.0.0.1:{transport.get_extra_info('sockname')[1]}",
-                                  metadata={"endpoint_id": f"sip:{name}", "endpoint_kind": "sip_account", "registered": True}))
+                                  metadata={"endpoint_id": name, "endpoint_kind": "sip_account"}))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.bind(("127.0.0.1", 0))
         base_rtp_port = probe.getsockname()[1]
-    entry = MockConfigEntry(domain="voip_stack", data={})
+    from custom_components.voip_stack.duration_config import initialize_duration_config
+    entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config(
+        {'initial_phone_created': True, 'sip_registrar_enabled': True}))
     entry.add_to_hass(hass)
+    from homeassistant.config_entries import ConfigSubentry
+    for name in ('bedroom0', 'bedroom1'):
+        hass.config_entries.async_add_subentry(entry, ConfigSubentry(subentry_type='phone', title=name,
+            unique_id='phone:' + name, data={'kind': 'sip_account', 'name': name, 'username': name,
+                'password': PHONE_PASSWORD, 'username_source': 'user'}))
     from homeassistant.helpers import entity_registry as er
     er.async_get(hass).async_get_or_create(
         "sensor", "voip_stack", "voip_stack_phonebook", config_entry=entry,
@@ -159,11 +247,23 @@ async def lab(hass, monkeypatch, socket_enabled):
         suggested_object_id="voip_stack_call",
     )
     calls = SipEndpointRuntime(allow_dark_sessions=True)
-    calls.activate()
+    for _ in range(128):
+        sip_port = 10000 + secrets.randbelow(2000)
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp_probe, socket.socket() as tcp_probe:
+                udp_probe.bind(("0.0.0.0", sip_port))
+                tcp_probe.bind(("0.0.0.0", sip_port))
+        except OSError:
+            continue
+        break
+    else:
+        raise RuntimeError("No free UDP/TCP SIP laboratory port")
+    from custom_components.voip_stack.config import entry_transport_config
     runtime = VoipStackRuntime(
-        transport_config={"sip_port": 5099, "rtp_port": base_rtp_port, "advertise_host": "127.0.0.1"},
+        transport_config={**entry_transport_config(entry), "sip_port": sip_port, "rtp_port": base_rtp_port,
+            "advertise_host": "127.0.0.1", 'sip_registrar_enabled': True},
         assist_config={}, trunk_config={}, endpoints=endpoints,
-        phones=PhoneAdapterRegistry(hass, endpoints), sip=calls,
+        phones=PhoneAdapterRegistry(hass, endpoints), sip=calls, directory=PhoneDirectory(roster),
     )
     entry.runtime_data = runtime
     monkeypatch.setattr(module, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
@@ -189,6 +289,7 @@ async def lab(hass, monkeypatch, socket_enabled):
         "get_recording": async_get_recording,
         "delete_recording": async_delete_recording,
         "tts_say": automation_call.async_tts_say,
+        "wait_for_dtmf": automation_call.async_wait_for_dtmf,
         "play_media": automation_call.async_play_media,
         "hangup": voip_stack._handle_sip_hangup_service,
         "send_to_voicemail": voicemail.async_send_to_voicemail,
@@ -197,11 +298,35 @@ async def lab(hass, monkeypatch, socket_enabled):
         "transcribe_voicemail": mailbox_actions.async_transcribe_voicemail,
         "get_voicemail": mailbox_actions.async_get_voicemail,
     })
+    from custom_components.voip_stack.phone_config import sync_registry_from_entry
+    sync_registry_from_entry(hass, entry)
     obj = SimpleNamespace(hass=hass, phones=phones, calls=calls, runtime=runtime, roster=roster)
+    from custom_components.voip_stack import endpoint_runtime, invite_router, peer_snapshot
+    monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
+    monkeypatch.setattr("custom_components.voip_stack.endpoint_group_calls.roster_from_peers", lambda *_args: roster)
+    monkeypatch.setattr(invite_router, "_roster_from_peers", lambda *_args: roster)
+    assert await endpoint_runtime.async_start_sip_endpoint(hass)
+    registrar = calls.component("registrar")
+    for index in range(2):
+        await register_shared_phone(obj, index, network=True)
+    from custom_components.voip_stack.account_runtime import recompute_account_availability
+    recompute_account_availability(hass)
+    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+    automation = [row for row in roster if row.metadata.get('virtual_endpoint') == 'automation']
+    roster[:] = [*compose_directory_entries(hass, [], registrar.registered_roster_entries()), *automation]
+    runtime.directory.replace(roster)
     yield obj
+    # This manual runtime does not install the entry's normal shutdown hooks.
+    # Close its shielded directory work before cancelling the SIP wrappers.
+    if runtime.phonebook is not None:
+        await runtime.phonebook.async_close()
     from custom_components.voip_stack.endpoint_session import TerminationIntent
     for session in list(calls.sessions.values()):
         await calls.request_termination(session.call_id, TerminationIntent("test_done"))
+    if runtime.sip is calls:
+        await endpoint_runtime.async_stop_sip_endpoint(hass)
+    else:
+        await calls.shutdown()
     for transport in transports:
         transport.close()
     for task in collectors:
@@ -232,6 +357,9 @@ def tts_fixture(monkeypatch, lab, *, block=False):
         def async_set_message(self, message):
             assert message == "Wake up"
 
+        def delete(self):
+            """Public ResultStream token removal; native cache tests cover it."""
+
         async def async_stream_result(self):
             started.set()
             try:
@@ -256,8 +384,8 @@ async def test_ordinary_script_calls_then_speaks_and_hangs_up(lab, monkeypatch, 
     stream = tts_fixture(monkeypatch, lab)
     if forwarded:
         from custom_components.voip_stack.phone_policy import PhonePolicy
-        lab.runtime.endpoints.update("sip:bedroom0", policy=PhonePolicy.from_data({
-            "always": {"kind": "contact", "target": "sip:bedroom1"},
+        lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
+            "always": {"kind": "contact", "target": "bedroom1"},
         }))
     phone = lab.phones[int(forwarded)]
     phone.auto_answer = not delayed
@@ -290,7 +418,7 @@ async def test_ordinary_script_calls_then_speaks_and_hangs_up(lab, monkeypatch, 
             assert not lab.phones[0].invites
         assert not any(session.live for session in lab.calls.sessions.values())
         assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
-        assert not lab.runtime.softphones
+        assert_call_resources_released(lab)
     finally:
         await script.async_stop()
         await asyncio.gather(task, return_exceptions=True)
@@ -310,19 +438,18 @@ async def test_stopping_script_while_ringing_cancels_call(lab, monkeypatch):
     assert not any(session.live for session in lab.calls.sessions.values())
 
 
-async def test_phone_deadline_cancels_real_sip_invite_before_action_deadline(lab, monkeypatch):
+async def test_phone_deadline_cancels_real_sip_invite_with_inherited_action_budget(lab, monkeypatch):
     from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.phone_policy_runtime import setup_phone_policy_events
-    from custom_components.voip_stack.store import config_entry
 
-    setup_phone_policy_events(lab.hass, config_entry(lab.hass))
-    lab.runtime.endpoints.update("sip:bedroom0", policy=PhonePolicy.from_data({
+    lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
         "ringing_timeout": 1, "no_answer": {"kind": "hangup"},
     }))
     stream = tts_fixture(monkeypatch, lab)
     phone = lab.phones[0]
     phone.auto_answer = False
-    script = Script(lab.hass, await async_validate_actions_config(lab.hass, cv.SCRIPT_SCHEMA(sequence())), "Wakeup", "automation")
+    actions = sequence()
+    actions[0]["data"].pop("answer_timeout")
+    script = Script(lab.hass, await async_validate_actions_config(lab.hass, cv.SCRIPT_SCHEMA(actions)), "Wakeup", "automation")
     async with asyncio.timeout(3):
         with pytest.raises(ServiceValidationError):
             await script.async_run(context=Context())
@@ -369,12 +496,9 @@ async def test_final_sip_answer_wins_timeout_while_media_is_starting(lab, monkey
     from homeassistant.core import callback
     from custom_components.voip_stack.local_call_media import LocalCallMedia
     from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.phone_policy_runtime import setup_phone_policy_events
-    from custom_components.voip_stack.store import config_entry
     from custom_components.voip_stack.websocket_api import CALL_EVENT
 
-    setup_phone_policy_events(lab.hass, config_entry(lab.hass))
-    lab.runtime.endpoints.update("sip:bedroom0", policy=PhonePolicy.from_data({
+    lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
         "ringing_timeout": 1, "no_answer": {"kind": "hangup"},
     }))
     ringing, starting, release, stopped = asyncio.Event(), asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -484,13 +608,10 @@ async def test_no_answer_policy_retargets_outgoing_announcement_without_replacin
     from functools import partial
     from custom_components.voip_stack.call_forwarder import async_forward_existing_call
     from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.phone_policy_runtime import setup_phone_policy_events
-    from custom_components.voip_stack.store import config_entry
 
-    setup_phone_policy_events(lab.hass, config_entry(lab.hass))
-    lab.runtime.endpoints.update("sip:bedroom0", policy=PhonePolicy.from_data({
+    lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
         "ringing_timeout": 1,
-        "no_answer": {"kind": "contact", "target": "sip:bedroom1"},
+        "no_answer": {"kind": "contact", "target": "bedroom1"},
     }))
     lab.calls.forward_call = partial(async_forward_existing_call, SimpleNamespace(
         hass=lab.hass, config=lab.runtime.transport_config, local_ip="127.0.0.1",
@@ -526,12 +647,9 @@ async def test_retarget_failure_or_cancellation_releases_both_attempts(lab, monk
     from functools import partial
     from custom_components.voip_stack.call_forwarder import async_forward_existing_call
     from custom_components.voip_stack.phone_policy import PhonePolicy
-    from custom_components.voip_stack.phone_policy_runtime import setup_phone_policy_events
-    from custom_components.voip_stack.store import config_entry
 
-    setup_phone_policy_events(lab.hass, config_entry(lab.hass))
-    lab.runtime.endpoints.update("sip:bedroom0", policy=PhonePolicy.from_data({
-        "ringing_timeout": 1, "no_answer": {"kind": "contact", "target": "sip:bedroom1"},
+    lab.runtime.endpoints.update("bedroom0", policy=PhonePolicy.from_data({
+        "ringing_timeout": 1, "no_answer": {"kind": "contact", "target": "bedroom1"},
     }))
     lab.calls.forward_call = partial(async_forward_existing_call, SimpleNamespace(
         hass=lab.hass, config=lab.runtime.transport_config, local_ip="127.0.0.1",
@@ -729,7 +847,8 @@ async def test_ordinary_browser_session_cannot_be_converted_by_tts(lab, monkeypa
 
 
 async def test_script_stop_between_actions_is_bounded_by_application_deadline(lab):
-    lab.roster[0].metadata["automation_timeout"] = 1
+    source = next(row for row in lab.roster if row.id == "Wakeup-Caller")
+    source.metadata["automation_timeout"] = 1
     checkpoint = asyncio.Event()
 
     async def reached(_call):
@@ -776,7 +895,7 @@ async def test_two_scripts_speak_and_hang_up_their_own_call_without_ids(lab, mon
                 voiced.append(payload)
         assert b''.join(voiced) == b'\x01\x80' * 960
     assert not lab.calls.sessions
-    assert not lab.runtime.softphones
+    assert_call_resources_released(lab)
 
 
 async def test_implicit_action_never_falls_back_to_another_execution(lab, monkeypatch):
@@ -840,13 +959,13 @@ async def test_outgoing_announcement_owns_rtp_port_before_invite_and_reuses_it(l
 
 
 async def test_outgoing_rtp_bind_failure_releases_call_and_allows_retry(lab, monkeypatch):
-    from custom_components.voip_stack import automation_originate
+    from custom_components.voip_stack import media_ports
 
     def unavailable(_port):
         raise OSError("RTP socket unavailable")
 
     with monkeypatch.context() as patch:
-        patch.setattr(automation_originate, "bind_sip_rtp_socket", unavailable)
+        patch.setattr(media_ports, "bind_sip_audio_socket", unavailable)
         with pytest.raises(ServiceValidationError):
             await dial(lab, Context())
     assert not lab.phones[0].invites
@@ -861,3 +980,9 @@ async def test_outgoing_rtp_bind_failure_releases_call_and_allows_retry(lab, mon
     assert not lab.runtime.rtp_port_pool["used"]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
         released.bind(("0.0.0.0", port))
+
+
+async def test_registered_phone_still_rejects_malformed_sip(lab):
+    malformed = b"INVITE sip:bedroom0@127.0.0.1 SIP/2.0\r\nContent-Length: 0\r\n"
+    with pytest.raises(sip.SipError, match="missing CRLF CRLF separator"):
+        lab.phones[0].datagram_received(malformed, ("127.0.0.1", 5060))

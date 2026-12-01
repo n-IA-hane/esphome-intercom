@@ -56,6 +56,8 @@ class InitialTransitionTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(invite.replaces.call_id, "old%41")
                     return sip_listener.SipInviteResult(200, "OK", answer_sdp=sdp.build_answer_directional(
                         "127.0.0.1", "127.0.0.1", 41000, invite.send_format, invite.recv_format,
+                        recv_formats=invite.recv_formats,
+                        dtmf_direction=invite.dtmf_direction,
                         remote_sdp=invite.remote_sdp,
                     ), commit=commit, rollback=rollback)
                 def send(raw, _addr):
@@ -84,6 +86,8 @@ class InitialTransitionTest(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return sip_listener.SipInviteResult(200, "OK", answer_sdp=sdp.build_answer_directional(
                 "127.0.0.1", "127.0.0.1", 41000, invite.send_format, invite.recv_format,
+                recv_formats=invite.recv_formats,
+                dtmf_direction=invite.dtmf_direction,
                 remote_sdp=invite.remote_sdp,
             ), commit=commit, rollback=rollback)
         endpoint = self.endpoint(route, lambda raw, _addr: not sent.append(sip.parse_message(raw)))
@@ -115,12 +119,26 @@ class InitialTransitionTest(unittest.IsolatedAsyncioTestCase):
         async def route(invite):
             return sip_listener.SipInviteResult(200, "OK", answer_sdp=sdp.build_answer_directional(
                 "127.0.0.1", "127.0.0.1", 41000, invite.send_format, invite.recv_format,
+                recv_formats=invite.recv_formats,
+                dtmf_direction=invite.dtmf_direction,
                 remote_sdp=invite.remote_sdp,
             ), commit=commit, rollback=rollback)
-        endpoint = self.endpoint(route, lambda _raw, _addr: True)
+        responses = []
+        bye_received = asyncio.Event()
+
+        def cooperative_peer(raw, address):
+            message = sip.parse_message(raw)
+            if message.method == "BYE":
+                bye_received.set()
+                response = sip.build_uas_response(message, 200, "OK")
+                responses.append(asyncio.create_task(endpoint._handle_datagram(response, address)))
+            return True
+
+        endpoint = self.endpoint(route, cooperative_peer)
         task = asyncio.create_task(endpoint._handle_datagram(self.request(), ("127.0.0.2", 5060)))
         try:
             await asyncio.wait_for(started.wait(), 2)
+            dialog = endpoint.active_dialogs["replacement"]
             task.cancel()
             await asyncio.wait_for(rollback_started.wait(), 2)
             task.cancel()
@@ -130,6 +148,9 @@ class InitialTransitionTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
             self.assertEqual(changes, ["rollback"])
+            if dialog.termination_task is not None:
+                await asyncio.wait_for(asyncio.shield(dialog.termination_task), 2)
+            self.assertTrue(bye_received.is_set())
             self.assertFalse(endpoint.active_dialogs)
             self.assertFalse(endpoint.pending_invites)
         finally:
@@ -137,3 +158,4 @@ class InitialTransitionTest(unittest.IsolatedAsyncioTestCase):
             endpoint.connection_lost(None)
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            await asyncio.gather(*responses, return_exceptions=True)

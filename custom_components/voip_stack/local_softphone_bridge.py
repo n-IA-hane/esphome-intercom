@@ -141,11 +141,13 @@ class LocalCallSnapshot:
     caller_media: LocalEndpointMediaSnapshot
     callee_media: LocalEndpointMediaSnapshot
     end_reason: LocalCallEndReason | None = None
+    caller_video_receive: bool = True
 
     @property
     def video_active(self) -> bool:
         """Whether either participant has enabled a negotiated video sender."""
-        return self.video_enabled and (self.caller_video_send or self.callee_video_send)
+        return self.video_enabled and (self.caller_video_send or
+                                      (self.callee_video_send and self.caller_video_receive))
 
     @property
     def ended(self) -> bool:
@@ -172,9 +174,9 @@ class LocalCallSnapshot:
         endpoint = str(endpoint_id or "").strip().casefold()
         if endpoint == self.caller_endpoint_id.casefold():
             can_send = self.caller_video_send
-            can_receive = self.callee_video_send
+            can_receive = self.callee_video_send and self.caller_video_receive
         elif endpoint == self.callee_endpoint_id.casefold():
-            can_send = self.callee_video_send
+            can_send = self.callee_video_send and self.caller_video_receive
             can_receive = self.caller_video_send
         else:
             raise LocalCallStateError(
@@ -256,6 +258,7 @@ class _LocalCall:
     video_requested: bool
     video_enabled: bool
     caller_video_send: bool
+    caller_video_receive: bool
     callee_video_send: bool
     answer_owner_id: str
     caller_media: _EndpointMedia
@@ -304,6 +307,7 @@ class _LocalCall:
             video_requested=self.video_requested,
             video_enabled=self.video_enabled,
             caller_video_send=self.caller_video_send,
+            caller_video_receive=self.caller_video_receive,
             callee_video_send=self.callee_video_send,
             answer_owner_id=self.answer_owner_id,
             caller_media_owner_id=(
@@ -389,12 +393,14 @@ class LocalSoftphoneBridge:
         request_video: bool = False,
         enable_caller_video_send: bool = False,
         caller_owner_id: object = "",
+        answered_owner_id: object | None = None,
     ) -> LocalCallSnapshot:
         """Claim two idle endpoints and create calling/ringing logical legs.
 
         Outgoing video is opt-in. When supplied, ``caller_owner_id``
         atomically pins the originating browser instance before any bridge
-        event is emitted.
+        event is emitted. ``answered_owner_id`` adopts an already accepted
+        destination without publishing another ringing state.
         """
         caller = self._registry.require(caller_endpoint_id)
         callee = self._registry.require(callee_endpoint_id)
@@ -420,7 +426,7 @@ class LocalSoftphoneBridge:
                     f"{logical_call_id!r} outside this bridge"
                 )
 
-        video_requested = bool(request_video)
+        video_requested = bool(request_video or enable_caller_video_send)
         video_enabled = (
             video_requested
             and caller.supports(LocalMediaKind.VIDEO)
@@ -440,15 +446,16 @@ class LocalSoftphoneBridge:
                 call_id=logical_call_id,
                 caller_endpoint_id=caller.endpoint_id,
                 callee_endpoint_id=callee.endpoint_id,
-                caller_state=LocalCallState.CALLING,
-                callee_state=LocalCallState.RINGING,
+                caller_state=LocalCallState.CALLING if answered_owner_id is None else LocalCallState.IN_CALL,
+                callee_state=LocalCallState.RINGING if answered_owner_id is None else LocalCallState.IN_CALL,
                 video_requested=video_requested,
                 video_enabled=video_enabled,
                 caller_video_send=bool(
                     video_enabled and enable_caller_video_send
                 ),
+                caller_video_receive=bool(request_video),
                 callee_video_send=False,
-                answer_owner_id="",
+                answer_owner_id=str(answered_owner_id or ""),
                 caller_media=self._new_endpoint_media(caller.endpoint_id),
                 callee_media=self._new_endpoint_media(callee.endpoint_id),
             )
@@ -457,6 +464,8 @@ class LocalSoftphoneBridge:
                 _lease, caller_media_acquired = self._acquire_media(
                     call, caller.endpoint_id, owner
                 )
+            if answered_owner_id:
+                self._acquire_media(call, callee.endpoint_id, str(answered_owner_id))
             self._calls[logical_call_id] = call
         except Exception:
             self._registry.release_call(callee.endpoint_id, logical_call_id)
@@ -506,6 +515,7 @@ class LocalSoftphoneBridge:
         old_media = call.media_for(previous)
         retained_media = call.media_for(retained)
         retained_video_send = call.caller_video_send if retained == call.caller_endpoint_id else call.callee_video_send
+        retained_video_receive = call.caller_video_receive if retained == call.caller_endpoint_id else call.video_enabled
         call.caller_endpoint_id = retained
         call.caller_media = retained_media
         call.callee_endpoint_id = target.endpoint_id
@@ -514,6 +524,8 @@ class LocalSoftphoneBridge:
         call.callee_state = LocalCallState.RINGING
         call.answer_owner_id = ""
         call.callee_video_send = False
+        call.caller_video_receive = retained_video_receive
+        call.video_requested = bool(retained_video_send or retained_video_receive)
         call.video_enabled = bool(call.video_requested and self._registry.require(retained).supports(LocalMediaKind.VIDEO)
                                   and target.supports(LocalMediaKind.VIDEO))
         call.caller_video_send = bool(retained_video_send and call.video_enabled)
@@ -536,11 +548,12 @@ class LocalSoftphoneBridge:
             raise LocalCallStateError("only an unanswered call can change media owners")
         return self._detach_media_owner(call, call.caller_endpoint_id)
 
-    def detach_established(self, call_id: str, retained_endpoint_id: str) -> LocalCallSnapshot:
+    def detach_established(self, call_id: str, retained_endpoint_id: str, *, video_prepared=False) -> LocalCallSnapshot:
         """Retain either participant while an application takes its media."""
         call = self._require_internal(call_id)
         if (call.caller_state is not LocalCallState.IN_CALL
-                or call.callee_state is not LocalCallState.IN_CALL or call.snapshot().video_active):
+                or call.callee_state is not LocalCallState.IN_CALL
+                or (call.snapshot().video_active and not video_prepared)):
             raise LocalCallStateError("handoff requires an established audio call")
         if retained_endpoint_id not in {call.caller_endpoint_id, call.callee_endpoint_id}:
             raise LocalCallStateError("the retained phone does not belong to this call")
@@ -567,6 +580,7 @@ class LocalSoftphoneBridge:
         owner_id: object = "",
         *,
         enable_video_send: bool = False,
+        accept_video: bool = True,
     ) -> LocalAnswerResult:
         """Atomically let the first callee card answer and own its media leg."""
         call = self._require_internal(call_id)
@@ -597,10 +611,14 @@ class LocalSoftphoneBridge:
         if owner:
             lease, acquired = self._acquire_media(call, endpoint, owner)
         if call.callee_state is LocalCallState.RINGING:
+            if not accept_video:
+                call.video_enabled = False
+                call.caller_video_send = False
+                call.callee_video_send = False
             call.caller_state = LocalCallState.IN_CALL
             call.callee_state = LocalCallState.IN_CALL
             call.callee_video_send = bool(
-                call.video_enabled and enable_video_send
+                call.video_enabled and enable_video_send and call.caller_video_receive
             )
             snapshot = call.snapshot()
             self._emit(
@@ -641,6 +659,8 @@ class LocalSoftphoneBridge:
             and callee.supports(LocalMediaKind.VIDEO)
         ):
             raise LocalBridgeError("both endpoints must support video")
+        if enabled and endpoint == call.callee_endpoint_id and not call.caller_video_receive:
+            raise LocalMediaNotNegotiatedError("the caller did not request video reception")
         if enabled:
             call.video_requested = True
             call.video_enabled = True

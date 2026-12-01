@@ -5,7 +5,9 @@ control is expressed in SIP/SDP/RTP terms only; logical targets are resolved by
 the central phonebook and routed through HA as SIP dialogs when needed.
 """
 
+import asyncio
 import logging
+from builtins import ExceptionGroup
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, CoreState, Event, ServiceCall
@@ -20,11 +22,10 @@ from .config import (
 )
 from .config_entry_runtime import (
     async_config_entry_updated as _async_config_entry_updated,
-    async_deferred_phonebook_sync as _deferred_phonebook_sync,
-    async_refresh_and_push_phonebook as _refresh_and_push_phonebook,
+    async_initialize_directory as _initialize_directory,
+    async_refresh_directory as _refresh_directory,
     entry_phone_signature as _entry_phone_signature,
     entry_runtime_signature as _entry_runtime_signature,
-    register_phonebook_service_event_sync as _register_phonebook_service_event_sync,
 )
 from .const import (
     CONF_ASSIST_ENDPOINT_ENABLED,
@@ -43,16 +44,12 @@ from .const import (
     TRUNK_INBOUND_MODE_DIRECT,
     TRUNK_INBOUND_MODE_DTMF,
 )
-from .endpoint_lifecycle import call_registry as _call_registry, create_runtime_task
+from .endpoint_lifecycle import call_registry as _call_registry
 from .esphome_state_bridge import (
     register_state_event_bridge as _register_esp_state_event_bridge,
 )
 from .peer_snapshot import (
     async_advertise_host as _ha_advertise_host,
-)
-from .phone_endpoint import (
-    DEFAULT_ENDPOINT_ID,
-    EndpointKind,
 )
 from .service_endpoints import (
     async_require_phone_service_control as _require_phone_service_control,
@@ -81,17 +78,18 @@ from .runtime_data import (
     registration_data,
     runtime_data as _runtime_data,
 )
-from .store import manual_roster_entries as _manual_roster_entries
 from .contact_config import contact_dicts
-from .websocket_api import (
-    async_register_websocket_api,
+from .websocket_api import async_register_websocket_api
+from .browser_phone_runtime import (
     _async_load_ha_softphone_store,
     async_set_ha_softphone_settings,
 )
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.EVENT,
+    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
     Platform.TEXT,
@@ -103,6 +101,9 @@ async def async_migrate_entry(
     hass: HomeAssistant, config_entry: VoipStackConfigEntry
 ) -> bool:
     """Migrate inbound routing options without changing existing behavior."""
+    from .phone_config import PhoneRouteConflict
+    from .repairs import async_sync_account_route_issue
+
     if config_entry.version < 2:
         data = dict(config_entry.data)
         raw_timeout = data.get(CONF_TRUNK_DTMF_TIMEOUT_MS, 3000)
@@ -122,11 +123,12 @@ async def async_migrate_entry(
             hass,
             config_entry,
         )
-        async_ensure_phone_subentries(
-            hass,
-            config_entry,
-            default_overrides=legacy_phone_data,
-        )
+        try:
+            async_ensure_phone_subentries(hass, config_entry, default_overrides=legacy_phone_data)
+        except PhoneRouteConflict as error:
+            async_sync_account_route_issue(hass, config_entry, error)
+            _LOGGER.error("Cannot migrate VoIP accounts: %s", error)
+            return False
         hass.config_entries.async_update_entry(config_entry, version=3)
         _LOGGER.info("Migrated VoIP Stack phones to config subentries")
     if config_entry.version < 4:
@@ -140,7 +142,9 @@ async def async_migrate_entry(
     if config_entry.version < 6:
         from .contact_config import contact_dicts, replace_contacts
 
-        replace_contacts(hass, config_entry, contact_dicts(config_entry))
+        from .duration_config import INITIAL_SERVICE_TIMEOUTS
+        replace_contacts(hass, config_entry, contact_dicts(config_entry),
+                         automation_timeout=INITIAL_SERVICE_TIMEOUTS["automation_timeout"])
         hass.config_entries.async_update_entry(config_entry, version=6)
     if config_entry.version == 6 and config_entry.minor_version < 2:
         # Retire only the experimental native-app phones. mobile_app itself,
@@ -165,6 +169,111 @@ async def async_migrate_entry(
         data.pop("parking_enabled", None)
         data.pop("voicemail_enabled", None)
         hass.config_entries.async_update_entry(config_entry, data=data, minor_version=4)
+    if config_entry.version < 7:
+        from .phone_config import missing_sip_account_login_updates, migrate_browser_accounts
+        try:
+            missing_sip_account_login_updates(config_entry)
+            migrate_browser_accounts(hass, config_entry)
+        except PhoneRouteConflict as error:
+            async_sync_account_route_issue(hass, config_entry, error)
+            _LOGGER.error("Cannot migrate VoIP accounts: %s", error)
+            return False
+        except (ValueError, TypeError, KeyError) as error:
+            if str(error) == "phone_identity_conflict":
+                from .repairs import async_sync_phone_identity_issue
+                async_sync_phone_identity_issue(hass, config_entry, error)
+            _LOGGER.error("Cannot migrate VoIP accounts: account configuration or route namespace is invalid")
+            return False
+        async_sync_account_route_issue(hass, config_entry)
+        hass.config_entries.async_update_entry(config_entry, version=7, minor_version=0)
+    if config_entry.version == 7 and config_entry.minor_version < 1:
+        from .phone_config import missing_sip_account_login_updates, migrate_phone_identity_storage
+        try:
+            missing_sip_account_login_updates(config_entry)
+            migrate_phone_identity_storage(hass, config_entry)
+        except PhoneRouteConflict as error:
+            async_sync_account_route_issue(hass, config_entry, error)
+            _LOGGER.error("Cannot migrate VoIP phone identities: %s", error)
+            return False
+        except (ValueError, TypeError, KeyError) as error:
+            if str(error) == "phone_identity_conflict":
+                from .repairs import async_sync_phone_identity_issue
+                async_sync_phone_identity_issue(hass, config_entry, error)
+            _LOGGER.error("Cannot migrate VoIP phone identities; resolve the reported identity or route conflict")
+            return False
+        hass.config_entries.async_update_entry(config_entry, minor_version=1)
+    if config_entry.version == 7 and config_entry.minor_version < 3:
+        from .phone_config import migrate_missing_sip_account_logins
+        # Supersede the 7.2 provenance guess for earlier entrants as well. A saved
+        # login cannot reveal whether it was generated or explicitly chosen.
+        try:
+            migrate_missing_sip_account_logins(hass, config_entry)
+        except PhoneRouteConflict as error:
+            async_sync_account_route_issue(hass, config_entry, error)
+            _LOGGER.error("Cannot migrate VoIP account logins: %s", error)
+            return False
+        except (ValueError, TypeError, KeyError) as error:
+            if str(error) == "phone_identity_conflict":
+                from .repairs import async_sync_phone_identity_issue
+                async_sync_phone_identity_issue(hass, config_entry, error)
+            _LOGGER.error("Cannot migrate VoIP account logins: account configuration or route namespace is invalid")
+            return False
+        async_sync_account_route_issue(hass, config_entry)
+        hass.config_entries.async_update_entry(config_entry, minor_version=3)
+    if config_entry.version == 7 and config_entry.minor_version < 4:
+        from .sip_account_identity import async_migrate_account_identities
+        try:
+            await async_migrate_account_identities(hass, config_entry)
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError, ExceptionGroup) as error:
+            from .repairs import async_report_account_migration_failure
+            async_report_account_migration_failure(hass, config_entry, error)
+            return False
+        from .repairs import async_sync_account_migration_issue, async_sync_phone_identity_issue
+        async_sync_account_route_issue(hass, config_entry)
+        async_sync_phone_identity_issue(hass, config_entry)
+        async_sync_account_migration_issue(hass, config_entry)
+        hass.config_entries.async_update_entry(config_entry, minor_version=4)
+    if config_entry.version == 7 and config_entry.minor_version < 5:
+        # Only reached after 7.4 succeeded. This is stored user configuration,
+        # sourced from the initial form, never a hidden runtime fallback.
+        from .config_flow import INITIAL_RINGING_TIMEOUT
+        from .ringing_policy import CONF_DEFAULT_RINGING_TIMEOUT
+        data = dict(config_entry.data)
+        data.setdefault(CONF_DEFAULT_RINGING_TIMEOUT, INITIAL_RINGING_TIMEOUT)
+        from .const import CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES
+        data.setdefault(CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES)
+        hass.config_entries.async_update_entry(config_entry, data=data, minor_version=5)
+    if config_entry.version == 7 and config_entry.minor_version <= 7:
+        if not async_ensure_duration_policies(hass, config_entry):
+            return False
+        from .trunk_config import async_complete_trunk_menu_notices
+        await async_complete_trunk_menu_notices(hass, config_entry)
+    return True
+
+
+def async_ensure_duration_policies(hass, entry) -> bool:
+    """Verify 7.7 content even when a saved numeric version already matches."""
+    from homeassistant.helpers import issue_registry as ir
+    from .duration_config import duration_migration_plan, migrate_duration_policies
+    from .trunk_config import replay_trunk_menu_notices
+    issue_id = "duration_configuration_invalid_" + entry.entry_id
+    try:
+        data, updates = duration_migration_plan(entry)
+        if (entry.minor_version < 7 or data != entry.data or updates
+                or "trunk_enabled" in entry.data):
+            migrate_duration_policies(hass, entry)
+        replay_trunk_menu_notices(hass, entry)
+        final_data, final_updates = duration_migration_plan(entry)
+        if final_data != entry.data or final_updates:
+            raise ValueError("Duration migration did not establish its stored postconditions")
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError, OverflowError) as error:
+        ir.async_create_issue(hass, DOMAIN, issue_id, config_entry_id=entry.entry_id,
+            is_fixable=True, is_persistent=True, data={"entry_id": entry.entry_id},
+            severity=ir.IssueSeverity.ERROR, translation_key="duration_configuration_invalid",
+            translation_placeholders={"entry": entry.title})
+        _LOGGER.error("Cannot initialize PBX duration policies: %s", type(error).__name__)
+        return False
+    ir.async_delete_issue(hass, DOMAIN, issue_id)
     return True
 
 
@@ -172,34 +281,12 @@ _LOGGER = logging.getLogger(__name__)
 SIP_ROUTE_DECISION_TIMEOUT = 1.5
 
 
-def _preferred_phone_device_id(endpoint_registry, configured_device_id: str) -> str:
-    """Resolve the persisted phone or migrate the historical initial phone."""
-
-    selected = endpoint_registry.by_device_id(configured_device_id)
-    if selected is not None and selected.kind is EndpointKind.BROWSER:
-        return selected.device_id
-    initial = endpoint_registry.get(DEFAULT_ENDPOINT_ID)
-    if (
-        initial is not None
-        and initial.kind is EndpointKind.BROWSER
-        and initial.device_id
-    ):
-        return initial.device_id
-    browsers = tuple(
-        endpoint
-        for endpoint in endpoint_registry.endpoints
-        if endpoint.kind is EndpointKind.BROWSER and endpoint.device_id
-    )
-    return browsers[0].device_id if len(browsers) == 1 else ""
-
-
-async def _handle_purge_devices_service(call: ServiceCall) -> None:
-    """Reject unsafe removal of devices owned by ESPHome."""
-
-    raise ServiceValidationError(
-        translation_domain=DOMAIN,
-        translation_key="purge_devices_disabled",
-    )
+def _preferred_phone_device_id(endpoint_registry, configured_device_id: str, *, ha_bound_endpoint_ids=()) -> str:
+    """Keep the setup-facing device DTO of the shared preference policy."""
+    from .runtime_data import select_preferred_phone
+    selected = select_preferred_phone(endpoint_registry, configured_device_id,
+                                       ha_bound_endpoint_ids=ha_bound_endpoint_ids)
+    return selected.device_id if selected is not None else ""
 
 
 async def _handle_sip_answer_service(call: ServiceCall) -> None:
@@ -232,7 +319,9 @@ async def _handle_sip_hangup_service(call: ServiceCall) -> None:
         return
     if "expected_generation" in call.data:
         registry = call_registry(call.hass)
-        if not registry.is_generation_current(call_id, int(call.data["expected_generation"])):
+        expected = int(call.data["expected_generation"])
+        if (not registry.is_generation_current(call_id, expected)
+                and not registry.is_terminated(call_id, generation=expected)):
             raise ServiceValidationError("The selected call has ended or changed generation")
     await _control_phone(call, PhoneOperation.HANGUP)
 
@@ -342,12 +431,13 @@ async def _handle_set_ha_softphone_settings_service(call: ServiceCall) -> None:
         endpoint_id=endpoint_id,
         extension=call.data.get("extension"),
         ring_group=call.data.get("ring_group"),
+        queues=call.data.get("queues"),
         conference_group=call.data.get("conference_group"),
         conference_ring=call.data.get("conference_ring"),
         auto_answer=call.data.get("auto_answer"),
         send_video=call.data.get("send_video"),
     )
-    await _refresh_and_push_phonebook(hass)
+    await _refresh_directory(hass)
 
 
 async def _handle_set_phone_settings_service(call: ServiceCall) -> None:
@@ -458,6 +548,7 @@ async def _handle_sip_forward_service(call: ServiceCall) -> None:
             raise ServiceValidationError("Call forwarding is unavailable")
         await registry.forward_call(call_id=call_id, destination=call.data["destination"],
             on_failure=call.data.get("on_failure", "resume"),
+            ringing_timeout=call.data.get("ringing_timeout"),
             trunk_id=str(call.data.get("trunk_id") or ""),
             expected_state=call.data.get("expected_state", ""),
             expected_sequence=int(call.data.get("expected_sequence") or 0),
@@ -468,6 +559,7 @@ async def _handle_sip_transfer_service(call: ServiceCall) -> dict[str, object]:
     """Transfer one established call through its owned SIP dialog."""
 
     from .call_transfer import CallTransferRequest, async_transfer_call
+    from .pbx_trace import trace_call
 
     runtime = _runtime_data(call.hass)
     if runtime is None:
@@ -497,13 +589,27 @@ async def _handle_sip_transfer_service(call: ServiceCall) -> dict[str, object]:
             raise ServiceValidationError("The selected phone does not own this call")
         if source_session is None or not source_session.live or source_session.state != "in_call":
             raise ServiceValidationError("Transfer requires an established call")
+    destination = request.destination or request.replaces_call_id
+    trace_call(_LOGGER, request.call_id, "%s requested a %s transfer to %s", phone.name,
+               "consultation" if request.replaces_call_id else "blind", destination)
     try:
         result = await async_transfer_call(runtime, request, hass=call.hass)
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise
+        # The call owner cancelled a shielded route, not this HA command.
+        # Complete the public request instead of cancelling its WS responder.
+        from .core.sip_transfer import SipTransferResult
+
+        result = SipTransferResult(False, 487, "cancelled")
     except (ValueError, RuntimeError) as err:
+        trace_call(_LOGGER, request.call_id, "Transfer to %s rejected: invalid target", destination)
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="transfer_target_invalid",
         ) from err
+    trace_call(_LOGGER, request.call_id, "Transfer to %s: %s (status %s)",
+               destination, result.state, result.status)
     if (
         result.accepted
         and not result.retained_call
@@ -545,9 +651,10 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     from .phonebook_services import build_phonebook_service_handlers
     from .services import async_register_services
 
-    account_handlers = build_account_service_handlers(_refresh_and_push_phonebook)
-    phonebook_handlers = build_phonebook_service_handlers(_refresh_and_push_phonebook)
+    account_handlers = build_account_service_handlers(_refresh_directory)
+    phonebook_handlers = build_phonebook_service_handlers(_refresh_directory)
     from .automation_call import async_play_media, async_tts_say, async_wait_for_dtmf, async_wait_unanswered
+    from .dtmf_action import async_send_dtmf
     from .external_call_access import async_set_external_call_access
     from .mailbox import async_set_voicemail_settings
     from .voicemail import async_send_to_voicemail
@@ -556,11 +663,14 @@ async def _async_register_services(hass: HomeAssistant) -> None:
     from .phone_state import async_get_phone_state
     from .call_pickup import async_pickup_call
     from .call_recording import async_start_recording, async_stop_recording, async_get_recording, async_delete_recording
+    from .phone_queue_membership import async_set_phone_queues, async_set_phone_memberships_service
+    from .call_queues import async_set_queue_agent_state, async_get_queue_state, async_configure_queue
+    from .queue_activity import async_get_queue_activity_service, async_get_queue_metrics_service
+    from .paging import async_announce, async_stop_announcement
 
     await async_register_services(
         hass,
         {
-            "purge_devices": _handle_purge_devices_service,
             "answer": _handle_sip_answer_service,
             "decline": _handle_sip_decline_service,
             "hangup": _handle_sip_hangup_service,
@@ -580,10 +690,20 @@ async def _async_register_services(hass: HomeAssistant) -> None:
             "tts_say": async_tts_say,
             "play_media": async_play_media,
             "wait_for_dtmf": async_wait_for_dtmf,
+            "send_dtmf": async_send_dtmf,
             "wait_unanswered": async_wait_unanswered,
             "transfer": _handle_sip_transfer_service,
             "park": async_park_call,
             "get_phone_state": async_get_phone_state,
+            "set_phone_queues": async_set_phone_queues,
+            "set_phone_memberships": async_set_phone_memberships_service,
+            "set_queue_agent_state": async_set_queue_agent_state,
+            "get_queue_state": async_get_queue_state,
+            "get_queue_activity": async_get_queue_activity_service,
+            "get_queue_metrics": async_get_queue_metrics_service,
+            "configure_queue": async_configure_queue,
+            "announce": async_announce,
+            "stop_announcement": async_stop_announcement,
             "pickup": async_pickup_call,
             "start_recording": async_start_recording,
             "stop_recording": async_stop_recording,
@@ -620,11 +740,17 @@ async def _async_setup_shared(hass: HomeAssistant, config: dict | None = None) -
         # config-entry reload. The event listeners are explicitly removed by
         # unload, so restore just those idempotent subscriptions here.
         _register_esp_state_event_bridge(hass)
-        _register_phonebook_service_event_sync(hass)
         if _get_transport_config(hass).get(CONF_SIP_VIDEO, False):
             from .video_ws_view import async_register_video_ws_view
 
             async_register_video_ws_view(hass)
+        if hass.state == CoreState.running:
+            # Assets can change while process-wide services remain registered.
+            # The existing registrar replaces stale URLs/panel and updates the
+            # same Lovelace resource instead of creating a second frontend owner.
+            from .frontend import JSModuleRegistration
+
+            await JSModuleRegistration(hass).async_register()
         return
 
     registration.initialized = True
@@ -645,7 +771,6 @@ async def _async_setup_shared(hass: HomeAssistant, config: dict | None = None) -
 
     await async_register_sip_capture(hass)
     _register_esp_state_event_bridge(hass)
-    _register_phonebook_service_event_sync(hass)
 
     # Sensor platform is forwarded per config entry; YAML setup gets only
     # services + websocket API.
@@ -666,18 +791,35 @@ async def _async_setup_shared(hass: HomeAssistant, config: dict | None = None) -
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Set up VoIP Stack defaults from configuration.yaml."""
+    from .core.codec_capabilities import preload_codec_capabilities
+
+    await hass.async_add_executor_job(preload_codec_capabilities)
     await _async_setup_shared(hass, config)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -> bool:
     """Set up VoIP Stack from a config entry (UI setup)."""
+    from .core.codec_capabilities import preload_codec_capabilities
+
+    if not async_ensure_duration_policies(hass, entry):
+        raise ConfigEntryError("Correct the saved duration policy through Repairs")
+    from .pbx_device import async_ensure_pbx_device
+    async_ensure_pbx_device(hass, entry)
+    from .trunk_config import async_complete_trunk_menu_notices
+    await async_complete_trunk_menu_notices(hass, entry)
     previous_runtime = _runtime_data(hass)
+    previous_entry_runtime = getattr(entry, "runtime_data", None)
+    if isinstance(previous_entry_runtime, VoipStackRuntime):
+        await _async_stop_runtime(hass, previous_entry_runtime)
+    await hass.async_add_executor_job(preload_codec_capabilities)
     if CONF_INITIAL_PHONE_CREATED not in entry.data:
         async_bootstrap_browser_phone(hass, entry)
         data = dict(entry.data)
         data[CONF_INITIAL_PHONE_CREATED] = True
         hass.config_entries.async_update_entry(entry, data=data)
+    from .phone_config import migrate_browser_accounts, phone_endpoint_id, phone_subentry_data
+    migrate_browser_accounts(hass, entry)
     endpoint_registry = async_setup_endpoint_registry(hass, entry)
     for configured_endpoint in tuple(endpoint_registry.endpoints):
         async_ensure_endpoint_device(
@@ -729,7 +871,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
         entry_runtime_signature=_entry_runtime_signature(entry),
         entry_phone_signature=_entry_phone_signature(entry),
         entry_phone_records={
-            str(subentry.data.get("endpoint_id") or "").strip(): dict(subentry.data)
+            phone_endpoint_id(subentry): phone_subentry_data(subentry)
             for subentry in phone_subentries(entry)
         },
         entry_contacts_signature=tuple(contact_dicts(entry)),
@@ -740,26 +882,38 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
             previous_runtime.softphone_presence if previous_runtime is not None else {}
         ),
     )
+    # HA invokes these callbacks when setup fails too. Capture this instance
+    # before any listener, task or socket can be acquired by later setup.
+    _register_runtime_shutdown(hass, entry)
+    from .automation_contact_device import async_sync_automation_contact_devices
+    async_sync_automation_contact_devices(hass, entry)
+    from .phonebook_coordinator import entry_phonebook
+    coordinator = entry_phonebook(hass, entry.runtime_data)
+    entry.async_on_unload(coordinator.close)
     from .local_softphone_runtime import async_setup_local_softphone_bridge
 
     async_setup_local_softphone_bridge(hass)
-    from .phone_policy_runtime import setup_phone_policy_events
+    from .call_queues import async_setup_queues
 
-    setup_phone_policy_events(hass, entry)
+    await async_setup_queues(hass, entry)
+    from .group_config import group_records, membership_signature
+    from .paging_config import paging_group_configs
+    entry.runtime_data.entry_group_records = group_records(entry)
+    entry.runtime_data.entry_paging_records = paging_group_configs(entry)
+    entry.runtime_data.entry_membership_signature = membership_signature(hass, entry)
     from .repairs import async_sync_runtime_issues
 
     async_sync_runtime_issues(hass)
-    hass.data[DOMAIN]["manual_roster_entries"] = _manual_roster_entries(hass)
     await _async_setup_shared(hass)
     for subentry in phone_subentries(entry):
-        endpoint = endpoint_registry.get(str(subentry.data.get("endpoint_id") or ""))
-        if endpoint is None or not endpoint.kind.is_softphone:
+        endpoint = endpoint_registry.get(phone_endpoint_id(subentry))
+        if endpoint is None or not endpoint.supports_ha_client:
             continue
         await _async_load_ha_softphone_store(
             hass,
             entry,
             endpoint_id=endpoint.endpoint_id,
-            endpoint_data=dict(subentry.data),
+            endpoint_data=phone_subentry_data(subentry),
         )
     await _async_apply_assist_intents(
         hass,
@@ -779,32 +933,149 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
             f"Failed to bind SIP port {cfg['sip_port']}. Another SIP "
             "endpoint may already be listening on that port."
         )
+    from .account_runtime import recompute_account_availability
+    from .ha_bindings import HaCardBindings
+
+    def bindings_changed(identities):
+        runtime = entry.runtime_data
+        recompute_account_availability(hass, identities)
+        selected = _preferred_phone_device_id(runtime.endpoints,
+            str(entry.data.get(CONF_PREFERRED_PHONE_DEVICE_ID) or ""),
+            ha_bound_endpoint_ids={endpoint.endpoint_id for endpoint in runtime.endpoints.endpoints
+                if runtime.ha_bindings is not None and runtime.ha_bindings.has_binding(endpoint.endpoint_id)})
+        runtime.preferred_phone_device_id = selected
+        runtime.phones.set_preferred_phone_device_id(selected)
+
+    entry.runtime_data.ha_bindings = HaCardBindings(hass, entry, entry.runtime_data, bindings_changed)
+    await entry.runtime_data.ha_bindings.async_start()
+    recompute_account_availability(hass)
+    bindings_changed(frozenset())
     await _async_start_sip_trunk(hass)
+    from .paging import async_setup_paging
+
+    paging = await async_setup_paging(hass, entry)
+    from .paging_config import sync_paging_devices
+    sync_paging_devices(hass, entry)
+    from .browser_paging import async_originate_browser_paging
+    paging.browser_originate = async_originate_browser_paging
     from .mailbox import async_setup_mailboxes
     await async_setup_mailboxes(hass, entry)
+    from .esphome_provisioning import setup_provisioning
+    setup_provisioning(hass, entry)
+    from .phone_services import async_setup_phone_services
+    await async_setup_phone_services(hass, entry)
+    from .physical_phone_runtime import async_reconcile_physical_phone_runtime
+    await async_reconcile_physical_phone_runtime(hass, entry)
     from .trunk_config import sync_trunk_devices
     sync_trunk_devices(hass, entry)
+    await coordinator.async_start()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    from .logbook import async_setup_account_activity
+    async_setup_account_activity(hass, entry)
     entry.async_on_unload(entry.add_update_listener(_async_config_entry_updated))
-    _register_runtime_shutdown(hass, entry)
-    create_runtime_task(hass, _deferred_phonebook_sync(hass))
+    entry.async_create_background_task(hass, _initialize_directory(coordinator), "voip-directory-initialize")
+    # Platforms can now serve fresh snapshots after an entry reload.
+    hass.bus.async_fire(f"{DOMAIN}.runtime_ready")
     return True
 
 
 def _register_runtime_shutdown(hass: HomeAssistant, entry: VoipStackConfigEntry) -> None:
     """Close the entry's sessions and transports when Home Assistant stops."""
-    async def stop(_event: Event) -> None:
-        await _async_stop_runtime(hass)
+    runtime = entry.runtime_data
 
+    def schedule_cleanup() -> None:
+        if runtime.cleanup_task is None:
+            runtime.cleanup_task = hass.async_create_task(
+                _async_close_runtime(hass, runtime), "voip-entry-cleanup"
+            )
+
+    async def stop(_event: Event) -> None:
+        await _async_stop_runtime(hass, runtime)
+
+    entry.async_on_unload(schedule_cleanup)
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop))
 
 
-async def _async_stop_runtime(hass: HomeAssistant) -> None:
-    """Release media owners before closing the PBX runtime."""
-    from .websocket_api import _async_shutdown_all
+async def _async_stop_runtime(hass: HomeAssistant, runtime=None) -> None:
+    """Join the same instance-owned cleanup on stop, unload or failed setup."""
+    runtime = runtime or _runtime_data(hass)
+    if runtime is None:
+        return
+    if runtime.cleanup_task is None:
+        runtime.cleanup_task = hass.async_create_task(
+            _async_close_runtime(hass, runtime), "voip-entry-cleanup"
+        )
+    from .session_cleanup import async_wait_for_cleanup
+    await async_wait_for_cleanup(runtime.cleanup_task)
 
-    await _async_shutdown_all(hass)
-    await _async_stop_sip_endpoint(hass)
+
+async def _async_close_runtime(hass: HomeAssistant, runtime) -> None:
+    """Release media owners before closing the PBX runtime."""
+    from .browser_phone_runtime import _async_shutdown_all
+
+    async def close(owner):
+        if owner is None:
+            return
+        try:
+            await owner.async_close()
+        except Exception:
+            _LOGGER.exception("VoIP entry resource cleanup failed: %s", type(owner).__name__)
+
+    if runtime is not None and runtime.phonebook is not None:
+        await close(runtime.phonebook)
+    if runtime is not None and runtime.phone_discovery is not None:
+        discovery, runtime.phone_discovery = runtime.phone_discovery, None
+        await close(discovery)
+    if runtime is not None:
+        stores = tuple(store for owner in (runtime.ha_bindings, runtime.physical_phones, runtime.queues)
+                       if owner is not None
+                       if (store := getattr(owner, "store", None) or getattr(owner, "_store", None)) is not None)
+        if stores:
+            runtime.entry_stores = stores
+    if runtime is not None and runtime.ha_bindings is not None:
+        bindings, runtime.ha_bindings = runtime.ha_bindings, None
+        await close(bindings)
+    queues = runtime.queues if runtime is not None else None
+    if queues is not None:
+        queues.closed = True
+        queues._changed()
+    await close(runtime.phone_services)
+    runtime.phone_services = None
+    await close(runtime.ldap_server)
+    runtime.ldap_server = None
+    if runtime is not None and runtime.phone_provisioning is not None:
+        await close(runtime.phone_provisioning)
+    if runtime is not None and runtime.physical_phones is not None:
+        await close(runtime.physical_phones)
+        runtime.physical_phones = None
+    if runtime is not None and runtime.directory is not None:
+        runtime.directory.close()
+    # Helpers below consume the active entry. A delayed old callback must not
+    # resolve and shut down a replacement runtime.
+    if _runtime_data(hass) is runtime:
+        try:
+            await _async_shutdown_all(hass)
+        except Exception:
+            _LOGGER.exception("VoIP browser runtime cleanup failed")
+        try:
+            await _async_stop_sip_endpoint(hass)
+        except Exception:
+            _LOGGER.exception("VoIP SIP runtime cleanup failed")
+    elif runtime.sip is not None:
+        try:
+            await runtime.sip.shutdown()
+        except Exception:
+            _LOGGER.exception("Previous VoIP SIP runtime cleanup failed")
+    if queues is not None:
+        try:
+            await queues.close()
+        except Exception:
+            _LOGGER.exception("VoIP queue runtime cleanup failed")
+        runtime.queues = None
+    unsub, runtime.esp_state_event_bridge_unsub = runtime.esp_state_event_bridge_unsub, None
+    if unsub is not None:
+        unsub()
+    runtime.endpoints.close()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -> bool:
@@ -817,10 +1088,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -
     await _async_stop_runtime(hass)
     unsub = entry.runtime_data.esp_state_event_bridge_unsub
     entry.runtime_data.esp_state_event_bridge_unsub = None
-    if unsub is not None:
-        unsub()
-    unsub = entry.runtime_data.phonebook_service_event_unsub
-    entry.runtime_data.phonebook_service_event_unsub = None
     if unsub is not None:
         unsub()
     entry.runtime_data.endpoints.close()
@@ -839,12 +1106,43 @@ async def async_remove_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) -
     from .mailbox import async_remove_entry_mailboxes
 
     await async_remove_entry_mailboxes(hass, entry)
+    from homeassistant.helpers.storage import Store
+
+    runtime = getattr(entry, "runtime_data", None)
+    stores = {store.key: store for store in getattr(runtime, "entry_stores", ())}
+    for name in ("ha_bindings", "physical_phones", "queues"):
+        key = f"voip_stack.{name}.{entry.entry_id}"
+        store = stores.get(key)
+        if store is None:
+            # A disabled/never-loaded entry has no live owner or delayed writer.
+            store = Store(hass, 1, key)
+        await store.async_remove()
+    if runtime is not None:
+        runtime.entry_stores = ()
     bucket = hass.data.get(DOMAIN)
     if not isinstance(bucket, dict):
         return
 
     bucket.pop("manual_roster_entries", None)
     bucket.pop(entry.entry_id, None)
+
+
+async def async_remove_config_entry_device(hass, config_entry, device_entry) -> bool:
+    """Remove the owned native account, retaining its hardware integration."""
+    if device_entry.config_entry_id != config_entry.entry_id:
+        return False
+    subentry_id = device_entry.config_subentry_id
+    row = config_entry.subentries.get(subentry_id) if subentry_id else None
+    if row is None:
+        return True
+    if row.subentry_type == "phone":
+        from .phone_config import phone_endpoint_id
+        runtime = getattr(config_entry, "runtime_data", None)
+        endpoint = runtime.endpoints.get(phone_endpoint_id(row)) if runtime is not None else None
+        if endpoint is not None and endpoint.active_call_id:
+            return False
+    hass.config_entries.async_remove_subentry(config_entry, row.subentry_id)
+    return True
 
 
 async def _async_start_sip_trunk(hass: HomeAssistant) -> bool:

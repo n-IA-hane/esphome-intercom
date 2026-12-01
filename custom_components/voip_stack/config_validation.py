@@ -43,7 +43,8 @@ def mailbox_namespace_conflicts(mappings):
 
 def mapping_route_aliases(item: Mapping[str, Any]) -> set[str]:
     """Return the ordinary phone/contact aliases of one persisted mapping."""
-    return normalized_aliases(item.get(field) for field in ROUTE_ALIAS_FIELDS)
+    return normalized_aliases(item.get(field) for field in ROUTE_ALIAS_FIELDS
+                              if not item.get("username") or field in {"extension", "number"})
 
 
 def mapping_group_values(item: Mapping[str, Any]) -> list[str]:
@@ -61,52 +62,89 @@ def mapping_group_aliases(item: Mapping[str, Any]) -> set[str]:
     return normalized_aliases(mapping_group_values(item))
 
 
-def route_namespace_conflicts(
+def conflicting_route(
     *,
     candidate_routes: Iterable[object] = (),
+    candidate_username: object = "",
     candidate_mailbox_routes: Iterable[object] = (),
     candidate_groups: Iterable[object] = (),
     existing: Iterable[Mapping[str, Any]] = (),
-) -> bool:
-    """Check routes and group names as one canonical routing namespace.
+) -> str | None:
+    """Identify the original route value that conflicts with the dial plan.
 
     Reusing a group name on multiple members is intentional. A phone/contact
     alias may not shadow a group, and a newly declared group may not shadow an
     existing phone/contact alias.
     """
-    raw_routes = {str(value or "").strip().casefold() for value in candidate_routes} - {""}
-    raw_groups = {str(value or "").strip().casefold() for value in candidate_groups} - {""}
-    mailbox_routes = {str(value).strip().casefold() for value in candidate_mailbox_routes}
-    wanted_routes = normalized_aliases(raw_routes)
-    wanted_groups = normalized_aliases(raw_groups)
-    if wanted_routes & wanted_groups or mailbox_routes & (raw_routes | raw_groups):
-        return True
+    routes = tuple(value for raw in candidate_routes if (value := str(raw or "").strip()))
+    username = str(candidate_username or "").strip()
+    groups = tuple(value for raw in candidate_groups if (value := str(raw or "").strip()))
+    mailboxes = tuple(str(value).strip() for value in candidate_mailbox_routes)
+    mailbox_keys = {value.casefold() for value in mailboxes}
+    group_keys = normalized_aliases(value.casefold() for value in groups)
+    for value in routes:
+        if normalize_roster_key(value.casefold()) in group_keys:
+            return value
+    for value in (*routes, *groups):
+        if value.casefold() in mailbox_keys:
+            return value
     existing_routes: set[str] = set()
     existing_groups: set[str] = set()
     existing_mailboxes: set[str] = set()
     existing_exact: set[str] = set()
+    existing_usernames: set[str] = set()
+    explicit_routes: set[str] = set()
     for item in existing:
         if not isinstance(item, Mapping):
             continue
-        if item.get("parking_feature_routes") and any(
-            parse_parking_address(item["parking_feature_routes"], value) is not None for value in raw_routes | raw_groups
-        ):
-            return True
-        if item.get("mailbox_feature_routes") and any(
-            parse_mailbox_address(value) is not None for value in raw_routes | raw_groups
-        ):
-            return True
-        existing_routes.update(mapping_route_aliases(item))
+        if parking := item.get("parking_feature_routes"):
+            for value in (*routes, *groups):
+                if parse_parking_address(parking, value) is not None:
+                    return value
+        if item.get("mailbox_feature_routes"):
+            for value in (*routes, *groups):
+                if parse_mailbox_address(value) is not None:
+                    return value
+        route_keys = mapping_route_aliases(item)
+        if item.get("group_id") and item.get("kind") == "ring":
+            # A materialised ring group is the same route declared by its
+            # members. Its name may be reused as membership, not as a phone.
+            group_name = normalized_aliases((item.get("name"),))
+            existing_groups.update(group_name)
+            route_keys -= group_name
+        existing_routes.update(route_keys)
         existing_groups.update(mapping_group_aliases(item))
         existing_mailboxes.update(value.casefold() for value in mailbox_route_aliases(item))
         existing_exact.update(str(value or "").strip().casefold()
                               for value in (*(item.get(field) for field in ROUTE_ALIAS_FIELDS), *mapping_group_values(item)))
-    return bool(
-        wanted_routes & (existing_routes | existing_groups)
-        or wanted_groups & existing_routes
-        or mailbox_routes & (existing_exact | existing_mailboxes)
-        or (raw_routes | raw_groups) & existing_mailboxes
-    )
+        explicit_routes.update(str(item.get(field) or "").strip().casefold()
+                               for field in ("extension", "number"))
+        if item.get("group_id") or item.get("paging_group_id"):
+            explicit_routes.add(str(item.get("name") or "").strip().casefold())
+        if existing_username := item.get("username"):
+            # The registrar compares logins even when a route has no alphanumeric key.
+            existing_usernames.add(str(existing_username).strip().casefold())
+    if username and username.casefold() in (existing_usernames | explicit_routes | {value.casefold() for value in groups}):
+        return username
+    unavailable_routes = existing_routes | existing_groups
+    unavailable_logins = existing_usernames | existing_mailboxes
+    for value in routes:
+        if normalize_roster_key(value.casefold()) in unavailable_routes or value.casefold() in unavailable_logins:
+            return value
+    for value in groups:
+        if (normalize_roster_key(value.casefold()) in existing_routes
+                or value.casefold() in existing_mailboxes | existing_usernames):
+            return value
+    unavailable_mailboxes = existing_exact | existing_mailboxes
+    for value in mailboxes:
+        if value.casefold() in unavailable_mailboxes:
+            return value
+    return None
+
+
+def route_namespace_conflicts(**candidates) -> bool:
+    """Check whether a candidate route or group conflicts with the dial plan."""
+    return conflicting_route(**candidates) is not None
 
 
 def extension_conflicts(extension: str, existing: Mapping[str, Any]) -> bool:
@@ -127,22 +165,24 @@ def entry_route_mappings(
     data: Mapping[str, Any],
     *,
     exclude_subentry_id: str = "",
+    exclude_endpoint_ids: Iterable[str] = (),
     include_assist: bool = True,
     include_features: bool = True,
 ) -> list[Mapping[str, Any]]:
     """Build the complete persisted routing namespace for flow validation."""
     from .contact_config import contact_dicts
-    from .phone_config import phone_subentries
+    from .phone_config import phone_endpoint_id, phone_subentries, phone_subentry_data
     from .phone_endpoint import EndpointKind
     from .const import CONF_ASSIST_EXTENSION, CONF_ASSIST_ENDPOINT_ENABLED
-    from .parking_config import normalize_parking_config
+    from .parking_config import parking_addresses
 
+    excluded = set(exclude_endpoint_ids)
     mappings: list[Mapping[str, Any]] = (
         contact_dicts(entry) if entry is not None else list(data.get(CONF_PHONEBOOK_CONTACTS, []) or [])
     )
     if include_features:
         mappings.append({"mailbox_feature_routes": True})
-        mappings.append({"parking_feature_routes": normalize_parking_config(data.get("parking", {}))})
+        mappings.append({"parking_feature_routes": parking_addresses(data.get("parking", {}))})
     mappings.extend(
         item
         for item in data.get("sip_accounts", []) or []
@@ -150,15 +190,41 @@ def entry_route_mappings(
     )
     if entry is not None:
         mappings.extend(
-            subentry.data
+            phone_subentry_data(subentry)
             for subentry in phone_subentries(entry)
             if subentry.subentry_id != exclude_subentry_id
+            and phone_endpoint_id(subentry) not in excluded
         )
+        mappings.extend(
+            subentry.data for subentry in entry.subentries.values()
+            if subentry.subentry_type in {"group", "paging"} and subentry.subentry_id != exclude_subentry_id
+        )
+        from .managed_phones import managed_route_mappings
+
+        mappings.extend(item for item in managed_route_mappings(entry) if item["id"] not in excluded)
     runtime = getattr(entry, "runtime_data", None) if entry is not None else None
-    endpoints = getattr(getattr(runtime, "endpoints", None), "endpoints", ())
+    registry = getattr(runtime, "endpoints", None)
+    endpoints = getattr(registry, "endpoints", ())
+    retiring = getattr(registry, "pending_removals", ())
+    configured_ids = {
+        phone_endpoint_id(subentry) for subentry in phone_subentries(entry)
+    } if entry is not None else set()
     mappings.extend(
-        {"id": endpoint.sip_uri_user, "name": endpoint.name, "extension": endpoint.extension}
-        for endpoint in endpoints if endpoint.kind is EndpointKind.ESPHOME
+        {"id": endpoint.sip_uri_user, "name": endpoint.name,
+         "extension": endpoint.extension, "username": endpoint.username}
+        for endpoint in endpoints
+        if endpoint.endpoint_id not in excluded
+        and (
+            endpoint.kind is EndpointKind.ESPHOME
+            or endpoint.endpoint_id in retiring
+            # HA queues the parent update listener after native deletion. Its
+            # PBX endpoint still owns these indexed aliases until reconcile,
+            # even before the listener marks an active call for deferred removal.
+            or (
+                endpoint.kind in {EndpointKind.BROWSER, EndpointKind.SIP_ACCOUNT}
+                and endpoint.endpoint_id not in configured_ids
+            )
+        )
     )
     assist_extension = str(data.get(CONF_ASSIST_EXTENSION) or "").strip()
     if include_assist and data.get(CONF_ASSIST_ENDPOINT_ENABLED) and assist_extension:

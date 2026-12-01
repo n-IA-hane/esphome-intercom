@@ -12,6 +12,7 @@ from .runtime_data import (
     call_projection,
     endpoint_directory,
     sip_endpoint_manager,
+    sip_registrar,
     sip_trunks,
 )
 from .endpoint_session import SipTerminationDisposition, TerminationIntent
@@ -36,6 +37,32 @@ def _connected_identity_for_call(
     if session is None:
         return "", ""
     metadata = session.metadata
+    connected_uri = str(metadata.get("connected_uri") or "").strip()
+    connected_name = str(metadata.get("connected_display_name") or "").strip()
+    destination_id = registry.bridge_link_for(session_id)
+    client = registry.sip_client_for(destination_id or call_id)
+    if client is not None and not destination_id and not any(
+        leg.dialog is client and leg.role == "callee" for leg in session.legs.values()
+    ):
+        client = None
+    if client is not None and client.dialog is not None:
+        from .counterpart_display import connected_display_name
+
+        # The client distinguishes a received To display from its initial
+        # contact-label fallback. A retained caller is never the callee here.
+        display = connected_display_name(client)
+        if display and not connected_uri:
+            connected_name = display
+            connected_uri = client.dialog.remote_uri
+    if connected_name or connected_uri:
+        user = ""
+        try:
+            user = parse_sip_uri(connected_uri).user if connected_uri else ""
+        except (TypeError, ValueError):
+            pass
+        name = connected_name or str(metadata.get("connected_party") or user).strip()
+        if name and user:
+            return name, user
     endpoints = endpoint_directory(hass)
     source_endpoint_id = str(metadata.get("source_endpoint_id") or "").strip()
     for key in ("dest_endpoint_id", "target_endpoint_id", "endpoint_id"):
@@ -46,7 +73,7 @@ def _connected_identity_for_call(
             continue
         endpoint = endpoints.get(endpoint_id) if endpoint_id else None
         if endpoint is not None:
-            return str(endpoint.name), str(endpoint.sip_uri_user)
+            return connected_name or str(endpoint.name), str(endpoint.sip_uri_user)
     name = str(
         metadata.get("connected_party")
         or metadata.get("answered_by")
@@ -85,10 +112,14 @@ def send_final_response(
     connected_identity_name: str = "",
     connected_identity_user: str = "",
     expected_generation: int | None = None,
+    media_contract=None,
 ) -> bool:
     """Send a final response through the endpoint owning ``call_id``."""
+    if media_contract is not None and answer_sdp:
+        from .sip_server_state import answered_media_contract
+        media_contract = answered_media_contract(media_contract, answer_sdp)
+    calls = call_projection(hass)
     if 200 <= int(status) < 300:
-        calls = call_projection(hass)
         session_id = calls.resolve_session_id(call_id) if calls is not None else ""
         session = calls.sessions.get(session_id) if calls is not None else None
         if (
@@ -119,6 +150,7 @@ def send_final_response(
             decline_reason=decline_reason,
             connected_identity_name=connected_identity_name,
             connected_identity_user=connected_identity_user,
+            media_contract=media_contract,
         ):
             return True
     return False
@@ -161,6 +193,7 @@ async def async_signal_termination(
     status, reason, _, _ = sip_failure_response(intent.reason)
     if intent.response_status:
         status = intent.response_status
+    reason = intent.response_reason or reason
     send_final_response(
         hass,
         call_id,
@@ -182,15 +215,28 @@ def uri_transport(uri) -> str:
     return "TLS" if str(getattr(uri, "scheme", "sip")).lower() == "sips" else "UDP"
 
 
-def enable_reused_tcp_connection(
+def select_registered_outbound_flow(hass, uri, *, entry=None, peer=None):
+    """Rejoin the selected physical Contact with its registrar-owned lifetime."""
+    username = str(getattr(entry, "id", "") or getattr(peer, "sip_uri_user", ""))
+    registrar = sip_registrar(hass)
+    if not username or uri_transport(uri).upper() != "UDP" or registrar is None:
+        return None
+    return registrar.select_outbound_flow(username, uri, allow_ordinary=True)
+
+
+def enable_reused_signaling_flow(
     hass: HomeAssistant,
     client,
     uri,
     *,
     target: str,
     default_sip_port: int,
+    selected_flow=None,
 ) -> bool:
-    """Use the REGISTER TCP connection when a client Contact points at it.
+    """Use a selected authenticated UDP flow or the existing TCP connection.
+
+    Registered Contacts retain their authenticated UDP transport. Ordinary
+    Contacts keep standard dialog routing; only RFC 5626 fixes the next hop.
 
     A registered endpoint behind NAT commonly advertises an unreachable
     Contact.  The registrar therefore normalizes TCP contacts to the observed
@@ -198,7 +244,45 @@ def enable_reused_tcp_connection(
     connection is valid for an ordinary URI, but is the main interoperability
     clue when a registered door station never sees HA's outbound INVITE.
     """
-    if uri_transport(uri).upper() != "TCP":
+    transport = uri_transport(uri).upper()
+    if transport == "UDP":
+        if selected_flow is None:
+            return False
+        registrar = sip_registrar(hass)
+        binding = registrar.resolve_outbound_flow(selected_flow) if registrar is selected_flow.registrar else None
+        if binding is None or binding.contact_uri != str(uri):
+            raise ConnectionError("Selected SIP outbound binding is no longer current")
+        manager = sip_endpoint_manager(hass)
+        server = getattr(getattr(manager, "udp_server", None), "endpoint", None)
+        if server is None:
+            raise ConnectionError("Selected SIP outbound listener is not running")
+        if server.transport is None:
+            raise ConnectionError("Selected SIP outbound UDP socket is unavailable")
+        address = ((binding.source_host, binding.source_port) if selected_flow.outbound
+                   else (uri.host, int(uri.port or default_sip_port)))
+
+        def flow_active():
+            # REGISTER expiry/rebind does not rewrite an existing dialog.
+            return (sip_registrar(hass) is registrar and sip_endpoint_manager(hass) is manager
+                and getattr(getattr(manager, "udp_server", None), "endpoint", None) is server)
+
+        reuse = server.open_reused_dialog(address, client.dialog_ids.call_id, flow_active=flow_active,
+            routed=not selected_flow.outbound)
+        if reuse is None:
+            raise ConnectionError("Selected SIP outbound dialog could not acquire its flow")
+        send, responses = reuse
+        client.use_reused_signaling_flow(send=send, responses=responses,
+            close=lambda: server.close_reused_dialog(address, client.dialog_ids.call_id, queue=responses),
+            udp_next_hop=address if selected_flow.outbound else None,
+            udp_send_to=send if not selected_flow.outbound else None,
+            registered_udp_transport=True)
+        client.local_sip_port = int(server.transport.get_extra_info("sockname")[1])
+        client.bind_signaling_usage = lambda usage_id: server.bind_reused_usage(address,
+            client.dialog_ids.call_id, usage_id)
+        return True
+    if selected_flow is not None:
+        raise ConnectionError("Selected SIP outbound binding requires UDP")
+    if transport != "TCP":
         return False
     endpoint = sip_endpoint_manager(hass)
     tcp_server = getattr(endpoint, "tcp_server", None)
@@ -238,6 +322,9 @@ def enable_reused_tcp_connection(
         remote_addr[1],
     )
     return True
+
+
+enable_reused_tcp_connection = enable_reused_signaling_flow
 
 
 def configure_local_contact(hass: HomeAssistant, client) -> None:

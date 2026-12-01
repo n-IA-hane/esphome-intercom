@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 import logging
+import math
 
 from .endpoint_session import CallToken, EndpointCallSession
 from .session_cleanup import async_wait_for_cleanup
@@ -59,6 +60,7 @@ class LegCloseMode(StrEnum):
     """Required signaling cleanup for a losing or abandoned branch."""
 
     CANCEL_OR_BYE = "cancel_or_bye"
+    ANSWERED_ELSEWHERE = "answered_elsewhere"
     BYE = "bye"
     CLOSE = "close"
 
@@ -68,10 +70,52 @@ class DialOutcome:
     disposition: DialDisposition
     status: int = 0
     reason: str = ""
+    response_reason: str = ""
 
     @property
     def answered(self) -> bool:
         return self.disposition is DialDisposition.ANSWERED
+
+
+def reduce_dial_failures(outcomes: list[DialOutcome]) -> DialOutcome:
+    """Reduce terminal branch outcomes without owning calls or transport state."""
+    if not outcomes:
+        return DialOutcome(DialDisposition.UNAVAILABLE, 480, "Temporarily Unavailable")
+    if (
+        len(outcomes) == 1
+        and 300 <= outcomes[0].status <= 699
+        and outcomes[0].response_reason
+    ):
+        return outcomes[0]
+
+    def reduced(disposition: DialDisposition, status: int, reason: str) -> DialOutcome:
+        response_reason = next(
+            (item.response_reason for item in outcomes
+             if item.disposition is disposition and item.status == status and item.response_reason),
+            "",
+        )
+        return DialOutcome(disposition, status, reason, response_reason)
+
+    dispositions = [outcome.disposition for outcome in outcomes]
+    if all(item is DialDisposition.DECLINED for item in dispositions):
+        return reduced(DialDisposition.DECLINED, 603, "Decline")
+    if any(item is DialDisposition.TIMEOUT for item in dispositions):
+        return reduced(DialDisposition.TIMEOUT, 408, "Request Timeout")
+    if any(item is DialDisposition.BUSY for item in dispositions):
+        return reduced(DialDisposition.BUSY, 486, "Busy Here")
+    if any(item is DialDisposition.DND for item in dispositions):
+        return reduced(DialDisposition.DND, 486, "DND")
+    if all(item is DialDisposition.MEDIA_INCOMPATIBLE for item in dispositions):
+        return reduced(
+            DialDisposition.MEDIA_INCOMPATIBLE,
+            488,
+            "Not Acceptable Here",
+        )
+    if (all(item is DialDisposition.UNAVAILABLE for item in dispositions)
+            and len({outcome.status for outcome in outcomes}) == 1
+            and 300 <= outcomes[0].status <= 699):
+        return outcomes[0]
+    return reduced(DialDisposition.UNAVAILABLE, 480, "Temporarily Unavailable")
 
 
 DialOperation = Callable[[], Awaitable[DialOutcome]]
@@ -89,6 +133,8 @@ class DialCandidate:
     endpoint_id: str = ""
     control: bool = False
     confirm: Callable[[], Awaitable[bool]] | None = None
+    before_close: Callable[[LegCloseMode], None] | None = None
+    keeps_offer_open: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +142,17 @@ class ForkResult:
     outcome: DialOutcome
     winner: DialCandidate | None = None
     attempted: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ForkAllResult:
+    """All independently accepted branches, retained until their owner closes."""
+
+    outcomes: tuple[tuple[DialCandidate, DialOutcome], ...]
+
+    @property
+    def answered(self) -> tuple[DialCandidate, ...]:
+        return tuple(candidate for candidate, outcome in self.outcomes if outcome.answered)
 
 
 @dataclass(slots=True)
@@ -181,8 +238,8 @@ class DialForkController:
         *,
         strategy: ForkStrategy = ForkStrategy.PARALLEL,
         tier_strategies: Mapping[int, ForkStrategy | str] | None = None,
-        overall_timeout: float = 30.0,
-        step_timeout: float = 15.0,
+        overall_timeout: float = float("inf"),
+        step_timeout: float | None = None,
     ) -> None:
         self.session = session
         self.token: CallToken = session.token
@@ -193,7 +250,7 @@ class DialForkController:
             self.candidates
         ):
             raise ValueError("dial candidate IDs must be unique")
-        if float(overall_timeout) <= 0 or float(step_timeout) <= 0:
+        if isinstance(overall_timeout, bool) or math.isnan(float(overall_timeout)) or float(overall_timeout) <= 0:
             raise ValueError("fork timeouts must be positive")
         self.strategy = ForkStrategy(strategy)
         self.tier_strategies = {
@@ -201,7 +258,18 @@ class DialForkController:
             for tier, tier_strategy in (tier_strategies or {}).items()
         }
         self.overall_timeout = float(overall_timeout)
-        self.step_timeout = float(step_timeout)
+        tiers = {candidate.tier for candidate in self.candidates if not candidate.control}
+        needs_step = (self.strategy is ForkStrategy.SEQUENTIAL or len(tiers) > 1
+                      or any(self.tier_strategies.get(tier) is ForkStrategy.SEQUENTIAL for tier in tiers))
+        if step_timeout is None:
+            if needs_step:
+                raise ValueError("sequential and tiered forks require an explicit step_timeout")
+            self.step_timeout = None
+        elif (isinstance(step_timeout, bool) or not isinstance(step_timeout, (int, float))
+              or not math.isfinite(step_timeout) or step_timeout <= 0):
+            raise ValueError("fork step_timeout must be positive and finite")
+        else:
+            self.step_timeout = float(step_timeout)
 
     async def _close_candidates(
         self,
@@ -227,6 +295,69 @@ class DialForkController:
 
         cleanup = asyncio.create_task(_close(), name="voip-dial-fork-cleanup")
         await async_wait_for_cleanup(cleanup)
+
+    async def run_all(self, commit: WinnerCommit) -> ForkAllResult:
+        """Admit every ready paging branch without changing first-answer forking.
+
+        Each dial operation owns its answer deadline. The controller's overall
+        bound is a preparation/cleanup guard, not an alternative SIP timer.
+        """
+        self.session.ensure_live(self.token)
+        if any(candidate.control for candidate in self.candidates):
+            raise ValueError("Retain-all admission does not accept route-control branches")
+        deadline = asyncio.get_running_loop().time() + self.overall_timeout
+        outcomes = {}
+
+        async def admit(candidate):
+            try:
+                outcome = await candidate.dial()
+                if outcome.answered and candidate.confirm is not None:
+                    if not await self._confirm_candidate(candidate, deadline):
+                        outcome = DialOutcome(DialDisposition.CANCELLED, 487, "Answer preparation failed")
+                if outcome.answered and (not self.session.owns(self.token) or not commit(candidate, outcome)):
+                    outcome = DialOutcome(DialDisposition.CANCELLED, 487, "Request Terminated")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                _LOGGER.debug("Paging branch failed candidate=%s", candidate.candidate_id, exc_info=True)
+                outcome = DialOutcome(DialDisposition.PROTOCOL_ERROR, 500)
+            if not outcome.answered:
+                await self._close_candidates((candidate,), LegCloseMode.CANCEL_OR_BYE)
+            outcomes[candidate.candidate_id] = (candidate, outcome)
+
+        tasks = [asyncio.create_task(admit(candidate), name=f"voip-page-{candidate.candidate_id}")
+                 for candidate in self.candidates]
+        terminated = asyncio.create_task(self.session.termination_started.wait())
+        try:
+            pending = set(tasks)
+            while pending:
+                done, _ = await asyncio.wait(
+                    {*pending, terminated},
+                    timeout=max(0.0, deadline - asyncio.get_running_loop().time()),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if terminated in done or not self.session.owns(self.token):
+                    raise asyncio.CancelledError
+                if not done:
+                    break
+                pending.difference_update(done)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for candidate in self.candidates:
+                if candidate.candidate_id not in outcomes:
+                    await self._close_candidates((candidate,), LegCloseMode.CANCEL_OR_BYE)
+                    outcomes[candidate.candidate_id] = (candidate, DialOutcome(DialDisposition.TIMEOUT, 408))
+            return ForkAllResult(tuple(outcomes[candidate.candidate_id] for candidate in self.candidates))
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self._close_candidates(self.candidates, LegCloseMode.CANCEL_OR_BYE)
+            raise
+        finally:
+            terminated.cancel()
+            await asyncio.gather(terminated, return_exceptions=True)
 
     async def _wait_for_cleanup_or_termination(
         self,
@@ -254,26 +385,6 @@ class DialForkController:
                 termination.cancel()
             await asyncio.gather(termination, return_exceptions=True)
 
-    @staticmethod
-    def _reduce_failures(outcomes: list[DialOutcome]) -> DialOutcome:
-        if not outcomes:
-            return DialOutcome(DialDisposition.UNAVAILABLE, 480, "Temporarily Unavailable")
-        dispositions = [outcome.disposition for outcome in outcomes]
-        if all(item is DialDisposition.DECLINED for item in dispositions):
-            return DialOutcome(DialDisposition.DECLINED, 603, "Decline")
-        if any(item is DialDisposition.BUSY for item in dispositions):
-            return DialOutcome(DialDisposition.BUSY, 486, "Busy Here")
-        if any(item is DialDisposition.DND for item in dispositions):
-            return DialOutcome(DialDisposition.DND, 486, "DND")
-        if all(item is DialDisposition.MEDIA_INCOMPATIBLE for item in dispositions):
-            return DialOutcome(
-                DialDisposition.MEDIA_INCOMPATIBLE,
-                488,
-                "Not Acceptable Here",
-            )
-        if all(item is DialDisposition.TIMEOUT for item in dispositions):
-            return DialOutcome(DialDisposition.TIMEOUT, 408, "Request Timeout")
-        return DialOutcome(DialDisposition.UNAVAILABLE, 480, "Temporarily Unavailable")
 
     async def _dial_parallel_tier(
         self,
@@ -353,6 +464,9 @@ class DialForkController:
                 for candidate, outcome in batch:
                     if outcome.answered:
                         if candidate.confirm is None or await self._confirm_candidate(candidate, deadline):
+                            for loser in candidates:
+                                if loser is not candidate and loser.before_close is not None:
+                                    loser.before_close(LegCloseMode.ANSWERED_ELSEWHERE)
                             return candidate, outcome, failures
                         await self._close_candidates((candidate,), LegCloseMode.CLOSE)
                         outcome = DialOutcome(DialDisposition.CANCELLED, 487, "Answer preparation failed")
@@ -369,6 +483,7 @@ class DialForkController:
         candidates: tuple[DialCandidate, ...],
         deadline: float,
     ) -> tuple[DialCandidate | None, DialOutcome | None, list[DialOutcome]]:
+        assert self.step_timeout is not None
         loop = asyncio.get_running_loop()
         failures: list[DialOutcome] = []
         for candidate in candidates:
@@ -413,7 +528,7 @@ class DialForkController:
 
         self.session.ensure_live(self.token)
         if not self.candidates:
-            return ForkResult(self._reduce_failures([]))
+            return ForkResult(reduce_dial_failures([]))
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.overall_timeout
         attempted: list[str] = []
@@ -424,16 +539,20 @@ class DialForkController:
 
         tiers = sorted({candidate.tier for candidate in self.candidates})
         try:
-            for tier in tiers:
+            for tier_index, tier in enumerate(tiers):
                 tier_candidates = tuple(
                     candidate for candidate in self.candidates if candidate.tier == tier
                 )
                 attempted.extend(candidate.candidate_id for candidate in tier_candidates)
                 strategy = self.tier_strategies.get(tier, self.strategy)
                 if strategy is ForkStrategy.PARALLEL:
+                    tier_deadline = deadline
+                    if tier_index + 1 < len(tiers):
+                        assert self.step_timeout is not None
+                        tier_deadline = min(deadline, loop.time() + self.step_timeout)
                     winner, control, tier_failures = await self._dial_parallel_tier(
                         tier_candidates,
-                        deadline,
+                        tier_deadline,
                     )
                 else:
                     winner, control, tier_failures = await self._dial_sequential_tier(
@@ -458,13 +577,13 @@ class DialForkController:
             if winner is None or winner_outcome is None:
                 await self._close_candidates(all_candidates, LegCloseMode.CLOSE)
                 return ForkResult(
-                    self._reduce_failures(failures),
+                    reduce_dial_failures(failures),
                     attempted=tuple(attempted),
                 )
 
             losers = all_candidates - {winner}
             cleanup = asyncio.create_task(
-                self._close_candidates(losers, LegCloseMode.CANCEL_OR_BYE),
+                self._close_candidates(losers, LegCloseMode.ANSWERED_ELSEWHERE),
                 name="voip-dial-fork-loser-barrier",
             )
             source_terminated = await self._wait_for_cleanup_or_termination(cleanup)
@@ -609,6 +728,9 @@ class DialForkController:
                     return ForkResult(DialOutcome(DialDisposition.CANCELLED, 487), attempted=attempted)
                 if branch_result is None and branch_task.done():
                     branch_result = branch_task.result()
+                if (branches and branch_result is not None and branch_result.winner is None
+                        and not any(control_tasks[task].keeps_offer_open for task in pending_controls)):
+                    break
                 timeout = max(0.0, deadline - loop.time())
                 if timeout <= 0 and not any(task.done() for task in pending_controls):
                     break
@@ -700,7 +822,7 @@ class DialForkController:
                     break
             result = branch_result or await branch_task
             if not branches:
-                result = ForkResult(self._reduce_failures(
+                result = ForkResult(reduce_dial_failures(
                     control_failures or [DialOutcome(DialDisposition.TIMEOUT, 408)]
                 ), attempted=attempted)
             control = _ready_priority_control()

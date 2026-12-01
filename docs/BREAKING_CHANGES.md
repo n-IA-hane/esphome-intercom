@@ -4,6 +4,161 @@ Follow the entries between your installed version and the version you are
 upgrading to. Each section describes the migration for that release.
 For a fresh installation, use the [deployment guide](DEPLOYMENT_GUIDE.md).
 
+## Incoming SIP calls require an authorized source
+
+HA now accepts new SIP calls from authenticated SIP accounts and explicitly
+configured trunks. Unknown callers cannot start a call or enter a PBX service.
+If a door station or other SIP device previously called HA just because
+its address appeared in the directory, configure its incoming access before
+updating. Use a VoIP Stack SIP account on that device, or add a static SIP
+trunk restricted to its source IP and transport and choose its incoming
+destination. A saved contact still works for calls from HA to that device.
+
+Handsets and managed ESPs with configured VoIP Stack SIP credentials answer
+the normal 401 challenge on new calls. Their account IDs, logins and passwords
+are preserved. Existing provider trunks retain their incoming routing.
+See [incoming SIP access](SIP_TRUNK.md#who-can-call-home-assistant).
+
+## Retired trunk extension menu
+
+Incoming trunks no longer have a universal DTMF extension-selection mode.
+DID and called-address routing, the configured inbound destination and
+applicable automation overrides determine where a call goes. Ordinary incoming
+calls do not answer or wait for keypad input unless the selected destination
+explicitly does so.
+
+Migration preserves each named trunk, credentials, configured inbound target
+and unrelated settings. It removes the old trunk-menu configuration and raises
+a persistent Home Assistant Repair for a previously enabled menu. It does not
+create contacts or automations automatically. A blank target remains blank;
+check the trunk's intended destination before relying on incoming calls.
+
+To retain a spoken extension menu, create an Automation contact named `Welcome`,
+select it as the appropriate incoming destination and add the [complete keypad-menu automation](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu).
+It speaks a greeting, waits for up to 32 digits with a 30-second total limit,
+a three-second inter-digit gap, then forwards the complete selection. No end
+key is required: `1` followed by a pause selects a menu option, while `111`
+followed by a pause dials that full extension. You can optionally configure an
+end key. An inter-digit timeout with a non-empty selection still forwards it.
+Configure a working TTS entity and real receiving extensions before testing.
+
+The older trunk-routing migration sections below describe their original
+release behavior. For the current preview, use this explicit Automation menu.
+
+## Updating from 2026.11.0 to the 2026.12 preview
+
+1. **Home Assistant only.** On HA 2026.11.1 or newer, make a Home Assistant
+   backup while the previous integration is installed. Finish active calls,
+   download the preview from HACS, restart HA and reload the dashboard. The
+   integration converts existing browser phones to SIP accounts on their
+   original devices. Your cards, extensions and automations keep their
+   references. Registering a handset is optional.
+2. **ESP firmware.** Rebuild only the devices for which you want the new
+   firmware. Choose the preview recipe for your exact board and the
+   [matching ESPHome builder](STABILIZATION.md#build-the-preview-recipes).
+   Transfer your device name, credentials, wiring and options into that recipe.
+   HACS updates the integration and cards independently of firmware.
+3. **Returning to the previous version.** Restore the pre-upgrade backup,
+   including the integration files and HA configuration. Selecting an older
+   download in HACS alone leaves the migrated configuration in place.
+
+The older firmware migration sections below describe earlier transitions.
+For the current preview's component choices, use the maintained board recipe.
+
+Account migration preserves the original account records and their HA subentry,
+device and entity IDs, SIP logins and passwords, extensions, mailbox references, cards,
+popup associations and routing preferences. It accepts empty legacy parent
+settings. Pending retired-trunk-menu notices are retained until their native
+Repair is saved, so an interrupted save does not lose that guidance. An account
+conflict remains a Home Assistant Repair with a retry action; successful completion
+clears a stale retry notice. Repair descriptions omit credential values and
+raw exception text. Resolve a reported conflict and retry without recreating
+your phones.
+
+If a historical call-state sensor and its replacement both belong to the same
+phone, the Repair shows which old sensor to retire and which current sensor to
+keep. Update any automations, scripts or dashboards that use the old sensor,
+then confirm its retirement. Only that old sensor is removed; the current
+sensor keeps its entity ID, and the phone device, account and SIP credentials
+are retained. Closing the Repair without confirmation leaves both sensors
+unchanged. The Repair retries the upgrade after retirement; any other conflict
+still needs correction through its own Repair.
+
+![Advanced duration fields in the native Home Assistant Repair](images/advanced-policy-repair.png)
+
+*An example from Home Assistant Repairs: expand the saved settings, correct the invalid audio duration and keep the other prefilled values.*
+
+These migration corrections do not themselves establish a
+successful upgrade of your installation.
+
+Legacy provider migration keeps that line's credentials, routing and enabled
+state. A disabled line remains disabled. A separate configured provider remains
+separate; migration does not overwrite it with the legacy line. An explicit
+default selection, including an explicit no-default choice, is retained.
+Review the named trunks and outgoing default after upgrading, especially when
+several providers coexist.
+
+The preview also accepts explicit `0` for four duration settings: parking
+residence, a queue's `max_wait`, conversation recording `max_seconds` and
+voicemail message `max_seconds`. Zero removes only that duration deadline.
+The finite initial values and existing positive values are preserved. Input,
+TTS/media preparation, no-agent waits, retry delays and SIP transaction limits
+retain their own finite constraints. Storage quotas and hangup still apply.
+
+The current packages select HTTP and Micro Wake Word directly from the official
+ESPHome commits containing their merged lifecycle fixes. Their local runtime
+copies have been removed. A custom YAML still sourcing `audio_http` or
+`micro_wake_word` from this repository must use the selections in
+`packages/media_player/playback_compat.yaml` and
+`packages/runtime/wake_word_events.yaml`, respectively. Existing component IDs,
+model settings and automations stay unchanged. `esphome_legacy_audio_providers`
+now controls only the remaining local Voice Assistant and speaker-player
+adaptations; an old `audio_http` entry no longer selects a local copy. The
+official pins remain until the minimum supported builder includes their fixes.
+
+The preview uses one media negotiation engine. Remove the retired
+`VOIP_STACK_MEDIA_ENGINE` override from service environments. Ordinary outgoing
+offers include all enabled codecs supported by the installed backend; narrowing
+requires complete evidence for that exact peer binding. The dynamic HA receiver
+requests 20 ms packets independently of the peer's receive preference. Fixed
+device capabilities and the older shared packet-time profile retain their own
+constraints. These deliberate SDP changes preserve saved codec choices and the
+seven-codec default; optional codecs remain opt-in. See the
+[media contract](MEDIA_NEGOTIATION_CONTRACT.md) for the packet-time rules.
+
+## 2026.11.1-dev: optional browser call popups
+
+Reload the HA frontend or reset the Companion frontend cache after updating.
+To receive call popups over other HA views, opt in on each receiving browser
+or Companion app through the HA phone Device's **Visit** link or the phone
+card's **Options > Call popups**. Select an existing HA browser phone and save.
+There is no new phone type, Lovelace popup card or HA user mapping to migrate.
+
+X, Esc and Back minimize a call. Use Decline or Hang up to terminate it. The
+popup shares the phone's existing call and media; the receiving frontend must
+remain running with media permissions. Companion uses its existing WebView.
+See the [popup guide](USER_GUIDE.md#receive-calls-over-other-home-assistant-views).
+
+Copied actionable-notification automations must pass the triggering `call_id`
+to Decline alongside `device_id`, and retain `voip_answer=1`, `voip_endpoint`
+and `voip_call_id` in the Answer URI. The
+[updated recipe](AUTOMATION_DIALPLAN.md#actionable-doorbell-notification)
+prevents an old notification from acting on a later call.
+
+## Development browser: media identity and view changes
+
+Finish active browser calls before installing this frontend update. Existing
+media identities migrate once to a new identity belonging to that browser
+window. Calls started with the previous identity cannot reclaim their media
+after that migration.
+
+After migration, a normal page reload recovers the same window's call. A new
+window or duplicated tab receives its own identity, even when the browser copies
+session storage. Switching dashboards or removing the call card keeps the
+page-owned call running, including when the remote phone answers afterward.
+An enabled browser phone also remains logically available without an open card;
+its ringing, automation and no-answer rules continue to apply.
+
 > **ESP firmware migration: start from the current YAML for your exact board.**
 > Device packages, feature composition and display/runtime bindings have changed
 > substantially. Bring your device settings into the new profile instead of
@@ -12,7 +167,44 @@ For a fresh installation, use the [deployment guide](DEPLOYMENT_GUIDE.md).
 > Follow the [device-package migration](#development-firmware-new-device-packages)
 > below.
 
+## Development adoption: managed accounts, directory and S3 JPEG
+
+Choose the upgrade path for the parts you use:
+
+- **HA/HACS only:** update the integration, restart HA and reload the frontend
+  as required above. Existing ESP firmware stays on its installed contract;
+  an HA update alone does not install account, LDAP or video support on it.
+- **Adopting current ESP profiles:** start from the maintained YAML for the
+  exact board, preserve identity, secrets, wiring and wanted features, then
+  validate, rebuild and upload that firmware. Compatible managed profiles can
+  receive a named HA SIP account and directory configuration through their
+  native API. Keep manual PBX accounts and the selected default line explicit;
+  neither all-device registration nor automatic line migration is required.
+  See [ESP accounts](ESP_REGISTRATION.md) and the
+  [entity/provisioning surface](ESP_ENTITY_SURFACE.md).
+- **Shared contacts:** compatible managed ESPs use the
+  [LDAP directory](PHONEBOOK_PROTOCOL.md#standard-ldap-directory), with an
+  actual successful refresh replacing the shared snapshot and preserving
+  manual entries. Check listener/account settings and matching preview
+  firmware. Current ESP firmware uses LDAP as its sole dynamic provider. Rebuild
+  and upload the ESP when migrating from the removed JSON roster delivery.
+- **S3 displays:** a maintained LCD profile may include the optional
+  [JPEG receiver](../packages/voip/s3_video_jpeg.yaml), defaulting to
+  320x240 at 2 FPS. It needs the profile's LVGL surface and a compatible video
+  offer. Display-less S3 Audio and camera-only TX profiles have different
+  contracts; this adds neither universal S3 H.264 RX nor a new physical-board
+  qualification. See [video components](reference.md#esp-video-components).
+
+Direct/manual SIP configurations remain valid choices. The release-specific
+migrations below retain their historical context; older HA package or NoReg
+instructions describe those releases and are superseded for current firmware
+by the current device, registration and entity guides.
+
 ## Development firmware: native audio providers
+
+Historical ESPHome 2026.10 instructions follow. For the 2026.12 preview use
+the provider selections in the maintained recipe and the current instructions
+[at the top of this page](#updating-from-2026110-to-the-202612-preview).
 
 **Start from the updated YAML for your exact board when rebuilding this
 preview.** Keep your device identity, credentials, wiring and wanted features.
@@ -51,11 +243,30 @@ not a long-uptime result for every supported board. The outstanding Spotpear
 announcement report remains open; preserve its complete logs and exact firmware
 revision if it recurs.
 
+## Development firmware: processing modes and microphone gain
+
+Maintained FULL AEC/AFE profiles now start in `sr_high_perf` and offer
+`sr_low_cost` as the alternative. The separate VoIP-only profiles retain their
+FD/VoIP choices. If a copied FULL YAML overrides the initial mode or selector
+options with FD values, remove that override or replace it with the intended
+SR mode when adopting the current preset. The DSP and selector use the same
+initial setting, including a restored SR choice where restoration is enabled.
+
+Audio Stack's positive **Mic Gain** is now a constant post-processor gain
+instead of an automatic ALC. Existing saved values are retained, but weak
+speech following quiet input can arrive at a higher level than in older
+firmware. Check restored positive gains with speech and playback, and reduce
+the value if the output clips. A 0-dB setting adds no software boost.
+Hardware PGA and echo-reference calibration remain separate controls; keep the
+values supplied for your board instead of copying another device's tuning.
+
+See [Audio Stack tuning](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/docs/AUDIO_TUNING.md)
+and the [Box V2 calibration](WAVESHARE_V2_PROCESSING.md#one-physical-calibration-for-this-board).
+
 ## Development firmware: ESPHome 2026.10 and music pairing
 
-Upgrade the builder to **ESPHome 2026.10.0 or newer** before compiling the current
-device packages or Audio Stack. Support for the 2026.9 core is retired; do not
-combine old and new copies of audio, mixer or speaker-source providers.
+The 2026.10 firmware transition raised the builder minimum from ESPHome
+2026.9 to 2026.10. Current preview recipes use the builder specified above.
 
 Sendspin now uses the protocol library selected by ESPHome 2026.10 (0.9.3).
 Update Music Assistant to **2.10.7 or newer** first. After the firmware upgrade,
@@ -107,8 +318,9 @@ leave duplicate players, controls or callbacks alongside the new composition.
 
 This is a firmware configuration migration, separate from updating VoIP Stack
 through HACS. It does not require deleting the HA integration, its phones or
-your working device. This preview uses coordinated `dev` packages and component
-sources. Use its published source references rather than mixing them with `main`.
+your working device. The 2026.11.0 firmware uses coordinated packages and
+component sources from `main`. Use the source references published with your
+selected release.
 
 ### Choose FULL or standalone VoIP-only
 
@@ -220,7 +432,7 @@ recordings and other phones' mailboxes are preserved.
 
 ## PBX development branch: separate SIP trunk entries
 
-The updated `v2026.11.0-dev` preview changes where trunks are configured.
+The updated `v2026.11.0` preview changes where trunks are configured.
 Older builds with the same version label used the former single-trunk flow.
 
 Previously, a single trunk was configured in the main VoIP Stack setup or
@@ -931,3 +1143,24 @@ serving files outside the packaged release flow.
 
 Older upgrade notes are kept in their original GitHub release pages. The
 sections above track the supported upgrade contracts through `2026.8.0`.
+
+
+## Account media diagnostics
+
+The native account **Media processing** sensor replaces the private ESP API
+`set_pbx_media_diagnostics` and `voip_stack` text sensor type `media_diagnostics`.
+The firmware's default diagnostic labels and font are removed. Custom firmware
+that wants this information can import the standard Home Assistant sensor and
+choose its own presentation; see [Account media processing](MEDIA_PROCESSING.md).
+This change does not require a new account or entity migration for existing
+call-state, connectivity or control entities.
+
+
+## Initial phone contact
+
+Replace `use_ha_as_first_contact` with `initial_contact` in custom `voip_stack`
+configuration. Shipped packages expose the optional substitution
+`voip_initial_contact`; leave it empty for alphabetical selection. Use a public
+SIP username, extension/number or URI, not an HA device ID or a display label.
+The setting selects a target and does not originate a call. Explicit SIP dialing
+does not depend on LDAP completing first.

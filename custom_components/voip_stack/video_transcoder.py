@@ -8,9 +8,12 @@ when a browser JPEG must be normalized to RFC 2435's fixed Huffman tables.
 from __future__ import annotations
 
 import asyncio
-from collections import deque
+from builtins import ExceptionGroup
+from collections.abc import Awaitable, Callable
 import contextlib
+import errno
 from dataclasses import dataclass, field
+from fractions import Fraction
 import logging
 import os
 import shutil
@@ -31,6 +34,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 _MAX_FMTP_LENGTH = 1024
 _PROCESS_STOP_TIMEOUT = 0.25
+_FFMPEG_INPUT_BIND_ATTEMPTS = 3
 _FFMPEG_INPUT_BIND_TIMEOUT = 1.0
 _FFMPEG_INPUT_BIND_POLL_INTERVAL = 0.005
 _JPEG_NORMALIZE_TIMEOUT = 1.5
@@ -52,37 +56,29 @@ class VideoTranscoderError(RuntimeError):
     """The optional video transcoder could not be started or used."""
 
 
-async def _claim_transcoder_slot(hass: HomeAssistant, owner: object) -> None:
-    """Bound every FFmpeg video bridge to one integration-owned process slot."""
-
+async def _register_transcoder(hass: HomeAssistant, owner: object, close: Callable[[], Awaitable[None]]) -> None:
+    """Track each existing converter owner independently until its cleanup ends."""
     media = require_runtime_data(hass).media
-    while True:
-        async with media.transcoder_lock:
-            active = media.transcoder
-            if active is None or active is owner:
-                media.transcoder = owner
-                media.transcoder_released.clear()
-                return
-            if not bool(getattr(active, "stopping", False)):
-                raise VideoTranscoderError("another SIP video transcode is active")
-            media.transcoder_released.clear()
-        try:
-            await asyncio.wait_for(
-                media.transcoder_released.wait(),
-                timeout=_PROCESS_STOP_TIMEOUT + 0.5,
-            )
-        except TimeoutError as err:
-            raise VideoTranscoderError(
-                "previous SIP video transcode did not release its slot"
-            ) from err
+    if media.shutdown.is_set():
+        raise VideoTranscoderError("VoIP Stack media is shutting down")
+    media.transcoders[id(owner)] = (owner, close)
 
 
-async def _release_transcoder_slot(hass: HomeAssistant, owner: object) -> None:
+async def _unregister_transcoder(hass: HomeAssistant, owner: object) -> None:
     media = require_runtime_data(hass).media
-    async with media.transcoder_lock:
-        if media.transcoder is owner:
-            media.transcoder = None
-            media.transcoder_released.set()
+    current = media.transcoders.get(id(owner))
+    if current is not None and current[0] is owner:
+        del media.transcoders[id(owner)]
+
+
+async def async_close_transcoders(hass: HomeAssistant) -> None:
+    """Join every remaining converter through its existing lifecycle owner."""
+    media = require_runtime_data(hass).media
+    pending = tuple(media.transcoders.values())
+    results = await asyncio.gather(*(close() for _owner, close in pending), return_exceptions=True)
+    failures = [result for result in results if isinstance(result, Exception)]
+    if failures:
+        raise ExceptionGroup("Video converter cleanup failed", failures)
 
 
 async def _stop_process(process: asyncio.subprocess.Process | None) -> None:
@@ -100,38 +96,49 @@ async def _stop_process(process: asyncio.subprocess.Process | None) -> None:
 
 
 def _available_udp_port() -> int:
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-    finally:
-        sock.close()
+    """Find a local RTP/RTCP pair for FFmpeg's SDP demuxer."""
+    for _ in range(16):
+        with (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rtp_socket,
+              socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as rtcp_socket):
+            rtp_socket.bind(("0.0.0.0", 0))
+            port = rtp_socket.getsockname()[1]
+            if port == 65535:
+                continue
+            try:
+                rtcp_socket.bind(("0.0.0.0", port + 1))
+            except OSError as err:
+                if err.errno == errno.EADDRINUSE:
+                    continue
+                raise
+            return port
+    raise VideoTranscoderError("No available RTP/RTCP input pair for FFmpeg")
 
 
 async def _wait_for_udp_listener(
     process: asyncio.subprocess.Process,
     port: int,
 ) -> None:
-    """Wait until FFmpeg owns its RTP input port or exits."""
+    """Wait until FFmpeg owns both inputs before delivering any video."""
 
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _FFMPEG_INPUT_BIND_TIMEOUT
     while True:
         if process.returncode is not None:
             raise VideoTranscoderError(
-                f"FFmpeg exited before binding RTP input port: {process.returncode}"
+                f"FFmpeg exited before binding its RTP/RTCP input pair: {process.returncode}"
             )
 
-        if await asyncio.to_thread(_process_owns_udp_port, process.pid, port):
+        if await asyncio.to_thread(_process_owns_udp_ports, process.pid, port, port + 1):
             return
 
         if loop.time() >= deadline:
-            raise VideoTranscoderError("FFmpeg did not bind its RTP input port")
+            raise VideoTranscoderError("FFmpeg did not bind its RTP/RTCP input pair")
         await asyncio.sleep(_FFMPEG_INPUT_BIND_POLL_INTERVAL)
 
 
-def _process_owns_udp_port(pid: int, port: int) -> bool:
-    """Return whether one Linux child process owns the requested UDP port."""
+def _process_owns_udp_ports(pid: int, *ports: int) -> bool:
+    """Return whether one Linux child owns every requested UDP port."""
+    remaining = set(ports)
 
     socket_inodes: set[str] = set()
     try:
@@ -155,12 +162,10 @@ def _process_owns_udp_port(pid: int, port: int) -> bool:
                 next(table, None)
                 for row in table:
                     fields = row.split()
-                    if (
-                        len(fields) > 9
-                        and fields[9] in socket_inodes
-                        and int(fields[1].rsplit(":", 1)[1], 16) == int(port)
-                    ):
-                        return True
+                    if len(fields) > 9 and fields[9] in socket_inodes:
+                        remaining.discard(int(fields[1].rsplit(":", 1)[1], 16))
+                        if not remaining:
+                            return True
         except (OSError, ValueError):
             continue
     return False
@@ -223,6 +228,36 @@ def video_transcode_supported(
     )
 
 
+def jpeg_size_transcode_required(source: RtpVideoFormat | None, destination: RtpVideoFormat | None,
+                                 *, dimensions: tuple[int, int] | None = None) -> bool:
+    """Compare admitted frame geometry, or initial SDP hints, with the receiver.
+
+    Actual RTP dimensions override source hints. An unconstrained receiver
+    needs no resize; absent source hints alone never start a converter.
+    """
+    if source is None or destination is None or source.encoding != "JPEG" or destination.encoding != "JPEG":
+        return False
+    receiving = destination.image_attributes.recv if destination.image_attributes is not None else None
+    if receiving is None or receiving.wildcard:
+        return False
+    if dimensions is not None:
+        plan = sdp.jpeg_image_plan(destination, *dimensions)
+        if plan is None:
+            raise VideoTranscoderError("JPEG receiver has no usable image size")
+        return (plan.width, plan.height) != dimensions
+    incoming = source.image_attributes.recv if source.image_attributes is not None else None
+    if incoming is None or incoming.wildcard:
+        return False
+    for alternative in incoming.sets:
+        width, height = alternative.x.maximum, alternative.y.maximum
+        plan = sdp.jpeg_image_plan(destination, width, height)
+        if plan is None:
+            raise VideoTranscoderError("JPEG receiver has no usable image size")
+        if (plan.width, plan.height) != (width, height):
+            return True
+    return False
+
+
 def _positive_fmtp_integer(video_format: RtpVideoFormat, name: str) -> int:
     raw = sdp.video_fmtp_parameters(video_format).get(name, "")
     try:
@@ -232,19 +267,30 @@ def _positive_fmtp_integer(video_format: RtpVideoFormat, name: str) -> int:
     return value if value > 0 else 0
 
 
-def _transcode_envelope(video_format: RtpVideoFormat) -> tuple[int, int, int]:
-    """Select a conservative frame envelope inside the receiver contract."""
+def _transcode_envelope(video_format: RtpVideoFormat) -> tuple[int, int, float | None]:
+    """Select geometry and only the FPS bounds declared by the receiver/codec."""
 
     encoding = str(video_format.encoding or "").upper()
-    max_fps = 15
-    if video_format.max_framerate is not None and video_format.max_framerate > 0:
-        max_fps = min(max_fps, max(1, int(video_format.max_framerate)))
+    max_fps = video_format.max_framerate
+    if max_fps is not None and max_fps <= 0:
+        max_fps = None
 
     if encoding == "JPEG":
-        return 800, 800, min(max_fps, 10)
+        receiving = video_format.image_attributes.recv if video_format.image_attributes is not None else None
+        if receiving is not None and not receiving.wildcard and len(receiving.sets) == 1:
+            width = min(receiving.sets[0].x.maximum, 800) // 8 * 8
+            height = min(receiving.sets[0].y.maximum, 800) // 8 * 8
+            if min(width, height) >= 8 and _jpeg_variable_canvas_allowed(video_format, width, height):
+                return width, height, max_fps
+        plan = sdp.jpeg_image_plan(video_format, 800, 800)
+        if plan is not None:
+            return plan.width, plan.height, max_fps
+        if receiving is not None and not receiving.wildcard:
+            raise VideoTranscoderError("JPEG receiver has no usable image size")
+        return 800, 800, max_fps
 
     max_fs = 3600
-    max_mbps = 108000
+    max_mbps = None
     if encoding == "H264":
         limits = sdp.h264_receiver_limits(video_format)
         if limits is None:
@@ -253,10 +299,9 @@ def _transcode_envelope(video_format: RtpVideoFormat) -> tuple[int, int, int]:
         max_mbps = int(limits["max-mbps"])
     elif encoding == "VP8":
         max_fs = _positive_fmtp_integer(video_format, "max-fs") or max_fs
-        max_fps = min(
-            max_fps,
-            _positive_fmtp_integer(video_format, "max-fr") or max_fps,
-        )
+        max_fr = _positive_fmtp_integer(video_format, "max-fr")
+        if max_fr:
+            max_fps = min(max_fps, max_fr) if max_fps is not None else max_fr
 
     candidates = (
         (1280, 720),
@@ -277,7 +322,9 @@ def _transcode_envelope(video_format: RtpVideoFormat) -> tuple[int, int, int]:
         candidates[-1],
     )
     macroblocks = ((width + 15) // 16) * ((height + 15) // 16)
-    max_fps = min(max_fps, max(1, max_mbps // max(1, macroblocks)))
+    if max_mbps is not None:
+        codec_fps = max_mbps / max(1, macroblocks)
+        max_fps = min(max_fps, codec_fps) if max_fps is not None else codec_fps
     return width, height, max_fps
 
 
@@ -292,6 +339,23 @@ def _h264_level_argument(video_format: RtpVideoFormat) -> str:
     return f"{level_idc // 10}.{level_idc % 10}"
 
 
+def _jpeg_variable_canvas_allowed(
+    video_format: RtpVideoFormat, width: int, height: int
+) -> bool:
+    """Prove every aligned output fits one unconstrained receiver rectangle."""
+
+    attributes = video_format.image_attributes
+    receiving = attributes.recv if attributes is not None else None
+    if receiving is None or receiving.wildcard or len(receiving.sets) != 1:
+        return False
+    image_set = receiving.sets[0]
+    return (
+        image_set.par is None
+        and all(image_set.x.allows(value) for value in range(8, width + 1, 8))
+        and all(image_set.y.allows(value) for value in range(8, height + 1, 8))
+    )
+
+
 def _output_command_args(video_format: RtpVideoFormat) -> list[str]:
     """Build low-latency FFmpeg encoder arguments for one negotiated codec."""
 
@@ -301,12 +365,33 @@ def _output_command_args(video_format: RtpVideoFormat) -> list[str]:
         )
     width, height, framerate = _transcode_envelope(video_format)
     scale = (
-        f"fps={framerate},"
         f"scale=w='min({width},iw)':h='min({height},ih)':"
         "force_original_aspect_ratio=decrease:force_divisible_by=2"
     )
+    if framerate is not None:
+        # Select at most one source picture per negotiated time slot. The
+        # half-frame phase absorbs timestamp jitter; unlike fps=, select can
+        # only drop and never fills a slow source or a stall with duplicates.
+        slot = f"floor((t-start_t)*{framerate}+0.5)"
+        previous = f"floor((prev_selected_t-start_t)*{framerate}+0.5)"
+        scale = f"select='isnan(prev_selected_t)+gt({slot},{previous})'," + scale
     encoding = str(video_format.encoding).upper()
-    common = ["-vf", scale, "-threads", "1"]
+    if encoding == "JPEG" and video_format.image_attributes is not None:
+        receiving = video_format.image_attributes.recv
+        if receiving is not None and not receiving.wildcard:
+            # A complete RTP/JPEG grid admits the actual scaled picture,
+            # rounded up only for the eight-pixel wire dimensions. Other
+            # constraints retain their chosen canvas and preference order.
+            canvas = f"{width}:{height}"
+            if _jpeg_variable_canvas_allowed(video_format, width, height):
+                canvas = "ceil(iw/8)*8:ceil(ih/8)*8"
+            scale += f",pad={canvas}:(ow-iw)/2:(oh-ih)/2"
+    common = ["-vf", scale, "-threads", "1", "-fps_mode", "passthrough"]
+    # GOP lengths count frames; this preference is not a frame-rate limit.
+    nominal_rate = Fraction(
+        str(framerate if framerate is not None else 30)
+    ).limit_denominator()
+    key_interval = max(1, round(nominal_rate))
     if encoding == "VP8":
         return common + [
             "-pix_fmt",
@@ -324,9 +409,9 @@ def _output_command_args(video_format: RtpVideoFormat) -> list[str]:
             "-bufsize",
             "1400k",
             "-g",
-            str(max(1, framerate * 2)),
+            str(key_interval * 2),
             "-keyint_min",
-            str(max(1, framerate)),
+            str(key_interval),
         ]
     if encoding == "JPEG":
         return common + [
@@ -361,17 +446,23 @@ def _output_command_args(video_format: RtpVideoFormat) -> list[str]:
         "-bufsize",
         "800k",
         "-g",
-        str(max(1, framerate)),
+        str(key_interval),
         "-keyint_min",
-        str(max(1, framerate)),
+        str(key_interval),
         "-x264-params",
         (
-            f"keyint={max(1, framerate)}:min-keyint={max(1, framerate)}:"
+            # A live RTP demuxer may report its 90-kHz clock as guessed FPS.
+            # Describe the encoder's nominal rate independently of passthrough
+            # PTS, without manufacturing frames or changing the RTP timeline.
+            f"fps={nominal_rate.numerator}/{nominal_rate.denominator}:"
+            f"keyint={key_interval}:min-keyint={key_interval}:"
             # Espressif's constrained-baseline decoder accepts one slice per
             # picture.  MTU shaping belongs to RFC 6184 FU-A packetization,
             # which FFmpeg already performs through pkt_size below, not to
             # codec-level multi-slice output.
-            "scenecut=0:bframes=0:repeat-headers=1:slices=1"
+            # zerolatency otherwise sets force-CFR in x264's VUI even though
+            # source frames retain their variable-rate presentation times.
+            "scenecut=0:bframes=0:repeat-headers=1:slices=1:force-cfr=0"
         ),
     ]
 
@@ -380,13 +471,13 @@ def _output_command_args(video_format: RtpVideoFormat) -> list[str]:
 class _TranscoderInputTimeline:
     """Join successive RTP sources on FFmpeg's single input timeline.
 
-    FFmpeg retains sequence and timestamp history across SSRC changes. Rebase
+    Input has already passed its owner's RTP admission. FFmpeg retains
+    sequence and timestamp history across SSRC changes. Rebase
     only the loopback copy, preserving loss, duplicates and reordering within
     each source. No public RTP/RTCP stream is rewritten here.
     """
 
     source: int | None = None
-    retired: deque[int] = field(default_factory=lambda: deque(maxlen=8))
     sequence_offset: int = 0
     timestamp_offset: int = 0
     last_sequence: int = 0
@@ -399,10 +490,7 @@ class _TranscoderInputTimeline:
         sequence, timestamp, source = struct.unpack_from("!HII", data, 2)
         changed = source != self.source
         if changed:
-            if source in self.retired:
-                return None
             if self.source is not None:
-                self.retired.append(self.source)
                 self.sequence_offset = (self.last_sequence + 1 - sequence) & 0xFFFF
                 elapsed = max(1, round((now - self.last_arrival) * clock_rate))
                 self.timestamp_offset = (
@@ -433,8 +521,8 @@ class FfmpegVideoTranscoder:
     input_format: RtpVideoFormat
     output_port: int
     output_format: RtpVideoFormat = _DEFAULT_TRANSCODE_OUTPUT
-    slot_owner: object | None = None
-    manage_slot: bool = True
+    resource_owner: object | None = None
+    manage_registration: bool = True
     input_port: int = 0
     process: asyncio.subprocess.Process | None = None
     _send_socket: socket.socket | None = None
@@ -461,7 +549,7 @@ class FfmpegVideoTranscoder:
 
     @property
     def stopping(self) -> bool:
-        """Return whether another call may wait for this slot's cleanup."""
+        """Return whether this converter's cleanup has been requested."""
 
         return self._close_requested or self._released
 
@@ -486,14 +574,13 @@ class FfmpegVideoTranscoder:
                     self._start_task = None
 
     async def _async_start_impl(self) -> None:
-        owner = self.slot_owner or self
-        if self.manage_slot:
-            await _claim_transcoder_slot(self.hass, owner)
+        owner = self.resource_owner or self
+        if self.manage_registration:
+            await _register_transcoder(self.hass, owner, self.async_close)
         process: asyncio.subprocess.Process | None = None
         send_socket: socket.socket | None = None
         stderr_task: asyncio.Task[None] | None = None
         try:
-            self.input_port = _available_udp_port()
             command = [
                 _ffmpeg_binary(self.hass),
                 "-hide_banner",
@@ -521,23 +608,39 @@ class FfmpegVideoTranscoder:
                 "-payload_type", str(int(self.output_format.payload_type)),
                 f"rtp://127.0.0.1:{int(self.output_port)}?pkt_size=1200",
             ]
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            assert process.stdin is not None
-            process.stdin.write(_input_sdp(self.input_format, self.input_port).encode())
-            await process.stdin.drain()
-            process.stdin.close()
-            stderr_task = asyncio.create_task(
-                self._drain_stderr(process),
-                name=f"voip-video-transcoder-stderr-{self.call_id}",
-            )
-            # Do not release buffered RTP until FFmpeg owns the UDP input.
-            # Otherwise in-band H.264 SPS/PPS can be lost before the bind.
-            await _wait_for_udp_listener(process, self.input_port)
+            for attempt in range(_FFMPEG_INPUT_BIND_ATTEMPTS):
+                self.input_port = _available_udp_port()
+                self.stderr_tail.clear()
+                process = await asyncio.create_subprocess_exec(
+                    *command,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                assert process.stdin is not None
+                process.stdin.write(_input_sdp(self.input_format, self.input_port).encode())
+                await process.stdin.drain()
+                process.stdin.close()
+                stderr_task = asyncio.create_task(
+                    self._drain_stderr(process),
+                    name=f"voip-video-transcoder-stderr-{self.call_id}",
+                )
+                try:
+                    await _wait_for_udp_listener(process, self.input_port)
+                except VideoTranscoderError:
+                    if process.returncode is None:
+                        raise
+                    await stderr_task
+                    # FFmpeg binds its own sockets after the parent's probes close.
+                    # Retry only when another socket claimed the pair in that gap.
+                    if (attempt + 1 == _FFMPEG_INPUT_BIND_ATTEMPTS or not any(
+                        "bind failed: Address already in use" in line for line in self.stderr_tail
+                    )):
+                        raise
+                    await process.wait()
+                    _LOGGER.info("FFmpeg input port pair already in use, selecting another pair")
+                    continue
+                break
             send_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             send_socket.setblocking(False)
             async with self._lifecycle_lock:
@@ -559,13 +662,13 @@ class FfmpegVideoTranscoder:
             )
         except BaseException:
             # Cancellation is a normal unload path and must release the
-            # process/pipe as well as the singleton transcode slot.
+            # process/pipe as well as this converter registration.
             cleanup = asyncio.create_task(
                 self._dispose_resources(
                     process=process,
                     send_socket=send_socket,
                     stderr_task=stderr_task,
-                    release_slot=self.manage_slot,
+                    unregister_owner=self.manage_registration,
                 ),
                 name=f"voip-video-transcoder-start-cleanup-{self.call_id}",
             )
@@ -629,7 +732,7 @@ class FfmpegVideoTranscoder:
             process=process,
             send_socket=send_socket,
             stderr_task=stderr_task,
-            release_slot=self.manage_slot,
+            unregister_owner=self.manage_registration,
         )
         _LOGGER.info("Stopped optional SIP video transcode call_id=%s", self.call_id)
 
@@ -639,9 +742,9 @@ class FfmpegVideoTranscoder:
         process: asyncio.subprocess.Process | None,
         send_socket: socket.socket | None,
         stderr_task: asyncio.Task[None] | None,
-        release_slot: bool,
+        unregister_owner: bool,
     ) -> None:
-        """Dispose detached FFmpeg resources and release singleton ownership."""
+        """Join detached FFmpeg resources and retire this converter owner."""
 
         try:
             if send_socket is not None:
@@ -651,10 +754,10 @@ class FfmpegVideoTranscoder:
             if stderr_task is not None:
                 stderr_task.cancel()
                 await asyncio.gather(stderr_task, return_exceptions=True)
-            # Never strand the single bounded transcode slot because FFmpeg
+            # Never strand this converter registration because FFmpeg
             # exited between the returncode check and process cleanup.
-            if release_slot:
-                await _release_transcoder_slot(self.hass, self.slot_owner or self)
+            if unregister_owner:
+                await _unregister_transcoder(self.hass, self.resource_owner or self)
             self._released = True
 
 
@@ -685,7 +788,7 @@ class FfmpegJpegNormalizer:
                 return
             if self._close_requested or self._released:
                 raise VideoTranscoderError("JPEG normalizer has already been closed")
-            await _claim_transcoder_slot(self.hass, self)
+            await _register_transcoder(self.hass, self, self.async_close)
             process: asyncio.subprocess.Process | None = None
             stderr_task: asyncio.Task[None] | None = None
             try:
@@ -752,7 +855,7 @@ class FfmpegJpegNormalizer:
                 await self._dispose(
                     process=process,
                     stderr_task=stderr_task,
-                    release_slot=True,
+                    unregister_owner=True,
                 )
                 raise
 
@@ -864,7 +967,7 @@ class FfmpegJpegNormalizer:
                     self._dispose(
                         process=process,
                         stderr_task=stderr_task,
-                        release_slot=True,
+                        unregister_owner=True,
                     ),
                     name=f"voip-jpeg-normalizer-close-{self.call_id}",
                 )
@@ -876,7 +979,7 @@ class FfmpegJpegNormalizer:
         *,
         process: asyncio.subprocess.Process | None,
         stderr_task: asyncio.Task[None] | None,
-        release_slot: bool,
+        unregister_owner: bool,
     ) -> None:
         try:
             await _stop_process(process)
@@ -884,7 +987,7 @@ class FfmpegJpegNormalizer:
             if stderr_task is not None:
                 stderr_task.cancel()
                 await asyncio.gather(stderr_task, return_exceptions=True)
-            if release_slot:
-                await _release_transcoder_slot(self.hass, self)
+            if unregister_owner:
+                await _unregister_transcoder(self.hass, self)
             self._released = True
         _LOGGER.info("Stopped SIP browser JPEG normalizer call_id=%s", self.call_id)

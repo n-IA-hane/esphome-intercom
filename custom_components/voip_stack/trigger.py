@@ -13,11 +13,11 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.trigger import Trigger, TriggerConfig
 
 from .automation_context import CallExecution, current_execution
-from .automation_routing import automation_event_type, matches_call
+from .automation_routing import MATCH_MODES, _number, automation_event_type, matches_call
 from .call_deadlines import CallDeadline
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CallToken, TerminationIntent
-from .websocket_api import CALL_EVENT, SIP_DTMF_EVENT
+from .const import CALL_EVENT, SIP_DTMF_EVENT
 from .runtime_data import registration_data
 
 
@@ -33,11 +33,40 @@ TRIGGER_EVENTS = {
 }
 _LOGGER = logging.getLogger(__name__)
 
+
+def _trunk_selector_id(hass, value):
+    """Convert the native line device selector to its stable trunk identity."""
+    from homeassistant.helpers import device_registry as dr
+    device = dr.async_get(hass).async_get(str(value))
+    if device is None:
+        return value
+    identities = [identity.removeprefix("trunk:") for domain, identity in device.identifiers
+                  if domain == "voip_stack" and identity.startswith("trunk:")]
+    if len(identities) != 1:
+        raise ValueError("Select a VoIP Stack SIP trunk")
+    return identities[0]
+
 OPTIONS_SCHEMA = vol.Schema(
     {
         vol.Optional("caller"): cv.string,
         vol.Optional("destination"): cv.string,
+        vol.Optional("destination_device"): cv.string,
+        vol.Optional("destination_entity"): cv.string,
+        vol.Optional("caller_account"): cv.string,
+        vol.Optional("destination_account"): cv.string,
+        vol.Optional("caller_number"): cv.string,
+        vol.Optional("caller_extension"): cv.string,
+        vol.Optional("destination_number"): cv.string,
+        vol.Optional("destination_extension"): cv.string,
+        vol.Optional("caller_match"): vol.In(MATCH_MODES),
+        vol.Optional("destination_match"): vol.In(MATCH_MODES),
+        vol.Optional("caller_range_end"): cv.string,
+        vol.Optional("destination_range_end"): cv.string,
         vol.Optional("ingress"): vol.In(["trunk", "extension"]),
+        vol.Optional("trunk"): cv.string,
+        vol.Optional("inbound_trunk_id"): cv.string,
+        vol.Optional("outbound_trunk_id"): cv.string,
+        vol.Optional("called_number"): cv.string,
         vol.Optional("reason"): cv.string,
         vol.Optional("outcome"): vol.In(["ended", "missed", "failed"]),
         vol.Optional("digit"): vol.In(list("0123456789*#ABCD")),
@@ -50,14 +79,43 @@ OPTIONS_SCHEMA = vol.Schema(
 class VoipCallTrigger(Trigger):
     @classmethod
     async def async_validate_config(cls, hass, config):
-        return vol.Schema({vol.Optional("options", default=dict): OPTIONS_SCHEMA})(
+        result = vol.Schema({vol.Optional("options", default=dict): OPTIONS_SCHEMA})(
             config
         )
+        if any(result["options"].get(key) for key in ("destination_device", "destination_entity")):
+            from .automation_contact_device import resolve_automation_contact_selection
+            try:
+                resolve_automation_contact_selection(hass, result["options"])
+            except ValueError as error:
+                raise vol.Invalid(str(error)) from error
+        if result["options"].get("trunk"):
+            result["options"]["trunk"] = _trunk_selector_id(hass, result["options"]["trunk"])
+        from .sip_account_identity import ha_account_username
+        for field in ("caller_account", "destination_account"):
+            if result["options"].get(field) and not ha_account_username(hass, result["options"][field]):
+                raise vol.Invalid("Select a configured SIP account device")
+        for side in ("caller", "destination"):
+            options = result["options"]
+            mode = options.get(side + "_match", "exact")
+            values = [str(options[field]).strip() for field in (side, side + "_number", side + "_extension")
+                      if options.get(field)]
+            if mode == "pattern":
+                for value in values:
+                    if len(value) > 256:
+                        raise vol.Invalid("Call match patterns must not exceed 256 characters")
+                    cv.is_regex(value)
+            elif mode == "range":
+                end = _number(options.get(side + "_range_end", ""))
+                if not values or end is None or any(_number(value) is None or _number(value) > end for value in values):
+                    raise vol.Invalid("A call number range requires numeric start and end values in ascending order")
+        return result
 
     def __init__(self, hass, config: TriggerConfig):
         super().__init__(hass, config)
         self._kind = config.key.rsplit(".", 1)[-1]
-        self._options = config.options or {}
+        self._options = dict(config.options or {})
+        if self._options.get("trunk"):
+            self._options["trunk"] = _trunk_selector_id(hass, self._options["trunk"])
 
     async def async_attach_runner(self, run_action, did_not_trigger=None):
         runs: set[asyncio.Task] = set()
@@ -151,6 +209,11 @@ class VoipCallTrigger(Trigger):
         @callback
         def receive(event):
             payload = deepcopy(dict(event.data))
+            if self._kind == "call_received" and payload.get("direction") == "outgoing":
+                # A caller observing the remote party ring has received no
+                # offer. The application's own incoming projection remains
+                # available for a local automation destination on this call.
+                return
             kind = (
                 "dtmf"
                 if event.event_type == SIP_DTMF_EVENT
@@ -158,14 +221,14 @@ class VoipCallTrigger(Trigger):
             )
             if payload.get("scope") == "phone_policy":
                 if (self._kind == "call_unanswered" and self._options.get("for") is None
-                        and matches_call(payload, self._options)):
+                        and matches_call(payload, self._options, hass=self._hass)):
                     dispatch(event, payload)
                 return
             token = CallToken(
                 str(payload.get("call_id") or ""), int(payload.get("generation") or 0)
             )
             matched = kind in TRIGGER_EVENTS[self._kind] and matches_call(
-                payload, self._options
+                payload, self._options, hass=self._hass
             )
             if self._kind != "call_unanswered":
                 if matched:
@@ -249,6 +312,8 @@ class VoicemailReceivedTrigger(Trigger):
         from .mailbox import EVENT_VOICEMAIL_RECEIVED
         from .mailbox_actions import current_message
         from .runtime_data import endpoint_directory
+        from .service_endpoints import resolve_service_phone
+        from homeassistant.exceptions import ServiceValidationError
 
         selector = self._options.get("mailbox")
 
@@ -257,7 +322,10 @@ class VoicemailReceivedTrigger(Trigger):
             data = dict(event.data)
             if selector:
                 endpoints = endpoint_directory(self._hass)
-                endpoint = endpoints.by_device_id(selector) or endpoints.resolve(selector)
+                try:
+                    endpoint = resolve_service_phone(endpoints, selector, allow_internal=True, hass=self._hass)
+                except ServiceValidationError:
+                    return
                 if endpoint is None or endpoint.endpoint_id != data.get("mailbox_id"):
                     return
             binding = current_message.set((data["mailbox_id"], data["message_id"]))
@@ -333,10 +401,12 @@ class PhoneStateTrigger(Trigger):
                 call = after["calls"][0]
             execution = None
             if call is not None and call.get("call_id") and call.get("generation"):
+                from .sip_account_identity import ha_phone_device_fields
                 snapshot = {
                     **call,
                     "endpoint_id": endpoint.endpoint_id,
-                    "device_id": endpoint.device_id,
+                    **ha_phone_device_fields(endpoint),
+                    'account_username': endpoint.username,
                 }
                 execution = CallExecution(
                     CallToken(call["call_id"], call["generation"]), snapshot

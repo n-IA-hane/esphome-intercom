@@ -85,10 +85,20 @@ class EndpointEntityManager(Generic[_EntityT]):
             self.async_add_entities(entities, config_subentry_id=subentry_id)
 
     @callback
+    def _supports_endpoint(self, endpoint: PhoneEndpoint) -> bool:
+        if not is_managed_endpoint(endpoint) or (self.predicate is not None and not self.predicate(endpoint)):
+            return False
+        if endpoint.endpoint_id in self.registry.pending_removals:
+            return False
+        subentry_id = self._subentry_id(endpoint.endpoint_id)
+        if endpoint.account_device_id and not subentry_id:
+            return False
+        subentries = getattr(self.entry, "subentries", None)
+        return not (subentry_id and subentries is not None and subentry_id not in subentries)
+
+    @callback
     def _create(self, endpoint: PhoneEndpoint) -> _EntityT | None:
-        if not is_managed_endpoint(endpoint):
-            return None
-        if self.predicate is not None and not self.predicate(endpoint):
+        if not self._supports_endpoint(endpoint):
             return None
         if endpoint.endpoint_id in self.entities:
             return None
@@ -116,10 +126,30 @@ class EndpointEntityManager(Generic[_EntityT]):
     def _on_registry_event(self, event: EndpointRegistryEvent) -> None:
         endpoint_id = event.endpoint.endpoint_id
         event_type = str(getattr(event.event_type, "value", event.event_type))
-        if event_type == "removed" or not is_managed_endpoint(event.endpoint):
-            entity = self.entities.pop(endpoint_id, None)
-            if entity is not None and entity.hass is not None:
-                self.hass.async_create_task(self._async_remove_entity(entity))
+        if event.previous is not None and event.previous.endpoint_id != endpoint_id:
+            entity = self.entities.pop(event.previous.endpoint_id, None)
+            if entity is not None:
+                self.entities[endpoint_id] = entity
+                prefix = "phone_endpoint_" + event.previous.endpoint_id + "_"
+                identity = str(getattr(entity, "unique_id", "") or "")
+                if identity.startswith(prefix):
+                    entity._attr_unique_id = "phone_endpoint_" + endpoint_id + "_" + identity[len(prefix):]
+        if event_type == "removed" or not self._supports_endpoint(event.endpoint):
+            subentry_id = self._subentry_id(endpoint_id)
+            permanent = (event_type == "removed" and (
+                endpoint_id in self.registry.pending_removals
+                or (subentry_id is not None and subentry_id not in self.entry.subentries)))
+            entity = self.entities.pop(endpoint_id, None) if event_type == 'removed' else self.entities.get(endpoint_id)
+            record = er.async_get(self.hass).async_get(entity.entity_id) if entity is not None and entity.hass is not None else None
+            permanent = permanent or bool(event_type == 'removed' and record is not None
+                and record.config_subentry_id and record.config_subentry_id not in self.entry.subentries)
+            if permanent and entity is not None and entity.hass is not None:
+                if record is not None and (
+                    record.unique_id == entity.unique_id
+                    and str(record.unique_id).startswith('phone_endpoint_' + endpoint_id + '_')
+                ):
+                    self.entry.async_create_task(self.hass, self._async_remove_entity(entity),
+                                                  f"voip-remove-entity-{endpoint_id}")
             return
         entity = self.entities.get(endpoint_id)
         if entity is None:
@@ -129,6 +159,9 @@ class EndpointEntityManager(Generic[_EntityT]):
                     [entity],
                     config_subentry_id=self._subentry_id(endpoint_id),
                 )
+            return
+        if (entity.hass is not None and getattr(entity, "entity_id", None)
+                and hasattr(entity, "registry_entry") and entity.registry_entry is None):
             return
         # Re-submit DeviceInfo only when device-facing configuration changes.
         # Runtime availability and call claims must not churn the HA Device
@@ -180,16 +213,16 @@ def event_matches_endpoint(
     # describe the shared call and must not make both entities apply both
     # states (calling then ringing, or vice versa).
     if owner_scoped:
-        owner_endpoint_id = str(payload.get("endpoint_id") or "").strip()
+        owner_endpoint_id = str(payload.get("account_username") or payload.get("endpoint_id") or "").strip()
         if owner_endpoint_id:
             return owner_endpoint_id.casefold() == endpoint.endpoint_id.casefold()
         owner_device_id = str(payload.get("device_id") or "").strip()
         if owner_device_id:
-            device_id = str(getattr(endpoint, "device_id", "") or "")
+            device_id = endpoint.ha_device_id
             return bool(device_id and owner_device_id == device_id)
 
     endpoint_ids = {
-        str(payload.get(key) or "").strip()
+        str(payload.get(key.replace("endpoint_id", "account_username")) or payload.get(key) or "").strip()
         for key in (
             "endpoint_id",
             "source_endpoint_id",
@@ -197,7 +230,7 @@ def event_matches_endpoint(
             "target_endpoint_id",
         )
     }
-    participant_endpoint_ids = payload.get("participant_endpoint_ids")
+    participant_endpoint_ids = payload.get("participant_account_usernames") or payload.get("participant_endpoint_ids")
     if isinstance(participant_endpoint_ids, (list, tuple, set, frozenset)):
         endpoint_ids.update(
             str(value or "").strip() for value in participant_endpoint_ids
@@ -205,7 +238,7 @@ def event_matches_endpoint(
     if endpoint.endpoint_id in endpoint_ids:
         return True
 
-    device_id = str(getattr(endpoint, "device_id", "") or "")
+    device_id = endpoint.ha_device_id
     device_ids = {
         str(payload.get(key) or "").strip()
         for key in (

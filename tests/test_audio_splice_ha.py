@@ -40,9 +40,12 @@ async def test_application_pickup_keeps_bound_socket_and_bidirectional_audio(app
         assert relay.left_transport is transport and not transport.is_closing()
         assert released == []
 
+        sequences = {}
         async def exchange(sender, target, port, sample, source_ssrc):
+            sequence = sequences.get(source_ssrc, 0) + 1
+            sequences[source_ssrc] = sequence
             payload = struct.pack("!320h", *([sample] * 320))
-            packet = rtp.build_packet(rtp.RtpPacket(96, 1, 320, source_ssrc, payload))
+            packet = rtp.build_packet(rtp.RtpPacket(96, sequence, sequence * 320, source_ssrc, payload))
             await asyncio.get_running_loop().sock_sendto(sender, packet, ("127.0.0.1", port))
             async with asyncio.timeout(2):
                 while True:
@@ -57,12 +60,12 @@ async def test_application_pickup_keeps_bound_socket_and_bidirectional_audio(app
         assert received.ssrc == source_ssrc
         assert [(side, struct.unpack('<320h', pcm)[0]) for side, pcm, _fmt in recorded] == [('left', 1700), ('right', -2100)]
         assert relay.left_to_right_passthrough and relay.right_to_left_passthrough
-        decode = relay.left_decoder.decode
+        decode = relay.left_decoder.decode_packet
         def failed_decode(*_args):
             raise ValueError('injected recording decode failure')
-        relay.left_decoder.decode = failed_decode
+        relay.left_decoder.decode_packet = failed_decode
         await exchange(caller, picker, relay.left_port, 1900, 123)
-        relay.left_decoder.decode = decode
+        relay.left_decoder.decode_packet = decode
         assert errors == ['decode_error']
         detach_recording()
         await exchange(caller, picker, relay.left_port, 2000, 123)
@@ -249,7 +252,8 @@ class AudioSpliceTest(unittest.IsolatedAsyncioTestCase):
                 for session, wire, relay in ((original, "a", first), (consultation, "c", second)):
                     calls.add_leg(session.call_id, wire, role="callee", state="in_call")
                     session.legs[wire].dialog = SimpleNamespace(dialog=object(), close=AsyncMock(), terminate=AsyncMock(),
-                        dialog_ids=SimpleNamespace(call_id=wire), on_refer=None, on_media_update=None, on_info_dtmf=None)
+                        dialog_ids=SimpleNamespace(call_id=wire), on_refer=None, on_media_update=None,
+                        on_connected_identity=None, on_info_dtmf=None, on_info_video=None)
                     calls.set_bridge_link(session.call_id, wire)
                     calls.attach_relay(session.call_id, relay)
                 runtime = VoipStackRuntime(transport_config={}, assist_config={}, trunk_config={},
@@ -262,8 +266,33 @@ class AudioSpliceTest(unittest.IsolatedAsyncioTestCase):
                 protocols = left.get_protocol(), right.get_protocol()
                 try:
                     with patch.object(calls, failure, side_effect=RuntimeError("injected handoff failure")):
-                        with self.assertRaisesRegex(RuntimeError, "injected handoff failure"):
-                            await try_local_audio_transfer(hass, runtime, grant, None)
+                        if failure == "upsert":
+                            with self.assertRaisesRegex(RuntimeError, "injected handoff failure"):
+                                await try_local_audio_transfer(hass, runtime, grant, None)
+                        else:
+                            first.right.send_dtmf_payload_type = 101
+                            first.right.send_dtmf_clock_rate = 8000
+                            digit = asyncio.create_task(first._send_dtmf_event("right", first.right, "5", duration_ms=40))
+                            async with asyncio.timeout(1):
+                                while not left.sent:
+                                    await asyncio.sleep(0)
+                            transfer = asyncio.create_task(try_local_audio_transfer(hass, runtime, grant, None))
+                            try:
+                                await asyncio.sleep(0)
+                                self.assertFalse(transfer.done())
+                                self.assertIs(calls.resource_for("original", "relay"), first)
+                                await asyncio.wait_for(digit, 1)
+                                terminal = [rtp.parse_packet(raw) for raw, _address in left.sent
+                                            if raw[13] & 128]
+                                self.assertEqual(len(terminal), 3)
+                                self.assertEqual({packet.payload_type for packet in terminal}, {101})
+                                self.assertEqual([struct.unpack("!H", packet.payload[2:])[0] for packet in terminal], [320]*3)
+                                with self.assertRaisesRegex(RuntimeError, "injected handoff failure"):
+                                    await transfer
+                            finally:
+                                for task in (digit, transfer):
+                                    task.cancel()
+                                await asyncio.gather(digit, transfer, return_exceptions=True)
                     self.assertIs(first.right_transport, left)
                     self.assertIs(second.right_transport, right)
                     self.assertEqual((left.get_protocol(), right.get_protocol()), protocols)
@@ -277,3 +306,20 @@ class AudioSpliceTest(unittest.IsolatedAsyncioTestCase):
                     if escaped not in (first, second):
                         await escaped.stop()
                     await calls.shutdown()
+
+
+async def test_accepted_source_video_without_owner_still_blocks_audio_handoff(application):
+    """An accepted source video contract cannot disappear during pickup."""
+    app, registry, _caller, released = application
+    try:
+        await app.answer()
+        media = app.media
+        media.invite = replace(media.invite,
+            video_format=sdp.RtpVideoFormat(payload_type=26, encoding="JPEG"), remote_video_rtp_port=42002)
+        transport = media.transport
+        with pytest.raises(ValueError, match="owned video update"):
+            await LocalMediaBridge.prepare(media, app.invite)
+        assert media.transport is transport and not media.closed.is_set()
+        assert not transport.is_closing() and not released
+    finally:
+        await registry.shutdown()

@@ -5,6 +5,11 @@ card is closed, and the ESP mirror card edits the same backend settings as a
 softphone card. Direct SIP calls sent to an ESP's IP bypass the HA dial plan.
 Use its HA phonebook route when the backend must apply these rules.
 
+An enabled account remains available when a saved HA card/popup association
+exists, even without an open browser. SIP registrations and HA associations
+contribute to the same availability rule. Use a no-answer rule when no client
+answers. See [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
+
 Open the phone card's **Options > Call routing**, or choose the native action
 **VoIP Stack: Configure phone routing** and select the phone in the device picker.
 
@@ -17,10 +22,12 @@ Open the phone card's **Options > Call routing**, or choose the native action
 | After timeout | Hang up, forward, or enter an enabled voicemail mailbox. |
 | Preferred outgoing SIP trunk | Choose this phone's default provider for external calls. |
 
-With no ringing timeout configured, the PBX adds no application-level ringing
-limit. Network failures, caller cancellation and SIP transaction timers still
-end failed attempts. A timeout and its outcome are configured together, so
-turning on a timeout never silently enables voicemail.
+An account without its own ringing number inherits the PBX value from
+**Reconfigure > General settings**, initially filled with 120 seconds. An
+explicit zero means unlimited. The no-answer destination is independent of
+that number: it can run on an inherited deadline. With no fallback, expiration
+ends with `no_answer`. Existing positive values remain unchanged. See the
+[ringing policy guide](RINGING_POLICY.md) for overrides and migration details.
 
 ![Optional ringing timeout and its three outcomes](images/phone-no-answer-policy.svg)
 
@@ -76,6 +83,30 @@ replaced. Its old SIP transaction is retired by the existing call owner. A slow
 CANCEL exchange cannot delay audio to the replacement. Busy fallback does not
 convert a `603 Decline` into another call, and authentication/permission errors
 are not treated as temporary unavailability.
+
+</details>
+
+<details>
+<summary>Advanced: SIP 302 forwarding from a local account</summary>
+
+A registered local phone can return `302 Moved Temporarily` with one or more
+`Contact` destinations. VoIP Stack acknowledges that transaction and resolves
+those destinations through the normal dial plan, including account routing,
+HA receive adapters, registered SIP Contacts and the original caller's external
+call permissions. An external SIP URI remains an ordinary SIP URI; a redirect
+does not grant new access rights.
+
+The caller keeps its original call identity. Other original Contacts remain
+eligible to answer, and the normal first-answer arbiter closes losing branches,
+including a late SIP answer after cancellation. Contact preferences retain their
+priority. A phone that has fully left the offer releases its account claim.
+
+The saved **Local redirect maximum hops** setting in the PBX advanced SIP
+configuration starts at 5 and accepts 1 through 32. Revisited destinations fail
+with `482 Loop Detected`; exceeding the configured bound fails with `483 Too Many
+Hops`. A `302` received from an outgoing trunk is never followed. Local application
+destinations are handled through the existing automation and call-routing actions,
+rather than this transport redirect adapter.
 
 </details>
 

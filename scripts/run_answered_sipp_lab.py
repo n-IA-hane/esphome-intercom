@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from ha_softphone_matrix import BareSip  # noqa: E402
 from ha_voip_lab.auth import lab_token  # noqa: E402
+from qualification_paths import lab_path  # noqa: E402
 from live_voip_qualification import HaWs, candidate_revision  # noqa: E402
 
 
@@ -74,7 +75,8 @@ def run_answered_case(
     ha_url: str,
     token: str,
 ) -> dict[str, object]:
-    callee = BareSip(callee_config, headless_audio=True)
+    callee = None
+    process = None
     started = time.monotonic()
     command = [
         "sipp",
@@ -96,14 +98,15 @@ def run_answered_case(
         "-trace_stat",
         "-nostdin",
     ]
-    process = subprocess.Popen(
-        command,
-        cwd=capture_dir,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
     try:
+        callee = BareSip(callee_config, headless_audio=True)
+        process = subprocess.Popen(
+            command,
+            cwd=capture_dir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
         state = callee.wait_for_any(("Incoming call", "Call established"), 8)
         if "call established" not in state.lower():
             callee.command("/accept")
@@ -128,10 +131,26 @@ def run_answered_case(
             "cleanup": cleanup,
         }
     finally:
-        if process.poll() is None:
-            process.terminate()
-            process.wait(timeout=3)
-        callee.close()
+        try:
+            if process is not None:
+                try:
+                    if process.poll() is None:
+                        try:
+                            process.terminate()
+                        finally:
+                            try:
+                                process.communicate(timeout=3)
+                            except subprocess.TimeoutExpired:
+                                try:
+                                    process.kill()
+                                finally:
+                                    process.communicate(timeout=3)
+                finally:
+                    if process.stdout is not None:
+                        process.stdout.close()
+        finally:
+            if callee is not None:
+                callee.close()
 
 
 def parse_args() -> argparse.Namespace:
@@ -143,12 +162,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--credentials",
         type=Path,
-        default=Path("/home/codex/ha-voip-lab/.credentials"),
+        default=lab_path("HA_LAB_CREDENTIALS", ".credentials"),
+        help="private credentials path, or HA_LAB_CREDENTIALS / HA_LAB_ROOT",
     )
     parser.add_argument(
         "--callee-config",
         type=Path,
-        default=Path("/home/codex/ha-voip-lab/baresip-sink"),
+        default=lab_path("HA_LAB_CALLEE_CONFIG", "baresip-sink"),
+        help="bareSIP sink profile, or HA_LAB_CALLEE_CONFIG / HA_LAB_ROOT",
     )
     parser.add_argument(
         "--out-dir",
@@ -175,7 +196,17 @@ def main() -> int:
         ("callee_bye", ROOT / "tests/sipp/answered-remote-bye.xml", 16064),
     )
     results: list[dict[str, object]] = []
+    failed_case: str | None = None
     for name, scenario, local_port in cases:
+        if failed_case is not None:
+            results.append({
+                "scenario": name,
+                "status": "not_run",
+                "reason": "previous_case_failed",
+                "blocked_by": failed_case,
+            })
+            print(f"NOT_RUN {name}")
+            continue
         try:
             result = run_answered_case(
                 name,
@@ -193,11 +224,14 @@ def main() -> int:
             result = {"scenario": name, "status": "failed", "error": str(error)}
         results.append(result)
         print(f"{result['status'].upper()} {name}")
+        if result["status"] != "passed":
+            failed_case = name
     artifact = {
         "schema_version": 2,
         "created_at": datetime.now(UTC).isoformat(),
         "candidate": candidate_revision(),
         "results": results,
+        "aborted_after": failed_case,
     }
     (args.out_dir / "summary.json").write_text(
         json.dumps(artifact, indent=2), encoding="utf-8"

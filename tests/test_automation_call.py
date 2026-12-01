@@ -24,8 +24,24 @@ from custom_components.voip_stack.sip_listener import SipInvite
 pytestmark = pytest.mark.ha
 
 
+async def test_automation_idle_deadline_uses_the_session_resource_owner(application):
+    app, registry, _peer, _released = application
+    app.arm_deadline()
+    name = "deadline:automation"
+    try:
+        assert registry.resource_for(app.session.call_id, name) is app.deadline
+    finally:
+        app.cancel_deadline()
+    assert registry.resource_for(app.session.call_id, name) is None
+
+
 @pytest.fixture
 def application(hass, monkeypatch, socket_enabled):
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.voip_stack.duration_config import initialize_duration_config
+    configured = MockConfigEntry(domain="voip_stack", version=7, minor_version=7,
+                                 data=initialize_duration_config({}))
+    configured.add_to_hass(hass)
     registry = SipEndpointRuntime(allow_dark_sessions=True)
     registry.activate()
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -66,7 +82,7 @@ def application(hass, monkeypatch, socket_enabled):
         "Welcome",
         extension="666",
         ha_bridge=True,
-        metadata={"virtual_endpoint": "automation"},
+        metadata={"virtual_endpoint": "automation", "automation_timeout": 30},
     )
     session = registry.upsert(
         invite.call_id, state="ringing", owner="automation", callee="Welcome"
@@ -99,7 +115,7 @@ def service(app, *, context=None, **data):
 @pytest.mark.parametrize("target", ["Welcome", "666"])
 def test_automation_contact_is_local_even_with_external_trunk(target):
     contact = RosterEntry(
-        "Welcome", extension="666", metadata={"virtual_endpoint": "automation"}
+        "Welcome", extension="666", metadata={"virtual_endpoint": "automation", "automation_timeout": 30}
     )
     assert (
         resolve_ha_router(target, [contact], trunk_ready=True).action
@@ -114,7 +130,7 @@ async def test_announcement_answers_once_and_sends_complete_pcm(
     app, registry, peer, released = application
     binding = None
     if phone_takeover:
-        from custom_components.voip_stack import automation_context, peer_snapshot, websocket_api
+        from custom_components.voip_stack import automation_context, peer_snapshot, browser_phone_runtime
         from custom_components.voip_stack.call_scope import call_belongs_to_endpoint
         registry.release_resource(app.session.call_id, f"automation:{app.session.call_id}", value=app)
         registry.transition(app.session.call_id, owner="ha_softphone", state="ringing")
@@ -126,7 +142,7 @@ async def test_announcement_answers_once_and_sends_complete_pcm(
         }, ringing_guard=(fields["sequence"], app.session.callee))
         binding = module.current_execution.set(execution)
         monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
-        monkeypatch.setattr(websocket_api, "_release_ha_softphone_claim", Mock())
+        monkeypatch.setattr(browser_phone_runtime, "_release_ha_softphone_claim", Mock())
         original_token = app.session.token
         app, _ = await module.resolve_application_action(service(app))
         assert app.session.token == original_token
@@ -305,6 +321,42 @@ async def test_browser_announcement_waits_for_current_connection(application, mo
         await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
 
 
+@pytest.mark.parametrize("caller_budget", [30.0, 120.0])
+async def test_browser_readiness_after_five_seconds_respects_caller_budget(monkeypatch, caller_budget):
+    playback = BrowserPlayback()
+    previous, current = object(), object()
+    playback.attach(previous)
+    playback.attach(current)
+    loop = asyncio.get_running_loop()
+    actual_time = loop.time
+    offset = 0.0
+
+    async def wait_for_owner():
+        async with asyncio.timeout(caller_budget):
+            await playback.wait_ready()
+
+    task = None
+    try:
+        with monkeypatch.context() as clock:
+            clock.setattr(loop, "time", lambda: actual_time() + offset)
+            task = asyncio.create_task(wait_for_owner())
+            await asyncio.sleep(0)
+            offset = 6.0
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert not task.done()
+            playback.ready(previous)
+            await asyncio.sleep(0)
+            assert not task.done()
+            playback.ready(current)
+            await task
+    finally:
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await playback.close("test_done")
+
+
 async def test_closed_browser_playback_wakes_waiter():
     playback = BrowserPlayback()
     waiter = asyncio.create_task(playback.wait_ready())
@@ -341,9 +393,129 @@ async def test_wait_for_digits_ignores_other_call_and_generation(application):
         await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
 
 
+@pytest.mark.parametrize("finish", ["gap", "total", "hangup"])
+async def test_dtmf_inter_digit_deadline_resets_and_releases(application, monkeypatch, finish):
+    from custom_components.voip_stack.const import SIP_DTMF_EVENT
+
+    app, registry, _peer, _released = application
+    handles = []
+    original_call_later = app.hass.loop.call_later
+
+    def track_timer(delay, callback, *args, **kwargs):
+        handle = original_call_later(delay, callback, *args, **kwargs)
+        if delay == 0.2:
+            handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(app.hass.loop, "call_later", track_timer)
+    initial_listeners = app.hass.bus.async_listeners().get(SIP_DTMF_EVENT, 0)
+    total = 0.3 if finish == "total" else 2
+    task = asyncio.create_task(app.wait_for_dtmf(service(
+        app, max_digits=8, timeout=total, inter_digit_timeout=0.2)))
+    try:
+        async with asyncio.timeout(2):
+            while not app.answered:
+                await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        payload = {"call_id": app.session.call_id,
+                   "generation": app.session.generation, "source_leg": "caller"}
+        app.hass.bus.async_fire(SIP_DTMF_EVENT, {**payload, "digit": "4"})
+        await asyncio.sleep(0.12)
+        app.hass.bus.async_fire(SIP_DTMF_EVENT, {**payload, "digit": "2"})
+        await asyncio.sleep(0.12)
+        assert not task.done(), "The second digit must renew the inter-digit deadline"
+        if finish == "hangup":
+            await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+            await asyncio.gather(task, return_exceptions=True)
+        else:
+            # A continuing stream cannot extend the original total limit.
+            if finish == "total":
+                app.hass.bus.async_fire(SIP_DTMF_EVENT, {**payload, "digit": "3"})
+            async with asyncio.timeout(0.25):
+                result = await task
+            assert result == {"status": "timeout", "digits": "423" if finish == "total" else "42"}
+        assert len(handles) >= 2
+        assert all(handle.cancelled() for handle in handles)
+        assert app.hass.bus.async_listeners().get(SIP_DTMF_EVENT, 0) == initial_listeners
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if (remaining := registry.get_session(app.session.call_id)) is not None and remaining.live:
+            await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+
+
+@pytest.mark.parametrize("digits", ["1", "111"])
+async def test_ivr_selection_finishes_on_digit_gap_without_end_key(application, digits):
+    from custom_components.voip_stack.const import SIP_DTMF_EVENT
+
+    app, registry, _peer, _released = application
+    task = asyncio.create_task(app.wait_for_dtmf(service(
+        app, max_digits=32, timeout=2, inter_digit_timeout=0.1, terminator="")))
+    try:
+        async with asyncio.timeout(2):
+            while not app.answered:
+                await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        for digit in digits:
+            app.hass.bus.async_fire(SIP_DTMF_EVENT, {
+                "call_id": app.session.call_id,
+                "generation": app.session.generation,
+                "source_leg": "caller",
+                "digit": digit,
+            })
+            await asyncio.sleep(0)
+            assert not task.done(), "A menu prefix must not consume an extension"
+        async with asyncio.timeout(1):
+            result = await task
+        assert result == {"status": "timeout", "digits": digits}
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+
+
+@pytest.mark.parametrize("failure_stage", ["source", "readiness"])
+async def test_browser_forward_preparation_failure_preserves_original_playback(application, monkeypatch, failure_stage):
+    from types import SimpleNamespace
+    from custom_components.voip_stack import browser_application_handoff as handoff
+    from custom_components.voip_stack.endpoint_session import CleanupStage
+    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+
+    app, registry, _peer, _released = application
+    await app.answer()
+    playback = BrowserPlayback()
+    key = f"browser_playback:{app.session.call_id}"
+    registry.own_resource(app.session.call_id, key, playback, playback.close, stage=CleanupStage.MEDIA)
+    target = PhoneEndpoint(endpoint_id="target-browser", name="Target", device_id="target-device", kind="browser")
+    runtime = SimpleNamespace(hass=app.hass, local_ip="127.0.0.1")
+    monkeypatch.setattr(handoff, "require_runtime_data", lambda _h: SimpleNamespace(
+        media=SimpleNamespace(owners_for=lambda _kind: {})))
+    monkeypatch.setattr(handoff, "publish_phone_projection", Mock())
+    if failure_stage == "source":
+        monkeypatch.setattr(handoff.LocalMediaBridge, "prepare", AsyncMock(side_effect=RuntimeError("source media witness")))
+    else:
+        # Use the actual reserved UDP socket path before failing admission.
+        monkeypatch.setattr(BrowserPlayback, "wait_ready", AsyncMock(side_effect=RuntimeError("readiness media witness")))
+    try:
+        with pytest.raises(RuntimeError, match=f"{failure_stage} media witness"):
+            await handoff.forward_application_to_browser(runtime, registry, app.session, app.invite,
+                target, app, accepted_decision={"action": "answer_ha", "endpoint_id": target.endpoint_id})
+        assert registry.resource_for(app.session.call_id, "browser_playback") is playback
+        assert sum(resource.name == key for resource in app.session.resources) == 1
+        assert app.media is not None and not app.media.closed.is_set()
+        assert app.session.live
+    finally:
+        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+
+
 async def test_local_announcement_decodes_negotiated_rtp_dtmf_once(application):
     app, registry, peer, _released = application
-    app.invite = replace(app.invite, remote_sdp=app.invite.remote_sdp.replace(b"RTP/AVP 96", b"RTP/AVP 96 100") + b"a=rtpmap:100 telephone-event/8000\r\na=fmtp:100 0-15\r\n")
+    from custom_components.voip_stack.core.media import negotiator
+    offer = app.invite.remote_sdp.replace(b"RTP/AVP 96", b"RTP/AVP 96 100") + b"a=rtpmap:100 telephone-event/8000\r\na=fmtp:100 0-15\r\n"
+    events = negotiator.negotiate_dtmf(offer,
+        send_clock_rate=app.invite.send_format.rtp_clock_rate,
+        receive_clock_rate=app.invite.recv_format.rtp_clock_rate)
+    app.invite = replace(app.invite, remote_sdp=offer, dtmf_direction=events)
     try:
         await app.answer()
         received = []
@@ -454,7 +626,7 @@ async def test_confirmed_call_handoff_changes_owner_without_second_answer(applic
 
 
 async def test_forward_to_another_automation_reuses_media_and_releases_old_controller(application, monkeypatch):
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
     from custom_components.voip_stack import call_forwarder
     from custom_components.voip_stack.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.endpoint_routing import EndpointRouteResolver
@@ -467,7 +639,7 @@ async def test_forward_to_another_automation_reuses_media_and_releases_old_contr
         transport_config={}, assist_config={}, trunk_config={},
         endpoints=EndpointRegistry(), phones=None, sip=registry,
     )
-    next_contact = RosterEntry("Next", extension="777", metadata={"virtual_endpoint": "automation"})
+    next_contact = RosterEntry("Next", extension="777", metadata={"virtual_endpoint": "automation", "automation_timeout": 30})
     requested = asyncio.Event()
     monkeypatch.setattr(module, "publish_bridge_projection", lambda *_args, **kwargs: (
         requested.set() if kwargs.get("event_type") == "automation_requested" else None
@@ -475,7 +647,6 @@ async def test_forward_to_another_automation_reuses_media_and_releases_old_contr
     monkeypatch.setattr(call_forwarder, "_call_registry", lambda _h: registry)
     monkeypatch.setattr(call_forwarder, "_async_build_peer_snapshot", AsyncMock(return_value=[]))
     monkeypatch.setattr(call_forwarder, "_roster_from_peers", lambda *_args: [next_contact])
-    monkeypatch.setattr(call_forwarder, "publish_bridge_projection", Mock())
     forbidden = Mock(side_effect=AssertionError("A local application must not dial a new SIP leg"))
     runtime = call_forwarder.ForwardRuntime(
         hass=app.hass, config={"sip_port": 5060}, local_ip="127.0.0.1",
@@ -549,7 +720,7 @@ async def test_invalid_fallback_does_not_rearm_forever(application):
 
 
 async def test_named_contact_without_extension_can_be_selected():
-    contact = RosterEntry("Reception", metadata={"virtual_endpoint": "automation"})
+    contact = RosterEntry("Reception", metadata={"virtual_endpoint": "automation", "automation_timeout": 30})
     assert (
         resolve_ha_router("Reception", [contact], trunk_ready=True).action
         is RouteAction.AUTOMATION
@@ -692,10 +863,10 @@ async def test_announcement_handoff_keeps_the_same_rtp_sender_state(application)
 
 async def test_wait_unanswered_keeps_ringing_without_answer_or_media(application):
     app, registry, peer, released = application
-    app.contact.metadata['automation_timeout'] = 0.01
+    app.contact.metadata['automation_timeout'] = 1
     app.arm_deadline()
     try:
-        await app.wait_unanswered(service(app, duration=0.04))
+        await app.wait_unanswered(service(app, duration=1.1))
         assert app.session.live and app.session.state == 'ringing'
         assert not app.answered and app.media is None
         local_application.send_final_response.assert_not_called()
@@ -738,7 +909,7 @@ async def test_wait_then_forward_does_not_answer_early(application):
     app, registry, _peer, _released = application
     registry.forward_call = AsyncMock()
     try:
-        await app.wait_unanswered(service(app, duration=0.01))
+        await app.wait_unanswered(service(app, duration=1))
         await app.forward('Reception')
         registry.forward_call.assert_awaited_once_with(
             call_id=app.session.call_id, destination='Reception', on_failure='resume',
@@ -788,3 +959,37 @@ async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(a
     finally:
         detach()
         await terminate(app.session.call_id, TerminationIntent('test_done'))
+
+
+async def test_new_input_wait_clears_previous_digits_even_when_cancelled(application):
+    from custom_components.voip_stack.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.const import SIP_DTMF_EVENT
+
+    app, registry, _peer, _released = application
+    execution = CallExecution(app.session.token, {})
+    binding = current_execution.set(execution)
+    first = second = None
+    try:
+        first = asyncio.create_task(app.wait_for_dtmf(service(app, max_digits=2, timeout=1)))
+        async with asyncio.timeout(2):
+            while not app.answered:
+                await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        event = {'call_id': app.session.call_id, 'generation': app.session.generation, 'source_leg': 'caller'}
+        for digit in '42':
+            app.hass.bus.async_fire(SIP_DTMF_EVENT, {**event, 'digit': digit})
+        assert await first == {'status': 'received', 'digits': '42'}
+        assert execution.dtmf_result['digits'] == '42'
+        second = asyncio.create_task(app.wait_for_dtmf(service(app, timeout=1)))
+        async with asyncio.timeout(2):
+            while execution.dtmf_result is not None:
+                await asyncio.sleep(0)
+        await registry.request_termination(app.session.call_id, TerminationIntent('test_done'))
+        await asyncio.gather(second, return_exceptions=True)
+        assert execution.dtmf_result is None
+    finally:
+        current_execution.reset(binding)
+        for task in (first, second):
+            if task is not None:
+                task.cancel()
+        await asyncio.gather(*(task for task in (first, second) if task is not None), return_exceptions=True)

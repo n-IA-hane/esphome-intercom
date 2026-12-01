@@ -4,16 +4,25 @@
 from __future__ import annotations
 
 import importlib.util
+from dataclasses import field, make_dataclass
+from itertools import count
 from pathlib import Path
 import sys
 import types
+from unittest.mock import patch
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PKG_NAME = "custom_components.voip_stack"
+PKG_NAME = "voip_stack_phone_config_test"
 PKG_DIR = ROOT / "custom_components" / "voip_stack"
+_SUBENTRY_IDS = count(1)
+_ConfigSubentry = make_dataclass("ConfigSubentry", [
+    ("data", object), ("subentry_type", str), ("title", str),
+    ("unique_id", object, field(default=None)),
+    ("subentry_id", str, field(default_factory=lambda: f"{next(_SUBENTRY_IDS):026d}")),
+], frozen=True, kw_only=True)
 
 
 def _install_ha_fakes() -> None:
@@ -29,7 +38,7 @@ def _install_ha_fakes() -> None:
         config_entries, "ConfigEntry", type("ConfigEntry", (), {})
     )
     config_entries.ConfigSubentry = getattr(
-        config_entries, "ConfigSubentry", type("ConfigSubentry", (), {})
+        config_entries, "ConfigSubentry", _ConfigSubentry
     )
     core = sys.modules.setdefault(
         "homeassistant.core", types.ModuleType("homeassistant.core")
@@ -37,14 +46,11 @@ def _install_ha_fakes() -> None:
     core.HomeAssistant = getattr(
         core, "HomeAssistant", type("HomeAssistant", (), {})
     )
+    core.callback = getattr(core, "callback", lambda function: function)
 
 
 def _load(name: str):
     _install_ha_fakes()
-    if "custom_components" not in sys.modules:
-        package = types.ModuleType("custom_components")
-        package.__path__ = [str(ROOT / "custom_components")]
-        sys.modules["custom_components"] = package
     if PKG_NAME not in sys.modules:
         package = types.ModuleType(PKG_NAME)
         package.__path__ = [str(PKG_DIR)]
@@ -58,13 +64,113 @@ def _load(name: str):
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[full_name] = module
-    spec.loader.exec_module(module)
+    # Other pure-test loaders leave a no-argument ConfigSubentry placeholder.
+    # Capture HA's constructor contract only in this isolated test package.
+    with patch.object(sys.modules["homeassistant.config_entries"], "ConfigSubentry", _ConfigSubentry):
+        spec.loader.exec_module(module)
     return module
 
 
 phone_config = _load("phone_config")
 phone_endpoint = _load("phone_endpoint")
 endpoint_registry = _load("endpoint_registry")
+
+
+@pytest.fixture(autouse=True)
+def hardware_registries(monkeypatch):
+    """Keep hardware projection independent from other modules' HA fakes."""
+    helpers = types.ModuleType("homeassistant.helpers")
+    helpers.__path__ = []
+    devices = types.ModuleType("homeassistant.helpers.device_registry")
+    entities = types.ModuleType("homeassistant.helpers.entity_registry")
+    device_lookups = []
+
+    class DeviceRegistry:
+        def async_get(self, device_id):
+            device_lookups.append(device_id)
+            return None
+
+    devices.async_get = lambda _hass: DeviceRegistry()
+    helpers.device_registry = devices
+    helpers.entity_registry = entities
+    for module in (helpers, devices, entities):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(sys.modules["homeassistant.core"], "ServiceCall", object, raising=False)
+    resolver = _load("device_resolver")
+    monkeypatch.setattr(resolver, "dr", devices)
+    monkeypatch.setattr(resolver, "er", entities)
+    return device_lookups
+
+
+def test_phone_config_loader_ignores_foreign_module_and_subentry_placeholders(monkeypatch):
+    config_entries = sys.modules["homeassistant.config_entries"]
+    placeholder = type("ConfigSubentry", (), {})
+    foreign = types.ModuleType("custom_components.voip_stack.phone_config")
+    with patch.dict(sys.modules, {foreign.__name__: foreign}), patch.object(config_entries, "ConfigSubentry", placeholder):
+        monkeypatch.setattr(sys.modules[__name__], "PKG_NAME", "voip_stack_phone_config_cold_test")
+        isolated = _load("phone_config")
+        original = isolated.draft_phone_subentry({"kind": "sip_account", "name": "Desk"})
+        renamed = isolated.draft_phone_subentry({"kind": "sip_account", "name": "Renamed"}, previous=original)
+        assert isolated is not foreign
+        assert config_entries.ConfigSubentry is placeholder
+        assert isolated.phone_endpoint_id(original).startswith("sip:")
+        assert isolated.phone_endpoint_id(renamed) == isolated.phone_endpoint_id(original)
+        assert renamed.subentry_id == original.subentry_id
+        assert original.data["name"] == "Desk" and renamed.data["name"] == "Renamed"
+
+
+@pytest.mark.parametrize(
+    ("kind", "enabled", "expected"),
+    [
+        ("browser", True, "available"),
+        ("browser", False, "unavailable"),
+        ("sip_account", True, "offline"),
+        ("sip_account", False, "unavailable"),
+    ],
+)
+def test_configured_availability_is_independent_of_browser_cards(kind, enabled, expected):
+    endpoint = phone_config.endpoint_from_data(
+        types.SimpleNamespace(data={}),
+        {"endpoint_id": "phone", "name": "Phone", "kind": kind, "enabled": enabled},
+    )
+    assert endpoint.availability.value == expected
+
+
+@pytest.mark.parametrize("card_count", [0, 2])
+@pytest.mark.parametrize("kind", ["browser", "sip_account"])
+def test_configured_enable_cycle_preserves_policy_and_call_identity(card_count, kind, hardware_registries):
+    subentry = types.SimpleNamespace(
+        subentry_type=phone_config.PHONE_SUBENTRY_TYPE,
+        subentry_id="phone", unique_id="phone:stable", title="Phone",
+        data={"endpoint_id": "stable", "name": "Phone", "kind": kind,
+              "enabled": False, "username": "desk",
+              "call_policy": {"unavailable": {"kind": "contact", "target": "backup"}}},
+    )
+    entry = types.SimpleNamespace(
+        data={}, options={}, subentries={"phone": subentry},
+        runtime_data=types.SimpleNamespace(
+            softphone_presence={"stable": card_count}, softphones={},
+        ),
+    )
+    hass = types.SimpleNamespace(data={"voip_stack": {}})
+    registry = phone_config.async_setup_endpoint_registry(hass, entry)
+    _bind_runtime(entry, registry)
+    original_policy = registry.require("stable").policy
+    assert registry.require("stable").availability.value == "unavailable"
+    registry.update("stable", device_id="stable-device")
+    registry.claim_call("stable", "existing-call")
+    subentry.data["enabled"] = True
+    phone_config.sync_registry_from_entry(hass, entry)
+    endpoint = registry.require("stable")
+    assert endpoint.availability.value == ("available" if kind == "browser" else "offline")
+    assert endpoint.active_call_id == "existing-call"
+    assert endpoint.device_id == "stable-device"
+    assert endpoint.policy == original_policy
+    subentry.data["enabled"] = False
+    phone_config.sync_registry_from_entry(hass, entry)
+    assert registry.require("stable").availability.value == "unavailable"
+    assert registry.require("stable").policy == original_policy
+    assert hardware_registries == ["stable-device", "stable-device"]
 
 
 def test_phone_policy_survives_rename_and_config_roundtrip():
@@ -87,7 +193,7 @@ def test_phone_policy_survives_rename_and_config_roundtrip():
 
 
 def test_invalid_phone_policy_never_reaches_persistence():
-    subentry = types.SimpleNamespace(
+    subentry = _ConfigSubentry(
         subentry_type=phone_config.PHONE_SUBENTRY_TYPE,
         title="Kitchen",
         data={
@@ -96,11 +202,11 @@ def test_invalid_phone_policy_never_reaches_persistence():
             phone_config.CONF_PHONE_KIND: "sip_account",
         },
     )
-    entry = types.SimpleNamespace(data={}, subentries={"phone": subentry})
+    entry = types.SimpleNamespace(data={}, subentries={subentry.subentry_id: subentry})
     # No config_entries interface: validation must fail before any write.
-    with pytest.raises(ValueError, match="set together"):
+    with pytest.raises(ValueError, match="between 0 and 3600 seconds"):
         phone_config.update_phone_subentry(types.SimpleNamespace(), entry, "sip:stable", {
-            phone_config.CONF_PHONE_POLICY: {"ringing_timeout": 25},
+            phone_config.CONF_PHONE_POLICY: {"ringing_timeout": -1},
         })
     assert phone_config.CONF_PHONE_POLICY not in subentry.data
 
@@ -174,7 +280,7 @@ def test_legacy_store_fills_only_settings_missing_from_entry_options() -> None:
     }
 
 
-def test_new_sip_account_identity_is_opaque_and_username_independent() -> None:
+def test_new_sip_account_identity_is_the_literal_username() -> None:
     raw = {
         "username": "desk",
         "display_name": "Desk",
@@ -183,18 +289,9 @@ def test_new_sip_account_identity_is_opaque_and_username_independent() -> None:
     first = phone_config.sip_account_phone_data(raw)
     second = phone_config.sip_account_phone_data(raw)
 
-    assert first[phone_config.CONF_PHONE_ENDPOINT_ID].startswith("sip:")
-    assert first[phone_config.CONF_PHONE_ENDPOINT_ID] != "sip:desk"
-    assert (
-        first[phone_config.CONF_PHONE_ENDPOINT_ID]
-        != second[phone_config.CONF_PHONE_ENDPOINT_ID]
-    )
-    renamed = dict(first)
-    renamed[phone_config.CONF_PHONE_USERNAME] = "renamed-desk"
-    assert (
-        renamed[phone_config.CONF_PHONE_ENDPOINT_ID]
-        == first[phone_config.CONF_PHONE_ENDPOINT_ID]
-    )
+    assert first[phone_config.CONF_PHONE_ENDPOINT_ID] == second[phone_config.CONF_PHONE_ENDPOINT_ID] == 'desk'
+    renamed = phone_config.sip_account_phone_data({**raw, 'username': 'renamed-desk'})
+    assert renamed[phone_config.CONF_PHONE_ENDPOINT_ID] == 'renamed-desk'
 
 
 def test_renamed_registered_sip_account_becomes_offline_until_new_register() -> None:
@@ -392,9 +489,8 @@ def test_sip_account_services_share_contact_assist_and_group_namespace() -> None
     )
 
     for changes in (
-        {phone_config.CONF_PHONE_USERNAME: "front-desk"},
+        {phone_config.CONF_PHONE_USERNAME: "410"},
         {phone_config.CONF_PHONE_EXTENSION: "999"},
-        {phone_config.CONF_PHONE_NAME: "Staff"},
         {phone_config.CONF_PHONE_RING_GROUP: "Reception"},
     ):
         with pytest.raises(ValueError, match="conflicts"):
@@ -402,3 +498,24 @@ def test_sip_account_services_share_contact_assist_and_group_namespace() -> None
                 entry,
                 [dict(base, **changes)],
             )
+    for changes in ({phone_config.CONF_PHONE_USERNAME: 'front-desk'}, {phone_config.CONF_PHONE_NAME: 'Staff'}):
+        phone_config.validate_sip_account_namespace(entry, [dict(base, **changes)])
+
+
+@pytest.mark.parametrize("username", [
+    "ha_browser_legacy", "ha_browser_legacy_2", "ha_browser_legacy_12",
+    "ha_phone_legacy", "ha_phone_legacy_2", "ha_phone_legacy_12",
+    "ha_browser_legacy_1", "ha_browser_legacy_02", "ha_browser_legacy_2x",
+    "ha_browser_" + "x" * 40, "ha_browser_" + "x" * 40 + "_2",
+    "ha_phone_" + "x" * 48, "ha_phone_" + "x" * 48 + "_10", "custom-login",
+])
+def test_browser_conversion_keeps_saved_logins_even_when_they_match_retired_generators(username):
+    assert phone_config._browser_account_username({
+        "name": "Casa", "endpoint_id": "browser:legacy", "username": username,
+        "ha_bindings": [{"source": "migration", "reference": "legacy_ha_phone:browser:legacy"}],
+    }) == username
+
+
+@pytest.mark.parametrize("username", ["", None, "   "])
+def test_browser_conversion_derives_only_an_absent_login_from_the_name(username):
+    assert phone_config._browser_account_username({"name": "Piano Terra", "username": username}) == "Piano Terra"

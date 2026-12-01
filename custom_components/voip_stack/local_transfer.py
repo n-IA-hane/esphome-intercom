@@ -6,13 +6,13 @@ import secrets
 
 from .bridge_manager import async_watch_sip_bridge_destination
 from .bridge_media_updates import BridgeMediaUpdateBinder
-from .call_projection import publish_bridge_projection, publish_esp_media_route
+from .call_projection import publish_bridge_projection, publish_media_route
 from .core.sip_transfer import SipTransferResult
 from .dtmf_events import attach_dtmf_event_bridge
 from .endpoint_session import CleanupStage, LegPhase, SessionHandoff, TerminationIntent
 from .media_ports import RtpPortReservation
 from .session_cleanup import async_wait_for_cleanup
-from .sip_rtp_bridge import SipRtpRelay
+from .sip_rtp_bridge import SipRtpRelay, audio_reconfiguration_guard
 from .softphone_termination import async_terminate_sip_bridge_session
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,7 +70,9 @@ async def try_local_audio_transfer(hass, runtime, grant, referrer):
     )
     ready = asyncio.Event()
     watchers = []
+    publish_connected_identity = None
     def commit_owner(relay):
+        nonlocal publish_connected_identity
         calls.remove_leg(consultation.call_id, new_destination)
         calls.forget_bridge_link(consultation.call_id)
         for session, retired in ((original, source_relay), (consultation, destination_relay)):
@@ -96,6 +98,7 @@ async def try_local_audio_transfer(hass, runtime, grant, referrer):
                 raise RuntimeError("transfer participant changed before retirement")
             referrer.on_media_update = None
             referrer.on_info_dtmf = None
+            referrer.on_info_video = None
         else:
             calls.remove_leg(original.call_id, old_destination)
             calls.forget_bridge_link(original.call_id)
@@ -122,7 +125,8 @@ async def try_local_audio_transfer(hass, runtime, grant, referrer):
                                       *(consultation.metadata.get("policy_endpoint_ids") or ()))
                                  ))))
         binder = BridgeMediaUpdateBinder(hass)
-        binder.attach(client, relay, source_call_id=goal.call_id)
+        publish_connected_identity = binder.attach(
+            client, relay, source_call_id=goal.call_id, source_client=source_client)
         if source_client is not None:
             binder.attach_audio_side(source_client, relay, source_call_id=goal.call_id, side="left")
             goal.claim_answer(goal.token, lambda: True)
@@ -130,15 +134,16 @@ async def try_local_audio_transfer(hass, runtime, grant, referrer):
                                  caller=goal.caller, callee=consultation.callee, client=client, source_client=source_client)
 
     try:
-        with SessionHandoff(calls, original, consultation, goal) as handoff:
-            handoff.preserve(old_leg, "phase", "endpoint_id")
-            for value in (client, source_client, referrer):
-                if value is not None:
-                    handoff.preserve(value, "on_refer", "on_media_update", "on_info_dtmf")
-            relay = SipRtpRelay.splice_audio(
-                source_relay, "left" if from_callee else "right", destination_relay, "right",
-                merge_reservations=merge_reservations, commit_owner=commit_owner,
-            )
+        async with audio_reconfiguration_guard(source_relay, destination_relay):
+            with SessionHandoff(calls, original, consultation, goal) as handoff:
+                handoff.preserve(old_leg, "phase", "endpoint_id")
+                for value in (client, source_client, referrer):
+                    if value is not None:
+                        handoff.preserve(value, "on_refer", "on_media_update", "on_connected_identity", "on_info_dtmf", "on_info_video")
+                relay = SipRtpRelay.splice_audio(
+                    source_relay, "left" if from_callee else "right", destination_relay, "right",
+                    merge_reservations=merge_reservations, commit_owner=commit_owner,
+                )
     except BaseException:
         for task in watchers:
             task.cancel()
@@ -147,6 +152,8 @@ async def try_local_audio_transfer(hass, runtime, grant, referrer):
             await async_wait_for_cleanup(calls.request_termination(
                 goal.call_id, TerminationIntent("transfer_failed"), generation=goal.generation))
         raise
+    if publish_connected_identity is not None:
+        publish_connected_identity()
     old_watcher = calls.cancel_task(original.call_id, f"client_watcher:{old_destination}")
     new_watcher = calls.cancel_task(consultation.call_id, f"client_watcher:{new_destination}")
     ready.set()
@@ -171,7 +178,7 @@ async def try_local_audio_transfer(hass, runtime, grant, referrer):
     else:
         after_refer()
     publish_bridge_projection(hass, goal, event_type="transferred", last_sip_event="REFER")
-    publish_esp_media_route(hass, goal.call_id, relay.media_route)
+    publish_media_route(hass, goal.call_id, relay.media_route)
     results = await async_wait_for_cleanup(asyncio.gather(
         source_relay.stop(), destination_relay.stop(),
         *(task for task in (old_watcher, new_watcher) if task is not None),

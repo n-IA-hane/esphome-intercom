@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 import contextlib
 from dataclasses import dataclass, field
 import logging
@@ -39,10 +38,10 @@ from .runtime_data import (
     endpoint_directory,
     sip_endpoint_runtime,
 )
-from .sip_client import RtpPayloadEncoder
+from .core.rtp_payload import RtpPayloadEncoder
 from .rtp_audio_receiver import RtpAudioReceiver
 from .sip_listener import SipInvite, SipInviteResult
-from .websocket_api import _fire_call_event
+from .call_events import fire_call_event as _fire_call_event
 from .phone_endpoint import EndpointAvailability
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,7 +49,6 @@ _LOGGER = logging.getLogger(__name__)
 CONFERENCE_FORMAT = AudioFormat(16000, PcmFormat.S16LE, 1, 20)
 CONFERENCE_FRAME_BYTES = CONFERENCE_FORMAT.nominal_frame_bytes
 CONFERENCE_TICK_S = CONFERENCE_FORMAT.frame_ms / 1000.0
-CONFERENCE_INACTIVITY_S = 10.0
 MAX_CONFERENCE_LEGS = 8
 CONFERENCE_RTP_FORMAT = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
 _CONFERENCE_SILENCE = b"\x00" * CONFERENCE_FRAME_BYTES
@@ -89,12 +87,12 @@ class _ConferenceLeg:
     local_ports: tuple[int, int] = (0, 0)
     transport: asyncio.DatagramTransport | None = None
     decoder: RtpAudioReceiver | None = None
+    dtmf_decoder: Any = None
     encoder: RtpPayloadEncoder | None = None
     local_out: asyncio.Queue[bytes] | None = None
     client: Any | None = None
     port_reservation: RtpPortReservation | None = None
     in_fifo: list[bytes] = field(default_factory=list)
-    last_rx: float = field(default_factory=time.monotonic)
     sequence: int = field(default_factory=lambda: random.randrange(0, 0xFFFF))
     timestamp: int = field(default_factory=lambda: random.randrange(0, 0xFFFFFFFF))
     ssrc: int = field(default_factory=lambda: random.randrange(1, 0xFFFFFFFF))
@@ -108,12 +106,19 @@ class _ConferenceLeg:
     connection_held: bool = False
     rx_suppressed: int = 0
     tx_suppressed: int = 0
+    advertised_host: str = ""
+    signaling_host: str = ""
 
 
 class _ConferenceRtpProtocol(asyncio.DatagramProtocol):
-    def __init__(self, room: "ConferenceRoom", leg_id: str) -> None:
+    def __init__(self, room: "ConferenceRoom", leg_id: str, *, paused: bool = False) -> None:
         self.room = room
         self.leg_id = leg_id
+        self.paused = paused
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        if self.paused:
+            transport.pause_reading()
 
     def datagram_received(self, data: bytes, addr) -> None:
         self.room.handle_rtp(self.leg_id, data, addr)
@@ -128,7 +133,6 @@ class ConferenceRoom:
         *,
         name: str,
         local_ip: str,
-        on_inbound_timeout: Callable[[str, str], Awaitable[None]] | None = None,
     ) -> None:
         self.hass = hass
         self.name = name
@@ -138,7 +142,6 @@ class ConferenceRoom:
         self._close_task: asyncio.Task[None] | None = None
         self._closed = False
         self._ha_softphone_announced: dict[str, str] = {}
-        self.on_inbound_timeout = on_inbound_timeout
 
     async def join(
         self,
@@ -173,6 +176,8 @@ class ConferenceRoom:
                 role="owner" if was_empty else "manual",
                 endpoint_id="",
                 remote_host=invite.remote_rtp_host,
+                advertised_host=invite.remote_rtp_host,
+                signaling_host=invite.source_host,
                 remote_port=int(invite.remote_rtp_port),
                 local_ports=local_ports,
                 transport=transport,
@@ -188,6 +193,8 @@ class ConferenceRoom:
                 ),
                 connection_held=invite.remote_audio_connection_held,
             )
+            self._bind_receive_callback(leg)
+            self._bind_dtmf(leg, invite)
             self.legs[invite.call_id] = leg
             if self._task is None or self._task.done():
                 self._task = self.hass.async_create_task(self._mix_loop())
@@ -207,9 +214,10 @@ class ConferenceRoom:
                 local_ports[0],
                 invite.send_format,
                 invite.recv_format,
-                remote_sdp=invite.remote_sdp,
+                recv_formats=invite.recv_formats, send_formats=invite.send_formats,
+                audio_rtcp=invite.audio_rtcp_min_interval > 0, remote_sdp=invite.remote_sdp, dtmf_direction=getattr(invite, "dtmf_direction", None),
             )
-            return SipInviteResult(200, "OK", answer_sdp=answer, to_tag="")
+            return SipInviteResult(200, "OK", answer_sdp=answer, to_tag="", media_contract=invite)
         except BaseException:
             if leg is not None and self.legs.get(invite.call_id) is leg:
                 self.legs.pop(invite.call_id, None)
@@ -240,12 +248,16 @@ class ConferenceRoom:
         local_ports = port_reservation.ports
         transport: asyncio.DatagramTransport | None = None
         leg: _ConferenceLeg | None = None
+        bound_socket = None
         try:
             loop = asyncio.get_running_loop()
+            bound_socket = port_reservation.take_audio_socket(int(dialog.local_rtp_port))
             transport, _ = await loop.create_datagram_endpoint(
-                lambda: _ConferenceRtpProtocol(self, call_id),
-                local_addr=("0.0.0.0", int(dialog.local_rtp_port)),
+                lambda: _ConferenceRtpProtocol(self, call_id, paused=True),
+                **({"sock": bound_socket} if bound_socket is not None
+                   else {"local_addr": ("0.0.0.0", int(dialog.local_rtp_port))}),
             )
+            bound_socket = None
             if self._closed or (call_id not in self.legs and len(self.legs) >= MAX_CONFERENCE_LEGS):
                 transport.close()
                 transport = None
@@ -258,6 +270,8 @@ class ConferenceRoom:
                 role=role,
                 endpoint_id="",
                 remote_host=dialog.remote_rtp_host,
+                advertised_host=dialog.remote_rtp_host,
+                signaling_host=dialog.signaling_host or dialog.remote_host,
                 remote_port=int(dialog.remote_rtp_port),
                 local_ports=local_ports,
                 transport=transport,
@@ -274,7 +288,10 @@ class ConferenceRoom:
                 ),
                 connection_held=dialog.remote_audio_connection_held,
             )
+            self._bind_receive_callback(leg)
+            self._bind_dtmf(leg, dialog)
             self.legs[call_id] = leg
+            transport.resume_reading()
             if self._task is None or self._task.done():
                 self._task = self.hass.async_create_task(self._mix_loop())
             if was_empty:
@@ -282,12 +299,46 @@ class ConferenceRoom:
             self._fire("conference_participant_joined", call_id, caller=caller, count=len(self.legs))
             return True
         except BaseException:
+            if bound_socket is not None:
+                bound_socket.close()
             if leg is not None and self.legs.get(call_id) is leg:
                 self.legs.pop(call_id, None)
             if transport is not None:
                 transport.close()
             port_reservation.release()
             raise
+
+    def _bind_dtmf(self, leg, negotiated):
+        from .dtmf import RtpDtmfDecoder
+        from .local_call_media import source_dtmf_formats
+
+        formats = source_dtmf_formats(negotiated)
+        if formats:
+            leg.dtmf_decoder = RtpDtmfDecoder(formats, audio_receiver=leg.decoder)
+
+    def _bind_receive_callback(self, leg):
+        if leg.decoder is not None:
+            leg.decoder.set_reorder_callback(
+                lambda frames: self._receive_pcm(leg, frames),
+                lambda error: self._receive_error(leg, error))
+
+    def _receive_error(self, leg, error):
+        if self.legs.get(leg.call_id) is leg and not self._closed:
+            leg.dropped_frames += 1
+            _LOGGER.debug("Deferred conference RTP audio drop room=%s call_id=%s: %s", self.name, leg.call_id, error)
+
+    def _receive_pcm(self, leg, pcm_frames):
+        if self.legs.get(leg.call_id) is not leg or self._closed:
+            return
+        if leg.decoder.last_source_changed or leg.decoder.last_gap_ms:
+            leg.in_converter = PcmFrameConverter(leg.in_converter.src, leg.in_converter.dst)
+            leg.dropped_frames += len(leg.in_fifo)
+            leg.in_fifo.clear()
+        for frame in (frame for pcm in pcm_frames for frame in leg.in_converter.convert(pcm)):
+            if len(leg.in_fifo) >= 3:
+                leg.in_fifo.pop(0)
+                leg.dropped_frames += 1
+            leg.in_fifo.append(frame)
 
     def handle_rtp(self, call_id: str, data: bytes, addr) -> None:
         leg = self.legs.get(call_id)
@@ -298,37 +349,41 @@ class ConferenceRoom:
         if not leg.can_receive:
             leg.rx_suppressed += 1
             return
-        if addr[0] != leg.remote_host:
+        if not rtp.accepts_source_host(
+            str(addr[0]), current_host=leg.remote_host,
+            advertised_host=leg.advertised_host, signaling_host=leg.signaling_host,
+        ):
             return
         try:
             packet = parse_packet(data)
+            if leg.dtmf_decoder is not None and leg.dtmf_decoder.accepts(packet.payload_type):
+                report = leg.dtmf_decoder.decode_report(data)
+                if report is not None and report.shared_audio:
+                    if report.source_changed:
+                        leg.decoder.reset_source()
+                        leg.in_converter = PcmFrameConverter(leg.in_converter.src, leg.in_converter.dst)
+                        leg.in_fifo.clear()
+                    leg.decoder.observe_non_audio_sequence(packet.sequence)
+                    leg.rx_ssrc, leg.remote_port = report.ssrc, int(addr[1])
+                    leg.remote_host = str(addr[0])
+                return
             if leg.decoder.format_for(packet.payload_type) is None:
                 raise ValueError(
                     f"unnegotiated payload type {packet.payload_type}"
                 )
-            if leg.rx_ssrc is not None and packet.ssrc != leg.rx_ssrc:
-                raise ValueError(f"SSRC {packet.ssrc} != latched {leg.rx_ssrc}")
-            pcm_frames = leg.decoder.decode(packet.payload_type, packet.payload)
+            pcm_frames = leg.decoder.decode_rtp(packet,
+                normalize_frames=leg.in_converter.requires_fixed_input)
+            if not leg.decoder.last_packet_accepted:
+                return
+            leg.rx_ssrc = leg.decoder.source_ssrc
+            leg.remote_host, leg.remote_port = str(addr[0]), int(addr[1])
+            leg.rx_packets += 1
             if leg.encoder is not None:
                 leg.encoder.follow_received(leg.decoder.format_for(packet.payload_type))
-            if not pcm_frames:
-                return
-            if leg.rx_ssrc is None:
-                leg.rx_ssrc = packet.ssrc
-                leg.remote_port = int(addr[1])
-            elif int(addr[1]) != leg.remote_port:
-                leg.remote_port = int(addr[1])
-            frames = [frame for pcm in pcm_frames for frame in leg.in_converter.convert(pcm)]
+            self._receive_pcm(leg, pcm_frames)
         except Exception as err:
             _LOGGER.debug("Conference RTP frame ignored room=%s call_id=%s: %s", self.name, call_id, err)
             return
-        leg.last_rx = time.monotonic()
-        leg.rx_packets += 1
-        for frame in frames:
-            if len(leg.in_fifo) >= 3:
-                leg.in_fifo.pop(0)
-                leg.dropped_frames += 1
-            leg.in_fifo.append(frame)
 
     async def leave(self, call_id: str, reason: str = "remote_hangup") -> bool:
         leg = self.legs.pop(call_id, None)
@@ -369,13 +424,16 @@ class ConferenceRoom:
         *,
         _origin: asyncio.Task[Any] | None = None,
     ) -> None:
+        origin = _origin or asyncio.current_task()
         if self._close_task is None:
             self._close_task = asyncio.create_task(
-                self._close(reason=reason, origin=_origin or asyncio.current_task()),
+                self._close(reason=reason, origin=origin),
                 name=f"voip-conference-close-{self.name}",
             )
-        cleanup = self._close_task
-        await async_wait_for_cleanup(cleanup)
+        elif origin is self._task:
+            # An existing closer joins the mixer; its final tick must return.
+            return
+        await async_wait_for_cleanup(self._close_task)
 
     async def _close(
         self,
@@ -389,10 +447,10 @@ class ConferenceRoom:
         if legs:
             await asyncio.gather(*(self._dispose_leg(leg, reason=reason) for leg in legs))
         task = self._task
-        self._task = None
         if task is not None and task is not origin and task is not asyncio.current_task():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+        self._task = None
         self._set_softphone_idle(reason)
         self._fire("conference_ended", "", count=0, reason=reason)
         manager = conference_component(self.hass)
@@ -407,25 +465,18 @@ class ConferenceRoom:
         leg.transport = None
         if transport is not None:
             transport.close()
+        for resource in (leg.decoder, leg.encoder):
+            close = getattr(resource, "close", None)
+            if close is not None:
+                close()
         reservation = leg.port_reservation
         leg.port_reservation = None
         client = leg.client
         leg.client = None
         if client is None:
             try:
-                if (
-                    reason == "media_timeout"
-                    and leg.local_out is None
-                    and self.on_inbound_timeout is not None
-                ):
-                    await self.on_inbound_timeout(leg.call_id, reason)
-            except Exception:
-                _LOGGER.exception(
-                    "Conference inbound timeout signaling failed room=%s "
-                    "call_id=%s",
-                    self.name,
-                    leg.call_id,
-                )
+                await EndpointTerminationHandler(self.hass).terminate_reason(
+                    leg.call_id, reason, TerminationInitiator.RUNTIME)
             finally:
                 if reservation is not None:
                     reservation.release()
@@ -451,6 +502,13 @@ class ConferenceRoom:
         )
         await async_wait_for_cleanup(cleanup)
 
+    def _input_frame(self, leg):
+        """Use the existing mixer tick to continue a negotiated CN period."""
+        if not leg.in_fifo and leg.decoder is not None and leg.decoder.comfort_noise_active:
+            for pcm in leg.decoder.take_comfort_noise():
+                leg.in_fifo.extend(leg.in_converter.convert(pcm))
+        return leg.in_fifo.pop(0) if leg.in_fifo else _silence()
+
     async def _mix_loop(self) -> None:
         next_deadline = time.monotonic()
         try:
@@ -465,14 +523,8 @@ class ConferenceRoom:
                         # is less useful than current audio in a live room.
                         next_deadline = now
                 next_deadline += CONFERENCE_TICK_S
-                now = time.monotonic()
-                for call_id, leg in list(self.legs.items()):
-                    if self._rx_inactivity_expired(leg, now):
-                        await self.leave(call_id, reason="media_timeout")
-                if not self.legs:
-                    break
                 leg_items = list(self.legs.items())
-                input_frames = [leg.in_fifo.pop(0) if leg.in_fifo else _silence() for _call_id, leg in leg_items]
+                input_frames = [self._input_frame(leg) for _call_id, leg in leg_items]
                 for (_call_id, leg), mixed in zip(leg_items, mix_frames(input_frames), strict=True):
                     for out_frame in leg.out_converter.convert(mixed):
                         if leg.local_out is not None:
@@ -520,23 +572,6 @@ class ConferenceRoom:
         finally:
             if not self._closed and not self.legs:
                 await self.close(reason="idle")
-
-    @staticmethod
-    def _rx_inactivity_expired(leg: _ConferenceLeg, now: float) -> bool:
-        """Apply RTP timeout only to a SIP leg expected to transmit audio.
-
-        A local ``sendonly``/``inactive`` answer explicitly tells the peer not
-        to send RTP. The browser conference leg may likewise be a deliberate
-        listener with no microphone frames. Neither is evidence of a dead SIP
-        dialog, and legacy c=0 hold suspends the expectation as well.
-        """
-
-        return bool(
-            leg.local_out is None
-            and leg.can_receive
-            and not leg.connection_held
-            and now - leg.last_rx > CONFERENCE_INACTIVITY_S
-        )
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -612,7 +647,6 @@ class ConferenceRoom:
         leg = self.legs.get(call_id)
         if leg is None:
             return
-        leg.last_rx = time.monotonic()
         leg.rx_packets += 1
         for frame in leg.in_converter.convert(pcm):
             if len(leg.in_fifo) >= 3:
@@ -630,7 +664,7 @@ class ConferenceRoom:
         target: str = "",
     ) -> None:
         endpoint = endpoint_directory(self.hass).get(endpoint_id)
-        if endpoint is None or not endpoint.kind.is_softphone:
+        if endpoint is None or not endpoint.supports_ha_client:
             raise ValueError(f"endpoint {endpoint_id!r} is not a browser phone")
         self._ha_softphone_announced[call_id] = endpoint_id
         registry = call_registry(self.hass)
@@ -668,7 +702,7 @@ class ConferenceRoom:
             if not endpoint_id:
                 continue
             endpoint = endpoint_registry.get(endpoint_id)
-            if endpoint is None or not endpoint.kind.is_softphone:
+            if endpoint is None or not endpoint.supports_ha_client:
                 continue
             session = registry.get_session(softphone_call_id)
             if session is None:
@@ -718,7 +752,6 @@ class ConferenceManager:
         hass: HomeAssistant,
         *,
         local_ip: str,
-        on_inbound_timeout: Callable[[str, str], Awaitable[None]] | None = None,
     ) -> None:
         self.hass = hass
         self.local_ip = local_ip
@@ -727,7 +760,6 @@ class ConferenceManager:
         self._close_task: asyncio.Task[None] | None = None
         self._closing = False
         self._closed = False
-        self.on_inbound_timeout = on_inbound_timeout
 
     def _own_membership(
         self,
@@ -883,7 +915,7 @@ class ConferenceManager:
             for endpoint_id in endpoint_ids:
                 endpoint = endpoint_registry.get(endpoint_id)
                 if endpoint is None or (
-                    not endpoint.kind.is_softphone
+                    not endpoint.supports_ha_client
                     or endpoint.dnd
                     or endpoint.availability
                     is not EndpointAvailability.AVAILABLE
@@ -922,7 +954,6 @@ class ConferenceManager:
                 self.hass,
                 name=room_name,
                 local_ip=self.local_ip,
-                on_inbound_timeout=self.on_inbound_timeout,
             )
             self.rooms[room_name] = room
         endpoint_registry = endpoint_directory(self.hass)
@@ -931,7 +962,7 @@ class ConferenceManager:
             for endpoint_id in ring_endpoint_ids:
                 endpoint = endpoint_registry.get(endpoint_id)
                 if endpoint is None or (
-                    not endpoint.kind.is_softphone
+                    not endpoint.supports_ha_client
                     or endpoint.dnd
                     or endpoint.availability
                     is not EndpointAvailability.AVAILABLE
@@ -1000,7 +1031,6 @@ class ConferenceManager:
                 self.hass,
                 name=room_key,
                 local_ip=self.local_ip,
-                on_inbound_timeout=self.on_inbound_timeout,
             )
             self.rooms[room_key] = room
         joined = await room.add_client_leg(
@@ -1073,6 +1103,7 @@ class ConferenceManager:
         room_name: str,
         *,
         endpoint_id: str = "",
+        call_id: str = "",
     ) -> tuple[str, asyncio.Queue[bytes]] | None:
         if self._closing or self._closed:
             return None
@@ -1082,7 +1113,7 @@ class ConferenceManager:
             room = ConferenceRoom(self.hass, name=room_key, local_ip=self.local_ip)
             self.rooms[room_key] = room
         try:
-            joined = self.join_ha_softphone(room_key, endpoint_id=endpoint_id)
+            joined = self.join_ha_softphone(room_key, endpoint_id=endpoint_id, call_id=call_id)
         except BaseException:
             if not room.legs and self.rooms.get(room_key) is room:
                 self.rooms.pop(room_key, None)
@@ -1158,14 +1189,12 @@ def conference_manager(
     hass: HomeAssistant,
     *,
     local_ip: str,
-    on_inbound_timeout: Callable[[str, str], Awaitable[None]] | None = None,
 ) -> ConferenceManager:
     manager = conference_component(hass)
     if not isinstance(manager, ConferenceManager) or manager.local_ip != local_ip:
         manager = ConferenceManager(
             hass,
             local_ip=local_ip,
-            on_inbound_timeout=on_inbound_timeout,
         )
         pbx_runtime = sip_endpoint_runtime(hass)
         if pbx_runtime is None:
@@ -1175,8 +1204,4 @@ def conference_manager(
             manager,
             closer=manager.close,
         )
-    elif on_inbound_timeout is not None:
-        manager.on_inbound_timeout = on_inbound_timeout
-        for room in manager.rooms.values():
-            room.on_inbound_timeout = on_inbound_timeout
     return manager

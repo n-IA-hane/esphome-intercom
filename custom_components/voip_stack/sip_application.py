@@ -15,15 +15,21 @@ from xml.etree import ElementTree
 
 from homeassistant.core import HomeAssistant, callback
 
-from .const import EVENT_SIP_MESSAGE, EVENT_SIP_PRESENCE
+from .const import (EVENT_SIP_MESSAGE, EVENT_SIP_PRESENCE,
+                    CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES)
 from .core import sip, sip_transfer
 from .core.sip_dialog import SubscriptionDialog
 from .core.sip_auth import SipDigestCredentials
 from .sip_listener import SipFollowUpRequest, SipRequestResult
-from .sip_registrar import SipRegistrar
+from .sip_registrar import AuthenticatedOutboundFlow, SipRegistrar
 
 
 _LOGGER = logging.getLogger(__name__)
+
+# Sixty-four dialog/presence pairs plus four account MWI usages.
+# Retiring notifiers retain their slot until their transaction is released.
+MAX_EVENT_USAGES_PER_SUBSCRIBER = 132
+MAX_EVENT_USAGES = 2048
 
 
 @dataclass(slots=True)
@@ -36,15 +42,20 @@ class SipApplicationMethods:
     subscriptions: dict[str, "SipEventSubscription"] | None = None
     tasks: set[asyncio.Task[object]] | None = None
     publication_timers: dict[str, asyncio.Task[object]] | None = None
-    subscription_timers: dict[str, asyncio.Task[object]] | None = None
+    subscription_timers: dict[str, asyncio.TimerHandle] | None = None
     mailbox_archive: object | None = None
     mailbox_unsubscribe: Callable[[], None] | None = None
+    account_unsubscribe: Callable[[], None] | None = None
     dialog_unsubscribe: Callable[[], None] | None = None
+    presence_unsubscribe: Callable[[], None] | None = None
     endpoint_unsubscribe: Callable[[], None] | None = None
     parking_unsubscribe: Callable[[], None] | None = None
+    queue_unsubscribe: Callable[[], None] | None = None
+    feature_unsubscribe: Callable[[], None] | None = None
     notifiers: dict[int, "SipEventSubscription"] = field(default_factory=dict)
     coalesced_notifications: int = 0
     rejected_subscriptions: int = 0
+    subscription_rejections: dict[str, tuple[float, int]] = field(default_factory=dict)
     task_failures: int = 0
     peak_notifiers: int = 0
     signaling_leases: dict[int, asyncio.Task] = field(default_factory=dict)
@@ -60,6 +71,7 @@ class SipApplicationMethods:
         self.tasks = set()
         self.publication_timers = {}
         self.subscription_timers = {}
+        self.account_unsubscribe = self.registrar.subscribe_account_changes(self._accounts_changed)
 
     async def handle(
         self,
@@ -67,11 +79,27 @@ class SipApplicationMethods:
         addr: tuple[str, int],
         transport: str,
         follow_up_sender: "SipFollowUpSender | None" = None,
-        *, flow_trunk_id: str = "",
+        *, flow_trunk_id: str = "", request_flow: object | None = None,
     ) -> SipRequestResult:
-        account = self.registrar.account_for_source(addr, transport)
+        if (request.method == "SUBSCRIBE"
+                and request.header("Event").partition(";")[0].strip().casefold() == "ua-profile"):
+            from .runtime_data import runtime_data
+            runtime = runtime_data(self.hass)
+            discovery = runtime.phone_discovery if runtime is not None else None
+            if discovery is not None and discovery.owned():
+                return await discovery.handle(request, addr, transport)
+        try:
+            subscriber = sip.parse_sip_uri(_uri_from_header(request.header("From"))).user
+        except (ValueError, sip.SipError):
+            subscriber = ""
+        account = self.registrar.account_for_source(addr, transport, username=subscriber)
+        if account is None and request.method == "MESSAGE":
+            # A single authenticated identity can supply an untrusted display
+            # From; a shared flow must identify one of its registered accounts.
+            account = self.registrar.account_for_source(addr, transport)
         if request.method == "REFER":
-            return self._refer(request, addr, transport, account, follow_up_sender, flow_trunk_id)
+            return self._refer(request, addr, transport, account, follow_up_sender, flow_trunk_id,
+                request_flow=request_flow)
         if request.method == "SUBSCRIBE" and request.header("Event").partition(";")[0].strip().casefold() == "refer":
             for subscription in self.subscriptions.values():
                 notifier = subscription.refer_notifier
@@ -80,12 +108,21 @@ class SipApplicationMethods:
                     return SipRequestResult(status, reason, headers=headers, to_tag=subscription.to_tag)
             return SipRequestResult(481, "Subscription Does Not Exist")
         if account is None:
+            current = self._owned_unsubscribe(request, addr, transport, follow_up_sender)
+            if current is not None:
+                return self._subscribe(request, addr, current.subscriber, follow_up_sender,
+                    mailbox_id=current.mailbox_id, dialog_endpoint_id=current.dialog_endpoint_id,
+                    transport=transport)
+            return SipRequestResult(403, "Forbidden")
+        if not account.enabled:
             return SipRequestResult(403, "Forbidden")
         if request.method == "MESSAGE":
             return self._message(request, account.username)
         if request.method == "PUBLISH":
             return self._publish(request, account.username)
         if request.method == "SUBSCRIBE":
+            if request.header("Event").partition(";")[0].strip().casefold() == "as-feature-event":
+                return await self._feature_subscribe(request, addr, transport, account, follow_up_sender)
             mailbox_id = ""
             dialog_endpoint_id = ""
             event = request.header("Event").partition(";")[0].strip().lower()
@@ -101,6 +138,13 @@ class SipApplicationMethods:
                     return SipRequestResult(400, "Bad Request")
                 if parking is not None and parking[1]:
                     dialog_endpoint_id = "parking:" + parking[1]
+                elif str(target).startswith(("queue-login+", "queue-pause+")):
+                    from .queue_agent import queue_agent_address, queue_agent_resource
+                    own_phone = endpoint_directory(self.hass).by_username(account.username)
+                    address = queue_agent_address(self.hass, target, own_phone.endpoint_id) if own_phone else None
+                    if address is None:
+                        return SipRequestResult(404, "Not Found")
+                    dialog_endpoint_id = queue_agent_resource(address)
                 elif endpoint is not None:
                     dialog_endpoint_id = endpoint.endpoint_id
                 else:
@@ -131,6 +175,7 @@ class SipApplicationMethods:
                 follow_up_sender,
                 mailbox_id=mailbox_id,
                 dialog_endpoint_id=dialog_endpoint_id,
+                transport=transport,
             )
             if (event == "dialog" and result.status == 200 and self.dialog_unsubscribe is None
                     and any(item.event == "dialog" for item in self.subscriptions.values())):
@@ -138,10 +183,109 @@ class SipApplicationMethods:
 
                 self.dialog_unsubscribe = phone_state_observer(self.hass).subscribe(
                     lambda dialogs: self._notify_dialog_changes(dialogs=dialogs), kind="dialog")
+            if event == "dialog" and result.status == 200 and self.queue_unsubscribe is None:
+                from .call_queues import get_queue_manager
+                manager = get_queue_manager(self.hass)
+                if manager is not None:
+                    self.queue_unsubscribe = manager.subscribe(self._notify_dialog_changes)
+            if (event == "presence" and result.status == 200 and self.presence_unsubscribe is None
+                    and any(item.presence_endpoint_id for item in self.subscriptions.values())):
+                from .phone_state import phone_state_observer
+
+                self.presence_unsubscribe = phone_state_observer(self.hass).subscribe(self._presence_changed)
             return result
         return SipRequestResult(405, "Method Not Allowed")
 
-    def _refer(self, request, addr, transport, account, sender, flow_trunk_id):
+    async def _feature_subscribe(self, request, addr, transport, account, sender):
+        from .runtime_data import endpoint_directory
+        from .sip_feature_sync import CONTENT_TYPE, requested_dnd
+        from .switch import async_set_endpoint_dnd
+
+        directory = endpoint_directory(self.hass)
+        endpoint = directory.by_username(account.username)
+        try:
+            target = sip.parse_sip_uri(request.uri).user
+            addressed = directory.resolve(target)
+        except (ValueError, sip.SipError):
+            return SipRequestResult(400, "Bad Request")
+        if endpoint is None:
+            return SipRequestResult(404, "Not Found")
+        if target.casefold() != account.username.casefold() and (addressed is None or addressed.endpoint_id != endpoint.endpoint_id):
+            return SipRequestResult(403, "Forbidden")
+        enabled = None
+        if request.body:
+            if request.header("Content-Type").partition(";")[0].strip().casefold() != CONTENT_TYPE:
+                return SipRequestResult(415, "Unsupported Media Type")
+            try:
+                if _publication_expires(request.header("Expires")) == 0:
+                    raise ValueError("unsubscribe cannot set a feature")
+                enabled = requested_dnd(request.body, account.username)
+            except PermissionError:
+                return SipRequestResult(403, "Forbidden")
+            except (TypeError, ValueError):
+                return SipRequestResult(400, "Bad Request")
+        result = self._subscribe(request, addr, account.username, sender,
+            transport=transport, feature_endpoint_id=endpoint.endpoint_id)
+        if result.status != 200:
+            return result
+        if enabled is not None:
+            await async_set_endpoint_dnd(self.hass, endpoint.endpoint_id, enabled)
+            subscription = self.subscriptions[_subscription_key(request)]
+            result = self._notification_result(subscription, expires=max(0, int(subscription.expires_at - asyncio.get_running_loop().time())))
+            result = replace(result, follow_up_scheduler=lambda: self._schedule_notification(subscription, result))
+        if self.feature_unsubscribe is None and any(item.event == "as-feature-event" for item in self.subscriptions.values()):
+            self.feature_unsubscribe = directory.subscribe(self._feature_changed)
+        return result
+
+    @callback
+    def _feature_changed(self, event):
+        if event.previous is not None and event.previous.dnd == event.endpoint.dnd:
+            return
+        self._notify_subscribers(event.endpoint.endpoint_id, event="as-feature-event")
+
+    def _owned_unsubscribe(self, request, addr, transport, sender):
+        """Contact removal does not revoke an established event dialog's cleanup."""
+        if request.method != "SUBSCRIBE":
+            return None
+        try:
+            if _publication_expires(request.header("Expires")) != 0:
+                return None
+            sequence = sip.parse_cseq(request.header("CSeq"))
+        except (TypeError, ValueError, sip.SipError):
+            return None
+        current = self.subscriptions.get(_subscription_key(request))
+        if (current is None or current.refer_notifier is not None
+                or sip.extract_tag(request.header("To")) != current.to_tag
+                or sequence.method != "SUBSCRIBE" or sequence.number <= current.dialog.remote_cseq
+                or addr != current.addr or transport.upper() != current.transport
+                or sender != current.sender or current.authentication_generation is None
+                or self.registrar.authentication_generation(current.subscriber) != current.authentication_generation):
+            return None
+        return current
+
+    @callback
+    def _accounts_changed(self, usernames):
+        """Revoke event owners on credential changes, independently of Contacts."""
+        for username in usernames:
+            self.subscription_rejections.pop(username.casefold(), None)
+        owned = {id(item): item for item in self.subscriptions.values()}
+        owned.update(self.notifiers)
+        for subscription in owned.values():
+            if subscription.refer_notifier is not None:
+                continue
+            if subscription.subscriber.casefold() not in usernames:
+                if subscription.event == "presence" and self._presence_publisher(subscription).casefold() in usernames:
+                    target = self.registrar.accounts.get(self._presence_publisher(subscription).casefold())
+                    if target is None or not target.enabled:
+                        self._end_subscription(subscription, reason="noresource")
+                continue
+            self._end_subscription(subscription, notify=False)
+            subscription.pending_notification = None
+            subscription.notify_terminated = True
+            if subscription.notify_task is not None:
+                subscription.notify_task.cancel()
+
+    def _refer(self, request, addr, transport, account, sender, flow_trunk_id, *, request_flow=None):
         """Authorize Target-Dialog against the existing leg's stable principal."""
         from .runtime_data import require_runtime_data, sip_trunks
         from .call_transfer import _inbound_server
@@ -160,6 +304,7 @@ class SipApplicationMethods:
             session = calls.get_session(calls.resolve_session_id(target_dialog.call_id))
             if session is None or not session.live:
                 return SipRequestResult(481, "Call/Transaction Does Not Exist")
+            server = None
             client = calls.sip_client_for(target_dialog.call_id)
             if client is not None:
                 ids = client.dialog_ids
@@ -176,6 +321,11 @@ class SipApplicationMethods:
                 trunk_id = session.metadata.get("inbound_trunk_id", "")
             if not matches:
                 return SipRequestResult(481, "Call/Transaction Does Not Exist")
+            if account is None and transport == "TCP" and server is not None and request_flow is not None:
+                username = server.authenticated_refer_principal(target_dialog.call_id, request_flow)
+                current = self.registrar.accounts.get(username.casefold())
+                if current is not None and current.enabled:
+                    account = current
             principal = runtime.endpoints.by_username(account.username) if account is not None else None
             try:
                 trusted_trunk = identify_inbound_trunk(sip_trunks(self.hass), addr[0], addr[1], transport,
@@ -185,23 +335,27 @@ class SipApplicationMethods:
             if not ((principal is not None and principal.endpoint_id == endpoint_id)
                     or (trunk_id and trusted_trunk == trunk_id)):
                 return SipRequestResult(403, "Forbidden")
+            if ((client is not None and client.incoming_refer_dialog is not None)
+                    or (server is not None and server.refer_operation_for(target_dialog.call_id) is not None)):
+                return SipRequestResult(491, "Request Pending")
             subscriber = account.username if account is not None else f"trunk:{trusted_trunk}"
             owned = {id(item): item for item in self.subscriptions.values()}
             owned.update(self.notifiers)
-            if len(owned) >= 256 or sum(item.subscriber == subscriber for item in owned.values()) >= 64:
-                self.rejected_subscriptions += 1
-                return SipRequestResult(503, "Service Unavailable", headers=(("Retry-After", "1"),))
+            if (len(owned) >= MAX_EVENT_USAGES
+                    or sum(item.subscriber == subscriber for item in owned.values()) >= MAX_EVENT_USAGES_PER_SUBSCRIBER):
+                return self._subscription_capacity_rejection(subscriber)
             tag = secrets.token_hex(8)
             state = SubscriptionDialog.from_request(request, tag)
             key = f"{state.key.call_id}:{state.key.remote_tag}:refer:{sequence.number}"
             if key in self.subscriptions:
                 return SipRequestResult(491, "Request Pending")
             subscription = SipEventSubscription(key=key, dialog=state, event="refer", target=target.uri,
-                subscriber=subscriber, to_tag=tag, request=request, addr=addr, expires_at=time.time() + 60,
+                subscriber=subscriber, to_tag=tag, request=request, addr=addr, _expires_at=None,
                 sender=sender, notify_lock=asyncio.Lock())
         except (ValueError, sip.SipError):
             return SipRequestResult(400, "Bad Request")
         self.subscriptions[key] = subscription
+        self.subscription_rejections.pop(subscriber.casefold(), None)
 
         async def action():
             return await calls.refer_call(target_dialog.call_id, target, source_client=client)
@@ -213,12 +367,16 @@ class SipApplicationMethods:
                     headers=headers, body=body, content_type="message/sipfrag"))
             return await sender(request, addr, result)
 
-        notifier = sip_transfer.ReferNotifier(state, sequence.number, send)
+        def observation_ended():
+            if self.subscriptions.get(key) is subscription:
+                self.subscriptions.pop(key, None)
+        notifier = sip_transfer.ReferNotifier(state, sequence.number, send,
+                                            on_end=observation_ended)
         subscription.refer_notifier = notifier
 
         async def run():
             try:
-                await sip_transfer.run_refer_action(action, notifier.report)
+                await sip_transfer.run_refer_action(action, notifier)
             finally:
                 await notifier.close()
                 if self.subscriptions.get(key) is subscription:
@@ -226,6 +384,10 @@ class SipApplicationMethods:
 
         def start():
             subscription.notify_task = self._track(run(), f"voip-refer-operation-{state.key.call_id}")
+            if client is not None:
+                client.observe_refer_operation(subscription.notify_task)
+            elif server is not None:
+                server.observe_refer_operation(target_dialog.call_id, subscription.notify_task)
 
         return SipRequestResult(to_tag=tag, follow_up_scheduler=start)
 
@@ -319,15 +481,15 @@ class SipApplicationMethods:
         addr: tuple[str, int],
         subscriber: str,
         follow_up_sender: "SipFollowUpSender | None",
-        *, mailbox_id: str = "", dialog_endpoint_id: str = "",
+        *, mailbox_id: str = "", dialog_endpoint_id: str = "", transport: str = "", feature_endpoint_id: str = "",
     ) -> SipRequestResult:
         """Create, refresh or terminate one RFC 6665 presence subscription."""
 
         event = request.header("Event").partition(";")[0].strip().lower()
-        if event not in {"presence", "message-summary", "dialog"}:
+        if event not in {"presence", "message-summary", "dialog", "as-feature-event"}:
             return SipRequestResult(489, "Bad Event")
         content_type = {"presence": "application/pidf+xml", "message-summary": "application/simple-message-summary",
-                        "dialog": "application/dialog-info+xml"}[event]
+                        "dialog": "application/dialog-info+xml", "as-feature-event": "application/x-as-feature-event+xml"}[event]
         accepted = request.header("Accept")
         if accepted and not any(item.split(";", 1)[0].strip().lower() in {content_type, "application/*", "*/*"}
                                 for item in accepted.split(",")):
@@ -340,6 +502,12 @@ class SipApplicationMethods:
                 _uri_from_header(request.header("From"))
             ).user
             expires = _publication_expires(request.header("Expires"))
+            if event == "dialog":
+                from .runtime_data import runtime_data
+                runtime = runtime_data(self.hass)
+                config = runtime.transport_config if runtime is not None else {}
+                limit = config.get(CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES)
+                expires = min(expires, int(limit))
             from .dialog_info import subscription_filter
 
             dialog_filter = subscription_filter(request.header("Event")) if event == "dialog" else ("", "", "")
@@ -347,25 +515,34 @@ class SipApplicationMethods:
             return SipRequestResult(400, "Bad Request")
         if from_user.lower() != subscriber.lower():
             return SipRequestResult(403, "Forbidden")
-        target_account = self.registrar.accounts.get(target.lower())
-        if event != "dialog" and (target_account is None or not target_account.enabled):
+        try:
+            presence_endpoint = self._presence_endpoint(target=target) if event == "presence" else None
+        except ValueError:
+            return SipRequestResult(404, "Not Found")
+        publisher = presence_endpoint.username if presence_endpoint is not None and presence_endpoint.username else target
+        target_account = self.registrar.accounts.get(publisher.casefold())
+        if event not in {"dialog", "as-feature-event"} and ((target_account is None and presence_endpoint is None)
+                                  or (target_account is not None and not target_account.enabled)):
             return SipRequestResult(404, "Not Found")
 
-        _package, parameters = sip._split_semicolon_params(request.header("Event"))
-        event_id = dict(parameters).get("id") or ""
-        key = f"{request.header('Call-ID')}:{sip.extract_tag(request.header('From'))}:{event}:{event_id}"
+        key = _subscription_key(request)
         subscriptions = self.subscriptions
         assert subscriptions is not None
         current = subscriptions.get(key)
+        if (current is not None and current.presence_endpoint_id
+                and (presence_endpoint is None or presence_endpoint.endpoint_id != current.presence_endpoint_id)):
+            return SipRequestResult(481, "Subscription Does Not Exist")
         request_to_tag = sip.extract_tag(request.header("To"))
         if (current is not None and request_to_tag != current.to_tag) or (current is None and request_to_tag):
             return SipRequestResult(481, "Call/Transaction Does Not Exist")
-        owned = {id(item): item for item in subscriptions.values()}
-        owned.update(self.notifiers)
-        if current is None and (len(owned) >= 256 or
-                sum(item.subscriber == subscriber for item in owned.values()) >= 64):
-            self.rejected_subscriptions += 1
-            return SipRequestResult(503, "Service Unavailable", headers=(("Retry-After", "1"),))
+        if current is None:
+            # Refresh/unsubscribe cannot allocate another usage. Avoid walking
+            # the whole installation for every existing phone's renewal.
+            owned = {id(item): item for item in subscriptions.values()}
+            owned.update(self.notifiers)
+            if (len(owned) >= MAX_EVENT_USAGES or
+                    sum(item.subscriber == subscriber for item in owned.values()) >= MAX_EVENT_USAGES_PER_SUBSCRIBER):
+                return self._subscription_capacity_rejection(subscriber)
         to_tag = current.to_tag if current is not None else secrets.token_hex(8)
         try:
             if current is not None:
@@ -385,6 +562,8 @@ class SipApplicationMethods:
             event=event,
             mailbox_id=mailbox_id,
             dialog_endpoint_id=dialog_endpoint_id,
+            presence_endpoint_id=presence_endpoint.endpoint_id if presence_endpoint is not None else "",
+            feature_endpoint_id=feature_endpoint_id,
             dialog_filter=dialog_filter,
             dialog_version=current.dialog_version if current is not None else 0,
             target=target,
@@ -392,8 +571,11 @@ class SipApplicationMethods:
             to_tag=to_tag,
             request=request,
             addr=addr,
-            expires_at=time.time() + expires,
+            _expires_at=asyncio.get_running_loop().time() + expires,
             sender=follow_up_sender,
+            transport=transport.upper(),
+            authentication_generation=self.registrar.authentication_generation(subscriber),
+            outbound_flow=self._subscription_outbound_flow(request, subscriber, addr, transport),
             notify_lock=current.notify_lock if current is not None else asyncio.Lock(),
         )
         if current is not None:
@@ -401,21 +583,36 @@ class SipApplicationMethods:
             current.addr = addr
             current.expires_at = subscription.expires_at
             current.sender = follow_up_sender
+            current.transport = transport.upper()
+            current.outbound_flow = subscription.outbound_flow
             subscription = current
         if expires:
             subscriptions[key] = subscription
-            self._replace_timer(
-                self.subscription_timers,
-                key,
-                self._expire_subscription(key, to_tag, expires),
-                f"voip-sip-subscription-expiry-{key}",
-            )
+            if current is None:
+                self.subscription_rejections.pop(subscriber.casefold(), None)
+            self._cancel_timer(self.subscription_timers, key)
+            self.subscription_timers[key] = asyncio.get_running_loop().call_at(
+                subscription.expires_at, self._expire_subscription, key, to_tag, subscription.expires_at)
         else:
             subscriptions.pop(key, None)
             self._cancel_timer(self.subscription_timers, key)
             self._release_dialog_observers_if_unused()
         result = self._notification_result(subscription, expires=expires, terminated=not expires)
         return replace(result, follow_up_scheduler=lambda: self._schedule_notification(subscription, result))
+
+    def _subscription_capacity_rejection(self, subscriber: str) -> SipRequestResult:
+        """Back off one authenticated principal without allocating timers/tasks."""
+        self.rejected_subscriptions += 1
+        identity = subscriber.casefold()
+        now = asyncio.get_running_loop().time()
+        previous = self.subscription_rejections.pop(identity, None)
+        # An idle refusal history expires lazily. Keep the same bounded owner
+        # even when many authenticated principals encounter a full system.
+        delay = min(60, previous[1] * 2) if previous and now - previous[0] < 300 else 5
+        if len(self.subscription_rejections) >= MAX_EVENT_USAGES:
+            self.subscription_rejections.pop(next(iter(self.subscription_rejections)))
+        self.subscription_rejections[identity] = (now, delay)
+        return SipRequestResult(503, "Service Unavailable", headers=(("Retry-After", str(delay)),))
 
     def _notification_result(
         self,
@@ -432,9 +629,19 @@ class SipApplicationMethods:
 
             states = (snapshot(require_runtime_data(self.hass), subscription.dialog_endpoint_id, subscription.dialog_filter)
                       if dialog_states is None else dialog_states)
+            from .queue_agent import parse_queue_agent_resource, queue_agent_snapshot
+            if (address := parse_queue_agent_resource(subscription.dialog_endpoint_id)) is not None:
+                from .call_queues import get_queue_manager
+                states = queue_agent_snapshot(get_queue_manager(self.hass), address) or ()
             body = document(subscription.request.uri, subscription.dialog_version, states)
             subscription.dialog_snapshot = states
             content_type = "application/dialog-info+xml"
+        elif subscription.event == "as-feature-event":
+            from .runtime_data import endpoint_directory
+            from .sip_feature_sync import CONTENT_TYPE, dnd_document
+            endpoint = endpoint_directory(self.hass).get(subscription.feature_endpoint_id)
+            body = dnd_document(subscription.request.uri, bool(endpoint and endpoint.dnd))
+            content_type = CONTENT_TYPE
         elif subscription.event == "message-summary":
             from dataclasses import replace
 
@@ -445,8 +652,9 @@ class SipApplicationMethods:
                     f"Voice-Message: {min(new, 4294967295)}/{min(old, 4294967295)} (0/0)\r\n").encode()
             content_type = "application/simple-message-summary"
         else:
-            publication = self._publication(subscription.target)
-            body = publication.body if publication is not None else _closed_pidf(subscription.target)
+            body = (_endpoint_pidf(_uri_from_header(subscription.request.header("To")), False)
+                    if terminated and termination_reason == "noresource"
+                    else self._presence_body(subscription))
             content_type = "application/pidf+xml"
         state = f"terminated;reason={termination_reason}" if terminated else f"active;expires={expires}"
         cseq = subscription.dialog.local_cseq
@@ -466,14 +674,79 @@ class SipApplicationMethods:
         )
 
     def dialog_credentials(self, call_id, address, transport):
-        account = self.registrar.account_for_source(address, transport)
-        if account is not None:
-            return SipDigestCredentials(account.username, account.password)
-        from .runtime_data import require_runtime_data
-        runtime = require_runtime_data(self.hass)
-        session = runtime.sip.get_session(runtime.sip.resolve_session_id(call_id)) if runtime.sip is not None else None
-        identity = session.metadata.get("inbound_trunk_id", "") if session is not None else ""
-        return self._subscriber_credentials("trunk:" + identity) if identity else None
+        return self.bind_dialog_credentials(call_id, address, transport)()
+
+    def bind_dialog_credentials(self, call_id, address, transport):
+        """Retain the verified principal for an event usage, rechecking revocation."""
+        from .runtime_data import runtime_data, sip_trunks
+        from .trunk_policy import identify_inbound_trunk
+
+        def denied():
+            return None
+        runtime = runtime_data(self.hass)
+        calls = runtime.sip if runtime is not None else None
+        session = calls.get_session(calls.resolve_session_id(call_id)) if calls is not None else None
+        if session is None or not session.live:
+            return denied
+        legs = [leg for leg in session.legs.values()
+                if (leg.sip_call_id or leg.leg_id) == call_id]
+        if len(legs) != 1 or legs[0].closed:
+            return denied
+        leg = legs[0]
+        # ingress is set by the routing owner after identifying the trunk.
+        # endpoint_id may instead be a caller-name directory match.
+        incoming_trunk = (session.metadata.get("inbound_trunk_id", "")
+                          if leg.role in {"caller", "trunk"} else "")
+        identity = leg.trunk_id or (incoming_trunk if session.metadata.get("ingress") == "trunk" else "")
+        if not identity and leg.endpoint_id:
+            endpoint_id = leg.endpoint_id
+            endpoint = runtime.endpoints.get(endpoint_id)
+            if endpoint is None or not endpoint.username:
+                return denied
+            username = endpoint.username
+            account = self.registrar.account_for_source(address, transport, username=username)
+            if account is None:
+                return denied
+            generation = self.registrar.authentication_generation(username)
+            bindings = frozenset((item.flow_key, item.capability_generation)
+                for item in self.registrar.registered_contacts(username)
+                if (item.source_host, item.source_port, item.transport.upper()) ==
+                   (*address, transport.upper()))
+
+            def account_credentials():
+                endpoint = runtime.endpoints.get(endpoint_id)
+                if (self.stopping or endpoint is None
+                        or endpoint.username.casefold() != username.casefold()
+                        or self.registrar.authentication_generation(username) != generation):
+                    return None
+                account = self.registrar.account_for_source(address, transport, username=username)
+                current = {(item.flow_key, item.capability_generation)
+                    for item in self.registrar.registered_contacts(username)
+                    if (item.source_host, item.source_port, item.transport.upper()) ==
+                       (*address, transport.upper())}
+                return (SipDigestCredentials(account.username, account.password)
+                        if account is not None and bindings.intersection(current) else None)
+
+            return account_credentials
+
+        identity = identity or incoming_trunk
+        if not identity:
+            return denied
+        owned_trunk = sip_trunks(self.hass).get(identity)
+        if owned_trunk is None:
+            return denied
+
+        def trunk_credentials():
+            if self.stopping or sip_trunks(self.hass).get(identity) is not owned_trunk:
+                return None
+            try:
+                trusted = identify_inbound_trunk(sip_trunks(self.hass), *address, transport,
+                                                 flow_trunk_id=identity)
+            except ValueError:
+                return None
+            return self._subscriber_credentials("trunk:" + identity) if trusted == identity else None
+
+        return trunk_credentials
 
     def _subscriber_credentials(self, subscriber):
         if subscriber.startswith("trunk:"):
@@ -491,6 +764,13 @@ class SipApplicationMethods:
             return
         self.subscriptions.pop(subscription.key)
         self._cancel_timer(self.subscription_timers, subscription.key)
+        if subscription.refer_notifier is not None:
+            if notify:
+                subscription.refer_notifier.terminate(reason)
+            else:
+                subscription.refer_notifier.cancel()
+            self._release_dialog_observers_if_unused()
+            return
         if notify:
             self._schedule_notification(subscription, self._notification_result(
                 subscription, expires=0, terminated=True, termination_reason=reason))
@@ -543,25 +823,80 @@ class SipApplicationMethods:
                 from .parking import parking_address
                 removed = parking_address(self.hass, subscription.dialog_endpoint_id.removeprefix("parking:")) is None
             states = filter_dialogs(dialogs.get(subscription.dialog_endpoint_id, ()), subscription.dialog_filter)
+            from .queue_agent import parse_queue_agent_resource, queue_agent_snapshot
+            if (address := parse_queue_agent_resource(subscription.dialog_endpoint_id)) is not None:
+                snapshot = queue_agent_snapshot(runtime.queues, address)
+                removed = snapshot is None
+                states = filter_dialogs(snapshot or (), subscription.dialog_filter)
             if not removed and states == subscription.dialog_snapshot:
                 continue
             if removed:
                 self.subscriptions.pop(subscription.key, None)
                 self._cancel_timer(self.subscription_timers, subscription.key)
             result = self._notification_result(
-                subscription, expires=0 if removed else max(0, int(subscription.expires_at - time.time())),
+                subscription, expires=0 if removed else max(0, int(subscription.expires_at - asyncio.get_running_loop().time())),
                 terminated=removed, termination_reason="noresource", dialog_states=states,
             )
             self._schedule_notification(subscription, result)
         self._release_dialog_observers_if_unused()
 
     def _release_dialog_observers_if_unused(self):
+        if self.feature_unsubscribe is not None and not any(item.event == "as-feature-event" for item in self.subscriptions.values()):
+            self.feature_unsubscribe()
+            self.feature_unsubscribe = None
+        if (self.presence_unsubscribe is not None
+                and not any(item.presence_endpoint_id for item in (self.subscriptions or {}).values())):
+            self.presence_unsubscribe()
+            self.presence_unsubscribe = None
         if any(item.event == "dialog" for item in (self.subscriptions or {}).values()):
             return
-        for name in ("dialog_unsubscribe", "endpoint_unsubscribe", "parking_unsubscribe"):
+        for name in ("dialog_unsubscribe", "endpoint_unsubscribe", "parking_unsubscribe", "queue_unsubscribe"):
             if (unsubscribe := getattr(self, name)) is not None:
                 unsubscribe()
                 setattr(self, name, None)
+
+    def _presence_endpoint(self, *, target="", endpoint_id=""):
+        from .runtime_data import runtime_data
+
+        runtime = runtime_data(self.hass)
+        if runtime is None:
+            return None
+        return runtime.endpoints.get(endpoint_id) if endpoint_id else runtime.endpoints.resolve(target)
+
+    def _presence_body(self, subscription):
+        endpoint = self._presence_endpoint(endpoint_id=subscription.presence_endpoint_id) if subscription.presence_endpoint_id else None
+        resource_uri = _uri_from_header(subscription.request.header("To"))
+        if subscription.presence_endpoint_id and endpoint is None:
+            return _endpoint_pidf(resource_uri, False)
+        publisher = endpoint.username if endpoint is not None and endpoint.username else subscription.target
+        account = self.registrar.accounts.get(publisher.casefold())
+        if account is not None and not account.enabled:
+            return _endpoint_pidf(resource_uri, False)
+        publication = self._publication(publisher)
+        if endpoint is not None:
+            return _endpoint_pidf(resource_uri, endpoint.availability.value == "available",
+                                  publication.body if publication is not None else None)
+        if publication is not None:
+            return publication.body
+        return _endpoint_pidf(resource_uri, False)
+
+    def _presence_publisher(self, subscription):
+        endpoint = self._presence_endpoint(endpoint_id=subscription.presence_endpoint_id) if subscription.presence_endpoint_id else None
+        return endpoint.username if endpoint is not None and endpoint.username else subscription.target
+
+    @callback
+    def _presence_changed(self, change, _context=None):
+        before, after = change.get("previous"), change.get("phone")
+        if before is not None and after is not None and before["availability"] == after["availability"]:
+            return
+        for subscription in tuple((self.subscriptions or {}).values()):
+            if subscription.event != "presence" or subscription.presence_endpoint_id != change["endpoint_id"]:
+                continue
+            if after is None:
+                self._end_subscription(subscription, reason="noresource")
+            else:
+                self._schedule_notification(subscription, self._notification_result(
+                    subscription, expires=max(0, int(subscription.expires_at - asyncio.get_running_loop().time()))))
 
     @callback
     def _mailbox_changed(self, event) -> None:
@@ -583,12 +918,23 @@ class SipApplicationMethods:
     def _notify_subscribers(self, target: str, *, event="presence") -> None:
         subscriptions = self.subscriptions
         assert subscriptions is not None
-        now = time.time()
+        now = asyncio.get_running_loop().time()
         for key, subscription in tuple(subscriptions.items()):
+            # REFER has its own notifier/lease and never enters generic
+            # presence/dialog expiry or notification generation.
+            if subscription.event != event or subscription.refer_notifier is not None:
+                continue
             if subscription.expires_at <= now:
                 self._end_subscription(subscription)
                 continue
-            if subscription.event != event or subscription.target.lower() != target.lower():
+            # The accepted feature dialog owns an account, independently of
+            # which of its public SIP aliases addressed the subscription.
+            if event == "as-feature-event":
+                matches = subscription.feature_endpoint_id == target
+            else:
+                watched = self._presence_publisher(subscription) if event == "presence" else subscription.target
+                matches = watched.casefold() == target.casefold()
+            if not matches:
                 continue
             result = self._notification_result(
                 subscription,
@@ -611,21 +957,23 @@ class SipApplicationMethods:
         publications.pop(entity_tag, None)
         self._notify_subscribers(target)
 
-    async def _expire_subscription(
-        self, key: str, to_tag: str, expires: int
-    ) -> None:
-        await asyncio.sleep(expires)
+    def _expire_subscription(self, key: str, to_tag: str, deadline: float) -> None:
+        """Expire one lease with a timer handle, without one sleeping task per watch."""
         subscriptions = self.subscriptions
-        if subscriptions is None:
+        if self.stopping or subscriptions is None:
             return
         current = subscriptions.get(key)
-        if current is None or current.to_tag != to_tag:
+        if current is None or current.to_tag != to_tag or current.expires_at != deadline:
             return
-        if current.expires_at > time.time():
+        loop = asyncio.get_running_loop()
+        if deadline > loop.time():
+            # call_at may run one clock-resolution tick early. Preserve the
+            # lease instead of losing its expiry callback on that boundary.
+            self.subscription_timers[key] = loop.call_at(deadline, self._expire_subscription, key, to_tag, deadline)
             return
         self._end_subscription(current)
-        if current.notify_task is not None:
-            await asyncio.shield(current.notify_task)
+        # The existing notifier owner sends and retires the final NOTIFY.
+        # Its task remains in self.tasks and is awaited/cancelled by stop().
 
     def _schedule_notification(self, subscription, result):
         """Keep one sender and one latest state; terminal updates cannot be lost."""
@@ -659,6 +1007,11 @@ class SipApplicationMethods:
                         self._end_subscription(subscription, notify=False)
                         subscription.pending_notification = None
                         subscription.notify_terminated = True
+            except (ConnectionError, OSError, TimeoutError) as error:
+                self._end_subscription(subscription, notify=False)
+                subscription.pending_notification = None
+                subscription.notify_terminated = True
+                _LOGGER.warning("SIP subscription ended after transport failure (%s)", type(error).__name__)
             except Exception:
                 self._end_subscription(subscription, notify=False)
                 subscription.pending_notification = None
@@ -670,6 +1023,37 @@ class SipApplicationMethods:
                 self._release_dialog_observers_if_unused()
 
         subscription.notify_task = self._track(send(), f"voip-sip-notify-{subscription.key}")
+
+    def _subscription_outbound_flow(self, request, subscriber, addr, transport):
+        """Retain only the authenticated RFC 5626 binding selected by this usage."""
+        if request.header_values("Record-Route"):
+            return None
+        contact = sip.contact_target_uri(request)
+        for binding in self.registrar.registered_contacts(subscriber):
+            if (binding.outbound and binding.transport.upper() == transport.upper()
+                    and (binding.source_host, binding.source_port) == addr
+                    and contact in {binding.contact_uri, binding.advertised_contact_uri}):
+                return AuthenticatedOutboundFlow(self.registrar, binding.username, binding.contact_uri,
+                    binding.capability_generation, binding.flow_key)
+        return None
+
+    def application_follow_up_flow(self, request, dialog):
+        """Resolve a retained binding through the registrar without an IP heuristic."""
+        owned = next((item for item in (*self.subscriptions.values(), *self.notifiers.values())
+                      if item.dialog is dialog and item.request is request), None)
+        if owned is None or owned.outbound_flow is None or dialog.route_set:
+            return None
+        selected = owned.outbound_flow
+        account = self.registrar.accounts.get(selected.username.casefold())
+        if (account is None or not account.enabled or
+                self.registrar.authentication_generation(selected.username) != owned.authentication_generation):
+            raise ConnectionError("SIP subscription outbound credentials are unavailable")
+        binding = next((item for item in self.registrar.registered_contacts(selected.username)
+                        if item.outbound and item.capability_generation == selected.generation
+                        and item.flow_key == selected.flow_key), None)
+        if binding is None:
+            raise ConnectionError("SIP subscription outbound binding is unavailable")
+        return binding.transport.upper(), (binding.source_host, binding.source_port)
 
     def resolve_local_target(self, uri: sip.SipUri) -> sip.SipUri:
         """Use the authoritative registration binding for a locally issued GRUU."""
@@ -689,7 +1073,12 @@ class SipApplicationMethods:
         trunk_id = flow_trunk_id or ((session.metadata.get("inbound_trunk_id") or "") if session is not None else "")
         if trunk_id:
             trunk = sip_trunks(self.hass).get(trunk_id)
-            if trunk is not None and trunk.registered and trunk.public_gruu:
+            # An authenticated peer may reach the main listener while its
+            # crossed registration belongs to another socket. Its PRACK/ACK
+            # must return to the listener that owns this dialog, not that flow.
+            main_listener_peer = (not flow_trunk_id and trunk is not None
+                                  and getattr(trunk.config, "inbound_account", ""))
+            if trunk is not None and trunk.registered and trunk.public_gruu and not main_listener_peer:
                 return trunk.public_gruu
         user = sip.parse_sip_uri(request.uri).user or "voip"
         params = (("transport", transport.lower()),)
@@ -850,7 +1239,7 @@ class SipApplicationMethods:
 
     def _cancel_timer(
         self,
-        store: dict[str, asyncio.Task[object]] | None, key: str
+        store: dict[str, asyncio.Task[object]] | dict[str, asyncio.TimerHandle] | None, key: str
     ) -> None:
         if store is None:
             return
@@ -860,20 +1249,46 @@ class SipApplicationMethods:
             if self.tasks is not None:
                 self.tasks.discard(task)
 
+    async def async_revoke_account(self, username: str) -> None:
+        """Retire a removed principal through the existing subscription owners."""
+        tasks = []
+        for subscription in tuple(self.subscriptions.values()):
+            if subscription.subscriber.casefold() != username.casefold():
+                continue
+            self._end_subscription(subscription, notify=False)
+            if subscription.notify_task is not None:
+                subscription.notify_task.cancel()
+                tasks.append(subscription.notify_task)
+            if subscription.refer_notifier is not None:
+                await subscription.refer_notifier.close()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        for key, publication in tuple(self.publications.items()):
+            if publication.target.casefold() == username.casefold():
+                self.publications.pop(key, None)
+                self._cancel_timer(self.publication_timers, key)
+
     async def stop(self) -> None:
         """Cancel application transactions and discard expiring state."""
         self.stopping = True
+        for timer in tuple(self.subscription_timers.values()):
+            timer.cancel()
+        self.subscription_timers.clear()
+        if self.account_unsubscribe is not None:
+            self.account_unsubscribe()
+            self.account_unsubscribe = None
         retained = tuple(owner for key, owner in self.event_clients.items() if key in self.signaling_leases)
         if self.response_cache_timer is not None:
             self.response_cache_timer.cancel()
             self.response_cache_timer = None
         self.response_cache.clear()
+        self.subscription_rejections.clear()
 
         if self.mailbox_unsubscribe is not None:
             self.mailbox_unsubscribe()
             self.mailbox_unsubscribe = None
         self.mailbox_archive = None
-        for name in ("dialog_unsubscribe", "endpoint_unsubscribe", "parking_unsubscribe"):
+        for name in ("dialog_unsubscribe", "presence_unsubscribe", "endpoint_unsubscribe", "parking_unsubscribe", "queue_unsubscribe", "feature_unsubscribe"):
             if (unsubscribe := getattr(self, name)) is not None:
                 unsubscribe()
                 setattr(self, name, None)
@@ -929,12 +1344,17 @@ class SipEventSubscription:
     to_tag: str
     request: sip.SipMessage
     addr: tuple[str, int]
-    expires_at: float
+    _expires_at: float | None
     sender: SipFollowUpSender
     notify_lock: asyncio.Lock
+    transport: str = ""
+    authentication_generation: str | None = None
+    outbound_flow: AuthenticatedOutboundFlow | None = None
     event: str = "presence"
     mailbox_id: str = ""
     dialog_endpoint_id: str = ""
+    presence_endpoint_id: str = ""
+    feature_endpoint_id: str = ""
     dialog_filter: tuple[str, str, str] = ("", "", "")
     dialog_version: int = 0
     dialog_snapshot: tuple = ()
@@ -943,12 +1363,30 @@ class SipEventSubscription:
     notify_terminated: bool = False
     refer_notifier: sip_transfer.ReferNotifier | None = None
 
+    @property
+    def expires_at(self):
+        if self.refer_notifier is not None:
+            return self.refer_notifier.expires_at
+        return self._expires_at
+
+    @expires_at.setter
+    def expires_at(self, value):
+        if self.refer_notifier is not None:
+            raise RuntimeError("REFER expiry belongs to its notifier")
+        self._expires_at = value
+
+
+def _subscription_key(request: sip.SipMessage) -> str:
+    package, parameters = sip._split_semicolon_params(request.header("Event"))
+    event_id = dict(parameters).get("id") or ""
+    return f"{request.header('Call-ID')}:{sip.extract_tag(request.header('From'))}:{package.strip().lower()}:{event_id}"
+
 
 def _publication_expires(value: str) -> int:
-    expires = 3600 if not value.strip() else int(value)
+    expires = sip.DEFAULT_EVENT_SUBSCRIPTION_EXPIRES if not value.strip() else int(value)
     if expires < 0:
         raise ValueError("invalid presence expiry")
-    return min(expires, 3600)
+    return min(expires, sip.DEFAULT_EVENT_SUBSCRIPTION_EXPIRES)
 
 
 def _valid_pidf(body: bytes, target: str) -> bool:
@@ -975,9 +1413,27 @@ def _uri_from_header(value: str) -> str:
     return value.split(";", 1)[0].strip()
 
 
-def _closed_pidf(target: str) -> bytes:
-    return (
-        '<presence xmlns="urn:ietf:params:xml:ns:pidf" '
-        f'entity="sip:{target}@localhost"><tuple id="phone">'
-        "<status><basic>closed</basic></status></tuple></presence>"
-    ).encode()
+def _endpoint_pidf(uri: str, available: bool, publication: bytes | None = None) -> bytes:
+    """Compose canonical reachability without rewriting a publication lease."""
+    if publication is not None and available:
+        return publication
+    if publication is None:
+        document = ElementTree.Element("presence", {"xmlns": "urn:ietf:params:xml:ns:pidf", "entity": uri})
+        status = ElementTree.SubElement(ElementTree.SubElement(document, "tuple", {"id": "phone"}), "status")
+        ElementTree.SubElement(status, "basic").text = "open" if available else "closed"
+    else:
+        namespace = "{urn:ietf:params:xml:ns:pidf}"
+        document = ElementTree.fromstring(publication)
+        statuses = document.findall(f"{namespace}tuple/{namespace}status")
+        if not statuses:
+            used = {part.get("id") for part in document.findall(namespace + "tuple")}
+            identity = "reachability"
+            while identity in used:
+                identity += "-1"
+            part = ElementTree.SubElement(document, namespace + "tuple", {"id": identity})
+            statuses = [ElementTree.SubElement(part, namespace + "status")]
+        for status in statuses:
+            basics = status.findall(namespace + "basic") or [ElementTree.SubElement(status, namespace + "basic")]
+            for basic in basics:
+                basic.text = "closed"
+    return ElementTree.tostring(document, encoding="utf-8")

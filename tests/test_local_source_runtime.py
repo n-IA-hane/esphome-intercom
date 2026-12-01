@@ -14,14 +14,23 @@ from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpo
 pytestmark = pytest.mark.ha
 
 
-def test_pending_browser_source_offers_mono_rtp_without_lowering_sample_rate(monkeypatch):
+@pytest.mark.parametrize("send,receive,direction", [
+    (False, False, "inactive"), (False, True, "recvonly"),
+    (True, False, "sendonly"), (True, True, "sendrecv"),
+])
+def test_pending_browser_source_preserves_pcm_rate_and_video_intent(monkeypatch, send, receive, direction):
+    from custom_components.voip_stack.core import sdp
+
     phones = {
         name: PhoneEndpoint(endpoint_id=name, name=name, kind=EndpointKind.BROWSER)
         for name in ("caller", "callee")
     }
     media = {"local_bridge": True}
     registry = SimpleNamespace(
-        get_session=lambda _id: SimpleNamespace(token=object(), call_id="local-call"),
+        get_session=lambda _id: SimpleNamespace(
+            token=object(), call_id="local-call",
+            metadata={"inbound_from_uri": "sip:previous-party@remote-pbx.example"},
+        ),
         resource_for=lambda *_args: media,
     )
     monkeypatch.setattr(local, "call_registry", lambda _hass: registry)
@@ -31,15 +40,25 @@ def test_pending_browser_source_offers_mono_rtp_without_lowering_sample_rate(mon
         object(),
         SimpleNamespace(call_id="local-call", caller_endpoint_id="caller",
                         callee_endpoint_id="callee", caller_media_owner_id="caller-owner",
-                        video_requested=False, caller_video_send=False,
+                        video_requested=send or receive, video_enabled=send or receive,
+                        caller_video_send=send, caller_video_receive=receive,
                         callee_state=local.LocalCallState.RINGING),
-        "127.0.0.1", 15060,
+        "127.0.0.1", 15060, video_peer_format=sdp.RtpVideoFormat(payload_type=103, encoding="VP8"),
     )
     assert source.invite.call_id == "local-call"
+    # This adapter retains the actual browser, not a previous trunk participant.
+    assert str(source.invite.caller_uri) == "sip:caller@127.0.0.1:15060"
+    assert not source.invite.received_via_trunk
     for format in (source.invite.send_format, source.invite.recv_format):
         assert format.audio_format.sample_rate == 48000
         assert format.audio_format.channels == 1
         assert format.audio_format.nominal_frame_bytes <= 1200
+    assert source.caller_video_send is send
+    assert source.caller_video_receive is receive
+    if send or receive:
+        assert source.invite.video_format.direction == direction
+    else:
+        assert source.invite.video_format is None
     assert media == {"local_bridge": True}
 
 
@@ -48,9 +67,11 @@ async def test_native_automation_takes_browser_caller_without_a_second_sip_call(
     hass, monkeypatch, socket_enabled, hangup_before_audio_ready,
 ):
     from homeassistant.core import Context, ServiceCall
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
     from custom_components.voip_stack import automation_call, peer_snapshot, local_application
     from custom_components.voip_stack.automation_context import CallExecution, current_execution
+    from custom_components.voip_stack.config import entry_transport_config
+    from custom_components.voip_stack.duration_config import initialize_duration_config
     from custom_components.voip_stack.core import rtp
     from custom_components.voip_stack.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.endpoint_session import TerminationIntent
@@ -68,10 +89,10 @@ async def test_native_automation_takes_browser_caller_without_a_second_sip_call(
         ))
     calls = SipEndpointRuntime(allow_dark_sessions=True)
     calls.activate()
-    entry = MockConfigEntry(domain="voip_stack", data={})
+    entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({"sip_port": 5060, "advertise_host": "127.0.0.1"}))
     entry.add_to_hass(hass)
     entry.runtime_data = VoipStackRuntime(
-        transport_config={"sip_port": 5060, "advertise_host": "127.0.0.1"},
+        transport_config=entry_transport_config(entry),
         assist_config={}, trunk_config={}, endpoints=endpoints,
         phones=PhoneAdapterRegistry(hass, endpoints), sip=calls,
     )

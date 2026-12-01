@@ -60,13 +60,17 @@ def prepare_replacement_grant(runtime, call_id, target, source_client):
         raise ReplacementRejected(481)
     if target.replaces.early_only:
         raise ReplacementRejected(486)
-    from_callee = (source_client is not None and source_client.dialog_ids.call_id
-                   == original.metadata.get("bridge_dest_call_id"))
+    source_leg = original.legs.get(source_client.dialog_ids.call_id) if source_client is not None else None
+    from_callee = (source_client is not None and (
+        source_client.dialog_ids.call_id == original.metadata.get("bridge_dest_call_id")
+        or (source_leg is not None and source_leg.dialog is source_client and source_leg.role == "ha_softphone")))
     sender_key, receiver_key = (
         ("dest_endpoint_id", "source_endpoint_id") if from_callee
         else ("source_endpoint_id", "dest_endpoint_id")
     )
     sender = original.metadata.get(sender_key)
+    if from_callee and not sender:
+        sender = original.metadata.get("target_endpoint_id")
     receiver = original.metadata.get(receiver_key)
     if not sender or sender != consultation.metadata.get("source_endpoint_id"):
         raise ReplacementRejected(403)
@@ -82,7 +86,9 @@ async def prepare_replacement(hass, invite, local_ip):
     from .call_transfer import _inbound_server
 
     runtime = require_runtime_data(hass)
-    if invite.replaces.early_only:
+    client = runtime.sip.sip_client_for(invite.replaces.call_id)
+    # RFC 3891 permits replacing an early dialog without the optional flag.
+    if invite.replaces.early_only or (client is not None and client.dialog is None):
         return await _prepare_early_pickup(hass, runtime, invite, local_ip)
     server, _uri = _inbound_server(runtime, invite.replaces.call_id)
     if server is None:
@@ -142,10 +148,22 @@ async def _prepare_early_pickup(hass, runtime, invite, local_ip):
     if (replaces.to_tag != client.dialog_ids.local_tag or replaces.from_tag not in client.early_dialogs):
         return SipInviteResult(481, "Call/Transaction Does Not Exist")
     leg = session.legs.get(replaces.call_id)
-    if leg is None or not leg.endpoint_id:
+    if leg is None:
         return SipInviteResult(481, "Call/Transaction Does Not Exist")
-    return await prepare_sip_pickup(hass, invite, leg.endpoint_id, local_ip,
-                                  call_id=session.call_id, generation=session.generation, leg_id=leg.leg_id)
+    target, leg_id = leg.endpoint_id, leg.leg_id
+    if (session.owner == "ha_softphone" and session.route_kind == "direct"
+            and not session.metadata.get("bridge_dest_call_id")
+            and replaces.call_id == session.call_id):
+        # A direct browser call owns one SIP leg and a separate callee claim.
+        target = str(session.metadata.get("dest_endpoint_id") or session.metadata.get("target_endpoint_id") or "")
+        if (not target or target == session.metadata.get("source_endpoint_id")
+                or target not in session.endpoint_claims):
+            return SipInviteResult(481, "Call/Transaction Does Not Exist")
+        leg_id = leg.leg_id if leg.endpoint_id == target else ""
+    if not target:
+        return SipInviteResult(481, "Call/Transaction Does Not Exist")
+    return await prepare_sip_pickup(hass, invite, target, local_ip,
+                                  call_id=session.call_id, generation=session.generation, leg_id=leg_id)
 
 
 async def _prepare_replacement_locked(hass, invite, local_ip, previous):
@@ -155,7 +173,7 @@ async def _prepare_replacement_locked(hass, invite, local_ip, previous):
     from .bridge_media_updates import BridgeMediaUpdateBinder
     from .dtmf_events import attach_dtmf_event_bridge
     from .softphone_termination import async_terminate_sip_bridge_session
-    from .call_projection import publish_bridge_projection
+    from .call_projection import publish_bridge_projection, publish_media_route
     from .endpoint_registry import EndpointBusyError
 
     runtime = require_runtime_data(hass)
@@ -179,6 +197,11 @@ async def _prepare_replacement_locked(hass, invite, local_ip, previous):
     _source, destination_id = calls.bridge_for(old.call_id)
     client = calls.sip_client_for(destination_id)
     relay = calls.resource_for(old.call_id, "relay")
+    if client is None:
+        from .browser_replacement import prepare_browser_replacement
+        browser = await prepare_browser_replacement(hass, runtime, invite, local_ip, old, grant)
+        if browser is not None:
+            return browser
     if client is None or client.dialog is None or relay is None:
         grant.release()
         return SipInviteResult(488, "Not Acceptable Here")
@@ -292,8 +315,8 @@ async def _prepare_replacement_locked(hass, invite, local_ip, previous):
         watcher = asyncio.create_task(watch(), name=f"voip-bridge-destination-{destination_id}")
         try:
             with SessionHandoff(calls, old, new) as handoff:
-                handoff.preserve(client, "on_refer", "on_media_update", "on_info_dtmf")
-                handoff.preserve(relay, "on_dtmf", "on_dtmf_fallback")
+                handoff.preserve(client, "on_refer", "on_media_update", "on_connected_identity", "on_info_dtmf", "on_info_video")
+                handoff.preserve(relay, "on_dtmf", "on_info_dtmf", "on_dtmf_fallback", "on_media_route_changed")
                 calls.remove_leg(old.call_id, destination_id)
                 old.release_resource(f"relay:{old.call_id}", value=relay)
                 calls.forget_bridge_link(old.call_id)
@@ -317,6 +340,7 @@ async def _prepare_replacement_locked(hass, invite, local_ip, previous):
                                          callee=old.callee, client=client)
                 if not new.claim_answer(new.token, lambda: True):
                     raise RuntimeError("replacement answer ownership changed")
+                publish_media_route(hass, new.call_id, relay.media_route)
         except BaseException:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
@@ -332,4 +356,5 @@ async def _prepare_replacement_locked(hass, invite, local_ip, previous):
         if retired is not None:
             await asyncio.gather(retired, return_exceptions=True)
 
-    return SipInviteResult(200, "OK", answer_sdp=prepared.answer_sdp, commit=commit, rollback=rollback)
+    return SipInviteResult(200, "OK", answer_sdp=prepared.answer_sdp, commit=commit, rollback=rollback,
+                           media_contract=invite)

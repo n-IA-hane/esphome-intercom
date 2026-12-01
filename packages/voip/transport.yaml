@@ -1,3 +1,6 @@
+packages:
+  standard_phone_services: !include ../features/voip/phone_services.yaml
+
 # =============================================================================
 # VoIP phone SIP/RTP transport
 # =============================================================================
@@ -8,7 +11,7 @@
 # =============================================================================
 
 esphome:
-  min_version: 2026.10.0
+  min_version: 2026.11.0
 
 defaults:
   voip_transport: '${ voip_transport | default("udp") }'

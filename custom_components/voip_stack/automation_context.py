@@ -4,14 +4,20 @@ from __future__ import annotations
 
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+import logging
 from typing import Any
 from uuid import uuid4
 
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
+from .const import DOMAIN
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CallToken
+from .pbx_trace import trace_call
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -27,6 +33,31 @@ class CallExecution:
 current_execution: ContextVar[CallExecution | None] = ContextVar(
     "voip_call_execution", default=None
 )
+
+
+def call_action_actor(hass, call_id: str, *, logger: logging.Logger) -> str:
+    """Name only the current automation of this still-current triggering call."""
+    fallback = "Home Assistant action"
+    if not logger.isEnabledFor(logging.DEBUG):
+        return fallback
+    execution = current_execution.get()
+    if execution is None or not execution.active or execution.token.call_id != call_id:
+        return fallback
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers.trace import trace_id_get
+
+    trace = trace_id_get()
+    if trace is None:
+        return fallback
+    domain, separator, unique_id = trace[0].partition(".")
+    if domain != "automation" or not separator or unique_id in {"", "None"}:
+        return fallback
+    if not call_registry(hass).is_generation_current(call_id, execution.token.generation):
+        return fallback
+    entity_id = er.async_get(hass).async_get_entity_id("automation", "automation", unique_id)
+    state = hass.states.get(entity_id) if entity_id is not None else None
+    return f'Automation "{state.name}"' if state is not None else fallback
+
 
 CALL_ACTIONS = frozenset(
     {
@@ -46,6 +77,7 @@ CALL_ACTIONS = frozenset(
         "set_deadline",
         "cancel_deadline",
         "wait_for_dtmf",
+        "send_dtmf",
         "wait_unanswered",
         "send_to_voicemail",
     }
@@ -54,7 +86,7 @@ CALL_ACTIONS = frozenset(
 
 def _bind_outgoing_action(call: ServiceCall) -> ServiceCall:
     """Resolve from existing session owners, never a global preferred phone."""
-    if call.service not in {"tts_say", "play_media", "hangup", "forward", "wait_for_dtmf", "send_to_voicemail"}:
+    if call.service not in {"tts_say", "play_media", "hangup", "forward", "wait_for_dtmf", "send_dtmf", "send_to_voicemail"}:
         return call
     if call.data.get("call_id") or call.data.get("device_id"):
         return call
@@ -66,6 +98,10 @@ def _bind_outgoing_action(call: ServiceCall) -> ServiceCall:
         and application.session.live
     ]
     if not matches:
+        if call.service == "send_dtmf":
+            # Retain the existing preferred-phone action outside an outgoing
+            # application execution; never choose another automation's call.
+            return call
         raise ServiceValidationError(
             "This execution has no outgoing Automation call. Call first, or select a phone or call explicitly"
         )
@@ -90,6 +126,11 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
     if call.service not in CALL_ACTIONS:
         return call
     if execution is None:
+        if call.service == "forward" and call.data.get("use_collected_digits"):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="collected_input_requires_call",
+            )
         return _bind_outgoing_action(call)
     if execution.snapshot.get("automation_control") == "observed" and call.service in {
         "forward",
@@ -100,6 +141,7 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
         "tts_say",
         "play_media",
         "wait_for_dtmf",
+        "send_dtmf",
         "wait_unanswered",
         "send_to_voicemail",
         "route",
@@ -136,6 +178,22 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
             )
     data = dict(call.data)
     data["call_id"] = execution.token.call_id
+    if call.service == "forward" and data.pop("use_collected_digits", False):
+        if data.get("destination"):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="forward_destination_conflict",
+            )
+        result = execution.dtmf_result
+        digits = result.get("digits") if isinstance(result, dict) else None
+        if (not isinstance(digits, str) or not 1 <= len(digits) <= 32
+                or any(digit not in "0123456789*#ABCD" for digit in digits)
+                or result.get("status") not in {"received", "timeout"}):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="collected_input_unavailable",
+            )
+        data["destination"] = digits
     if call.service == "pickup":
         if not data.get("target_device_id") and not data.get("slot"):
             data["target_device_id"] = str(execution.snapshot.get("device_id") or execution.snapshot.get("endpoint_id") or "")
@@ -156,13 +214,21 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
         device_id = execution.snapshot.get("device_id")
         if device_id:
             data["device_id"] = device_id
-    if call.service in {"tts_say", "play_media", "forward", "hangup", "wait_for_dtmf", "wait_unanswered", "send_to_voicemail", "park", "pickup", "start_recording", "stop_recording"}:
+    if call.service in {"tts_say", "play_media", "forward", "hangup", "wait_for_dtmf", "send_dtmf", "wait_unanswered", "send_to_voicemail", "park", "pickup", "start_recording", "stop_recording"}:
         expected = data.get("expected_generation")
         if expected is not None and expected != execution.token.generation:
             raise ServiceValidationError(
                 "The selected call generation is no longer current"
             )
         data["expected_generation"] = execution.token.generation
+    if (call.service == "forward" and _LOGGER.isEnabledFor(logging.DEBUG)
+            and registry.artifact_for(execution.token.call_id, "pending_route") is None):
+        trace_call(
+            _LOGGER, execution.token.call_id,
+            "%s requests forwarding to %s; context=%s",
+            call_action_actor(call.hass, execution.token.call_id, logger=_LOGGER),
+            data.get("destination") or "not specified", call.context.id,
+        )
     return ServiceCall(
         call.hass,
         call.domain,

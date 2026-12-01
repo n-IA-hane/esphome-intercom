@@ -1,10 +1,12 @@
 """RFC 4235 full-state documents derived from the existing call registry."""
 
 from dataclasses import dataclass
+from hashlib import sha256
 import re
 from xml.etree import ElementTree
 
 from .core import sip
+from .counterpart_display import counterpart_display
 from .endpoint_session import LegPhase
 
 
@@ -47,8 +49,8 @@ def subscription_filter(event_header):
     return tuple(values.get(key, "") for key in ("call-id", "to-tag", "from-tag"))
 
 
-def snapshot_all(runtime):
-    """Project all call legs once; the registry remains the sole state owner."""
+def _snapshot(runtime, selected_endpoint_id=None):
+    """Project current legs, optionally limiting DTO assembly to one endpoint."""
     calls = runtime.sip
     if calls is None:
         return {}
@@ -67,16 +69,26 @@ def snapshot_all(runtime):
         "transferring": "confirmed",
     }
     for session in tuple(calls.sessions.values()):
+        pending_source = calls.resource_for(session.call_id, "owned_sip_source")
+        if pending_source is not None and (pending_source.adopted
+                or pending_source.session is not session
+                or pending_source.generation != session.generation):
+            pending_source = None
         legs = {}
         for leg in session.legs.values():
             if leg.endpoint_id and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}:
                 legs.setdefault(leg.endpoint_id, []).append(leg)
+        endpoint_ids = session.endpoint_claims.keys() | legs.keys()
+        if selected_endpoint_id is not None:
+            if selected_endpoint_id not in endpoint_ids:
+                continue
+            endpoint_ids = (selected_endpoint_id,)
         retired = {
             resource.value.endpoint_id
             for resource in session.resources
             if resource.name.startswith("retired_destination:")
         }
-        for endpoint_id in session.endpoint_claims.keys() | legs.keys():
+        for endpoint_id in endpoint_ids:
             source = endpoint_id == session.metadata.get("source_endpoint_id")
             matching = legs.get(endpoint_id, ())
             endpoint = runtime.endpoints.get(endpoint_id)
@@ -85,17 +97,42 @@ def snapshot_all(runtime):
             if not matching and endpoint_id in retired:
                 continue
             peer_id = str(
-                session.metadata.get(
-                    "dest_endpoint_id" if source else "source_endpoint_id"
-                )
+                ((session.metadata.get("dest_endpoint_id")
+                  or session.metadata.get("target_endpoint_id"))
+                 if source
+                 else session.metadata.get("source_endpoint_id"))
                 or ""
             )
+            if pending_source is not None:
+                # Destination preparation keeps the original card/SIP pair
+                # alive until adoption. Read that existing owner, rather than
+                # mistaking the requested target for the connected party.
+                peer_id = (pending_source.endpoint_id
+                           if endpoint_id == pending_source.peer_endpoint_id
+                           else pending_source.peer_endpoint_id)
             peer = runtime.endpoints.get(peer_id) if peer_id else None
-            peer_name = str(
-                (session.metadata.get("connected_party") or session.callee)
-                if source
-                else session.caller
+            peer_name = counterpart_display(
+                session.metadata.get("connected_party") if source else session.caller,
+                fallback=session.callee if source else session.caller,
+                endpoint=peer,
+                directory=runtime.directory,
+                updated=bool(source and session.metadata.get("connected_uri")),
+                display_name=session.metadata.get("connected_display_name" if source else "caller_name", ""),
             )
+            if pending_source is not None and peer is not None:
+                peer_name = peer.name
+            if (source and peer is not None and calls.resource_for(
+                    session.call_id, f"browser_transfer_owner:{peer_id}") is not None):
+                # The adopted browser is the opposite owner. The retained UAC
+                # still carries the earlier connected-party display from its
+                # unchanged SIP dialog, which described this source itself.
+                peer_name = peer.name
+            if source and session.owner == "parking":
+                application = calls.resource_for(session.call_id, "parking")
+                if application is not None and application.session is session:
+                    # The SIP URI still describes the original dialog; the
+                    # current opposite party is its owned parking application.
+                    peer_id, peer, peer_name = "", None, application.contact.display_name
             for leg in matching or (None,):
                 wire_id = (
                     leg.sip_call_id
@@ -105,15 +142,26 @@ def snapshot_all(runtime):
                     else str(session.metadata.get("bridge_dest_call_id") or "")
                 )
                 client = calls.sip_client_for(wire_id)
+                retained = (pending_source is not None
+                            and endpoint_id == pending_source.peer_endpoint_id)
+                if retained:
+                    wire_id = (pending_source.client.dialog_ids.call_id
+                               if pending_source.client is not None else session.call_id)
+                    client = pending_source.client
+                if (client is None and not source and session.owner == "ha_softphone"
+                        and session.route_kind == "direct"
+                        and not session.metadata.get("bridge_dest_call_id")
+                        and endpoint_id == (session.metadata.get("dest_endpoint_id")
+                                            or session.metadata.get("target_endpoint_id"))
+                        and endpoint_id in session.endpoint_claims):
+                    # A direct browser call owns one UAC leg under the session
+                    # ID, rather than a separate bridge destination dialog.
+                    direct = calls.sip_client_for(session.call_id)
+                    direct_key = getattr(direct, "dialog_ids", None)
+                    if direct_key is not None and direct_key.call_id == session.call_id:
+                        client, wire_id = direct, session.call_id
                 key = getattr(client, "dialog_ids", None)
                 contract = getattr(client, "dialog", None)
-                local_uri = remote_uri = local_target = remote_target = ""
-                if contract is not None:
-                    local_uri = str(getattr(contract, "local_uri", "") or "")
-                    remote_uri = str(getattr(contract, "remote_uri", "") or "")
-                    remote_target = str(
-                        getattr(contract, "remote_target_uri", "") or remote_uri
-                    )
                 early = getattr(client, "early_dialogs", {})
                 if (
                     key is not None
@@ -122,7 +170,21 @@ def snapshot_all(runtime):
                 ):
                     from .core.sip_dialog import DialogKey
 
-                    key = DialogKey(key.call_id, key.local_tag, next(iter(early)))
+                    remote_tag = next(iter(early))
+                    key = DialogKey(key.call_id, key.local_tag, remote_tag)
+                    contract = early[remote_tag]
+                local_uri = remote_uri = remote_target = ""
+                local_target = str(getattr(client, "_pending_contact_uri", "")
+                                   or getattr(client, "local_contact_uri", "") or "")
+                if contract is not None:
+                    local_uri = str(getattr(contract, "local_uri", "") or "")
+                    remote_uri = str(getattr(contract, "remote_uri", "") or "")
+                    remote_target = str(getattr(contract, "remote_target_uri", "") or remote_uri)
+                elif client is not None:
+                    # These are the actual strings sent in the existing
+                    # INVITE, without inventing a media contract or peer Contact.
+                    local_uri = str(getattr(client, "_pending_local_uri", "") or "")
+                    remote_uri = str(getattr(client, "_pending_remote_uri", "") or "")
                 if key is None and manager is not None:
                     key = manager.dialog_key(wire_id)
                     if key is not None:
@@ -137,8 +199,15 @@ def snapshot_all(runtime):
                 if not browser:
                     local_tag, remote_tag = remote_tag, local_tag
                     local_uri, remote_uri = remote_uri, local_uri
-                    local_target, remote_target = remote_target, ""
+                    local_target, remote_target = remote_target, local_target
                 state = leg.state if leg is not None else session.state
+                if retained and leg is None and contract is not None:
+                    state = "in_call"
+                has_dialog_key = bool(key is not None and getattr(key, "call_id", "")
+                                      and local_tag and remote_tag)
+                if leg is None and not source and contract is None and not has_dialog_key:
+                    # A reservation has neither a delivered leg nor received SIP dialog tags.
+                    continue
                 audio_direction = getattr(
                     contract,
                     "local_audio_direction" if browser else "remote_audio_direction",
@@ -209,6 +278,8 @@ def snapshot_all(runtime):
     lot = calls.component("parking")
     if lot is not None:
         for slot, parked in lot.calls.items():
+            if selected_endpoint_id is not None and selected_endpoint_id != "parking:" + slot:
+                continue
             if parked.session.live:
                 session = parked.session
                 result["parking:" + slot] = [
@@ -225,6 +296,11 @@ def snapshot_all(runtime):
     return {endpoint: tuple(states) for endpoint, states in result.items()}
 
 
+def snapshot_all(runtime):
+    """Project all call legs once; the registry remains the sole state owner."""
+    return _snapshot(runtime)
+
+
 def filter_dialogs(states, match=("", "", "")):
     return tuple(
         item
@@ -239,7 +315,7 @@ def filter_dialogs(states, match=("", "", "")):
 
 
 def snapshot(runtime, endpoint_id, match=("", "", "")):
-    return filter_dialogs(snapshot_all(runtime).get(endpoint_id, ()), match)
+    return filter_dialogs(_snapshot(runtime, endpoint_id).get(endpoint_id, ()), match)
 
 
 def document(entity, version, states):
@@ -253,7 +329,7 @@ def document(entity, version, states):
         },
     )
     for item in states:
-        attributes = {"id": item.identity, "direction": item.direction}
+        attributes = {"id": sha256(item.identity.encode("utf-8")).hexdigest(), "direction": item.direction}
         for key, value in (
             ("call-id", item.call_id),
             ("local-tag", item.local_tag),
@@ -278,7 +354,9 @@ def document(entity, version, states):
         if not remote_uri and item.peer_user:
             from dataclasses import replace
 
-            remote_uri = str(replace(sip.parse_sip_uri(entity), user=item.peer_user))
+            address = sip.parse_sip_uri(entity)
+            remote_uri = str(replace(address, user=item.peer_user,
+                params=tuple((key, value) for key, value in address.params if key.casefold() != "gr")))
         if remote_uri or item.remote_target:
             remote = ElementTree.SubElement(dialog, "remote")
             if remote_uri:

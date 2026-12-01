@@ -7,15 +7,16 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .phone_config import update_phone_policy
 from .phone_policy import DestinationKind, PhoneDestination
-from .runtime_data import endpoint_directory
-from .service_endpoints import async_require_phone_service_control
+from .runtime_data import endpoint_directory, runtime_data
+from .service_endpoints import async_require_phone_service_control, resolve_public_phone, resolve_service_phone
 from .store import config_entry
 
 
 async def async_set_phone_settings(call: ServiceCall) -> None:
     """Change future-call defaults without taking control of an active call."""
     registry = endpoint_directory(call.hass)
-    endpoint = registry.by_device_id(call.data["device_id"])
+    directory = getattr(runtime_data(call.hass), "directory", None)
+    endpoint = resolve_service_phone(registry, call.data["device_id"], hass=call.hass)
     if endpoint is None:
         raise ServiceValidationError("Select an existing VoIP phone")
     await async_require_phone_service_control(call.hass, call, endpoint=endpoint)
@@ -35,24 +36,23 @@ async def async_set_phone_settings(call: ServiceCall) -> None:
         if field not in call.data:
             continue
         target = str(call.data[field]).strip()
-        destination = registry.resolve(target) if target else None
+        destination = resolve_public_phone(registry, target, directory=directory) if target else None
         if destination is not None:
             if destination.endpoint_id == endpoint.endpoint_id:
                 raise ServiceValidationError("A phone cannot forward to itself")
             target = destination.endpoint_id
         updates[slot] = PhoneDestination(DestinationKind.CONTACT, target) if target else None
     if "ringing_timeout" in call.data:
-        timeout = float(call.data["ringing_timeout"])
-        updates["ringing_timeout"] = timeout or None
-    if call.data.get("ringing_timeout") == 0:
-        updates["no_answer"] = None
-    elif "no_answer_action" in call.data:
-        if call.data["no_answer_action"] == "hangup":
+        updates["ringing_timeout"] = call.data["ringing_timeout"]
+    if "no_answer_action" in call.data:
+        if call.data["no_answer_action"] == "none":
+            updates["no_answer"] = None
+        elif call.data["no_answer_action"] == "hangup":
             updates["no_answer"] = PhoneDestination(DestinationKind.HANGUP)
         elif call.data["no_answer_action"] == "voicemail":
             from .mailbox import mailbox_settings
             target = str(call.data.get("no_answer_to") or "").strip()
-            destination = (registry.by_device_id(target) or registry.resolve(target)) if target else endpoint
+            destination = resolve_public_phone(registry, target, directory=directory) if target else endpoint
             if destination is None or not mailbox_settings(call.hass, destination.endpoint_id).get("enabled"):
                 raise ServiceValidationError("Enable voicemail for the destination phone first")
             updates["no_answer"] = PhoneDestination(DestinationKind.VOICEMAIL, destination.endpoint_id)
@@ -60,7 +60,7 @@ async def async_set_phone_settings(call: ServiceCall) -> None:
             target = str(call.data.get("no_answer_to") or "").strip()
             if not target:
                 raise ServiceValidationError("Select a no-answer destination")
-            destination = registry.resolve(target)
+            destination = resolve_public_phone(registry, target, directory=directory)
             if destination is not None:
                 if destination.endpoint_id == endpoint.endpoint_id:
                     raise ServiceValidationError("A phone cannot forward to itself")
@@ -75,7 +75,9 @@ async def async_set_phone_settings(call: ServiceCall) -> None:
     visited = {endpoint.endpoint_id}
     current = policy.always
     while current is not None and current.kind is DestinationKind.CONTACT:
-        target = registry.resolve(current.target)
+        target = registry.resolve(current.target, namespace="endpoint_id")
+        if target is None:
+            target = resolve_public_phone(registry, current.target, directory=directory)
         if target is None:
             break
         if target.endpoint_id in visited:
@@ -84,6 +86,6 @@ async def async_set_phone_settings(call: ServiceCall) -> None:
         current = target.policy.always
     update_phone_policy(call.hass, entry, endpoint, policy)
     # Use the established ESPHome API delivery path, including remote devices.
-    from . import _refresh_and_push_phonebook
+    from . import _refresh_directory
 
-    await _refresh_and_push_phonebook(call.hass)
+    await _refresh_directory(call.hass)

@@ -26,7 +26,7 @@ import time
 from typing import Any
 import urllib.error
 import urllib.request
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 try:
     from aioesphomeapi import APIClient, LogLevel
@@ -44,9 +44,15 @@ except (
     websockets = None
 
 
+try:
+    from tools.qualification_paths import configured_path
+except ModuleNotFoundError:
+    from qualification_paths import configured_path
+
+
 DEFAULT_HA_URL = os.environ.get("HA_URL", "http://127.0.0.1:18123").rstrip("/")
-DEFAULT_TOKEN_FILE = Path("/home/codex/.secrets/esphome-intercom/ha_token_codex")
-DEFAULT_AUTH_FILE = Path("/home/codex/.secrets/esphome-intercom/ha_home_auth.json")
+DEFAULT_TOKEN_FILE = configured_path("HA_TOKEN_FILE")
+DEFAULT_AUTH_FILE = configured_path("HA_AUTH_FILE")
 OUT = Path("test_captures/live_voip_qualification")
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -90,21 +96,21 @@ def qualification_token(args: argparse.Namespace) -> str:
     """Load a live-test token without persisting a refreshed credential."""
     if args.token:
         return str(args.token).strip()
-    if args.auth_file.is_file():
+    if args.auth_file is not None and args.auth_file.is_file():
         return _refresh_ha_token(args.auth_file)
+    if args.token_file is not None:
+        return args.token_file.read_text(encoding="utf-8").strip()
     helper_path = (
         Path(__file__).resolve().parents[1] / "tools/ha_playwright_auth.py"
     )
     if not helper_path.is_file():
-        return args.token_file.read_text(encoding="utf-8").strip()
+        raise RuntimeError("set --token-file / HA_TOKEN_FILE or configure browser authentication")
     spec = importlib.util.spec_from_file_location(
         "_voip_live_ha_auth",
         helper_path,
     )
     if spec is None or spec.loader is None:
-        if args.auth_file.is_file():
-            return _refresh_ha_token(args.auth_file)
-        return args.token_file.read_text(encoding="utf-8").strip()
+        raise RuntimeError("cannot load browser authentication helper")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return str(module.ha_token()).strip()
@@ -218,6 +224,11 @@ class HaRest:
     async def state(self, entity_id: str) -> dict[str, Any]:
         return await asyncio.to_thread(self._request, "GET", f"/api/states/{entity_id}")
 
+    async def diagnostics(self, entry_id: str) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._request, "GET", "/api/diagnostics/config_entry/" + quote(entry_id, safe="")
+        )
+
     async def service(
         self, domain: str, service: str, data: dict[str, Any] | None = None
     ) -> Any:
@@ -227,9 +238,11 @@ class HaRest:
 
 
 class HaWs:
-    def __init__(self, base_url: str, token: str, *, insecure: bool = False) -> None:
+    def __init__(self, base_url: str, token: str, *, insecure: bool = False,
+                 device_id: str = "") -> None:
         self.base_url = normalize_ha_url(base_url)
         self.token = token
+        self.device_id = device_id
         self.ssl_context = ha_ssl_context(self.base_url, insecure=insecure)
         self.ws: Any = None
         self._next_id = 1
@@ -284,7 +297,8 @@ class HaWs:
         raise AssertionError(f"HA websocket command timed out: {msg}")
 
     async def softphone_state(self) -> dict[str, Any]:
-        msg = await self.command({"type": "voip_stack/ha_softphone_state"})
+        msg = await self.command({"type": "voip_stack/ha_softphone_state",
+                                  **({"device_id": self.device_id} if self.device_id else {})})
         return dict(msg.get("result") or {})
 
     async def drain_events(self, seconds: float) -> None:
@@ -303,13 +317,14 @@ class HaWs:
 
 
 class EspApi:
-    def __init__(self, spec: EspDevice, *, capture_info_logs: bool = False) -> None:
+    def __init__(self, spec: EspDevice, *, capture_info_logs: bool = False, state_observer=None) -> None:
         if APIClient is None:
             raise RuntimeError(
                 "aioesphomeapi is required to run live ESP qualification"
             )
         self.spec = spec
         self.capture_info_logs = capture_info_logs
+        self.state_observer = state_observer
         self.client = APIClient(spec.host, spec.port, spec.password)
         self.entities: dict[str, Any] = {}
         self.services: dict[str, Any] = {}
@@ -375,6 +390,8 @@ class EspApi:
         if value is None:
             value = getattr(state, "value", None)
         self.values[object_id] = value
+        if self.state_observer is not None:
+            self.state_observer(object_id, value)
         self._updates.set()
 
     async def service(self, name: str, data: dict[str, Any] | None = None) -> None:

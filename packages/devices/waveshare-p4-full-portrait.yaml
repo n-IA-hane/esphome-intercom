@@ -1,6 +1,6 @@
 # Device wiring and consumer parameters. Shared feature modules own lifecycle and controls.
 defaults:
-  afe_mode_options: ${ afe_mode_options | default(["fd_low_cost", "fd_high_perf"]) }
+  afe_mode_options: ${ afe_mode_options | default(["sr_low_cost", "sr_high_perf"]) }
   firmware_processing_modes: ${afe_mode_options}
   _p4_diagnostics: !include '../diagnostics/native_no_wifi_signal.yaml'
 substitutions:
@@ -12,7 +12,9 @@ substitutions:
   firmware_voice_binding:
     voice_assistant:
       id: va
-      microphone: mic_afe
+      microphone:
+        microphone: mic_afe
+        gain_factor: 1
       media_player: speaker_media_player
       noise_suppression_level: 0
       auto_gain: 0dBFS
@@ -20,53 +22,56 @@ substitutions:
   firmware_wake_word_binding:
     micro_wake_word:
       id: mww
-      microphone: mic_afe
+      microphone:
+        microphone: mic_afe
+        gain_factor: 1
       stop_after_detection: false
       models:
       - model: alexa
   firmware_voip_binding:
     voip_stack:
-      use_ha_as_first_contact: true
+      initial_contact: ${ voip_initial_contact | default('') }
+      calling_timeout: ${ voip_calling_timeout | default('120s') }
       id: phone
       task_stacks_in_psram: true
       buffers_in_psram: false
       audio:
-        tx:
-          sample_rate: 16000
-          pcm_format: s16le
-          channels: 1
-          frame_ms: 10
-        tx_formats:
-        - sample_rate: 16000
-          pcm_format: s16le
-          channels: 1
-          frame_ms: 16
-        rx:
-          sample_rate: 48000
-          pcm_format: s16le
-          channels: 1
-          frame_ms: 10
-        rx_formats:
-        - sample_rate: 16000
-          pcm_format: s16le
-          channels: 1
-          frame_ms: 10
-        - sample_rate: 32000
-          pcm_format: s16le
-          channels: 1
-          frame_ms: 16
-        - sample_rate: 16000
-          pcm_format: s16le
-          channels: 1
-          frame_ms: 16
-        - sample_rate: 16000
-          pcm_format: s16le
-          channels: 1
-          frame_ms: 32
+        codecs:
+          - codec: pcm
+            tx:
+              # Prefer 16 kHz / 20 ms TX (50 packets/s); keep 10 ms as a compatible alternative.
+              - sample_rate: 16000
+                pcm_format: s16le
+                channels: 1
+                frame_ms: 20
+              - sample_rate: 16000
+                pcm_format: s16le
+                channels: 1
+                frame_ms: 10
+              - sample_rate: 48000
+                pcm_format: s16le
+                channels: 1
+                frame_ms: 10
+            rx:
+              # 16 kHz alternatives allow compatible PCM peers without unnecessary transcoding.
+              - sample_rate: 48000
+                pcm_format: s16le
+                channels: 1
+                frame_ms: 10
+              - sample_rate: 48000
+                pcm_format: s16le
+                channels: 1
+                frame_ms: 20
+              - sample_rate: 16000
+                pcm_format: s16le
+                channels: 1
+                frame_ms: 20
+              - sample_rate: 16000
+                pcm_format: s16le
+                channels: 1
+                frame_ms: 10
       microphone: mic_afe
       speaker: voip_speaker_input
-      delete_contact_missing_from:
-        updates_number: 1
     speaker:
     - id: !extend 'voip_speaker_input'
       task_stack_in_psram: true
@@ -91,8 +96,19 @@ substitutions:
     packages:
       button: !include '../features/controls/primary_button.yaml'
       processing: !include '../features/audio_controls/afe_mode.yaml'
-  afe_initial_mode: fd_high_perf
+  afe_initial_mode: sr_high_perf
   afe_mode_restore_value: false
+  # Early UI capability map mirrors the selected control packages below.
+  # This selects views only; Number defaults and DSP calibration stay with their owners.
+  settings_input_gain_id: microphone_pga
+  settings_reference_gain_id: reference_pga
+  settings_microphone_gain_id: ${ 'mic_gain' if 'voice' not in firmware_features else '' }
+  settings_voip_gain_id: ${ 'voip_tx_gain' if 'voip' in firmware_features and (voip_tx_gain_enabled | default('voice' in firmware_features) | string | lower) == 'true' else '' }
+  settings_aec_switch_id: aec_switch
+  settings_processing_mode_id: aec_mode_select
+  settings_ns_switch_id: ''
+  settings_agc_switch_id: ''
+  settings_vad_switch_id: vad_switch
 packages:
   feature_validation: !include ../profiles/feature_validation.yaml
   hardware: !include '../board/waveshare-p4-full-portrait.yaml'

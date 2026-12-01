@@ -76,6 +76,17 @@ class _EndpointRegistryStub:
 
 
 class CallRegistryEventContextTest(unittest.TestCase):
+    def test_debug_call_trace_names_parties_once_and_keeps_one_line(self) -> None:
+        registry = _registry()
+        with self.assertLogs(pbx_runtime._LOGGER, level="DEBUG") as events:
+            for state in ("calling", "calling", "in_call"):
+                registry.upsert("call123", state=state, caller="Test",
+                                callee="sip:430:private@pbx.invalid")
+        self.assertEqual([item.getMessage() for item in events.records], [
+            "PBX | Test to 430: calling [call_id=call123]",
+            "PBX | Test to 430: in call [call_id=call123]",
+        ])
+
     def test_physical_observation_is_adopted_by_materialised_call(self) -> None:
         registry = _registry()
         _observed_event_fields(registry, "physical:esp", "calling")
@@ -266,42 +277,49 @@ class CallRegistryEventContextTest(unittest.TestCase):
         )
 
     def test_snapshot_exposes_every_owned_runtime_resource(self) -> None:
-        registry = _registry()
-        registry.bind_endpoint_registry(_EndpointRegistryStub())
-        registry.upsert("call-1", state="in_call", owner="bridge")
-        registry.add_leg("call-1", "source", role="caller", state="in_call")
-        registry.add_leg("call-1", "destination", role="callee", state="in_call")
-        registry.set_pending_route("call-1", {})
-        registry.set_pending_invite("call-1", object())
-        registry.attach_media("call-1", {}, provisional=True)
-        registry.attach_media("call-1", {})
-        registry.attach_sip_client("call-1", "destination", object())
-        watcher = mock.Mock()
-        registry.attach_client_watcher("destination", watcher)
-        registry.attach_relay("call-1", object())
-        registry.set_bridge_link("call-1", "destination")
-        registry.claim_endpoint("call-1", "office", role="source")
-        registry.claim_endpoint("call-1", "kitchen", role="destination")
+        async def exercise() -> None:
+            registry = _registry()
+            registry.bind_endpoint_registry(_EndpointRegistryStub())
+            registry.upsert("call-1", state="in_call", owner="bridge")
+            registry.add_leg("call-1", "source", role="caller", state="in_call")
+            registry.add_leg("call-1", "destination", role="callee", state="in_call")
+            registry.set_pending_route("call-1", {})
+            registry.set_pending_invite("call-1", object())
+            registry.attach_media("call-1", {}, provisional=True)
+            registry.attach_media("call-1", {})
+            registry.attach_sip_client("call-1", "destination", object())
+            watcher = asyncio.create_task(asyncio.Event().wait())
+            registry.attach_client_watcher("destination", watcher)
+            try:
+                registry.attach_relay("call-1", object())
+                registry.set_bridge_link("call-1", "destination")
+                registry.claim_endpoint("call-1", "office", role="source")
+                registry.claim_endpoint("call-1", "kitchen", role="destination")
 
-        self.assertEqual(
-            registry.snapshot()["resource_counts"],
-            {
-                "sessions": 1,
-                "legs": 2,
-                "pending_routes": 1,
-                "pending_invites": 1,
-                "preanswered": 1,
-                "softphone_media": 1,
-                "sip_clients": 1,
-                "client_watchers": 1,
-                "relays": 1,
-                "bridges": 1,
-                "endpoint_claims": 2,
-            },
-        )
+                self.assertEqual(
+                    registry.snapshot()["resource_counts"],
+                    {
+                        "sessions": 1,
+                        "legs": 2,
+                        "pending_routes": 1,
+                        "pending_invites": 1,
+                        "preanswered": 1,
+                        "softphone_media": 1,
+                        "sip_clients": 1,
+                        "client_watchers": 1,
+                        "relays": 1,
+                        "bridges": 1,
+                        "endpoint_claims": 2,
+                    },
+                )
 
-        with self.assertRaisesRegex(RuntimeError, "before PBX shutdown"):
-            registry.clear_runtime()
+                with self.assertRaisesRegex(RuntimeError, "before PBX shutdown"):
+                    registry.clear_runtime()
+            finally:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+
+        asyncio.run(exercise())
 
     def test_only_one_terminal_observer_owns_teardown(self) -> None:
         registry = _registry()
@@ -441,6 +459,25 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
         self.assertEqual(ended["duration_seconds"], 45)
 
+    def test_connection_clock_survives_hold_and_resume(self) -> None:
+        registry = _registry()
+        first = registry.upsert("shared", state="ringing", owner="bridge")
+        self.assertEqual(first.event_context.connected_at_epoch, 0.0)
+
+        with mock.patch(
+            "custom_components.voip_stack.call_registry.time.monotonic",
+            return_value=100.0,
+        ), mock.patch(
+            "custom_components.voip_stack.call_registry.time.time",
+            return_value=1_795_314_700.0,
+        ) as wall_clock:
+            registry.upsert("shared", state="in_call")
+            for state in ("held", "in_call", "in_call"):
+                registry.upsert("shared", state=state)
+                self.assertEqual(first.event_context.connected_at, 100.0)
+                self.assertEqual(first.event_context.connected_at_epoch, 1_795_314_700.0)
+            self.assertEqual(wall_clock.call_count, 1)
+
     def test_terminal_duration_is_frozen_and_resets_for_reused_physical_id(
         self,
     ) -> None:
@@ -449,17 +486,26 @@ class CallRegistryEventContextTest(unittest.TestCase):
         with mock.patch(
             "custom_components.voip_stack.call_registry.time.monotonic",
             side_effect=(100.0, 145.4, 200.0, 207.2),
+        ), mock.patch(
+            "custom_components.voip_stack.call_registry.time.time",
+            side_effect=(1_795_314_700.0, 1_795_314_800.0),
         ):
             _observed_event_fields(registry, "physical:esp", "in_call")
+            original_context = registry.event_context("physical:esp")
             first = _observed_event_fields(registry, "physical:esp", "idle")
             duplicate = _observed_event_fields(registry, "physical:esp", "idle")
             _observed_event_fields(registry, "physical:esp", "ringing")
+            current_context = registry.event_context("physical:esp")
+            self.assertEqual(current_context.connected_at_epoch, 0.0)
             _observed_event_fields(registry, "physical:esp", "in_call")
             second = _observed_event_fields(registry, "physical:esp", "idle")
 
         self.assertEqual(first["duration_seconds"], 45)
         self.assertEqual(duplicate["duration_seconds"], 45)
         self.assertEqual(second["duration_seconds"], 7)
+        self.assertIsNot(original_context, current_context)
+        self.assertEqual(original_context.connected_at_epoch, 1_795_314_700.0)
+        self.assertEqual(current_context.connected_at_epoch, 1_795_314_800.0)
 
     def test_terminal_summary_claim_is_once_per_lifecycle(self) -> None:
         registry = _registry()

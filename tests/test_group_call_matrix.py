@@ -10,6 +10,7 @@ import types
 import unittest
 from unittest.mock import patch, Mock
 from pathlib import Path
+from uuid import uuid4
 
 from tests.support.voip_matrix import (
     BUSY,
@@ -28,7 +29,8 @@ from tests.support.voip_matrix import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PKG_NAME = "custom_components.voip_stack"
+# Legacy adapters belong to this matrix only, never the shared integration cache.
+PKG_NAME = "voip_stack_group_matrix_test"
 PKG_DIR = ROOT / "custom_components" / "voip_stack"
 
 
@@ -44,6 +46,11 @@ class _FakeServiceValidationError(ValueError):
         self.details = kwargs
 
 
+class _FakeContext:
+    def __init__(self) -> None:
+        self.id = uuid4().hex
+
+
 def _install_ha_fakes() -> None:
     if "homeassistant" not in sys.modules:
         ha_pkg = types.ModuleType("homeassistant")
@@ -55,6 +62,32 @@ def _install_ha_fakes() -> None:
         core.ServiceCall = object
         core.callback = lambda fn: fn
         sys.modules["homeassistant.core"] = core
+    core = sys.modules["homeassistant.core"]
+    core.HomeAssistant = getattr(core, "HomeAssistant", object)
+    core.ServiceCall = getattr(core, "ServiceCall", object)
+    core.callback = getattr(core, "callback", lambda fn: fn)
+    core.Context = getattr(core, "Context", _FakeContext)
+    if "homeassistant.helpers" not in sys.modules:
+        helpers = types.ModuleType("homeassistant.helpers")
+        helpers.__path__ = []
+        sys.modules["homeassistant.helpers"] = helpers
+    if "homeassistant.helpers.entity_registry" not in sys.modules:
+        entity_registry = types.ModuleType("homeassistant.helpers.entity_registry")
+        # This model has no registered PBX entity. Exercise the real lookup's
+        # empty result rather than bypassing terminal publication in production.
+        entity_registry.async_get = lambda _hass: types.SimpleNamespace(
+            async_get_entity_id=lambda *_args: None)
+        sys.modules["homeassistant.helpers.entity_registry"] = entity_registry
+    if "homeassistant.helpers.device_registry" not in sys.modules:
+        device_registry = types.ModuleType("homeassistant.helpers.device_registry")
+        # The isolated model has no native HA devices, just as it has no HA
+        # entities. Keep the real identity adapter's empty lookup boundary.
+        device_registry.async_get = lambda _hass: types.SimpleNamespace(
+            devices={}, async_get=lambda _identity: None,
+            async_get_device=lambda **_kwargs: None)
+        device_registry.async_entries_for_config_entry = lambda *_args: ()
+        device_registry.CONNECTION_NETWORK_MAC = "mac"
+        sys.modules["homeassistant.helpers.device_registry"] = device_registry
     if "homeassistant.config_entries" not in sys.modules:
         config_entries = types.ModuleType("homeassistant.config_entries")
         config_entries.ConfigEntry = object
@@ -105,10 +138,6 @@ def _install_ha_fakes() -> None:
 
 def _load_module(name: str):
     _install_ha_fakes()
-    if "custom_components" not in sys.modules:
-        root_pkg = types.ModuleType("custom_components")
-        root_pkg.__path__ = [str(ROOT / "custom_components")]
-        sys.modules["custom_components"] = root_pkg
     if PKG_NAME not in sys.modules:
         pkg = types.ModuleType(PKG_NAME)
         pkg.__path__ = [str(PKG_DIR)]
@@ -135,6 +164,8 @@ groups = _load_module("groups")
 router = _load_module("router")
 endpoint_routing = _load_module("endpoint_routing")
 websocket_api = _load_module("websocket_api")
+browser_phone_projection = _load_module("browser_phone_projection")
+browser_phone_runtime = _load_module("browser_phone_runtime")
 call_projection = _load_module("call_projection")
 fsm = _load_module("fsm")
 const = _load_module("const")
@@ -143,6 +174,7 @@ route_decisions = _load_module("route_decisions")
 runtime_data_module = _load_module("runtime_data")
 endpoint_registry_module = _load_module("endpoint_registry")
 endpoint_lifecycle_module = _load_module("endpoint_lifecycle")
+phone_directory_module = _load_module("phone_directory")
 
 
 class _FakeConfig:
@@ -167,10 +199,12 @@ class _FakeHass:
         self.config_entries = types.SimpleNamespace(async_entries=lambda _domain: [])
         self.data: dict = {const.DOMAIN: {}}
         self.runtime = types.SimpleNamespace(
+            transport_config=_load_module("duration_config").initialize_duration_config({}),
             trunk_configs={}, default_trunk_id="",
             tasks=set(),
             calls=None,
             endpoints=endpoint_registry_module.EndpointRegistry(),
+            directory=phone_directory_module.PhoneDirectory(),
             sip=None,
             rtp_port_pool={},
             next_rtp_port=0,
@@ -198,10 +232,20 @@ runtime_data_module.require_runtime_data = _test_runtime
 runtime_data_module.runtime_data = _test_runtime
 endpoint_lifecycle_module.require_runtime_data = _test_runtime
 websocket_api.runtime_data = _test_runtime
+browser_phone_projection.runtime_data = _test_runtime
+browser_phone_runtime.runtime_data = _test_runtime
 call_projection.require_runtime_data = _test_runtime
 
 
 class GroupCallMatrixTest(unittest.TestCase):
+    def setUp(self):
+        # Other legacy adapters may already have installed a different stub.
+        # Own this model's empty registry for one test and restore it afterwards.
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        self.enterContext(patch.object(registry, "async_get", return_value=types.SimpleNamespace(
+            async_get_entity_id=lambda *_args: None)))
+        self.enterContext(patch.object(sys.modules["homeassistant.helpers"], "entity_registry", registry, create=True))
+
     def test_default_route_continues_without_claiming_a_browser_phone(self) -> None:
         hass = _FakeHass()
         registry = websocket_api.call_registry(hass)
@@ -238,26 +282,55 @@ class GroupCallMatrixTest(unittest.TestCase):
 
     def test_debug_snapshot_exposes_cleanup_ownership_only_when_enabled(self) -> None:
         hass = _FakeHass()
-        hass.runtime.media.owners["audio"] = {"audio-call": object()}
-        hass.runtime.media.owners["video"] = {"video-call": object()}
-        hass.runtime.media.transcoder = types.SimpleNamespace(
-            call_id="transcoded-call"
-        )
+        phone = _load_module("phone_endpoint").PhoneEndpoint
+        for endpoint_id in ("default", "foreign"):
+            hass.runtime.endpoints.register(phone(
+                endpoint_id=endpoint_id, name=endpoint_id.title(),
+                kind="sip_account", username=endpoint_id, availability="available",
+            ))
+        registry = websocket_api.call_registry(hass)
+        own_calls = ("audio-call", "video-call", "transcoded-call")
+        foreign_calls = ("foreign-audio-call", "foreign-video-call", "foreign-transcoded-call")
+        for endpoint_id, call_ids in (("default", own_calls), ("foreign", foreign_calls)):
+            for call_id in call_ids:
+                # Native accounts may retain established source dialogs while
+                # opening consultation calls. Claims remain session-owned.
+                registry.upsert(call_id, state="in_call", owner="bridge",
+                    source_endpoint_id=endpoint_id)
+                self.assertTrue(registry.claim_endpoint(call_id, endpoint_id, role="source"))
+                self.assertIn(endpoint_id, registry.get_session(call_id).endpoint_claims)
+        hass.runtime.media.owners["audio"] = {
+            "audio-call": object(), "foreign-audio-call": object(),
+        }
+        hass.runtime.media.owners["video"] = {
+            "video-call": object(), "foreign-video-call": object(),
+        }
+        hass.runtime.media.transcoders = {1: (types.SimpleNamespace(call_id="transcoded-call"), None)}
 
         normal = websocket_api._ha_softphone_state(hass, "default")
         self.assertFalse(normal["debug_mode"])
         self.assertEqual(normal["media_debug"], {})
 
-        with patch.object(websocket_api, "current_debug_mode", return_value=True):
+        with patch.object(browser_phone_projection, "current_debug_mode", return_value=True):
             debug = websocket_api._ha_softphone_state(hass, "default")
 
         self.assertTrue(debug["debug_mode"])
         self.assertEqual(debug["media_debug"]["audio_ws_owner_call_ids"], ["audio-call"])
         self.assertEqual(debug["media_debug"]["video_ws_owner_call_ids"], ["video-call"])
         self.assertEqual(
-            debug["media_debug"]["video_transcoder_call_id"],
-            "transcoded-call",
+            debug["media_debug"]["video_transcoder_call_ids"],
+            ["transcoded-call"],
         )
+        self.assertEqual(debug["media_debug"]["call_registry"]["call_ids"], sorted(own_calls))
+        self.assertEqual(
+            set(debug["media_debug"]["call_registry"]["endpoint_claims"]), set(own_calls),
+        )
+        hass.runtime.media.transcoders = {1: (types.SimpleNamespace(call_id="foreign-transcoded-call"), None)}
+        with patch.object(browser_phone_projection, "current_debug_mode", return_value=True):
+            foreign_transcoder = websocket_api._ha_softphone_state(hass, "default")
+        self.assertEqual(foreign_transcoder["media_debug"]["video_transcoder_call_ids"], [])
+        self.assertEqual(foreign_transcoder["media_debug"]["audio_ws_owner_call_ids"], ["audio-call"])
+        self.assertEqual(foreign_transcoder["media_debug"]["video_ws_owner_call_ids"], ["video-call"])
 
     def test_unregistered_sip_accounts_are_not_exported_to_esp_phonebooks(
         self,
@@ -405,7 +478,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             "session",
         )
         registry.transition("group-call", owner="bridge")
-        from custom_components.voip_stack.endpoint_session import TerminationIntent
+        from voip_stack_group_matrix_test.endpoint_session import TerminationIntent
         async def finish():
             await registry.request_termination("group-call", TerminationIntent("remote_hangup"))
         asyncio.run(finish())
@@ -433,7 +506,7 @@ class GroupCallMatrixTest(unittest.TestCase):
         terminal = [
             event
             for event_type, event in hass.bus.events
-            if event_type == websocket_api.SIP_CALL_ENDED_EVENT
+            if event_type == const.SIP_CALL_ENDED_EVENT
         ]
         self.assertEqual(len(terminal), 1)
         self.assertEqual(terminal[0]["state"], "idle")
@@ -455,7 +528,7 @@ class GroupCallMatrixTest(unittest.TestCase):
 
         self.assertFalse(
             any(
-                event_type == websocket_api.SIP_CALL_ENDED_EVENT
+                event_type == const.SIP_CALL_ENDED_EVENT
                 for event_type, _event in hass.bus.events
             )
         )
@@ -597,48 +670,25 @@ class GroupCallMatrixTest(unittest.TestCase):
         self.assertTrue(hass.bus.contexts)
         self.assertTrue(all(item is context for item in hass.bus.contexts))
 
-    def test_sip_target_profile_preserves_directional_rtp_contracts(self) -> None:
-        audio_format = endpoint_routing.AudioFormat
-        remote_tx = [
-            audio_format(32000, "s16le", 1, 10),
-            audio_format(16000, "s16le", 1, 10),
-        ]
-        remote_rx = [
-            audio_format(48000, "s16le", 1, 10),
-            audio_format(16000, "s16le", 1, 10),
-        ]
+    def test_sip_target_profile_uses_engine_preferences_without_contact_evidence(self) -> None:
+        profile = endpoint_routing.sip_target_rtp_audio_profile(None)
+        self.assertEqual(profile.send_formats[0].sample_rate, 48000)
+        self.assertEqual(profile.send_formats[0].frame_ms, 10)
+        self.assertTrue(any(fmt.sample_rate == 16000 and fmt.frame_ms == 20 for fmt in profile.recv_formats))
+        self.assertTrue(any(fmt.encoding == "PCMU" for fmt in profile.send_rtp_formats))
+        self.assertTrue(any(fmt.encoding == "PCMA" for fmt in profile.recv_rtp_formats))
 
-        send, recv = endpoint_routing.sip_target_audio_profile(
-            remote_tx_formats=remote_tx,
-            remote_rx_formats=remote_rx,
-            target="standard-phone",
-        )
-
-        self.assertEqual(
-            send,
-            [
-                audio_format(48000, "s16le", 1, 10),
-                audio_format(16000, "s16le", 1, 10),
-            ],
-        )
-        self.assertEqual(
-            recv,
-            [
-                audio_format(32000, "s16le", 1, 10),
-                audio_format(16000, "s16le", 1, 10),
-            ],
-        )
-
-    def test_sip_target_profile_accepts_disjoint_codecs_with_common_ptime(self) -> None:
-        audio_format = endpoint_routing.AudioFormat
-        send, recv = endpoint_routing.sip_target_audio_profile(
-            remote_tx_formats=[audio_format(16000, "s16le", 1, 10)],
-            remote_rx_formats=[audio_format(48000, "s16le", 1, 10)],
-            target="nonstandard-phone",
-        )
-
-        self.assertEqual(send, [audio_format(48000, "s16le", 1, 10)])
-        self.assertEqual(recv, [audio_format(16000, "s16le", 1, 10)])
+    def test_standard_contact_retains_convertible_alternatives_in_both_directions(self) -> None:
+        body = ("v=0\r\no=- 1 1 IN IP4 192.0.2.2\r\ns=Contact\r\n"
+            "c=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 0 RTP/AVP 96 97\r\n"
+            "a=rtpmap:96 L16/48000/1\r\na=rtpmap:97 L16/16000/1\r\n"
+            "a=ptime:10\r\na=maxptime:20\r\na=sendrecv\r\n")
+        entry = types.SimpleNamespace(metadata={"sip_capabilities_known": True,
+            **endpoint_routing.sdp.options_capabilities(body)})
+        profile = endpoint_routing.sip_target_rtp_audio_profile(entry)
+        for formats in (profile.send_rtp_formats, profile.recv_rtp_formats):
+            self.assertTrue({("L16",48000),("L16",16000)} <= {(fmt.encoding,fmt.sample_rate) for fmt in formats})
+        self.assertTrue(all(not item.times.fixed for item in profile.evidence.sends))
 
     def test_peer_lookup_accepts_standard_sip_routing_identities(self) -> None:
         endpoint = peer.Peer(
@@ -686,9 +736,17 @@ class GroupCallMatrixTest(unittest.TestCase):
         )
         generic = peer.Peer(name="Generic SIP phone", host="192.0.2.30")
 
-        self.assertEqual(endpoint_routing.peer_video_codec(ws3), "")
-        self.assertEqual(endpoint_routing.peer_video_codec(p4), "h264")
+        self.assertIsNone(endpoint_routing.peer_video_codec(ws3))
+        self.assertIsNone(endpoint_routing.peer_video_codec(p4))
         self.assertIsNone(endpoint_routing.peer_video_codec(generic))
+        disabled = roster.RosterEntry("disabled", metadata={"sip_video_codec": ""})
+        self.assertEqual(endpoint_routing.peer_video_codec(ws3, disabled), "")
+        advertised = endpoint_routing.sdp.options_capabilities("v=0\r\no=- 1 1 IN IP4 192.0.2.30\r\ns=Peer\r\n"
+            "c=IN IP4 192.0.2.30\r\nt=0 0\r\nm=audio 0 RTP/AVP 0\r\n"
+            "a=rtpmap:0 PCMU/8000\r\nm=video 0 RTP/AVP 103\r\n"
+            "a=rtpmap:103 H264/90000\r\na=fmtp:103 packetization-mode=1\r\n")
+        self.assertEqual(endpoint_routing.peer_video_codec(generic,
+            roster.RosterEntry("advertised", metadata=advertised)), "h264")
 
     def test_voip_matrix_runner_all_scenarios_validate(self) -> None:
         results, errors = run_matrix()
@@ -709,8 +767,6 @@ class GroupCallMatrixTest(unittest.TestCase):
                 conference_group="CG Casa",
                 conference_ring=False,
                 ring_group="RG Casa",
-                tx_formats=["16000:s16le:1:20"],
-                rx_formats=["16000:s16le:1:20"],
             ),
             peer.Peer(
                 name="WS3",
@@ -720,8 +776,6 @@ class GroupCallMatrixTest(unittest.TestCase):
                 conference_group="CG Casa",
                 conference_ring=False,
                 ring_group="RG Casa",
-                tx_formats=["48000:s16le:1:10", "16000:s16le:1:20"],
-                rx_formats=["48000:s16le:1:10", "16000:s16le:1:20"],
             ),
             peer.Peer(
                 name="Casa",
@@ -732,8 +786,6 @@ class GroupCallMatrixTest(unittest.TestCase):
                 conference_group="CG Casa",
                 conference_ring=ha_conference_ring,
                 ring_group=ha_ring_group,
-                tx_formats=["48000:s16le:1:10", "16000:s16le:1:20"],
-                rx_formats=["48000:s16le:1:10", "16000:s16le:1:20"],
             ),
         ]
 
@@ -837,8 +889,8 @@ class GroupCallMatrixTest(unittest.TestCase):
             ("HA calls RG", router.resolve_ha_router("RG Casa", entries, trunk_ready=False), router.RouteAction.GROUP, "RG Casa", ""),
             ("HA calls CG", router.resolve_ha_router("CG Casa", entries, trunk_ready=False), router.RouteAction.GROUP, "CG Casa", ""),
             ("HA calls endpoint", router.resolve_ha_router("Spotpear", entries, trunk_ready=False), router.RouteAction.FORWARD, "Spotpear", "sip:Spotpear@192.168.1.31"),
-            ("ESP calls RG", router.resolve_esp_origin("RG Casa", entries, ha_uri), router.RouteAction.BRIDGE, "RG Casa", "sip:RG_Casa@192.168.1.10;transport=tcp"),
-            ("ESP calls CG", router.resolve_esp_origin("CG Casa", entries, ha_uri), router.RouteAction.BRIDGE, "CG Casa", "sip:CG_Casa@192.168.1.10;transport=tcp"),
+            ("ESP calls RG", router.resolve_esp_origin("RG Casa", entries, ha_uri), router.RouteAction.BRIDGE, "RG Casa", "sip:RG%20Casa@192.168.1.10;transport=tcp"),
+            ("ESP calls CG", router.resolve_esp_origin("CG Casa", entries, ha_uri), router.RouteAction.BRIDGE, "CG Casa", "sip:CG%20Casa@192.168.1.10;transport=tcp"),
             ("ESP calls endpoint", router.resolve_esp_origin("WS3", entries, ha_uri), router.RouteAction.DIRECT, "WS3", "sip:WS3@192.168.1.47"),
         ]
         for label, decision, action, target, sip_uri in cases:

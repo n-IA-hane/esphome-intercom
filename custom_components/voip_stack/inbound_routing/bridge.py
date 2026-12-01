@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import logging
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 
@@ -9,17 +10,14 @@ from homeassistant.core import HomeAssistant
 
 from ..bridge_manager import async_watch_sip_bridge_destination
 from ..call_projection import publish_bridge_projection
-from ..core.audio_format import HA_TRUNK_AUDIO_FORMATS
-from ..config import trunk_identity_uri as _trunk_identity_uri
+from ..core.sdp import build_answer_directional
+from ..outbound_identity import outbound_identity
 from ..const import (
     CONF_SIP_VIDEO,
     CONF_VIDEO_TRANSCODING,
     CONF_TRUNK_AUTH_USERNAME,
     CONF_TRUNK_OUTBOUND_PROXY,
     CONF_TRUNK_PASSWORD,
-    CONF_TRUNK_PORT,
-    CONF_TRUNK_SERVER,
-    CONF_TRUNK_TRANSPORT,
     CONF_TRUNK_USERNAME,
 )
 from ..endpoint_registry import EndpointBusyError
@@ -30,20 +28,17 @@ from ..endpoint_session import (
     TerminationIntent,
 )
 from ..endpoint_routing import (
-    peer_audio_formats,
+    bridge_audio_profile,
     peer_for_target,
     peer_video_codec,
-    roster_entry_formats,
-    sip_target_audio_profile,
     sip_target_rtp_audio_profile,
-    sip_target_has_unspecified_audio,
-    supports_directional_audio_payloads,
 )
 from ..fsm import (
     CallState,
     TerminalReason,
     sip_failure_response,
 )
+from ..inbound_identity import inbound_from_uri
 from ..media_ports import (
     RtpPortReservation,
     release_sip_rtp_port_pair,
@@ -56,15 +51,20 @@ from ..outbound_bridge_commit import (
     BridgeCommitPolicy,
     async_commit_outbound_bridge,
 )
+from ..pending_sip_destination import RetainedSourceMedia
 from ..peer import sip_uri_for_peer
 from ..runtime_data import call_runtime_artifacts, sip_trunk
 from ..trunk_signaling import reuse_registered_trunk_flow
-from ..core.sip import parse_sip_uri, sip_default_port, sip_endpoints_equal, sip_uri_targets_listener
+from ..core.sip import SipUri, parse_sip_uri, sip_default_port, sip_endpoints_equal, sip_uri_targets_listener
 from ..sip_bridge import (
+    bridge_source_audio,
     build_pending_invite_video_relay,
     video_bridge_offer_formats,
+    invite_rtp_peer,
+    dialog_rtp_peer,
 )
-from ..sip_client import SIP_TIMER_B, SipCallClient
+from ..sip_client import SIP_TIMER_B, SipCallClient, PreparedDialogMediaUpdate
+from ..sip_rtp_bridge import SipRtpRelay, discard_peer_reconfiguration
 from ..sip_listener import SipInviteResult
 
 if TYPE_CHECKING:
@@ -87,6 +87,7 @@ class BridgeRuntime(Protocol):
     send_final_response: Callable[..., Any]
     sip_uri_transport: Callable[..., Any]
     terminate_sip_bridge: Callable[..., Any]
+    run_ring_group_call: Callable[..., Any]
 
 
 def _resolve_bridge_uri(
@@ -101,12 +102,8 @@ def _resolve_bridge_uri(
     peer_target = peer_for_target(decision.target or invite.routing_target, peers)
     bridge_uri = None
     if bridge_to_trunk:
-        bridge_uri = parse_sip_uri(
-            f"sip:{decision.target or invite.routing_target}@"
-            f"{trunk_config[CONF_TRUNK_SERVER]}:"
-            f"{int(trunk_config[CONF_TRUNK_PORT])};"
-            f"transport={str(trunk_config[CONF_TRUNK_TRANSPORT]).lower()}"
-        )
+        from ..trunk_selection import trunk_destination_uri
+        bridge_uri = trunk_destination_uri(trunk_config, decision.target or invite.routing_target)
     elif peer_target is not None and peer_target.host:
         bridge_uri = sip_uri_for_peer(
             peer_target,
@@ -126,9 +123,7 @@ def _resolve_bridge_uri(
             or (decision.entry.metadata or {}).get("sip_port")
             or default_sip_port
         )
-        bridge_uri = parse_sip_uri(
-            f"sip:{decision.entry.id}@{decision.entry.address}:{bridge_port}"
-        )
+        bridge_uri = SipUri(decision.entry.id, decision.entry.address, bridge_port)
     return (
         bridge_uri or (parse_sip_uri(decision.sip_uri) if decision.sip_uri else None),
         peer_target,
@@ -141,6 +136,7 @@ async def route_sip_bridge(
     invite: SipInvite,
     decision: RouteDecision,
     peers: list[Any],
+    roster_entries: list[Any],
     trunk_config: dict[str, Any],
     bridge_to_trunk: bool,
     source_endpoint: PhoneEndpoint | None,
@@ -154,6 +150,11 @@ async def route_sip_bridge(
     hass = runtime.hass
     cfg = runtime.config
     local_ip = runtime.local_ip
+    from ..codec_settings import effective_codec_policy
+
+    codec_policy = effective_codec_policy(hass,
+        endpoint_id=target_endpoint.endpoint_id if target_endpoint is not None else "",
+        trunk_id=(getattr(decision, "trunk_id", "") or invite.outbound_trunk_id or "") if bridge_to_trunk else None)
     decision_uri, peer_target = _resolve_bridge_uri(
         decision=decision,
         invite=invite,
@@ -189,37 +190,24 @@ async def route_sip_bridge(
         bridge_ports = take_delayed_offer_ports(
             registry, invite.call_id
         ) or RtpPortReservation.allocate(hass)
-    except RuntimeError as err:
+        bridge_ports.bind_audio_sockets()
+    except (OSError, RuntimeError) as err:
         _LOGGER.warning("SIP RTP bridge port allocation failed: %s", err)
         return SipInviteResult(503, "Service Unavailable", to_tag="")
     source_relay_port, dest_relay_port = bridge_ports.ports
-    remote_tx_formats = peer_audio_formats(
-        peer_target, "tx_formats"
-    ) or roster_entry_formats(decision.entry, "tx_formats")
-    remote_rx_formats = peer_audio_formats(
-        peer_target, "rx_formats"
-    ) or roster_entry_formats(decision.entry, "rx_formats")
-    sip_send_formats, sip_recv_formats = sip_target_audio_profile(
-        remote_tx_formats=remote_tx_formats,
-        remote_rx_formats=remote_rx_formats,
-        target=decision.target or invite.target,
-    )
     rtp_audio_profile = sip_target_rtp_audio_profile(
-        peer_target,
         decision.entry,
+        codec_policy=codec_policy,
+        trunk=bridge_to_trunk,
     )
     bridge_to_softphone = bool(
         decision.entry is not None
         and decision.entry.sip_uri
         and decision.entry.metadata.get("registered")
     )
-    if bridge_to_trunk or bridge_to_softphone:
-        sip_send_formats = list(HA_TRUNK_AUDIO_FORMATS)
-        sip_recv_formats = list(HA_TRUNK_AUDIO_FORMATS)
-        rtp_audio_profile = None
-    elif rtp_audio_profile is not None:
-        sip_send_formats = list(rtp_audio_profile.send_formats)
-        sip_recv_formats = list(rtp_audio_profile.recv_formats)
+    rtp_audio_profile = bridge_audio_profile(invite, rtp_audio_profile)
+    sip_send_formats = list(rtp_audio_profile.send_formats)
+    sip_recv_formats = list(rtp_audio_profile.recv_formats)
 
     video_bridge_ports = None
     video_relay = None
@@ -230,6 +218,7 @@ async def route_sip_bridge(
     target_video_codec = peer_video_codec(peer_target, decision.entry)
     if (
         bool(cfg.get(CONF_SIP_VIDEO, False))
+        and codec_policy.video != ()
         and (not bridge_to_trunk or bool(trunk_config.get("trunk_video_codecs", ["H264"])))
         and invite.video_format is not None
         and target_video_codec != ""
@@ -279,31 +268,29 @@ async def route_sip_bridge(
         await release_pending_media(TerminalReason.CANCELLED.value)
         return SipInviteResult(487, "Request Terminated", to_tag="")
 
+    # Preserve the engine's complete RTP catalog through the SIP writer.
+    identity = outbound_identity(
+        hass, trunk_config, invite=invite, caller_name=runtime.ha_peer_name(hass),
+    ) if bridge_to_trunk else None
     client = SipCallClient(
+        audio_rtcp_min_interval=invite.audio_rtcp_min_interval,
+        max_forwards=max(0, invite.max_forwards - 1) if invite.max_forwards is not None else 70,
+        codec_policy=codec_policy,
         local_ip=local_ip,
-        local_name=invite.caller or runtime.ha_peer_name(hass),
+        local_name=identity.name if identity is not None else invite.caller or runtime.ha_peer_name(hass),
         local_uri_user=(
             str(trunk_config.get(CONF_TRUNK_USERNAME) or runtime.ha_peer_name(hass))
             if bridge_to_trunk
             else invite.routing_caller or runtime.ha_peer_name(hass)
         ),
-        local_identity_uri=(
-            _trunk_identity_uri(trunk_config) if bridge_to_trunk else ""
-        ),
+        local_identity_uri=identity.uri if identity is not None else inbound_from_uri(invite),
+        fixed_local_identity=identity.fixed if identity is not None else False,
         local_sip_port=int(cfg["sip_port"]),
         local_rtp_port=dest_relay_port,
         supported_send_formats=sip_send_formats,
         supported_recv_formats=sip_recv_formats,
-        supported_send_rtp_formats=(
-            rtp_audio_profile.send_rtp_formats
-            if rtp_audio_profile is not None
-            else None
-        ),
-        supported_recv_rtp_formats=(
-            rtp_audio_profile.recv_rtp_formats
-            if rtp_audio_profile is not None
-            else None
-        ),
+        supported_send_rtp_formats=rtp_audio_profile.send_rtp_formats,
+        supported_recv_rtp_formats=rtp_audio_profile.recv_rtp_formats,
         signaling_transport=runtime.sip_uri_transport(decision_uri),
         auth_username=str(trunk_config.get(CONF_TRUNK_AUTH_USERNAME) or "")
         if bridge_to_trunk
@@ -317,13 +304,9 @@ async def route_sip_bridge(
         outbound_proxy=str(trunk_config.get(CONF_TRUNK_OUTBOUND_PROXY) or "")
         if bridge_to_trunk
         else "",
-        include_common_codecs=(
-            bridge_to_trunk or bridge_to_softphone
-            or sip_target_has_unspecified_audio(peer_target, decision.entry)
-        ),
-        allow_directional_audio_payloads=supports_directional_audio_payloads(
-            peer_target, decision.entry
-        ),
+        include_common_codecs=False,
+        include_dahua_pcm=rtp_audio_profile.include_dahua_pcm,
+        match_received_codec=rtp_audio_profile.match_received_codec,
         peer_user_agent=(
             str((decision.entry.metadata or {}).get("user_agent") or "")
             if bridge_to_softphone and decision.entry is not None
@@ -346,18 +329,23 @@ async def route_sip_bridge(
         generic_video_relay=bool(video_bridge_ports),
         allow_video_transcoding=video_transcoding_enabled,
     )
+    from ..sip_runtime import configure_local_contact
+    configure_local_contact(hass, client)
     if bridge_to_trunk:
+        from ..trunk_media import borrow_pending_media
+        borrow_pending_media(client, bridge_ports, video_relay)
         selected_trunk_id = getattr(decision, "trunk_id", "")
         reuse_registered_trunk_flow(sip_trunk(hass, selected_trunk_id) if selected_trunk_id else sip_trunk(hass), client)
     else:
-        from ..sip_runtime import configure_local_contact
-        configure_local_contact(hass, client)
+        from ..sip_runtime import select_registered_outbound_flow
         runtime.enable_reused_sip_tcp_connection(
             hass,
             client,
             decision_uri,
             target=decision.target or invite.target,
             default_sip_port=int(cfg["sip_port"]),
+            selected_flow=select_registered_outbound_flow(hass, decision_uri,
+                entry=decision.entry, peer=peer_target),
         )
 
     logical_source_endpoint = (
@@ -421,6 +409,89 @@ async def route_sip_bridge(
                 decline_reason=TerminalReason.BUSY.value,
             )
 
+    call_generation = registry.current_generation(invite.call_id)
+    if call_generation is None:
+        await async_close_client_and_release(client, bridge_ports)
+        if video_relay is not None:
+            await video_relay.stop()
+        return SipInviteResult(487, "Request Terminated", to_tag="")
+    early_relay = None
+    early_answer_sdp = ""
+
+    def owns_provisional_media(session):
+        leg = session.legs.get(client.dialog_ids.call_id) if session is not None else None
+        return bool(session is not None and session.live and leg is not None and leg.dialog is client)
+
+    async def prepare_provisional_media(candidate):
+        current = registry.get_session(invite.call_id, generation=call_generation)
+        if not owns_provisional_media(current):
+            return None
+        # Video keeps its existing final-answer negotiation. This adapter
+        # prepares only the audio contract already offered by the caller.
+        if invite.video_format is not None or candidate.video_format is not None:
+            return None
+        previous = early_relay
+        relay = previous or SipRtpRelay(left=invite_rtp_peer(invite), right=dialog_rtp_peer(candidate),
+            left_port=source_relay_port, right_port=dest_relay_port,
+            debug=bool(cfg.get("debug_mode", False)))
+        prior_peer = relay.right
+        update = relay.prepare_peer_reconfiguration("right", dialog_rtp_peer(candidate)) if previous is not None else None
+
+        def require_current():
+            session = registry.get_session(invite.call_id, generation=call_generation)
+            if not owns_provisional_media(session) or client.dialog is not None:
+                raise RuntimeError("provisional media call owner changed")
+            if previous is not None and registry.resource_for(invite.call_id, "relay") is not relay:
+                raise RuntimeError("provisional relay owner changed")
+
+        async def commit():
+            nonlocal early_relay, early_answer_sdp
+            require_current()
+            if previous is None:
+                bridge_ports.bind_audio_sockets()
+                bridge_ports.transfer_audio_sockets(relay)
+                registry.attach_relay(invite.call_id, relay)
+                early_relay = relay
+                await relay.start()
+                require_current()
+            elif update is not None:
+                async with getattr(relay, "media_reconfiguration_guard", nullcontext)():
+                    require_current()
+                    update()
+            answer = build_answer_directional(local_ip, local_ip, source_relay_port,
+                invite.send_format, invite.recv_format, recv_formats=invite.recv_formats, send_formats=invite.send_formats, audio_rtcp=invite.audio_rtcp_min_interval > 0, remote_sdp=invite.remote_sdp, dtmf_direction=getattr(invite, "dtmf_direction", None))
+            if not runtime.send_final_response(hass, invite.call_id, 183, "Session Progress", answer_sdp=answer):
+                raise RuntimeError("source no longer accepts provisional media")
+            early_answer_sdp = answer
+            relay.prime_silence("right")
+
+        async def rollback():
+            nonlocal early_relay
+            discard_peer_reconfiguration(update)
+            if previous is None:
+                if (registry.resource_for(invite.call_id, "relay") is relay
+                        and not owns_provisional_media(registry.get_session(invite.call_id, generation=call_generation))):
+                    return
+                await relay.stop()
+                session = registry.get_session(invite.call_id, generation=call_generation)
+                if session is not None and session.live and registry.resource_for(invite.call_id, "relay") is relay:
+                    registry.release_resource(invite.call_id, f"relay:{invite.call_id}", value=relay)
+                if early_relay is relay:
+                    early_relay = None
+            elif (registry.is_generation_current(invite.call_id, call_generation)
+                    and registry.resource_for(invite.call_id, "relay") is relay
+                    and owns_provisional_media(registry.get_session(invite.call_id, generation=call_generation))
+                    and relay.right is not prior_peer):
+                async with getattr(relay, "media_reconfiguration_guard", nullcontext)():
+                    require_current()
+                    relay.prepare_peer_reconfiguration("right", prior_peer)()
+
+        return PreparedDialogMediaUpdate(commit, rollback)
+
+    client.on_provisional_media = prepare_provisional_media
+    registry.attach_sip_client(invite.call_id, client.dialog_ids.call_id, client,
+        state=CallState.CALLING.value,
+        trunk_id=getattr(decision, "trunk_id", "") if bridge_to_trunk else "")
     try:
         result = await client.invite(
             target=decision_uri.user,
@@ -473,13 +544,61 @@ async def route_sip_bridge(
             to_tag="",
             decline_reason=TerminalReason.CANCELLED.value,
         )
+    async def handoff_local_redirect() -> bool:
+        """Transfer only a real local 302 to the ordinary account offer owner."""
+        nonlocal early_relay, video_relay
+        from ..account_dialing import account_fork_entry
+        from ..endpoint_lifecycle import create_runtime_task
+        from ..phone_endpoint import EndpointKind
+
+        if (bridge_to_trunk or client.last_sip_status_code != 302
+                or not getattr(client, "last_redirect_contacts", ())
+                or logical_target_endpoint is None
+                or logical_target_endpoint.kind is not EndpointKind.SIP_ACCOUNT):
+            return False
+        entry = account_fork_entry(hass, logical_target_endpoint, decision.entry, all_transports=True)
+        session = registry.get_session(invite.call_id, generation=call_generation)
+        if entry is None or session is None or not session.live:
+            return False
+        token = session.token
+        if early_relay is not None:
+            await early_relay.stop()
+            session.release_resource(f"relay:{invite.call_id}", value=early_relay)
+            early_relay = None
+        await registry.close_leg(invite.call_id, client.dialog_ids.call_id, reason="redirected")
+        registry.forget_bridge_link(invite.call_id)
+        session.release_resource(pending_media_name, value=bridge_ports)
+        session.ensure_live(token)
+        retained = OutboundLeg(member=resolved_callee, uri=decision_uri, client=client,
+            ports=bridge_ports, endpoint_id=logical_target_endpoint.endpoint_id,
+            video_relay=video_relay, video_failure_reason=video_failure_reason,
+            redirect_pending=True)
+        video_relay = None
+        registry.upsert(invite.call_id, state=CallState.RINGING.value, owner="router",
+            caller=invite.caller, callee=resolved_callee, route_kind=decision.action.value)
+        session.artifacts.caller_invite = invite
+        task = create_runtime_task(hass, runtime.run_ring_group_call(invite, entry, peers,
+            roster_entries, redirected_leg=retained))
+        session.own_task(task, name="ring_group")
+        return True
+
+    if result not in {"ringing", "in_call"} and await handoff_local_redirect():
+        return SipInviteResult(180, "Ringing", to_tag="", defer_final=True)
+
+    def failure_response(result: str) -> tuple[int, str, str, str]:
+        status, reason, terminal_reason, public_state = sip_failure_response(result)
+        # Redirect and authentication context belongs to the independent
+        # outbound dialog; exporting only its bare status is not transferable.
+        if 400 <= client.last_sip_status_code <= 699 and client.last_sip_status_code not in {401, 407}:
+            status = client.last_sip_status_code
+            reason = client.last_sip_reason or reason
+        return status, reason, terminal_reason, public_state
+
     from ..phone_policy_runtime import dispatch_phone_failure, phone_failure_destination
     if result not in {"ringing", "in_call"} and phone_failure_destination(
         logical_target_endpoint, client.last_sip_status_code if client.last_sip_status_code >= 300 else sip_failure_response(result)[0]
     ) is None:
-        status_code, sip_reason, terminal_reason, public_state = sip_failure_response(
-            result
-        )
+        status_code, sip_reason, terminal_reason, public_state = failure_response(result)
         await async_close_client_and_release(client, bridge_ports)
         if video_relay is not None:
             await video_relay.stop()
@@ -499,13 +618,15 @@ async def route_sip_bridge(
         )
 
     async def finish_bridge(initial_result: str) -> None:
-        nonlocal video_failure_reason, video_relay
+        nonlocal video_failure_reason, video_relay, invite
         final = initial_result
         if final == "ringing":
             final = await client.wait_for_final()
         if final != "in_call" or client.dialog is None:
+            if await handoff_local_redirect():
+                return
             status_code, sip_reason, terminal_reason, public_state = (
-                sip_failure_response(final)
+                failure_response(final)
             )
             if dispatch_phone_failure(hass, registry.get_session(invite.call_id), logical_target_endpoint,
                                       phone_failure_destination(logical_target_endpoint, client.last_sip_status_code if client.last_sip_status_code >= 300 else status_code)):
@@ -521,7 +642,7 @@ async def route_sip_bridge(
             await EndpointTerminationHandler(hass).terminate(
                 invite.call_id,
                 TerminationIntent.final_response(
-                    terminal_reason, status_code
+                    terminal_reason, status_code, response_reason=sip_reason
                 ),
             )
             return
@@ -532,6 +653,9 @@ async def route_sip_bridge(
             if video_relay is not None:
                 await video_relay.stop()
             return
+        if not bridge_to_trunk and early_relay is None:
+            invite = bridge_source_audio(invite, client.dialog)
+            session.artifacts.caller_invite = invite
         winner = OutboundLeg(
             member=resolved_callee,
             uri=decision_uri,
@@ -561,6 +685,9 @@ async def route_sip_bridge(
                     release_port_pairs=(bridge_ports.ports,),
                     detach_reservations=reservations,
                     enable_video_transcoding=video_transcoding_enabled,
+                    retained_media=(RetainedSourceMedia(session.token, early_relay, bridge_ports,
+                        invite, invite.initial_response_sent, client.dialog_ids.call_id)
+                        if early_relay is not None else None),
                 ),
                 BridgeCommitPolicy(
                     route_kind=decision.action.value,
@@ -647,10 +774,12 @@ async def route_sip_bridge(
         origin="trunk" if trunk_invite else "extension",
         source_state=CallState.CONNECTING.value,
         dest_state=result,
+        expected_generation=call_generation,
     )
     if session is None:
         return SipInviteResult(487, "Request Terminated", to_tag="")
     session.artifacts.caller_invite = invite
+    registry.remember_invite_identity(invite.call_id, invite)
     session.update_metadata(inbound_trunk_id=invite.trunk_id,
                             outbound_trunk_id=getattr(decision, "trunk_id", "") if bridge_to_trunk else "")
     session.legs[client.dialog_ids.call_id].trunk_id = getattr(decision, "trunk_id", "") if bridge_to_trunk else ""
@@ -674,9 +803,9 @@ async def route_sip_bridge(
                 direction="incoming",
                 route_kind=decision.action.value,
                 sip_uri=str(decision_uri),
-                sip_status_code=180,
+                sip_status_code=183 if early_answer_sdp else 180,
                 last_sip_event="SIP_RESPONSE",
             )
-    return SipInviteResult(180 if result in {"ringing", "in_call"} else 100,
-                           "Ringing" if result in {"ringing", "in_call"} else "Trying",
-                           to_tag="", defer_final=True)
+    return SipInviteResult(183 if early_answer_sdp else 180 if result in {"ringing", "in_call"} else 100,
+                           "Session Progress" if early_answer_sdp else "Ringing" if result in {"ringing", "in_call"} else "Trying",
+                           answer_sdp=early_answer_sdp, to_tag="", defer_final=True)

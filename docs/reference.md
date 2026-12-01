@@ -1,5 +1,59 @@
 # Reference
 
+## Saved card associations
+
+The administrative `voip_stack.reload_card_associations` action takes no fields.
+It reloads saved storage and YAML dashboard declarations without reloading the
+PBX or interrupting calls. See [accounts and clients](ACCOUNTS_AND_CLIENTS.md).
+
+## Physical phone provisioning
+
+Administrative actions `voip_stack.provision_phone`,
+`voip_stack.get_phone_provisioning_state` and
+`voip_stack.rotate_phone_provisioning_token` select a physical phone through
+`device_id` or `phone_id`. The state action accepts optional `include_url`
+(default `false`) to return its private download URL. The administrative
+`voip_stack.refresh_phone_profiles` action takes no fields and refreshes the
+catalog while preserving existing profile pins. Provisioning must be enabled.
+See the [action reference](SERVICES.md#physical-phone-provisioning) and
+[setup guide](PHONE_PROVISIONING.md). A downloaded file is not proof that the
+phone applied its settings.
+
+## Group and announcement actions
+
+The membership actions are `voip_stack.set_phone_memberships` (`phone`, `field`,
+`value`) and `voip_stack.set_phone_queues` (`phone`, `queues`). They edit the
+phone's existing configuration, including queued delivery to an offline ESP.
+
+Use `voip_stack.set_queue_agent_state` with `queue`, `phone` and `state` to log
+in, pause or log out; optional `reason` records a pause reason until the next
+state change. `voip_stack.get_queue_state` returns policy and member
+availability. `voip_stack.configure_queue` changes the existing queue's waiting,
+ringing, retry, wrap-up and fallback settings. Its additional policy fields are
+`strategy` (`ring_all`, `round_robin`, `longest_idle`, `ordered`), `agent_order`
+(preferred stable phone identities, without changing membership) and
+`auto_pause_after` (`0` disables automatic pause; only consecutive offers that
+actually rang and timed out count). Automatic pause records `reason: no_answer`.
+The exit destinations `fallback_full`, `fallback_timeout`, `fallback_no_agents`,
+`fallback_disabled` and `fallback_removed` inherit the common `fallback` when
+empty. These actions do not register or unregister the phone.
+
+`voip_stack.get_queue_activity` accepts `queue` and optional `since`, `until`,
+`limit` and `cursor`; it returns Recorder events and `next_cursor` for the next
+page with the same queue and window. `voip_stack.get_queue_metrics` accepts
+`queue` and optional `since` and `until`; it returns admission-cohort counts,
+completed waits and operator workload as of `until`. Both actions require
+administrative access and Recorder. Timezone-qualified ISO timestamps default
+to the last 24 hours, with a maximum window of 31 days. Activity defaults to
+100 events per page, with a maximum of 1000. Recorder retention and event
+exclusions apply.
+
+`voip_stack.announce` delivers one TTS message or audio file to `targets` and
+returns per-target outcomes. `voip_stack.stop_announcement` accepts the returned
+`announcement_id`. See [actions](SERVICES.md#group-membership-operators-and-paging),
+[queue setup](GROUPS_AND_QUEUES.md) and [paging](PAGING.md) for complete fields,
+defaults and examples.
+
 ## ESP `voip_stack`
 
 ```yaml
@@ -22,6 +76,9 @@ voip_stack:
 
 ### ESP component options
 
+This is an index of commonly used contracts, not a copy of the complete Native
+schema. Use the pinned component source for all fields and resource limits.
+
 | Option | Meaning |
 | --- | --- |
 | `id` | Component ID. Required when an action or entity cannot infer the only `voip_stack` instance. |
@@ -31,17 +88,18 @@ voip_stack:
 | `udp_max_payload` | RTP payload budget, default `1200` bytes. The accepted implementation range is `576..1488`; raise it only for a LAN whose MTU was verified. |
 | `microphone` / `microphone_source` | Optional TX audio source. Use only one. `microphone_source` adds channel/sample-width selection for a wider native microphone. |
 | `speaker` | Optional RX audio sink. Omitting the speaker produces a `mic_only` endpoint; omitting the microphone produces a `speaker_only` endpoint. |
-| `audio.tx` / `audio.rx` | Primary per-direction PCM contract. Fields are `sample_rate`, `pcm_format`, `channels`, and `frame_ms`; `auto` derives the wired audio surface. |
-| `audio.tx_formats` / `audio.rx_formats` | Up to seven extra explicit formats per direction. TX extras may only change `frame_ms` from `audio.tx`; RX extras may describe other formats the speaker path can accept. |
+| `audio.codecs` | Required ordered list of explicitly enabled codecs: `pcm`, `g722`, or profile-supported `opus`. Each codec has independent ordered `tx` and `rx` format lists. No codec is inserted implicitly. See [ESP codecs and migration](ESP_AUDIO_CODECS.md). |
+| `audio.codecs[].tx` / `.rx` | Up to eight formats per direction in total. Each format declares `sample_rate` and `frame_ms`; `pcm_format` defaults to `s16le` and `channels` to `1`. The PCM boundary rate and RTP clock are distinct for G.722 and Opus. |
 | `extension` | Optional internal dial-plan alias published to HA when the endpoint entity surface is exposed. |
 | `ring_groups` | Optional comma-separated PBX ring group memberships. |
 | `conference_groups` | Optional comma-separated conference group memberships. |
 | `conference_ring` | Ring this ESP when another participant starts one of its conference groups. Requires `conference_groups`. |
-| `static_contacts` | Optional local contacts loaded at boot. Structured entries accept `name`, `ip`, `port`, `rtp_port`, and `transport`. HA-managed `sensor.voip_phonebook` is recommended for normal installs. |
+| `registration` / `registration.accounts` | Optional registered accounts, capacity, default line, MWI and direct-call policy. Manual PBX accounts and an HA-managed line are distinct; see [ESP registration and lines](ESP_REGISTRATION.md). |
+| `blf` | Optional SIP presence/dialog subscriptions for account-bound contacts. See the selected Native registration/BLF guide and [phonebook identities](PHONEBOOK_PROTOCOL.md#standard-ldap-directory). |
+| `static_contacts` | Optional manual contacts loaded at boot. Structured entries accept `name`, `ip`, `port`, `rtp_port`, and `transport`. Compatible managed firmware uses the [LDAP directory](PHONEBOOK_PROTOCOL.md#standard-ldap-directory) for shared contacts and preserves manual entries. |
 | `use_ha_as_first_contact` | Select the HA peer after the first roster population. |
-| `ha_phonebook_text_sensor_id` | Optional legacy sensor binding; normal HA sync uses the native JSON action. |
-| `delete_contact_missing_from` | Optional stale-contact pruning policy with `updates_number: 1..10`. |
-| `ringing_timeout` / `calling_timeout` | Optional local guard timers, disabled when omitted. Maintained profiles leave these unset so the PBX can control ringing. SIP transaction timers remain active. |
+| `calling_timeout` | Outgoing ringing budget. Maintained packages explicitly set the user-editable `voip_calling_timeout: 120s` substitution. Omitted or `0s` is unlimited; SIP transaction timers remain active. REFER uses the same outgoing value. |
+| `ringing_timeout` | Independent incoming ringing limit. The P4 phone retains `30s` incoming; it no longer sets the outgoing budget. See [firmware timeouts](FIRMWARE_CALL_TIMEOUTS.md). |
 | `dc_offset_removal` | Remove DC bias from TX microphone samples. |
 | `buffers_in_psram` | Place VoIP-owned staging buffers in PSRAM. |
 | `task_stacks_in_psram` | Place supported VoIP task stacks in PSRAM. Requires PSRAM and is rejected on the original ESP32. |
@@ -58,19 +116,29 @@ voip_stack:
 
 ### ESP video components
 
-The maintained ESP32-P4 profiles wire four components. They are excluded when
-`voip_stack.video` is absent.
+The maintained ESP32-P4 video packages select the camera, codec-specific source
+and receiver components below. These roles are independent. A standalone
+renderer does not require VoIP; the Native transport adapter is created only
+when `voip_stack.video.sink` selects that renderer.
 
 | Component | Purpose and options |
 | --- | --- |
 | `esp_video_camera` | Espressif `esp_video` V4L2 camera source and native ESPHome camera entity. Required `i2c_id`; options include `device`, `resolution`, `jpeg_quality`, `max_framerate`, `rotation`, XCLK controls and optional UVC support. `device: jpeg` exposes hardware JPEG frames, while `device: csi` exposes raw CSI frames for H.264. |
 | `esp_jpeg_video_source` | Borrowed JPEG access-unit adapter with `camera_id`, `width`, `height` and `framerate`. It requires a JPEG-producing camera and performs no decode/re-encode or per-frame allocation. |
 | `esp_h264_video_source` | ESP32-P4 hardware H.264 encoder with `camera_id`, `width`, `height`, `framerate`, `bitrate` and `gop`. Width and height must be multiples of 16 and the camera must use `device: csi`. PPA performs crop, rotation and scaling before the Espressif encoder. |
-| `p4_video_renderer` | Encoded RX sink with `codec`, preferred `width`, `height`, `framerate`, decode bounds, optional `display_id`, `display_rotation`, `on_first_frame` and `on_video_ended`. H.264 requires `display_id` and presents through the direct P4 display path. |
+| `p4_video_renderer` | Independent encoded-frame renderer from the renderer repository, with `codec`, preferred `width`, `height`, `framerate`, decode bounds, `display_id`, `on_first_frame` and `on_video_ended`. Both codecs present through the display owner's pixel transaction. The display owns rotation, conversion and framebuffer writes; LVGL supplies the logical video rectangle and page visibility. `display_rotation` is deprecated. |
 
 The source and renderer codec must match `voip_stack.video.codec`. The shipped
 P4 packages are the reference wiring; custom YAMLs should copy one complete
 JPEG or H.264 package instead of mixing parts from both profiles.
+
+S3 LCD profiles use the independent `esp_video_renderer` JPEG renderer wired by
+[`s3_video_jpeg.yaml`](../packages/voip/s3_video_jpeg.yaml). Its defaults are
+320x240 at 2 FPS in the shared package; board profiles can override that
+preference. The profile supplies an LVGL video container and the call page
+switches on a remote frame. This is distinct from an S3 with only camera TX and
+from the display-less Waveshare S3 Audio Board. It does not imply S3 H.264 RX
+or physical-panel qualification for every board that includes the package.
 
 ### ESP triggers
 
@@ -97,15 +165,21 @@ JPEG or H.264 package instead of mixing parts from both profiles.
 - Contact navigation: `voip_stack.next_contact`, `voip_stack.prev_contact`,
   and `voip_stack.set_contact` (`contact`).
 - Local phonebook: `voip_stack.add_contact` (`entry` or structured
-  `name`/`ip`/ports/`transport`), `voip_stack.remove_contact` (`entry`),
-  `voip_stack.set_contacts` (`contacts_csv`), `voip_stack.set_roster_json`
-  (`roster_json`), `voip_stack.flush_contacts`, and
-  `voip_stack.update_contacts`.
+  `name`/`ip`/ports/`transport`), `voip_stack.remove_contact` (`entry`)
+  and `voip_stack.flush_contacts`.
 - Routing/identity: `voip_stack.set_remote_endpoint` (`ip`, optional `port` and
   `rtp_port`) and `voip_stack.set_ha_peer_name` (`name`).
 - Audio/diagnostics: `voip_stack.set_volume` (`volume`),
   `voip_stack.set_mic_gain_db` (`gain_db`), and
   `voip_stack.publish_entity_states`.
+- Accounts/lines: `voip_stack.start_call_on_line`, `select_line`,
+  `set_account`, `remove_account` and `reset_account`; see
+  [ESP registration](ESP_REGISTRATION.md) for exact action prefixes, arguments
+  and persistence semantics. The native API command is
+  `start_call_on_line(dest, line, send_video, receive_video)`; its YAML action
+  uses `target` and optional video booleans. Auto-enrollment exposes
+  `register_ha_account()` without arguments. Rebuild and upload ESP firmware
+  and update maintained HA packages together for this native surface.
 
 With ESPHome 2026.10.0 or newer and `api: custom_services: true`, `voip_stack`
 automatically supplies its HA discovery and native call-control interface.
@@ -116,11 +190,11 @@ See [ESP_ENTITY_SURFACE.md](ESP_ENTITY_SURFACE.md) for migration and customizati
 
 ESPHome native API actions generated by the component include
 `esphome.<slug>_add_contact`, `esphome.<slug>_remove_contact`,
-`esphome.<slug>_set_contacts`, `esphome.<slug>_flush_contacts`,
-`esphome.<slug>_update_contacts`, `esphome.<slug>_set_roster_json`,
+`esphome.<slug>_flush_contacts`,
 `esphome.<slug>_start_call`, `esphome.<slug>_answer_call`,
 `esphome.<slug>_decline_call` and `esphome.<slug>_hangup_call`.
-The contact actions mutate only that ESP's local mirror. Use HA
+The contact actions mutate only that ESP's manual static contacts. LDAP is the
+sole dynamic directory provider and exposes configuration/refresh actions. Use HA
 `voip_stack.add_contact` / `remove_contact` / `set_contacts` for the central
 phonebook.
 
@@ -128,14 +202,16 @@ ESP static contacts and the structured `add_contact` action intentionally use a
 small local contract: `name`, optional `ip`, `port`, `rtp_port`, and
 `transport: udp|tcp`. The richer central HA roster additionally supports
 `address`, `sip_uri`, `extension`, `number`, groups, and media metadata. HA
-shapes that central data into the compact roster pushed to each ESP.
+publishes that central data through LDAP for compatible managed firmware.
+See the [phonebook contract](PHONEBOOK_PROTOCOL.md).
 
 `name` remains the only user-facing identity needed by a static contact. On
 the wire SIP keeps two separate standard fields: a stable URI user for routing
-and a human display name in the quoted name-address. An ESP publishes its
-ESPHome node name as the URI user and its `friendly_name` as the display name,
-so `Waveshare P4 Touch` is transmitted with spaces while the stable route stays
-`waveshare-p4-touch`. Incoming caller names are read from SIP `From`, not
+and a human display name in the quoted name-address. On registered ESP lines
+the URI user is the literal account username. Managed accounts default to the
+effective ESPHome `friendly_name`, or effective node name when absent, including
+ESPHome's native MAC suffix. SIP percent-encodes the username once; LDAP and
+Digest retain its original UTF-8 value. Incoming caller names are read from SIP `From`, not
 rewritten from the HA roster. After answer, HA also publishes the selected
 callee through an RFC 4916 connected-identity UPDATE when the peer supports the
 normal in-dialog method.
@@ -151,20 +227,21 @@ normal in-dialog method.
 - `voip_stack.destination_is` (`destination`)
 - `voip_stack.is_ha_destination`
 
-## HA logical phones
+<a id="ha-logical-phones"></a>
 
-The integration creates one normal Home Assistant browser phone on first
-setup, named from the Home Assistant location. Add or remove phones under
-**Settings > Devices & services > VoIP Stack > Add phone**. Each phone is
-stored as a native Home Assistant config subentry and selected publicly by its
-Device ID. Names, extensions and SIP usernames remain dial-plan destinations,
-not local-phone selectors.
+## SIP accounts and HA clients
 
-| Phone kind | HA representation | Transport behavior |
+The integration creates one SIP account on first setup, named from the Home
+Assistant location. Add or remove accounts under **Settings > Devices & services
+> VoIP Stack > Add SIP account**. Each account is a native HA config subentry;
+cards select its Device. Names, extensions and SIP usernames are dial-plan
+destinations rather than alternative card identifiers.
+
+| Object | HA representation | Client behavior |
 | --- | --- | --- |
-| Home Assistant browser phone | Integration-owned `DeviceEntryType.SERVICE` Device with call-state sensor, connectivity binary sensor, DND switch and call event entity. | One or more cards attach through authenticated WebSockets. Browser-to-browser calls use HA's in-memory local bridge. |
-| SIP account | Integration-owned `DeviceEntryType.SERVICE` Device with the same logical state surface. | A normal SIP UA registers to HA. The Device persists while its Contact is offline. |
-| ESPHome phone | The existing ESPHome physical Device and its standard VoIP entity surface. | VoIP Stack discovers and routes it but does not merge, adopt or duplicate the ESPHome Device. |
+| SIP account | Integration-owned `DeviceEntryType.SERVICE` Device with call state, connectivity, DND and call events. | Registered SIP clients and authenticated HA cards share the account. Cards use WebSockets; they do not need a SIP REGISTER. |
+| Managed physical phone | Separate inventory Device with model, line bindings, provisioning state and administrative controls. | Each managed line binds an existing SIP account. Registration and call state belong to that account. |
+| ESPHome phone | The existing ESPHome physical Device and its native VoIP entities. | VoIP Stack discovers and routes it without creating a duplicate physical Device. |
 
 There is no custom `phone` entity platform. Home Assistant's Device Registry is
 the phone/container and standard sensor, binary sensor, switch and event
@@ -173,21 +250,22 @@ automations, entity ownership and config-subentry removal semantics without a
 private HA Core patch.
 
 Common phone options are name, extension, enabled, DND, ring/conference group,
-conference ringing and video capability. A configured browser phone remains a
-routable logical handset even with no card connected: it enters `ringing`,
+conference ringing and video capability. An account with a saved HA association
+remains routable even with no card connected: it enters `ringing`,
 automations can act on that state, and a card connected during the ring window
 can answer. Browser presence controls media availability, never dial-plan
-membership. Unregistered SIP accounts may instead reject or forward because
-they have no reachable Contact. Each phone owns at most one call; concurrent
+membership. An account with neither a valid SIP Contact nor a saved HA
+association is offline and follows its unavailable-call policy. Each account
+owns at most one call; concurrent
 calls receive `486 Busy Here`.
 
-Browser-phone Devices expose extension and group membership as native text
+SIP-account Devices expose extension and group membership as native text
 entities plus DND and conference-ringing switches. These entities, the card
 and the settings action share the same config-subentry-backed values.
 
-One HA phone may be displayed by several cards. The first browser that answers
+One SIP account may be displayed by several cards. The first browser that answers
 atomically owns its audio/video media; later answers cannot steal it. Create a
-separate phone when a tablet must behave as a separately callable handset. A
+separate account when a tablet needs an independent extension and call state. A
 dashboard reload may reclaim its still-active call only after every old media
 socket has closed; a second live tab cannot preempt the owner. Audio-only
 destinations remain audio-only even if the caller requests video. For
@@ -195,6 +273,9 @@ video-capable browser calls, offer/answer direction and each browser's camera
 permission are independent.
 
 ## HA services
+
+The groups below index common actions. [SERVICES.md](SERVICES.md) is canonical
+for the complete action schemas, selectors, responses and preconditions.
 
 - `voip_stack.capture_sip`: start, stop, inspect or clear a bounded SIP trace;
   returns a temporary PCAP download URL. See [SIP diagnostics](SERVICES.md#sip-diagnostics).
@@ -207,6 +288,7 @@ permission are independent.
 - `voip_stack.transfer`
 - `voip_stack.pickup`: recover a ringing call or parking slot on a selected phone.
 - `voip_stack.get_phone_state`: read phone, call and mailbox state into an action response.
+- `voip_stack.send_dtmf`: send keypad digits through an Automation call context or a selected phone's established call, using its negotiated RTP or SIP INFO sender. See [keypad input](SERVICES.md#voip_stacksend_dtmf).
 - `voip_stack.route`
 - `voip_stack.select_inbound_destination`
 - `voip_stack.set_deadline`
@@ -222,13 +304,19 @@ permission are independent.
 - `voip_stack.clear_contacts`
 - `voip_stack.export_phonebook`
 - `voip_stack.push_phonebook`
-- `voip_stack.purge_devices`
 - `voip_stack.create_account`
 - `voip_stack.remove_account`
 - `voip_stack.rotate_account_password`
 - `voip_stack.enable_account`
 - `voip_stack.disable_account`
 - `voip_stack.list_accounts`
+
+Playback and waiting: `voip_stack.play_media`, `tts_say`, `wait_unanswered`
+and `wait_for_dtmf`. Mailboxes: `set_voicemail_settings`, `send_to_voicemail`,
+`transcribe_voicemail` and `get_voicemail`.
+Recording: `start_recording`, `stop_recording`, `get_recording` and
+`delete_recording`. Parking: `park` and `pickup`. All names in these groups
+use the `voip_stack.` domain; follow the service guide for required fields.
 
 `call` accepts one required `destination`. The destination can be a
 phonebook name, extension, ring group, conference group, SIP URI, direct
@@ -266,9 +354,11 @@ originate a new call.
 
 `add_contact` requires only `name`. Optional fields are `id`,
 `address`, `sip_uri`, `extension`, `number`, `ha_bridge`, `transport`, `port`,
-`rtp_port`, `tx_rate`, `rx_rate`, `tx_formats`, `rx_formats`, and
-`max_payload_bytes`, `ring_group`, `conference_group` and `conference_ring`.
-HA updates `sensor.voip_phonebook` and pushes the roster to online ESP devices.
+`rtp_port`, `ring_group`, `conference_group` and `conference_ring`.
+Current SIP/SDP supplies negotiated media capabilities.
+HA updates `sensor.voip_phonebook` and the shared directory. Compatible managed
+ESPs refresh LDAP by generation. The public HA sensor and administrator JSON
+export are diagnostic projections, not firmware delivery channels.
 
 `remove_contact` exposes one `name` input whose value may match a manual
 contact's name, stable ID, extension or number.
@@ -310,9 +400,9 @@ through **Add SIP trunk** on its integration page:
 | `assist_pipeline` | HA pipeline ID, or `preferred` to resolve HA's preferred pipeline. The pipeline's existing STT, conversation agent, TTS, language and voice settings are used. |
 | `assist_advanced_call_context` | Disabled by default: Assist starts listening without an initial text message. When enabled, sends `Incoming SIP call from ...` with caller name, caller ID, phonebook match, source and called extension once at connection. These values are untrusted metadata; a phonebook match is not authentication. |
 | `debug_mode` | Opt-in detailed SIP/RTP/media logs and metrics. It never records call audio. |
-| `media_capture` | Explicit opt-in for private WAV/JSON call captures under `~/.cache/voip_stack_debug`: up to 15 s per HA-softphone direction and 8 s per relay leg, retained at most 24 files / 64 MiB with directory mode `0700`. Leave disabled for normal operation. |
-| `experimental_sip_video` | Enables the supported SIP video profile for HA browser phones. Direct H.264, VP8 and JPEG require a secure context and compatible browser. Standard ESP profiles remain audio-only; qualified ESP32-P4 videophone profiles can negotiate their compile-time JPEG or H.264 codec. The persisted option key retains its original name so existing configured entries do not need migration. |
-| `video_transcoding_enabled` | Shown only after SIP video is enabled. Direct compatible media remains preferred. Home Assistant's FFmpeg binary may convert legacy receive codecs to browser VP8 and may convert incompatible HA-owned SIP bridge directions to the H.264 or JPEG contract negotiated by the receiver. This also applies when a peer adds video to an established audio-only bridge through re-INVITE. Browser JPEG send may use one bounded RFC 2435 normalizer. Only one transcode call owns the bounded process slot. |
+| `media_capture` | Explicit opt-in for WAV/JSON call captures in **Media > Local media > voip_stack > debug**, using HA's configured `local` media directory or its first configured media directory. HAOS normally stores these at `/media/voip_stack/debug`. Existing HA media access applies. Captures contain up to 15 s per HA-softphone direction and 8 s per relay leg, retained at most 24 files / 64 MiB with directory mode `0700`. Leave disabled for normal operation. |
+| `experimental_sip_video` | Enables the supported SIP video profile for HA browser phones. Direct H.264, VP8 and JPEG require a secure context and compatible browser. ESP support follows its compiled profile: P4 can select JPEG or H.264, S3 LCD receivers use JPEG, and audio-only or camera-only profiles retain their own limits. The persisted option key retains its original name so existing configured entries do not need migration. |
+| `video_transcoding_enabled` | Shown only after SIP video is enabled. Direct compatible media remains preferred. Home Assistant's FFmpeg binary may convert legacy receive codecs to browser VP8 and may convert incompatible HA-owned SIP bridge directions to the H.264 or JPEG contract negotiated by the receiver. This also applies when a peer adds video to an established audio-only bridge through re-INVITE. Browser JPEG send may use one bounded RFC 2435 normalizer. Converting calls own their workers independently, so multiple calls can transcode concurrently. Workers are released on hangup, rollback and integration shutdown. |
 | `video_camera_send_enabled` | Shown only after SIP video is enabled. Exposes the logical HA phone's persistent **Send Camera** switch for negotiated H.264, VP8 or JPEG transmit media. Browser camera permission remains local; receiving video never needs it. |
 | `sip_registrar_enabled` | Allow standard SIP endpoints to register to HA with accounts created through the account services. This does not gate inbound calls by phonebook membership. |
 
@@ -344,21 +434,17 @@ The named trunk configuration contains:
 | `trunk_password` | Digest auth password. |
 | `trunk_register_expires` | REGISTER expiration in seconds. |
 | `trunk_outbound_proxy` | Optional proxy host or `sip:host:port` used as signaling next hop. |
-| `trunk_inbound_default_target` | Receiving phone or dial-plan destination selected by name. Used when no called phonebook destination matches, or as the DTMF no-digits fallback. |
-| `trunk_inbound_mode` | `direct` resolves the default target immediately; `dtmf` pre-answers and collects an explicit phonebook extension. |
-| `automation_routing_enabled` | Legacy event-based routing opt-in, disabled by default. Matching native routing triggers activate the decision window themselves. Explicit trunk extension digits are never overridden. |
-| `trunk_dtmf_timeout_ms` | DTMF inter-digit timeout. The first digit is allowed 10 s. The setup UI shows seconds; internally this is stored in milliseconds. Default 3 s, maximum 10 s. |
-| `trunk_dtmf_terminator` | Optional terminator digit such as `#`. Empty means timeout or exact phonebook extension match decides. |
+| `trunk_media_nat` | Outgoing trunk media: `auto` (new default) discovers each actual RTP/RTCP socket's mapped IPv4 destination using HA's STUN servers for public IPv4 peers; `direct` keeps local destinations; `manual` uses the address override below with unchanged ports. Existing saved overrides retain manual behavior. STUN is not ICE or TURN. See [external media](SIP_VIDEO.md#external-media-address-on-a-trunk). |
+| `trunk_outbound_media_address` | Optional advertised IPv4 override, required in `manual` mode. HA must be reachable at this address with the advertised RTP/RTCP ports unchanged. Preserved for existing configurations; update it when the public egress address changes. |
+| `trunk_inbound_default_target` | Receiving phone or dial-plan destination selected by name, used when no called destination matches. An Automation contact can supply an explicit spoken menu. |
+| `automation_routing_enabled` | Legacy event-based routing opt-in, disabled by default. Matching native routing triggers activate the bounded decision window themselves. |
 
-Ambiguous DTMF digit prefixes are resolved at runtime against the live
-phonebook `extension` fields. HA collects within the timeout and tries the
-final buffer. If no digits arrive, HA uses `trunk_inbound_default_target`. If
-explicit digits arrive and do not resolve, HA logs the digits and terminates
-the answered leg as `route_not_found`.
-
-Version 1 config entries migrate without changing their effective behavior:
-an enabled non-zero DTMF configuration becomes `dtmf`, other configurations
-become `direct`, and automation routing remains disabled until selected.
+Incoming trunks follow the shared DID and configured-destination rules. The
+retired `trunk_inbound_mode`, `trunk_dtmf_enabled`, `trunk_dtmf_timeout_ms`
+and `trunk_dtmf_terminator` settings are no longer trunk options. Migration preserves
+the configured target and raises a Repair for a previously enabled menu; it
+does not create a replacement automation. Use the [Welcome menu](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu)
+for TTS, a total input limit, an inter-digit timeout and explicit forwarding.
 
 ## Home Assistant automation events
 
@@ -477,7 +563,7 @@ transmission finishes; the next action decides whether to hang up or continue.
 See [service fields](SERVICES.md#voip_stackplay_media) and the
 [complete example](AUTOMATION_DIALPLAN.md#play-a-recorded-announcement).
 
-### Mailbox actions on the PBX development branch
+### Mailbox actions
 
 - `voip_stack.set_voicemail_settings`: select a phone with `device_id`, then
   configure `enabled`, `max_seconds`, a Media-picker `greeting_media` (or
@@ -531,3 +617,14 @@ See [Record a conversation](CALL_RECORDING.md) for examples and media scope.
 
 `voip_stack.delete_recording` accepts the same `device_id` and `recording_id`
 and removes the recording together with its metadata.
+
+## Keypad sending from an established call
+
+`voip_stack.send_dtmf` sends up to 32 digits using the existing negotiated
+RFC 4733 sender or SIP INFO fallback. Supply `digits`; a normal phone call uses
+`device_id`, while a native call trigger or a preceding Automation-contact
+`voip_stack.call` in the same execution supplies call context automatically.
+Explicit Automation `call_id` selection also requires `expected_generation`.
+Optional `duration_ms` (160 by default, 40-5000) and `gap_ms` (100 by default,
+50-2000) set press/gap timing. Teardown cancels any remaining sequence. See the
+[service example](SERVICES.md#voip_stacksend_dtmf).

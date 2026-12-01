@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from homeassistant.helpers.trigger import TriggerConfig
 from homeassistant.helpers.condition import ConditionConfig
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.voip_stack.endpoint_registry import EndpointRegistry
 from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
@@ -34,7 +34,7 @@ async def phones(hass):
             PhoneEndpoint(
                 endpoint_id=identity,
                 name=identity.title(),
-                kind="browser",
+                kind="sip_account", username=identity,
                 device_id=identity + "-device",
                 extension=extension,
                 availability="available",
@@ -69,6 +69,7 @@ async def test_phone_state_service_returns_same_calls_as_conditions(hass, phones
         source_endpoint_id="office",
         dest_endpoint_id="kitchen",
     )
+    phones.calls.add_leg(session.call_id, 'recipient-kitchen', role='callee', state='ringing', endpoint_id='kitchen')
     phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
     response = await hass.services.async_call(
         "voip_stack",
@@ -82,7 +83,7 @@ async def test_phone_state_service_returns_same_calls_as_conditions(hass, phones
     )
     assert response["calls"][0]["call_id"] == session.call_id
     assert response["calls"][0]["generation"] == session.generation
-    assert snapshot(phones.runtime, "kitchen")[0].peer_user == "102"
+    assert snapshot(phones.runtime, "kitchen")[0].peer_user == "office"
     for kind, options in (
         (PhoneStateCondition, {"phone": "kitchen-device", "state": "ringing"}),
         (HasRingingCallCondition, {"phone": "kitchen-device"}),
@@ -93,15 +94,50 @@ async def test_phone_state_service_returns_same_calls_as_conditions(hass, phones
     assert phone_states(hass)["kitchen"]["calls"]
 
 
+async def test_recipient_reservation_is_invisible_until_delivery_owns_a_leg(hass, phones):
+    from custom_components.voip_stack.dialog_info import snapshot
+
+    calls = phones.calls
+    session = calls.upsert(
+        "reserved-recipient", state="calling", owner="router",
+        caller="Office", callee="Kitchen",
+        source_endpoint_id="office", dest_endpoint_id="kitchen",
+    )
+    calls.claim_endpoint(session.call_id, "office", role="source")
+    calls.claim_endpoint(session.call_id, "kitchen", role="destination")
+
+    source = snapshot(phones.runtime, "office")
+    assert len(source) == 1 and source[0].state == "trying"
+    assert source[0].direction == "initiator"
+    assert phone_states(hass)["office"]["state"] == "calling"
+    assert not snapshot(phones.runtime, "kitchen")
+    assert phone_states(hass)["kitchen"]["state"] == "idle"
+    assert calls.get_session(session.call_id) is session and session.live
+
+    calls.observe_leg(session.call_id, "recipient-kitchen", role="callee",
+                      endpoint_id="kitchen", state="ringing")
+    recipient = snapshot(phones.runtime, "kitchen")
+    assert len(recipient) == 1 and recipient[0].state == "early"
+    assert recipient[0].direction == "recipient"
+    assert phone_states(hass)["kitchen"]["state"] == "ringing"
+    assert snapshot(phones.runtime, "office")[0].state == "trying"
+
+
 async def test_state_trigger_keeps_exact_call_context_and_suppresses_duplicate_state(
     hass, phones
 ):
+    from custom_components.voip_stack.endpoint_device import async_ensure_endpoint_device
+
+    entry = hass.config_entries.async_entries("voip_stack")[0]
+    device = async_ensure_endpoint_device(hass, entry, phones.endpoints.require("kitchen"), phones.endpoints)
+    phones.endpoints.update("office", name=device.id)
+    condition = PhoneStateCondition(hass, ConditionConfig(options={"phone": device.id, "state": "ringing"}))
     seen, tasks = [], []
     subject = PhoneStateTrigger(
         hass,
         TriggerConfig(
             "voip_stack.phone_state_changed",
-            options={"phone": "kitchen-device", "to": "ringing"},
+            options={"phone": device.id, "to": "ringing"},
         ),
     )
 
@@ -126,6 +162,7 @@ async def test_state_trigger_keeps_exact_call_context_and_suppresses_duplicate_s
             source_endpoint_id="office",
             dest_endpoint_id="kitchen",
         )
+        phones.calls.add_leg(session.call_id, 'recipient-kitchen', role='callee', state='ringing', endpoint_id='kitchen')
         phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
         await hass.async_block_till_done()
         hass.bus.async_fire(
@@ -134,6 +171,7 @@ async def test_state_trigger_keeps_exact_call_context_and_suppresses_duplicate_s
         await hass.async_block_till_done()
         await asyncio.gather(*tasks)
         assert seen == [(session.token, "ringing")]
+        assert condition._async_check()
         assert current_execution.get() is None
     finally:
         detach()
@@ -173,6 +211,8 @@ async def test_one_observer_fans_out_and_retains_identity_after_rename(
             dest_endpoint_id="kitchen",
         )
         phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
+        phones.calls.observe_leg(session.call_id, "recipient-kitchen", role="callee",
+                                  endpoint_id="kitchen", state="ringing")
         publish_bridge_projection(hass, session)
         await hass.async_block_till_done()
         scans.clear()
@@ -224,6 +264,7 @@ async def test_complete_registry_operation_publishes_without_a_manual_call_event
         publish_bridge_projection(hass, session)
         with phones.calls.state_operation():
             phones.calls.transition(session.call_id, state="ringing")
+            phones.calls.add_leg(session.call_id, 'recipient-kitchen', role='callee', state='ringing', endpoint_id='kitchen')
             phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
             assert changes == []
         await hass.async_block_till_done()
@@ -353,6 +394,29 @@ async def test_esp_observation_cannot_release_a_pbx_owned_phone(hass, phones, mo
         remove()
 
 
+async def test_released_caller_leg_keeps_the_connected_party(hass, phones):
+    from custom_components.voip_stack.endpoint_lifecycle import call_registry
+    from custom_components.voip_stack.browser_phone_projection import _ha_softphone_state
+
+    calls = call_registry(hass)
+    with calls.state_operation():
+        session = calls.upsert("outgoing", state="in_call", owner="ha_softphone", caller="Office",
+                               callee="Casa", connected_party="Mario Rossi",
+                               source_endpoint_id="office", endpoint_id="office")
+        calls.claim_endpoint(session.call_id, "office", role="source")
+        calls.observe_leg(session.call_id, "browser:office", role="ha_softphone",
+                          endpoint_id="office", state="in_call")
+    await hass.async_block_till_done()
+    assert _ha_softphone_state(hass, "office")["peer_name"] == "Mario Rossi"
+
+    calls.release_endpoint_claim(session.call_id, "office")
+    await hass.async_block_till_done()
+    terminal = _ha_softphone_state(hass, "office")
+    assert (terminal["terminal_reason"], terminal["callee"], terminal["peer_name"]) == (
+        "forwarded", "Casa", "Mario Rossi",
+    )
+
+
 async def test_registry_commit_updates_card_and_releases_losing_browser_without_manual_events(hass, phones):
     from custom_components.voip_stack.endpoint_lifecycle import call_registry
     from custom_components.voip_stack.websocket_api import _ha_softphone_state
@@ -364,9 +428,13 @@ async def test_registry_commit_updates_card_and_releases_losing_browser_without_
                                caller='Office', callee='Kitchen',
                                dest_endpoint_id='kitchen', endpoint_id='kitchen')
         calls.claim_endpoint(session.call_id, 'kitchen', role='destination')
+        calls.observe_leg(session.call_id, 'browser:kitchen', role='ha_softphone',
+                          endpoint_id='kitchen', state='ringing')
     await hass.async_block_till_done()
     assert _ha_softphone_state(hass, 'kitchen')['state'] == 'ringing'
     calls.transition(session.call_id, state='in_call', expected_generation=session.generation)
+    calls.observe_leg(session.call_id, 'browser:kitchen', role='ha_softphone',
+                      endpoint_id='kitchen', state='in_call')
     await hass.async_block_till_done()
     assert _ha_softphone_state(hass, 'kitchen')['state'] == 'in_call'
     assert phone_states(hass)['kitchen']['state'] == 'in_call'
@@ -435,10 +503,36 @@ async def test_batched_independent_calls_keep_each_phone_trigger_context(hass, p
                 session = phones.calls.upsert('call-' + name, state='ringing', owner='router',
                                                callee=name, dest_endpoint_id=name)
                 phones.calls.claim_endpoint(session.call_id, name, role='destination')
+                phones.calls.observe_leg(session.call_id, 'recipient-' + name, role='callee',
+                                          endpoint_id=name, state='ringing')
         assert {p['endpoint_id']: p['call']['call_id'] for p in changes} == {
             'kitchen': 'call-kitchen', 'office': 'call-office',
         }
         assert all(p['call']['sequence'] == phones.calls.event_context(p['call']['call_id']).sequence
                    for p in changes)
+    finally:
+        remove()
+
+
+async def test_queue_agent_change_pushes_phone_projection_without_call_or_entity_change(hass, phones):
+    from custom_components.voip_stack.call_queues import EVENT_QUEUE_CHANGED
+
+    state = {"value": "available"}
+    phones.runtime.queues = SimpleNamespace(phone_summary=lambda endpoint_id: [
+        {"queue_id": "stable-queue", "name": "Support", "state": state["value"],
+         "logged_in": state["value"] != "logged_out", "paused": state["value"] == "paused",
+         "waiting": 0, "busy": False}] if endpoint_id == "kitchen" else [])
+    changes = []
+    remove = phone_state_observer(hass).subscribe(changes.append, kind="projection")
+    try:
+        state["value"] = "paused"
+        hass.bus.async_fire(EVENT_QUEUE_CHANGED)
+        await hass.async_block_till_done()
+        assert len(changes) == 1
+        assert changes[0].phones["kitchen"]["queue_states"][0]["state"] == "paused"
+        state["value"] = "logged_out"
+        hass.bus.async_fire(EVENT_QUEUE_CHANGED)
+        await hass.async_block_till_done()
+        assert changes[-1].phones["kitchen"]["queue_states"][0]["logged_in"] is False
     finally:
         remove()

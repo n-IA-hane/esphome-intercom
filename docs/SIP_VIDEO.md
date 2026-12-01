@@ -2,9 +2,12 @@
 
 VoIP Stack can optionally turn the Home Assistant softphone card into a SIP
 video phone for standard SIP phones, softphones and door stations. SIP video
-is a supported `2026.8.0` capability. Standard ESPHome profiles remain
-audio-only. Qualified ESP32-P4 profiles can send and receive RTP/JPEG or H.264
-video without changing the audio contract.
+is available to compatible endpoints. ESPHome profiles remain audio-only unless
+a video source or sink is configured. A supported ESP32-S3 camera can transmit
+RTP/JPEG; a supported S3 display can receive JPEG through `esp_video_renderer`.
+These are independent roles, so a receive-only display does not gain a camera.
+ESP32-S3 does not decode H.264. P4 profiles select JPEG or H.264 transmit and
+receive paths without replacing their audio contract.
 
 Video is disabled by default and does not alter an audio-only installation.
 Open the VoIP Stack integration, choose **Reconfigure**, then enable
@@ -14,7 +17,7 @@ offers two independent capabilities:
 - **Enable video transcoding** lets VoIP Stack use the FFmpeg binary already
   available to Home Assistant when two negotiated video legs have no direct
   codec match. This covers legacy receive codecs for the HA softphone and
-  H.264/JPEG conversion between HA-owned SIP legs.
+  H.264/VP8/JPEG conversion between HA-owned SIP legs.
 - **Allow browser camera transmission** exposes a **Send Camera** control in
   the card. The logical Home Assistant phone stores that choice in its config
   subentry and exposes it as a native switch; each attached browser still asks
@@ -22,6 +25,11 @@ offers two independent capabilities:
 
 If video setup, decoding, camera permission or transcoding fails, the SIP
 dialog and browser audio remain active whenever audio negotiation succeeded.
+
+The S3 receive renderer and current managed account/directory paths belong to
+the coordinated preview. Stable camera-only firmware does not gain a receive
+display through a HACS update. Follow
+[preview source selection](DEPLOYMENT_GUIDE.md#development-preview-firmware).
 
 ## Start with one picture
 
@@ -34,10 +42,36 @@ dialog and browser audio remain active whenever audio negotiation succeeded.
 4. During the call, turn either camera off to stop that direction. Turning your
    camera off does not prohibit receiving the other party's video.
 
+![Doorbell video-call demonstration in the VoIP Dashboard](images/voip-dashboard-gate-demo.png)
+
+_Dashboard doorbell-call demonstration using a gate-camera feed._
+
 For a door station, the common goal is two-way audio with video only from the
 station. Use the [Dahua guide](DAHUA.md) for its explicit compatibility settings.
 The codec matrix below explains what happens when endpoints support different
 formats; it is not a checklist you must complete for every call.
+
+## Direct media and conversion
+
+Each leg negotiates its codec, direction, dimensions and cadence through SDP.
+A compatible encoded path is preferred even when transcoding is enabled.
+Conversion is used when the negotiated codec or image constraints require it;
+it is not enabled merely because a phone registered or lacks legacy discovery
+metadata. A JPEG browser frame may also require Huffman-table normalization
+before RFC 2435 packetization.
+
+For example, a compatible JPEG call can pass through HA without video decode
+and re-encode. An upstream H.264 call can be converted by HA to JPEG for an S3
+sink when video transcoding is enabled. Disabling conversion does not authorize
+an incompatible video contract; audio can remain active when video is rejected.
+
+The JPEG relay also checks actual RFC 2435 frame dimensions
+against the receiver's SDP constraints when the source omits `imageattr`.
+Compatible geometry keeps the existing direct path. A resize prepares and
+commits processing through the relay generation owned by the same call,
+changing only the affected direction. Queued packets and late worker output
+remain scoped to that generation; cancellation, re-offer or hangup cannot
+commit stale work.
 
 ## Capability matrix
 
@@ -48,12 +82,12 @@ one bounded FFmpeg worker before RTP packetization.
 
 | Negotiated SIP codec | Receive in card | Send browser camera | Server transcode |
 | --- | --- | --- | --- |
-| H.264 Baseline, Main or High | Direct when supported by the browser | Direct for packetization mode 1 | To H.264 or JPEG only when the other SIP leg requires it |
-| VP8 | Direct | Direct | To H.264 or JPEG only when the other SIP leg requires it |
-| JPEG over RTP | Direct | Direct, with bounded normalization when required | To H.264 or JPEG only when the other SIP leg requires it |
-| H.263 | Optional | No | To VP8 for the browser, or H.264/JPEG for a SIP leg |
-| H.263-1998 / H.263-2000 | Optional | No | To VP8 for the browser, or H.264/JPEG for a SIP leg |
-| H.265 / HEVC | Optional | No | To VP8 for the browser, or H.264/JPEG for a SIP leg |
+| H.264 Baseline, Main or High | Direct when supported by the browser | Direct for packetization mode 1 | To H.264, VP8 or JPEG only when the other SIP leg requires it |
+| VP8 | Direct | Direct | To H.264, VP8 or JPEG only when the other SIP leg requires it |
+| JPEG over RTP | Direct | Direct, with bounded normalization when required | To H.264, VP8 or JPEG only when the other SIP leg requires it |
+| H.263 | Optional | No | To VP8 for the browser, or H.264/VP8/JPEG for a SIP leg |
+| H.263-1998 / H.263-2000 | Optional | No | To VP8 for the browser, or H.264/VP8/JPEG for a SIP leg |
+| H.265 / HEVC | Optional | No | To VP8 for the browser, or H.264/VP8/JPEG for a SIP leg |
 | Audio-only or unsupported video | Audio continues | No | No |
 
 ## ESP32-S3 camera preview and SIP video
@@ -81,7 +115,7 @@ entity alone is not an advertised SIP video capability.
 For a direct call from the HA phone to the S3, enable SIP video in HA and use
 an HA integration version that negotiates reception independently from
 **Send Camera**. Stable `2026.10.1` still ties the outgoing video offer to that
-switch; the development preview removes that dependency. Updating only the
+switch; 2026.11.0 removes that dependency. Updating only the
 ESP external component does not update the HA integration.
 
 With the browser camera off, HA offers JPEG as `recvonly`. A camera-only S3
@@ -90,12 +124,36 @@ is needed for this matching JPEG path. Conference rooms remain audio-only;
 calling a conference is not equivalent to calling one HA phone directly.
 
 [Community testing](https://github.com/n-IA-hane/esphome-voip-stack/pull/6#issuecomment-6122628313)
-confirms five minutes of S3-originated video, immediate redial and preservation
-of a simultaneous camera web stream. The reverse direction still needs a
-hardware retest with the HA integration version recorded. If it remains
-without video, collect one HA-to-S3 SIP capture and the ESP diagnostic log:
+confirmed S3-originated video, immediate redial and preservation of a
+simultaneous camera web stream. A later [HA-to-S3 retest by @jayfan0](https://github.com/n-IA-hane/esphome-voip-stack/pull/6#issuecomment-6172662217)
+confirmed immediate S3 camera video after updating the HA integration. That
+reported call lasted 64 minutes before an unexplained disconnect without debug
+logs, so it is not evidence of unrestricted long-uptime behavior. Both reports
+concern the S3's outgoing camera stream, independently of which side dialed.
+S3 receive display support is provided separately by the JPEG renderer
+described below.
+
+If a camera call remains without video, collect one HA-to-S3 SIP capture and the ESP diagnostic log:
 check the INVITE's `m=video` and direction, the answer's video port and direction,
 then RTP delivery. See [Testing and debugging](TESTING_AND_DEBUG.md).
+
+## ESP32-S3 receive display
+
+The maintained S3 JPEG receive package connects the standalone
+[`esp_video_renderer`](https://github.com/n-IA-hane/esphome-video-renderer) to the
+existing VoIP video sink and LVGL call surface. It decodes complete JPEG images
+and returns the display to its ordinary UI after the video session ends.
+A board may configure a camera source independently if it has one.
+
+Spotpear FULL and Box V2 FULL configure a square 240x240 receive envelope.
+Their device packages request up to 10 FPS. The generic receive package retains
+its separate 320x240 and 2 FPS defaults. Display plus VoIP selects
+this receive path on those supported FULL boards; no camera is inferred.
+
+The selected dimensions and `framerate` bound resource use and admission; they
+do not guarantee an achieved panel frame rate. A camera-only S3 installation
+needs the receive renderer and a suitable display to show incoming video.
+An H.264 upstream leg requires HA conversion to JPEG, not an H.264 decoder on S3.
 
 ## ESP32-P4 video endpoints
 
@@ -112,6 +170,11 @@ The full profile also publishes the same JPEG source as a standard ESPHome
 camera entity. Home Assistant can render that entity through its normal camera
 platform, while negotiated calls use RTP/JPEG in both directions without a
 second capture pipeline.
+
+Maintained FULL profiles pause Micro Wake Word during negotiated video without
+changing its saved enable setting. The usual startup/readiness guards decide
+whether recognition resumes after video ends. Assist, music, TTS and calls keep
+their existing application and audio bindings.
 
 ### What the P4 sends and displays
 
@@ -134,28 +197,38 @@ The two video directions are independent and can run at the same time:
 
 Presentation follows the video media clock. Capture, decode and display use
 bounded queues, persistent workers and reusable buffers so that a slow frame
-cannot create an ever-growing delay. Video work is kept out of the ESPHome main
-loop, and JPEG and H.264 dependencies remain gated by the selected firmware
-profile.
+cannot create an ever-growing delay. Decode work remains on its worker. Surface publication and the LVGL image
+are coordinated by the main loop; JPEG conversion uses its bounded PPA step
+before publication. JPEG and H.264 dependencies remain gated by the selected
+firmware profile.
 
-The renderer also owns the transition between the normal LVGL interface and
-the call image. It enters the video view only for an accepted receive stream,
-can return to audio-only during the same dialog, and restores the idle page and
-navigation controls after hangup. Qualification therefore checks signaling,
-RTP/codec processing and physical-panel presentation separately.
+The renderer emits first-frame and stream-ended events. The package automations
+own call pages and navigation, including video removal and hangup. Rendering
+itself has no SIP or call state. Qualification checks signaling, RTP/codec
+processing and physical-panel presentation separately.
 
 Do not enable both JPEG and H.264 in one P4 firmware. The YAML codec choice
-gates the unused source, decoder, buffers and managed libraries at compile
-time.
+gates the unused source, decoder, buffers and managed libraries at compile time.
 
-H.264 receive uses the P4 direct display path. `display_id` is therefore
-required on `p4_video_renderer` when `codec: h264`; ESPHome rejects the YAML at
-validation time if it is missing. JPEG can present through the LVGL image path
-or an optional direct display. In either case, receiving RTP packets or
-decoding frames is not considered display success: the presentation counter or
-a framebuffer capture must also prove that frames reached the panel.
+Both P4 codecs now publish an image through LVGL. `display_id` supplies the
+bounded surface geometry; LVGL owns the orientation and display transfer. A
+worker never writes directly to the panel. Receiving packets or decoding frames
+is not display success: presented-frame evidence and a complete
+[screenshot](ESP_SCREENSHOT.md) must cover the visible composition. Physical
+panel delivery remains a separate qualification.
 
-The profile supports:
+The renderer is loaded from `esphome-video-renderer`, including the neutral
+`video_renderer` module. `voip_stack.video.sink` references the renderer ID and
+creates its transport adapter automatically. On S3, remove the old `voip:` block
+inside `esp_video_renderer` and replace a reference to its old adapter ID with
+the existing renderer ID. The shipped packages apply this migration.
+
+## Home Assistant video capabilities
+
+The following list describes HA browser and SIP bridge behavior, not additional
+P4 decoder codecs. P4 remains limited to its selected JPEG or H.264 profile.
+
+The HA profile supports:
 
 - incoming and outgoing calls owned by the Home Assistant softphone;
 - `sendrecv`, `sendonly`, `recvonly` and `inactive` SDP directions;
@@ -190,17 +263,23 @@ trunk or a video-capable PBX. An authenticated `401` or `407` retry preserves
 the complete audio/video SDP offer, including media direction and codec
 parameters.
 
-For inbound trunk video, **Direct to default destination** reaches the selected
-phone without digit-collection delay. **DTMF extension selection** can also
-preserve video when the initial trunk offer contains a compatible video stream:
-HA pre-binds and advertises the audio/video ports while collecting digits, then
-hands those exact sockets to the selected HA browser phone. Selecting an ESP,
-Assist or another audio-only target releases the unused video resources.
+Incoming trunk calls can route directly to a video-capable account through the
+ordinary DID and configured-destination rules. Audio and video remain owned
+by the selected call legs. A trunk is not pre-answered by a universal DTMF
+collector. An [explicit Automation contact menu](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu)
+answers and handles its own greeting and input before forwarding; that does
+not imply that every menu or destination supports every offered video codec.
 
-With RTP/AVP there may be no negotiated key-frame feedback. A browser that
-attaches after DTMF collection can therefore wait until the remote sender's
-next natural keyframe. VoIP Stack deliberately does not send unnegotiated PLI,
-FIR or proprietary SIP picture-update messages.
+With RTP/AVP there may be no negotiated key-frame feedback. A late-attaching
+browser can therefore wait until the remote sender's next natural keyframe.
+VoIP Stack does not send unnegotiated PLI, FIR or proprietary SIP picture-update
+messages.
+
+For a converted stream, negotiated PLI/FIR requests recovery from the remote
+source. The running FFmpeg output encoder currently uses periodic keyframes;
+VoIP Stack has no dynamic command that forces that encoder to emit a keyframe
+immediately. An accepted recovery request therefore does not guarantee an
+immediate new output keyframe.
 
 End-to-end success still depends on every provider or PBX in the route keeping
 the `m=video` section and forwarding the negotiated RTP/RTCP ports. A normal
@@ -208,6 +287,33 @@ PSTN leg or an audio-only ITSP may remove video while leaving audio usable.
 When a PBX bridges two HA instances, exact-codec H.264, VP8 or JPEG can remain
 passthrough; this integration does not require both homes to share one HA
 instance.
+
+### External media address on a trunk
+
+The trunk's **Media NAT mode** (`trunk_media_nat`) controls the media destinations
+advertised to that PBX on outgoing calls:
+
+- **Automatic** (`auto`, the default for new trunks) uses Home Assistant's
+  configured STUN servers for a public IPv4 peer. It sends Binding requests on
+  the actual bound media sockets before their media readers
+  start, then advertises each validated address and port separately. Translated
+  RTP and RTCP ports need not be consecutive. Private LAN/VPN peers retain the
+  local media destinations without contacting an Internet STUN server.
+- **Direct** (`direct`) keeps the local media address and ports, without STUN.
+  Use it when the peer can already route to HA's advertised media sockets.
+- **Manual** (`manual`) requires **Outbound media IPv4 address**
+  (`trunk_outbound_media_address`). It must be HA's actual reachable address,
+  not the provider's address, and the advertised RTP/RTCP port numbers must be
+  reachable unchanged. Existing saved address overrides retain this manual
+  behavior. Update the override if the public egress address changes.
+
+Automatic discovery validates every required socket and does not substitute a
+guessed public address or port when discovery fails. STUN mapping discovery is
+not ICE connectivity negotiation or a TURN relay, and does not configure router
+port forwarding or guarantee reachability through every NAT/firewall. Working
+audio through symmetric RTP does not establish that an independent receive-only
+video stream can reach its advertised destination. These per-trunk settings do
+not change ordinary LAN calls.
 
 ### Dahua door-station interoperability
 
@@ -248,18 +354,20 @@ mode is enabled. The normal card does not cover the picture with diagnostics.
 The tune button beside Hangup selects the microphone, audio output and camera
 owned by the current browser or Companion App session. Camera replacement is
 atomic: the existing sender remains active until the replacement track and
-encoder are ready. The Hangup control keeps its responsive dimensions and
-pulses subtly from received audio only; it is not driven by the local
-microphone.
+encoder are ready. Hangup remains the explicit call-termination control;
+audio-reactive decoration is separate from whether that action works and is
+not a measurement of audible playback.
 
 Camera transmission has two gates. The integration-level option must first be
 enabled, then **Send Camera** must be enabled on that logical HA phone. The
 preference survives cache clearing and is shared by every card bound to the
 same phone; camera permission remains local to the browser that owns media.
 Permission denial stops only the outgoing camera track. Incoming video, audio
-and call controls continue independently. Reloading the dashboard during
-ringing or an established call transfers media ownership to the new card and
-releases the old WebSocket deterministically.
+and call controls continue independently. The page/window owns browser media
+and shares it across its cards, Dashboard and popup. Changing views does not
+create a second call; an ordinary reload can recover the same window's call.
+A new window or duplicated tab has its own media identity. Keep the receiving
+frontend running and respect mobile background-suspension limits.
 
 ## Direct and transcoded media paths
 
@@ -314,19 +422,21 @@ dialogs:
 
 If the destination rejects video or preparation fails, HA returns `488 Not
 Acceptable Here` to the new offer and keeps the original audio call. A BYE
-during setup remains authoritative and releases the staged ports, sockets and
-transcoder slot. Immediate redial waits for an already stopping transcoder to
-release that single slot instead of failing the next video offer.
+during setup remains authoritative and releases that call's staged ports,
+sockets and conversion workers. Cleanup waits for those workers to stop before
+releasing their resources, independently of workers owned by another call.
 
 There is no intermediate recording or complete video file. FFmpeg receives
-and emits RTP continuously on loopback. The transcode path is intentionally
-bounded to one active call and at most one subprocess per incompatible active
-direction. Every subprocess uses one encoder thread. Browser VP8 output is
-limited to 1280x720, 15 frames per second, 700 kbit/s target and 900 kbit/s
-maximum. SIP H.264 output follows the receiver's level envelope and uses a
-bounded low-latency baseline profile. SIP JPEG output is limited to 800x800 at
-10 frames per second. A second simultaneous transcode call remains audio-only
-instead of starting unbounded codec workers.
+and emits RTP continuously on loopback. Each call owns its relay and at most one
+conversion subprocess per incompatible active direction. Two simultaneous
+converted calls have been qualified, with independent cleanup; calls do not
+share a global transcoder slot. Every subprocess uses one encoder thread.
+VP8 output uses at most 1280x720, a 700 kbit/s target and 900 kbit/s maximum.
+SIP H.264 output follows
+the receiver's level envelope and uses a bounded low-latency baseline profile.
+SIP JPEG output uses at most 800x800. Cadence follows the negotiated receiver
+and codec limits; transcoding does not invent frames to meet a fixed rate.
+Host resources still bound the total conversion load.
 
 VoIP Stack first uses the FFmpeg binary configured by Home Assistant and then
 falls back to `ffmpeg` on the host path. Home Assistant OS and Home Assistant
@@ -351,27 +461,34 @@ informational, not legal advice.
 - Permit camera access only when HA must transmit video. A remote `sendonly`
   door station needs no HA camera permission.
 - Keep SIP and RTP on a trusted LAN or VPN. This profile uses unencrypted
-  SIP/RTP and does not add SRTP, ICE, STUN or TURN.
+  SIP/RTP. Existing keepalives do not provide SRTP, ICE, TURN or automatic
+  router configuration.
 - Allow the configured HA RTP range through local firewalls. A video call
   reserves an additional even RTP/odd RTCP pair alongside audio media.
 
 ## Deliberate limits
 
+The FFmpeg adapter can accept VP9 and AV1 input in its adapter paths. Ordinary
+SIP codec policy does not advertise or select either codec. Adapter input
+support does not add a codec to a phone's SDP, the browser path or P4 firmware.
+
 This profile does not claim support for:
 
-- general hardware qualification of ESP32-S3 camera boards; the community
-  results and remaining reverse-direction check are described above;
+- general hardware qualification of ESP32-S3 camera/display boards; the
+  identified community results and their remaining limits are described above;
 - video through Assist, conference rooms or ring-group legs that traverse
   standard SIP/RTP endpoints (a local HA browser caller can retain direct
   browser video when another local browser phone wins the ring group);
-- SIP bridge transcode output other than H.264 or JPEG;
-- VP9, AV1, MxPEG or other proprietary payloads;
-- more than one simultaneous server-side transcode;
+- SIP bridge transcode output other than H.264, VP8 or JPEG;
+- VP9 or AV1 advertisement through ordinary SIP codec policy;
+- MxPEG or other proprietary payloads;
+- unrestricted server-side conversion capacity beyond the per-call worker bounds;
 - more than one browser owning the same active HA video stream;
-- SRTP, DTLS, ICE, STUN or TURN;
+- SRTP, DTLS, ICE or TURN;
 - RTCP multiplexing, generic NACK retransmission or bandwidth adaptation;
-- call recording or a call-snapshot service. Qualified P4 profiles may expose
-  their camera separately through the normal ESPHome camera entity;
+- video recording or a generic call-snapshot service. [Audio recording](CALL_RECORDING.md)
+  is separate. Supported ESP profiles may expose their camera normally or use
+  the independent [screenshot diagnostic](ESP_SCREENSHOT.md);
 - arbitrary codec replacement on an established video stream. Compatible
   audio-to-video add/remove is negotiated transactionally through re-INVITE;
 - IPv6 RTP media.
@@ -387,13 +504,11 @@ service.
 
 SIP video is covered by the maintained test matrix and has been exercised on
 real browser-to-browser, HA-to-HA and video-capable trunk calls, including
-bidirectional media, re-INVITE and cleanup. Qualified ESP32-P4 JPEG and H.264
-profiles have also passed real incoming and outgoing bidirectional calls with
-clean teardown. The cross-codec bridge has passed simultaneous H.264-to-JPEG
-and JPEG-to-H.264 media with audio in both directions, zero RTP loss in the
-qualification capture and no retained FFmpeg or call resources after hangup.
-Compatibility with a particular third-party phone or door station still
-depends on its exact codec, SDP and RTP behavior.
+bidirectional media, re-INVITE and cleanup. ESP profile and cross-codec results
+apply to the exact boards, firmware and routes used for each qualification.
+They do not establish a guaranteed panel frame rate or universal PBX support.
+Compatibility with a particular phone or door station depends on its codec,
+SDP, media-address configuration and actual RTP/RTCP delivery.
 
 The protocol work follows
 [RFC 3264 offer/answer](https://www.rfc-editor.org/rfc/rfc3264),

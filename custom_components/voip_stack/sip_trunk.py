@@ -21,11 +21,12 @@ import uuid
 from typing import Any, Awaitable, Callable
 
 from .trunk_policy import trusted_networks
+from .sip_registration_policy import TRUNK_OPTIONS_FIELD
 from .sip_capture import send_sip_datagram
 
 from .core import sip
 from .core.sip_transport import bind_flow_usage, default_tls_context
-from .core.sip_auth import DigestChallengeTracker
+from .core.sip_auth import DigestChallengeTracker, build_digest_authorization
 from .core.sip_resolution import SipServerResolver, SipServerTarget
 from .core.sip_transaction import SIP_T1, SIP_T2, SIP_TIMER_F, SipClientTransaction, transaction_key
 from .sip_udp_io import SipDatagramQueueProtocol
@@ -44,14 +45,26 @@ _UDP_KEEPALIVE_INTERVAL = 25.0
 TrunkRequestHandler = Callable[[bytes, tuple[str, int]], Awaitable[None]]
 
 
-def _registration_expires(message: sip.SipMessage, default: int) -> int:
+def _registration_expires(message: sip.SipMessage, default: int, contact_uri: str = "") -> int:
     values = [message.header("Expires")]
-    for contact in message.header_values("Contact"):
-        for part in contact.split(";")[1:]:
-            key, separator, value = part.partition("=")
-            if separator and key.strip().lower() == "expires":
-                values.insert(0, value.strip())
-                break
+    owned = sip.parse_sip_uri(contact_uri) if contact_uri else None
+    contacts = [item for header in message.header_values("Contact")
+                for item in sip._split_comma_header_values(header)]
+    for contact in contacts:
+        head, parameters = sip._split_semicolon_params(contact)
+        try:
+            target = sip.parse_sip_uri(head)
+        except sip.SipError:
+            continue
+        if owned is not None and (target.user, target.host.casefold(), sip.sip_default_port(target)) != (
+                owned.user, owned.host.casefold(), sip.sip_default_port(owned)):
+            continue
+        if owned is None and len(contacts) != 1:
+            continue
+        expires = dict(parameters).get("expires")
+        if expires is not None:
+            values.insert(0, expires)
+        break
     for value in values:
         try:
             return max(0, min(86400, int(value)))
@@ -78,13 +91,33 @@ class SipTrunkConfig:
     auth_username: str
     password: str
     expires: int
+    options_interval: int
     outbound_proxy: str = ""
     register: bool = True
     allowed_ips: tuple[str, ...] = ()
+    inbound_account: str = ""
     registration_id: int = 1
     audio_codecs: tuple[str, ...] | None = None
     video_codecs: tuple[str, ...] | None = None
     outbound_media_address: str = ""
+    media_nat_mode: str = ""
+    audio_ordered: bool = True
+    video_ordered: bool = True
+    audio_configured: bool | None = None
+
+    def __post_init__(self):
+        TRUNK_OPTIONS_FIELD.validate(self.options_interval)
+        if self.audio_configured is None:
+            object.__setattr__(self, "audio_configured", self.audio_codecs is not None)
+
+
+@dataclass(slots=True)
+class _UdpDialogFlow:
+    """One dialog's bounded inbox and destinations on the trunk-owned socket."""
+
+    transport: asyncio.DatagramTransport
+    responses: asyncio.Queue[tuple[bytes, tuple[str, int]]]
+    next_hops: set[tuple[str, int]]
 
 
 class SipTrunkClient:
@@ -108,7 +141,7 @@ class SipTrunkClient:
         self._registration_attempted = asyncio.Event()
         self.on_state_change: Callable[[], None] | None = None
         self._trusted_networks = (
-            trusted_networks(config.allowed_ips) if not config.register else ()
+            trusted_networks(config.allowed_ips) if not config.register and not config.inbound_account else ()
         )
         self.local_ip = local_ip
         self.local_sip_port = int(local_sip_port)
@@ -130,10 +163,12 @@ class SipTrunkClient:
         self.local_tag = sip.make_tag()
         self.cseq = 1
         self.registered = False
+        self._static_qualified = False
         self.status_code = 0
         self.status_reason = ""
         self.last_sip_event = ""
         self.expires_at = 0.0
+        self._minimum_registration_expires = 0
         self._refresh_task: asyncio.Task | None = None
         self._receive_task: asyncio.Task | None = None
         self._stopped = False
@@ -158,21 +193,28 @@ class SipTrunkClient:
         self._keepalive_call_id = f"keepalive-{self.call_id}"
         self._keepalive_cseq = 0
         self._keepalive_responses: asyncio.Queue[sip.SipMessage] = asyncio.Queue(maxsize=4)
-        self._outbound_dialogs: dict[str, asyncio.Queue[bytes]] = {}
+        self._outbound_dialogs: dict[str, _UdpDialogFlow] = {}
 
-    def open_outbound_dialog(self, call_id: str) -> tuple[Callable[[bytes], bool], asyncio.Queue[bytes]] | None:
+    def open_outbound_dialog(self, call_id: str) -> tuple[Callable[[bytes], bool], asyncio.Queue[tuple[bytes, tuple[str, int]]]] | None:
         """Attach an outbound dialog to the registered UDP flow."""
         if self.transport_name != "UDP" or not self.registered or self.transport is None or not call_id or call_id in self._outbound_dialogs:
             return None
-        responses: asyncio.Queue[bytes] = asyncio.Queue(maxsize=64)
-        self._outbound_dialogs[call_id] = responses
+        responses: asyncio.Queue[tuple[bytes, tuple[str, int]]] = asyncio.Queue(maxsize=64)
+        self._outbound_dialogs[call_id] = _UdpDialogFlow(self.transport, responses, set())
 
         def send(raw: bytes) -> bool:
-            if self.transport is None or not self.registered:
-                return False
-            send_sip_datagram(self.transport, raw, self.active_registrar_target)
-            return True
+            return self.send_outbound_dialog_to(call_id, raw, self.active_registrar_target)
         return send, responses
+
+    def send_outbound_dialog_to(self, call_id: str, raw: bytes, target: tuple[str, int]) -> bool:
+        """Send on a live dialog lease, independent of REGISTER refresh state."""
+        flow = self._outbound_dialogs.get(call_id)
+        if (flow is None or self._stopped or self.transport is not flow.transport
+                or flow.transport.is_closing()):
+            return False
+        flow.next_hops.add((self._normalize_ip(target[0]), int(target[1])))
+        send_sip_datagram(flow.transport, raw, target)
+        return True
 
     def bind_outbound_usage(self, call_id: str, usage_id: str) -> Callable[[], None]:
         """Attach a subscription dialog without opening another transport reader."""
@@ -292,15 +334,24 @@ class SipTrunkClient:
             raise
 
     @property
+    def inbound_source_ready(self) -> bool:
+        """Identify a configured source independently of outbound OPTIONS health."""
+        if not self.config.enabled or self._stopped or self.config.inbound_account:
+            return False
+        return self.registered if self.config.register else bool(self._trusted_networks)
+
+    @property
     def ready(self) -> bool:
         """Static peers use the existing listener and per-call SIP transports."""
         return not self._stopped and (
-            self.registered if self.config.register else bool(self._trusted_networks)
+            self.registered if self.config.register else (
+                bool(self.config.inbound_account or self._trusted_networks)
+                and (not self.config.options_interval or self._static_qualified))
         )
 
     async def wait_for_registration(self, *, timeout: float = 15.0) -> bool:
         """Wait for the existing registration owner, without sending another REGISTER."""
-        if not self.config.register or self.ready:
+        if self.ready or (not self.config.register and not self.config.options_interval):
             return self.ready
         await asyncio.wait_for(self._registration_attempted.wait(), timeout)
         return self.ready
@@ -315,7 +366,13 @@ class SipTrunkClient:
     async def _start(self) -> None:
         if not self.config.register:
             self.last_sip_event = "STATIC"
-            self.status_reason = "Registration disabled; inbound IP allowlist active"
+            self.status_reason = (
+                "Registration disabled; incoming SIP account authentication active"
+                if self.config.inbound_account else "Registration disabled; inbound IP allowlist active"
+            )
+            if self.config.options_interval:
+                self.status_reason = "Waiting for OPTIONS qualification"
+                self._ensure_keepalive_task()
             self.notify_state_change()
             return
         try:
@@ -429,7 +486,7 @@ class SipTrunkClient:
     def _ensure_keepalive_task(self) -> None:
         if (
             not self._stopped
-            and self._flow_timer > 0
+            and (self._flow_timer > 0 or (not self.config.register and self.config.options_interval > 0))
             and (self._keepalive_task is None or self._keepalive_task.done())
         ):
             self._keepalive_task = asyncio.create_task(
@@ -438,6 +495,9 @@ class SipTrunkClient:
             )
 
     async def _keepalive_loop(self) -> None:
+        if not self.config.register:
+            await self._static_qualification_loop()
+            return
         while not self._stopped and self._flow_timer > 0:
             interval = _UDP_KEEPALIVE_INTERVAL if self.transport_name == "UDP" else max(2.5, self._flow_timer / 2.0)
             await asyncio.sleep(interval)
@@ -453,8 +513,36 @@ class SipTrunkClient:
             if tx is not None and not await tx.send(b"\r\n\r\n"):
                 return
 
+    async def _static_qualification_loop(self) -> None:
+        """Qualify only this selected static peer, using the existing OPTIONS owner."""
+        while not self._stopped and self.config.options_interval > 0:
+            started = asyncio.get_running_loop().time()
+            self.last_sip_event = "OPTIONS"
+            try:
+                if self.transport_name == "TCP":
+                    await self._connect_tcp()
+                else:
+                    await self._connect_udp()
+                self._ensure_receive_task()
+                response = await self._send_options()
+                self.status_code = response.status_code if response is not None else 408
+                self.status_reason = response.reason if response is not None else "OPTIONS timed out"
+                self._static_qualified = 200 <= self.status_code < 300
+            except (OSError, ConnectionError, asyncio.TimeoutError) as err:
+                self._static_qualified = False
+                self.status_code = 0
+                self.status_reason = str(err)
+            self._registration_attempted.set()
+            self.notify_state_change()
+            elapsed = asyncio.get_running_loop().time() - started
+            await asyncio.sleep(max(0, self.config.options_interval - elapsed))
+
     async def _send_udp_keepalive(self) -> None:
-        """Maintain a NAT binding with an independent OPTIONS transaction."""
+        """Maintain a NAT binding with the shared OPTIONS transaction sender."""
+        await self._send_options()
+
+    async def _send_options(self) -> sip.SipMessage | None:
+        """Send one transport-aware OPTIONS without changing dialog ownership."""
         self._keepalive_cseq += 1
         ids = sip.SipDialogIds(
             call_id=self._keepalive_call_id, local_tag=self.local_tag,
@@ -463,8 +551,9 @@ class SipTrunkClient:
         headers = sip.dialog_headers(
             request_uri=self.registration_uri, local_uri=self.address_uri,
             remote_uri=self.registration_uri, dialog=ids, method="OPTIONS",
-            contact_uri=self.contact_uri, transport="UDP",
-            via_sent_by=(self.local_ip, self._udp_local_port),
+            contact_uri=self.contact_uri, transport=self.transport_name,
+            via_sent_by=(self.local_ip, self._udp_local_port)
+            if self.transport_name == "UDP" else None,
         )
         raw = sip.build_request("OPTIONS", self.registration_uri, headers, b"")
 
@@ -480,15 +569,15 @@ class SipTrunkClient:
             await self._send_raw(raw)
 
         await send()
-        transaction = SipClientTransaction(transport="UDP", timeout=SIP_TIMER_F, t1=SIP_T1, t2=SIP_T2)
-        await transaction.receive(read, send)
+        transaction = SipClientTransaction(transport=self.transport_name, timeout=SIP_TIMER_F, t1=SIP_T1, t2=SIP_T2)
+        return await transaction.receive(read, send)
 
     async def _refresh_loop(self) -> None:
         retry_delay = _REGISTER_RETRY_INITIAL
         while not self._stopped:
             if self.registered and self.expires_at > 0:
                 delay = _registration_refresh_delay(
-                    self.config.expires,
+                    max(self.config.expires, self._minimum_registration_expires),
                     self.expires_at,
                     time.time(),
                 )
@@ -631,9 +720,16 @@ class SipTrunkClient:
             transport.close()
 
     def _reset_udp_transport_after_timeout(self) -> None:
-        """Retire one failed UDP flow before the refresh owner retries."""
+        """Retire an unowned registration flow, never a live dialog's socket."""
 
-        self._close_udp_transport()
+        # Silence from the registrar fails this REGISTER, not the UDP socket.
+        # Its existing dialog leases still need BYE and target refresh traffic.
+        endpoint = self.inbound_endpoint
+        inbound_dialogs = endpoint is not None and (
+            endpoint.pending_invites or endpoint.active_dialogs
+        )
+        if not self._outbound_dialogs and not inbound_dialogs:
+            self._close_udp_transport()
         while not self.responses.empty():
             with contextlib.suppress(asyncio.QueueEmpty):
                 self.responses.get_nowait()
@@ -730,16 +826,18 @@ class SipTrunkClient:
         """Identify an inbound request using the trunk source policy."""
 
         del source_port
+        if self.config.inbound_account:
+            return False  # The registrar's Digest owner admits this peer.
         if not self.config.register:
             source = self._normalize_ip(source_host)
             return bool(
-                self.ready
+                self.inbound_source_ready
                 and str(signaling_transport or "").upper() == self.transport_name
                 and source
                 and any(ipaddress.ip_address(source) in network for network in self._trusted_networks)
             )
         return bool(
-            self.registered
+            self.inbound_source_ready
             and self.transport_name == "UDP"
             and str(signaling_transport or "").upper() == "UDP"
             and self._udp_source_is_trusted((source_host, 0))
@@ -833,7 +931,10 @@ class SipTrunkClient:
             supported_send_formats=manager.supported_send_formats,
             supported_recv_formats=manager.supported_recv_formats,
             on_invite=manager.on_invite,
-            codec_policy_resolver=lambda _initial: CodecPolicy(self.config.audio_codecs, self.config.video_codecs),
+            invite_identity_resolver=getattr(manager, "invite_identity_resolver", None),
+            invite_authorizer=getattr(manager, "invite_authorizer", None),
+            codec_policy_resolver=lambda _initial: CodecPolicy(self.config.audio_codecs, self.config.video_codecs,
+                self.config.audio_ordered, self.config.video_ordered, self.config.audio_configured),
             on_offerless_invite=getattr(manager, "on_offerless_invite", None),
             on_terminated=manager.on_terminated,
             on_register=getattr(manager, "on_register", None),
@@ -923,6 +1024,7 @@ class SipTrunkClient:
         if reader is not self.reader:
             return
         self.registered = False
+        self._static_qualified = False
         self.status_code = 0
         self.status_reason = reason
         self.notify_state_change()
@@ -1037,21 +1139,22 @@ class SipTrunkClient:
                     addr = self._remote_addr()
                 else:
                     raw, addr = await self.queue.get()
-                    if not self._udp_source_is_trusted(addr):
-                        _LOGGER.warning(
-                            "SIP trunk dropped UDP packet from untrusted source %s:%s",
-                            addr[0],
-                            addr[1],
-                        )
-                        continue
                 try:
                     msg = sip.parse_message(raw)
                 except Exception as err:
-                    _LOGGER.info("SIP trunk RX malformed from %s:%s: %s", addr[0], addr[1], err)
+                    _LOGGER.debug("SIP trunk RX malformed from %s:%s: %s", addr[0], addr[1], err)
                     continue
-                dialog_responses = self._outbound_dialogs.get(msg.header("Call-ID"))
-                if dialog_responses is not None:
-                    if put_drop_oldest(dialog_responses, raw):
+                dialog_flow = self._outbound_dialogs.get(msg.header("Call-ID"))
+                if self.transport_name == "UDP" and not self._udp_source_is_trusted(addr):
+                    # A dialog can move to a Contact or Route outside the
+                    # registrar hosts. Admission belongs only to that lease;
+                    # the client still validates transaction and dialog tags.
+                    if (dialog_flow is None or
+                            (self._normalize_ip(addr[0]), int(addr[1])) not in dialog_flow.next_hops):
+                        _LOGGER.warning("SIP trunk dropped UDP packet from untrusted source %s:%s", *addr)
+                        continue
+                if dialog_flow is not None:
+                    if put_drop_oldest(dialog_flow.responses, (raw, addr)):
                         _LOGGER.debug("SIP trunk dialog queue full; dropped oldest message")
                     continue
                 if msg.is_response and msg.header("Call-ID") == self._keepalive_call_id:
@@ -1074,7 +1177,7 @@ class SipTrunkClient:
                     if put_drop_oldest(self.responses, msg):
                         _LOGGER.debug("SIP trunk response queue full; dropped oldest response")
                     continue
-                _LOGGER.info("SIP trunk RX %s %s from %s:%s", msg.method, msg.uri, addr[0], addr[1])
+                _LOGGER.debug("SIP trunk RX %s %s from %s:%s", msg.method, msg.uri, addr[0], addr[1])
                 self.last_sip_event = msg.method or "SIP_REQUEST"
                 if self.request_handler is None:
                     _LOGGER.warning("SIP trunk inbound request ignored: no SIP endpoint is attached")
@@ -1098,8 +1201,12 @@ class SipTrunkClient:
         if not self.config.register:
             return "registration_disabled"
         expires_value = int(self.config.expires if expires is None else expires)
+        if expires_value > 0:
+            expires_value = max(expires_value, self._minimum_registration_expires)
         auth_values: dict[str, str] = {}
         auth_challenges = DigestChallengeTracker()
+        register_challenges: dict[str, tuple[str, int]] = {}
+        interval_retried = False
         while True:
             self.cseq += 1
             request_uri = self.registration_uri
@@ -1109,7 +1216,7 @@ class SipTrunkClient:
             raw = sip.build_request("REGISTER", request_uri, headers, b"")
             await self._send_raw(raw)
             self.last_sip_event = "REGISTER"
-            _LOGGER.info("SIP trunk TX REGISTER %s expires=%s", self.domain, expires_value)
+            _LOGGER.debug("SIP trunk TX REGISTER %s expires=%s", self.domain, expires_value)
             transaction = SipClientTransaction[
                 sip.SipMessage
             ](
@@ -1186,10 +1293,10 @@ class SipTrunkClient:
             self.status_code = int(msg.status_code)
             self.status_reason = msg.reason
             self.last_sip_event = "SIP_RESPONSE"
-            _LOGGER.info("SIP trunk RX %s %s", msg.status_code, msg.reason)
+            _LOGGER.debug("SIP trunk RX %s %s", msg.status_code, msg.reason)
             if msg.status_code in {401, 407}:
                 try:
-                    auth_header, _challenge, auth_value = auth_challenges.authorize(
+                    auth_header, challenge, auth_value = auth_challenges.authorize(
                         msg,
                         username=self.config.username,
                         auth_username=self.config.auth_username,
@@ -1203,9 +1310,27 @@ class SipTrunkClient:
                     _LOGGER.warning("SIP trunk digest challenge rejected: %s", err)
                     return sip.sip_failure_reason(msg.status_code)
                 auth_values[auth_header] = auth_value
+                register_challenges[auth_header] = (challenge, 1)
                 continue
+            if msg.status_code == 423 and expires_value > 0 and not interval_retried:
+                try:
+                    minimum = int(msg.header("Min-Expires"))
+                except ValueError:
+                    minimum = 0
+                if expires_value < minimum <= 86400:
+                    interval_retried = True
+                    expires_value = minimum
+                    self._minimum_registration_expires = minimum
+                    for header, (challenge, count) in tuple(register_challenges.items()):
+                        auth_values[header] = build_digest_authorization(
+                            challenge_header=challenge, username=self.config.username,
+                            auth_username=self.config.auth_username, password=self.config.password,
+                            method="REGISTER", uri=request_uri, nonce_count=count + 1,
+                        )
+                        register_challenges[header] = (challenge, count + 1)
+                    continue
             if 200 <= msg.status_code < 300:
-                granted_expires = _registration_expires(msg, expires_value)
+                granted_expires = _registration_expires(msg, expires_value, self.contact_uri)
                 self.registered = expires_value > 0 and granted_expires > 0
                 self.expires_at = time.time() + granted_expires if self.registered else 0.0
                 if self.registered:

@@ -9,39 +9,43 @@ but direct ESP-to-ESP calls must work when a SIP URI is known.
 
 ## Security and registration
 
-The ESP profile intentionally does not implement SIP authentication or
-registration.
+The direct ESP profile can operate without registration. Current preview
+firmware can additionally compile manual SIP accounts or receive a managed HA
+account through its existing private ESPHome API. Registered lines use bounded
+Digest MD5/SHA-256 authentication, renewal and UDP/TCP signaling in the same SIP
+worker. Account capacity, persistence and line selection are described in
+[registered ESP accounts](ESP_REGISTRATION.md). Older stable firmware without
+this optional support retains its direct-call contract.
 
-- ESP does not require `Authorization`.
-- ESP does not send `WWW-Authenticate`.
-- ESP does not implement SIP `REGISTER`.
-- If a remote endpoint returns `401` or `407`, the call fails with
-  `auth_required_unsupported` or `proxy_auth_required_unsupported`.
+An account challenge is not a new call state: a configured account may retry
+401/407 authentication within its transaction; an unconfigured direct route
+cannot invent credentials. SIP signaling and RTP remain unencrypted. Use the
+existing trusted LAN/VPN and admission policies rather than treating directory
+membership or registration as transport encryption.
 
-ESP trust is provided by the existing ESPHome/Home Assistant management channel
-for roster delivery. SIP signaling and RTP media remain unencrypted and
-unauthenticated on the local network.
+Home Assistant supports multiple named provider/PBX trunks and separately acts
+as a Digest-authenticating registrar for local SIP endpoints. ESP registered
+accounts and HA trunks have different settings and lifecycles. HA's SIP clients
+use the shared RFC 7616/8760 Digest implementation with MD5, SHA-256 and
+SHA-512-256, including `auth` and `auth-int` where the request body is available.
+The local registrar currently challenges phones with MD5 and `auth` only.
+Stale nonces are challenged explicitly; authentication retries use a new client
+transaction.
 
-Home Assistant may register one optional provider/PBX trunk and may separately
-act as a Digest-authenticating registrar for standard SIP endpoints. Both
-features belong to HA and do not create registrations for ESP devices.
-The HA SIP surfaces share one RFC 7616/8760 Digest implementation supporting
-MD5, SHA-256 and SHA-512-256, including `auth` and `auth-int` where the request
-body is available. Stale nonces are challenged explicitly and authentication
-retries create a new client transaction.
-
-Phonebook membership and HA registration are not inbound caller admission
-rules. Any peer that can reach an ESP or HA SIP listener may send an INVITE;
-normal routing, busy/DND and SDP checks then decide the result. Deploy SIP/RTP
-on a trusted LAN/VPN and enforce stricter admission with network controls or an
-SBC. This inbound openness does not make HA an anonymous PSTN gateway:
-external-trunk routes require a registered, roster-known, HA-local or trusted
-trunk origin.
+The phonebook supplies dialing destinations. Incoming calls follow a separate
+admission policy. HA identifies a configured trunk, an existing locally owned
+SIP leg or a Digest-authenticated account before creating a new call. ESP
+firmware recognizes its configured PBX bindings; a direct caller requires
+`registration.accept_direct_calls: true`. Routing, busy/DND and SDP checks
+follow admission. Keep unencrypted SIP/RTP inside the intended LAN/VPN trust
+boundary. See [account registration](ESP_REGISTRATION.md).
 
 Configured local SIP accounts are retained by the PBX as logical endpoints so
 their group membership and settings survive disconnects. Cards expose such an
-account as a callable contact only while the registrar has at least one live
-Contact binding; expiry or explicit deregistration removes it from the card.
+account as a callable contact when it is enabled and has a live SIP Contact or
+a saved HA client association. Browser presence describes the available media
+transport; it does not create or remove the account. See
+[accounts and clients](ACCOUNTS_AND_CLIENTS.md).
 
 Outbound audio/video offers remain video-capable. A standards-compliant answer
 retains rejected media sections with port zero. For PSTN interoperability, the
@@ -59,7 +63,8 @@ Required SIP methods:
 - `CANCEL`
 - `BYE`
 - `OPTIONS`
-- `REGISTER` on the HA trunk client and HA local registrar only
+- `REGISTER` on HA trunks, the HA local registrar and optional configured ESP
+  accounts; the direct ESP profile does not require a registration
 - `INFO` carries in-dialog `application/dtmf-relay` digits when negotiated by
   the peer; RTP `telephone-event` remains the preferred media-plane transport
 - `UPDATE` and in-dialog `INVITE` refresh or renegotiate HA-owned dialogs
@@ -92,16 +97,37 @@ The event sender is the authenticated account, never the untrusted SIP `From`
 header. UDP requests larger than the RFC 3428 safe-path limit are rejected with
 `513 Message Too Large`; TCP messages are not subject to that UDP limit.
 
-Presence is intentionally a bounded local registrar profile. A registered
-account may publish only its own `presence` event package and may subscribe to
-configured local accounts. Publications use `SIP-ETag` and `SIP-If-Match`;
-subscribers receive immediate and changed-state PIDF `NOTIFY` requests. All
-publication and subscription timers are cancelled when the PBX runtime stops.
+Presence is a bounded local PBX profile. A registered account may publish only
+its own `presence` event package and may subscribe to local phones, including
+logical HA phones, by username or extension. Publications use `SIP-ETag` and
+`SIP-If-Match`. An available phone's active publication supplies the PIDF
+document; an unavailable phone is reported as closed without deleting or
+changing its publication lease. Without a publication, the PBX derives basic
+availability from the monitored phone's canonical state.
+Subscribers receive initial and changed-state PIDF `NOTIFY` requests. A logical
+HA phone remains available without an open card. Call activity is reported
+separately through `Event: dialog`. Publication and subscription timers are
+cancelled when the PBX runtime stops.
 
-ESP endpoints do not support session-modifying in-dialog INVITE. They answer
-hold or codec renegotiation with `488` while keeping the established dialog and
-its selected media unchanged; the original dialog can still be terminated
-normally with BYE.
+SIP event usage is limited to 2048 simultaneous owners overall and 132 per
+subscriber. Active subscriptions and notification owners still finishing a
+termination share this budget, including dialog BLF, presence, MWI and REFER
+notifications. For example, 20 phones with 30 separate BLF subscriptions each
+need 600 usages before any MWI or presence subscriptions are counted. A new
+subscription above the limit receives `503 Service Unavailable` with
+`Retry-After` increasing through 5, 10, 20, 40 and 60 seconds per authenticated
+subscriber. An existing subscription can still refresh. Successful admission
+resets that subscriber's refusal history. Size monitored keys against the shared
+budget when planning an office PBX.
+
+Current ESP video profiles handle compatible in-dialog video changes through
+the existing dialog and media owner. They can add/remove video or update its
+direction while retaining the established audio format, payload mappings and
+RTP destination. Unsupported audio renegotiation, video codec replacement and
+active-video endpoint retargeting are rejected without replacing the established
+media. Compatible endpoint changes while video is inactive have a separate
+bounded commit path. Acceptance is conditional on the actual offer, not a rule
+that every re-INVITE receives 200. BYE remains authoritative throughout.
 
 HA-owned dialogs accept compatible peer-initiated UPDATE or re-INVITE offers.
 They may update audio direction, supported audio format and RTP endpoint, and
@@ -170,15 +196,18 @@ ESP does not implement PCMU, PCMA, Speex, GSM or G.722. A direct SIP peer must
 offer a format supported by the selected firmware. A call through HA may use
 its transcoding bridge instead. See the [component codec matrix](https://github.com/n-IA-hane/esphome-voip-stack#codec-profiles-and-media-route).
 
-Audio-only profiles do not advertise video. Supported P4 video profiles add
-their explicitly configured JPEG or H.264 paths; video is not automatically
-enabled for other boards. See [SIP video](SIP_VIDEO.md).
+Audio-only profiles do not advertise video. Supported P4 profiles add their
+configured JPEG or H.264 source/sink. S3 camera transmission and JPEG receive
+display are separate configured roles; S3 does not decode H.264. A camera
+entity alone is not an advertised SIP receive display. See [SIP video](SIP_VIDEO.md).
 
 ## Roster
 
-The public phonebook contract is canonical JSON. It resolves user-facing names,
-extensions and phone numbers into either direct SIP URIs or Home Assistant
-routes.
+Home Assistant owns one canonical directory. Its public sensor/JSON view and
+LDAP service project that same data. Current managed ESP profiles receive shared
+contacts through LDAP, the sole dynamic ESP directory provider. Manual static
+contacts remain available. Directory records and the selected call
+line resolve names, extensions and numbers into SIP destinations or HA routes.
 
 Direct calls use SIP URIs such as:
 
@@ -190,9 +219,10 @@ configured. Unresolved external targets can use the selected available HA
 trunk, either registered or static. Missing endpoint metadata must
 not invent a direct SIP route.
 
-Inbound trunk calls can use RFC2833/telephone-event DTMF digits as local
-extension selectors. Digits are mapped by HA to central phonebook `extension`
-values; ESP devices do not need provider-side extensions or registrations.
+Inbound trunk calls follow the configured DID and destination rules. An
+Automation contact can run an explicit menu and forward collected DTMF digits
+to a central phonebook extension. This is separate from a provider-side account
+or registration. See the [Welcome menu](AUTOMATION_DIALPLAN.md#build-a-small-keypad-menu).
 
 ## State
 
@@ -206,7 +236,8 @@ SIP events are the source of truth for VoIP phone state.
 - `BYE` -> disconnected
 - `486` -> busy
 - `488` -> media incompatible
-- `401`/`407` -> authentication unsupported
+- `401`/`407` -> an account authentication challenge, retried only when the
+  selected account has applicable credentials; otherwise setup fails
 
 Cards render the state of their owner only:
 
@@ -215,3 +246,10 @@ Cards render the state of their owner only:
 
 HA trunk registration status is observability data on the HA softphone snapshot;
 it is not an ESP phone state.
+
+Dialog BLF leases keep a 60-second maximum until changed explicitly in
+Reconfigure. The configurable range is 60-3600 seconds; shorter requests are
+honored. Renewals and immediate state notifications remain standard SIP.
+This lease does not change REGISTER expiry or account availability. Idle leases
+use TimerHandle callbacks, while only pending NOTIFY transactions need tasks.
+See [notification recovery](NOTIFY_TRANSPORT_RECOVERY.md).

@@ -10,16 +10,17 @@ from homeassistant.core import HomeAssistant
 from .trunk_policy import trunk_available
 from .core.audio_format import (
     AudioFormat,
-    HA_SIP_PCM_RX_FORMATS,
-    HA_SIP_PCM_TX_FORMATS,
-    choose_common_frame_ms,
-    parse_audio_format_list,
 )
+from .core.codec_policy import CodecPolicy
+from .core.media import negotiator
+from .core.media.bridge import plan_bridge_offer
+from .core.media.capability import PeerEvidence
 from .core import sdp
-from .core.codec_capabilities import common_sip_codecs
 from .config import assist_config, trunk_config, trunk_enabled
 from .peer import Peer
-from .router import resolve_ha_router
+from .peer_media_profile import legacy_pcm_compatibility, resolve_peer_media_profile
+from .roster import RosterEntry, find_entry, normalize_roster_key
+from .router import RouteAction, RouteDecision, RouteReason, resolve_ha_router
 from .runtime_data import endpoint_directory, preferred_browser_phone, sip_trunk, runtime_data
 from .store import manual_roster_entries
 
@@ -28,195 +29,89 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class SipAudioCapabilityProfile:
-    """One endpoint's ordered, directional RTP wire capabilities."""
+    """Projection of the media engine's ordered local offer capabilities."""
 
     send_formats: tuple[AudioFormat, ...]
     recv_formats: tuple[AudioFormat, ...]
     send_rtp_formats: tuple[sdp.RtpPcmFormat, ...]
     recv_rtp_formats: tuple[sdp.RtpPcmFormat, ...]
-    sdp_features: frozenset[str]
+    evidence: PeerEvidence | None = None
+    codec_policy: CodecPolicy | None = None
+    include_dahua_pcm: bool = False
+    match_received_codec: bool = False
+
+    @classmethod
+    def from_plan(cls, plan, *, evidence=None, codec_policy=None):
+        return cls(
+            send_formats=tuple(dict.fromkeys(fmt.audio_format for fmt in plan.send_formats)),
+            recv_formats=tuple(dict.fromkeys(fmt.audio_format for fmt in plan.receive_formats)),
+            send_rtp_formats=plan.send_formats, recv_rtp_formats=plan.receive_formats,
+            evidence=evidence, codec_policy=codec_policy,
+            include_dahua_pcm=("PCM", 16000, 1) in plan.compatibility.optional_mappings, match_received_codec=plan.match_received_codec)
 
 
-def _rtp_capability_tokens(
-    peer: Peer | None,
-    entry,
-    direction: str,
-    device: dict | None = None,
-) -> list[str]:
-    field = f"sip_audio_{direction}_formats"
-    if peer is not None:
-        direct = getattr(peer, field, ())
-        if direct:
-            return [str(item) for item in direct]
-        device = peer.device or {}
-        if device.get(field):
-            return [str(item) for item in device[field]]
+def _binding_audio_evidence(entry):
     metadata = dict(getattr(entry, "metadata", None) or {})
-    value = metadata.get(field) or (device or {}).get(field) or ()
-    return [str(item) for item in value]
+    if not metadata.get("sip_capabilities_known"):
+        return PeerEvidence()
+    return PeerEvidence.from_options(metadata)
 
 
-def _endpoint_sdp_features(
-    peer: Peer | None,
-    entry,
-    device: dict | None = None,
-) -> frozenset[str]:
-    values: set[str] = set()
-    if peer is not None:
-        values.update(str(item).casefold() for item in peer.sdp_features)
-        values.update(
-            str(item).casefold()
-            for item in (peer.device or {}).get("sdp_features", ())
-        )
-    values.update(
-        str(item).casefold()
-        for item in (getattr(entry, "metadata", None) or {}).get(
-            "sdp_features", ()
-        )
-    )
-    values.update(
-        str(item).casefold()
-        for item in (device or {}).get("sdp_features", ())
-    )
-    return frozenset(values & {"directional_audio_v1"})
+def sip_target_rtp_audio_profile(entry, *, codec_policy=None, peer_user_agent=None, trunk=False):
+    """Get one engine plan from backend capabilities and Contact-scoped SDP facts."""
+    evidence = _binding_audio_evidence(entry)
+    profile = resolve_peer_media_profile(dict(getattr(entry, "metadata", None) or {}),
+        user_agent_override=peer_user_agent)
+    plan = negotiator.sip_offer_plan(evidence, codec_policy=codec_policy,
+        compatibility=profile.audio_compatibility,
+        symmetric_preferences=trunk or profile.is_dahua or profile.include_dahua_pcm,
+        match_received_codec=profile.match_received_codec)
+    return SipAudioCapabilityProfile.from_plan(plan, evidence=evidence, codec_policy=codec_policy)
 
 
-def _assign_capability_payloads(
-    tokens: list[str],
-    payloads: dict[tuple[str, int, int, int], int] | None = None,
-) -> tuple[sdp.RtpPcmFormat, ...]:
-    available = common_sip_codecs()
-    payloads = payloads if payloads is not None else {}
-    used: set[int] = set(payloads.values())
-    dynamic = 96
-    out: list[sdp.RtpPcmFormat] = []
-    seen: set[tuple[str, int, int, int]] = set()
-    static_payloads = {"PCMU": 0, "PCMA": 8, "G722": 9, "OPUS": 98}
-    for token in tokens:
-        try:
-            parsed = sdp.parse_rtp_audio_capability(token)
-        except sdp.SdpError as err:
-            _LOGGER.warning("Ignoring invalid SIP RTP capability %r: %s", token, err)
-            continue
-        encoding = parsed.encoding.upper()
-        if encoding in {"OPUS", "G722"} and encoding not in available:
-            continue
-        key = (encoding, parsed.sample_rate, parsed.channels, parsed.frame_ms)
-        if key in seen:
-            continue
-        seen.add(key)
-        payload = payloads.get(key)
-        if payload is None:
-            payload = static_payloads.get(encoding)
-        if payload is None or (payload in used and payloads.get(key) != payload):
-            while dynamic in used or dynamic in static_payloads.values():
-                dynamic += 1
-            payload = dynamic
-            dynamic += 1
-        used.add(payload)
-        payloads[key] = payload
-        out.append(
-            sdp.RtpPcmFormat(
-                payload,
-                encoding,
-                parsed.sample_rate,
-                parsed.channels,
-                parsed.frame_ms,
-                fmtp=parsed.fmtp,
-            )
-        )
-    return tuple(out)
-
-
-def sip_target_has_unspecified_audio(
-    peer: Peer | None, entry, device: dict | None = None
-) -> bool:
-    """Unregistered SIP targets need negotiation, not an implicit PCM-only policy."""
-    metadata = dict(getattr(entry, "metadata", None) or {})
-    info = dict(device or (peer.device if peer is not None else None) or {})
-    kind = str(
-        (peer.endpoint_kind if peer is not None else "")
-        or metadata.get("endpoint_kind")
-        or info.get("endpoint_kind")
-        or ""
-    )
-    if kind in {"esphome", "browser", "assist"}:
-        return False
-    return not any(
-        _rtp_capability_tokens(peer, entry, direction, device)
-        or peer_audio_formats(peer, direction + "_formats")
-        or roster_entry_formats(entry, direction + "_formats")
-        or device_formats(device, direction + "_formats")
-        for direction in ("tx", "rx")
-    )
-
-
-def sip_target_rtp_audio_profile(
-    peer: Peer | None,
-    entry,
-    device: dict | None = None,
-) -> SipAudioCapabilityProfile | None:
-    """Build the HA-side profile from explicit RTP or legacy PCM metadata."""
-
-    remote_tx_tokens = _rtp_capability_tokens(peer, entry, "tx", device)
-    remote_rx_tokens = _rtp_capability_tokens(peer, entry, "rx", device)
-    shared_payloads: dict[tuple[str, int, int, int], int] = {}
-    remote_tx = _assign_capability_payloads(remote_tx_tokens, shared_payloads)
-    remote_rx = _assign_capability_payloads(remote_rx_tokens, shared_payloads)
-    if not remote_tx and not remote_tx_tokens:
-        legacy_tx = peer_audio_formats(peer, "tx_formats") or roster_entry_formats(
-            entry, "tx_formats"
-        )
-        remote_tx = tuple(
-            sdp.audio_format_to_rtp(fmt, 96 + index)
-            for index, fmt in enumerate(legacy_tx)
-            if sdp.is_rtp_pcm_mappable(fmt)
-        )
-    if not remote_rx and not remote_rx_tokens:
-        legacy_rx = peer_audio_formats(peer, "rx_formats") or roster_entry_formats(
-            entry, "rx_formats"
-        )
-        remote_rx = tuple(
-            sdp.audio_format_to_rtp(fmt, 112 + index)
-            for index, fmt in enumerate(legacy_rx)
-            if sdp.is_rtp_pcm_mappable(fmt)
-        )
-    if not remote_tx or not remote_rx:
-        return None
-    # Remote receive capabilities are HA's send capabilities and vice versa.
-    send_rtp = tuple(remote_rx)
-    recv_rtp = tuple(remote_tx)
-    return SipAudioCapabilityProfile(
-        send_formats=tuple(fmt.audio_format for fmt in send_rtp),
-        recv_formats=tuple(fmt.audio_format for fmt in recv_rtp),
-        send_rtp_formats=send_rtp,
-        recv_rtp_formats=recv_rtp,
-        sdp_features=_endpoint_sdp_features(peer, entry, device),
-    )
+def bridge_audio_profile(invite, profile):
+    """Project the bridge planner's destination offer without another selection."""
+    plan = plan_bridge_offer(profile.send_formats, profile.recv_formats, invite.recv_format,
+        send_rtp_formats=profile.send_rtp_formats,
+        receive_rtp_formats=profile.recv_rtp_formats,
+        evidence=profile.evidence, codec_policy=profile.codec_policy,
+        common=False, compatibility=legacy_pcm_compatibility(profile.include_dahua_pcm),
+        match_received_codec=profile.match_received_codec)
+    return SipAudioCapabilityProfile.from_plan(plan,
+        evidence=profile.evidence, codec_policy=profile.codec_policy)
 
 
 def same_route_name(left: str, right: str) -> bool:
-    def norm(value: str) -> str:
-        return "".join(ch for ch in value.lower() if ch.isalnum())
-
-    return bool(left and right and norm(left) == norm(right))
+    return bool(left and right and normalize_roster_key(left) == normalize_roster_key(right))
 
 
 def is_ha_target(hass: HomeAssistant, value: str) -> bool:
     """Return whether a dial token names the configured HA browser phone."""
 
     # Kept deferred because websocket_api imports routing helpers during setup.
-    from .websocket_api import _ha_peer_name
+    from .call_events import home_phone_name as _ha_peer_name
 
     return same_route_name(value, _ha_peer_name(hass)) or same_route_name(value, "ha")
 
 
-def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, source_endpoint_id: str = "", trunk_id: str = ""):
+def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, source_endpoint_id: str = "",
+                       trunk_id: str = "", incoming_trunk: bool = False):
     """Resolve one target against the canonical HA dial plan."""
+
+    if source_endpoint_id or trunk_id:
+        from .trunk_selection import parse_public_trunk_destination, select_call_trunk
+
+        explicit, dial_target = parse_public_trunk_destination(hass, target)
+        if explicit:
+            selected = select_call_trunk(hass, requested=explicit, endpoint_id=source_endpoint_id)
+            return RouteDecision(RouteAction.TRUNK if selected.available else RouteAction.REJECT,
+                target=dial_target, trunk_id=selected.identity, source="trunk",
+                status=0 if selected.available else 503,
+                reason=RouteReason.TRUNK_UNAVAILABLE if not selected.available else RouteReason.EXPLICIT_ROUTE)
 
     from .parking import resolve_parking_route
     parking = resolve_parking_route(hass, target)
-    if parking is not None:
+    if parking is not None and find_entry(entries, target, literal_only=True) is None:
         return parking
 
     if str(target or "").strip().casefold().startswith(("voicemail.", "mailbox", "*97", "*98", "*60")):
@@ -225,6 +120,12 @@ def ha_router_decision(hass: HomeAssistant, target: str, entries: list, *, sourc
         mailbox = resolve_mailbox_route(hass, target, entries, source_endpoint_id=source_endpoint_id)
         if mailbox is not None:
             return mailbox
+    if incoming_trunk and not trunk_id:
+        from .router import CallContext, route_inbound_trunk
+
+        return route_inbound_trunk(
+            CallContext(call_id="", direction="inbound", origin="trunk", route_hint=target), entries,
+        )
     runtime = runtime_data(hass)
     if source_endpoint_id or trunk_id or (runtime is not None and runtime.trunk_configs):
         from .trunk_selection import select_call_trunk
@@ -259,20 +160,7 @@ def logical_endpoint_for_member(
     """Resolve a dial-plan member to its transport-independent endpoint."""
 
     endpoint_registry = endpoint_directory(hass)
-    entry = next(
-        (
-            candidate
-            for candidate in entries
-            if same_route_name(member, getattr(candidate, "id", ""))
-            or same_route_name(member, getattr(candidate, "name", ""))
-            or (
-                bool(getattr(candidate, "extension", ""))
-                and str(getattr(candidate, "extension", "")).strip()
-                == str(member).strip()
-            )
-        ),
-        None,
-    )
+    entry = find_entry(entries, member, include_number=False)
     endpoint_id = str(
         ((getattr(entry, "metadata", None) if entry is not None else {}) or {}).get(
             "endpoint_id"
@@ -280,14 +168,7 @@ def logical_endpoint_for_member(
         or ""
     ).strip()
     if not endpoint_id:
-        peer = next(
-            (
-                candidate
-                for candidate in peers
-                if same_route_name(member, candidate.name)
-            ),
-            None,
-        )
+        peer = peer_for_target(member, peers)
         endpoint_id = str(getattr(peer, "endpoint_id", "") or "").strip()
     if not endpoint_id and is_ha_target(hass, member):
         endpoint = preferred_browser_phone(hass)
@@ -304,6 +185,7 @@ class EndpointRouteResolver:
     sip_port: int
     source_endpoint_id: str = ""
     trunk_id: str = ""
+    incoming_trunk: bool = False
 
     def for_call(self, call_id: str, *, trunk_id: str = ""):
         from .endpoint_lifecycle import call_registry
@@ -321,7 +203,7 @@ class EndpointRouteResolver:
 
     def route(self, target: str, entries: list):
         return ha_router_decision(self.hass, target, entries, source_endpoint_id=self.source_endpoint_id,
-                                  trunk_id=self.trunk_id)
+                                  trunk_id=self.trunk_id, incoming_trunk=self.incoming_trunk)
 
     def is_local_listener_uri(self, uri) -> bool:
         return is_local_listener_uri(
@@ -335,172 +217,65 @@ class EndpointRouteResolver:
 
 
 def peer_for_target(target: str, peers: list[Peer]) -> Peer | None:
-    for peer in peers:
-        if peer.is_ha:
-            continue
-        if any(
-            same_route_name(target, candidate)
-            for candidate in (peer.name, peer.sip_uri_user, peer.extension)
-        ):
-            return peer
-    return None
-
-
-def peer_audio_formats(peer: Peer | None, key: str) -> list[AudioFormat]:
-    if peer is None:
-        return []
-    raw = ";".join(str(item) for item in (peer.tx_formats if key == "tx_formats" else peer.rx_formats) or [])
-    if not raw.strip():
-        return []
-    try:
-        return parse_audio_format_list(raw)
-    except ValueError as err:
-        _LOGGER.warning("Ignoring invalid peer %s on %s: %s", key, peer.name, err)
-        return []
+    rows = [RosterEntry(id=peer.sip_uri_user, name=peer.name, extension=peer.extension,
+                        metadata={"endpoint_id": peer.endpoint_id or f"peer:{index}", "peer_index": index})
+            for index, peer in enumerate(peers) if not peer.is_ha]
+    row = find_entry(rows, target, include_number=False)
+    return peers[row.metadata["peer_index"]] if row is not None else None
 
 
 def peer_video_codec(peer: Peer | None, entry=None) -> str | None:
-    """Return the destination video contract.
-
-    A codec names an explicitly video-capable peer, an empty string names a
-    known audio-only peer, and ``None`` preserves generic SIP negotiation when
-    the peer did not advertise capabilities.
-    """
-
-    metadata = (getattr(entry, "metadata", None) or {}) if entry is not None else {}
-    device = (peer.device or {}) if peer is not None else {}
-    value = str(
-        device.get("sip_video_codec")
-        or metadata.get("sip_video_codec")
-        or ""
-    ).strip().casefold()
-    if value in {"h264", "jpeg"}:
-        return value
-
-    endpoint_kind = str(
-        (getattr(peer, "endpoint_kind", "") if peer is not None else "")
-        or metadata.get("endpoint_kind")
-        or ""
-    ).strip().casefold()
-    capabilities = {
-        str(item).strip().casefold()
-        for item in (
-            (getattr(peer, "capabilities", ()) if peer is not None else ())
-            or metadata.get("capabilities")
-            or ()
-        )
-        if str(item).strip()
-    }
-    if endpoint_kind == "esphome" or capabilities:
-        return "" if "video" not in capabilities else None
+    """Use Contact SDP or explicit account policy, never hardware diagnostics."""
+    metadata = dict(getattr(entry, "metadata", None) or {})
+    value = metadata.get("sip_video_codec")
+    if value is not None:
+        value = str(value).strip().casefold()
+        if value in {"", "h264", "jpeg"}:
+            return value
     return None
 
 
-def device_formats(device: dict | None, key: str) -> list[AudioFormat]:
-    if not device:
-        return []
-    value = device.get(key)
-    if value in (None, ""):
-        return []
-    raw = value if isinstance(value, str) else ";".join(value or [])
-    if not raw.strip():
-        return []
-    try:
-        return parse_audio_format_list(raw)
-    except ValueError as err:
-        _LOGGER.warning(
-            "Ignoring invalid %s on %s: %s",
-            key,
-            (device or {}).get("name") or (device or {}).get("device_id"),
-            err,
-        )
-        return []
-
-
-def roster_entry_formats(entry, key: str) -> list[AudioFormat]:
-    """Return audio formats from a canonical roster entry metadata field."""
-    if entry is None:
-        return []
-    metadata = getattr(entry, "metadata", {}) or {}
-    value = metadata.get(key)
-    if value in (None, ""):
-        return []
-    raw = ";".join(str(item) for item in value) if isinstance(value, list) else str(value or "")
-    if not raw.strip():
-        return []
-    try:
-        return parse_audio_format_list(raw)
-    except ValueError as err:
-        _LOGGER.warning(
-            "Ignoring invalid roster %s on %s: %s",
-            key,
-            getattr(entry, "display_name", None) or getattr(entry, "id", ""),
-            err,
-        )
-        return []
-
-
-def sip_target_audio_profile(
-    *,
-    remote_tx_formats: list[AudioFormat] | None,
-    remote_rx_formats: list[AudioFormat] | None,
-    target: str,
-) -> tuple[list[AudioFormat], list[AudioFormat]]:
-    """Constrain HA SIP offers to formats that can actually work with target."""
-    remote_tx = list(remote_tx_formats or [])
-    remote_rx = list(remote_rx_formats or [])
-    send_candidates = (
-        [fmt for fmt in HA_SIP_PCM_TX_FORMATS if fmt in set(remote_rx)]
-        if remote_rx else list(HA_SIP_PCM_TX_FORMATS)
-    )
-    recv_candidates = (
-        [fmt for fmt in HA_SIP_PCM_RX_FORMATS if fmt in set(remote_tx)]
-        if remote_tx else list(HA_SIP_PCM_RX_FORMATS)
-    )
-    if not send_candidates or not recv_candidates:
-        _LOGGER.warning(
-            "No compatible directional SIP PCM profile for %s "
-            "(ha_send=%s ha_recv=%s remote_tx=%s remote_rx=%s)",
-            target,
-            [fmt.wire_token() for fmt in HA_SIP_PCM_TX_FORMATS],
-            [fmt.wire_token() for fmt in HA_SIP_PCM_RX_FORMATS],
-            [fmt.wire_token() for fmt in remote_tx],
-            [fmt.wire_token() for fmt in remote_rx],
-        )
-        return [], []
-
-    common_frame_ms = choose_common_frame_ms(send_candidates, recv_candidates)
-    if common_frame_ms is None:
-        _LOGGER.warning(
-            "No common SIP RTP packet time for %s (send=%s recv=%s)",
-            target,
-            [fmt.wire_token() for fmt in send_candidates],
-            [fmt.wire_token() for fmt in recv_candidates],
-        )
-        return [], []
-
-    send_candidates = [
-        fmt for fmt in send_candidates if fmt.frame_ms == common_frame_ms
-    ]
-    recv_candidates = [
-        fmt for fmt in recv_candidates if fmt.frame_ms == common_frame_ms
-    ]
-    _LOGGER.debug(
-        "Directional SIP PCM profile for %s: ptime=%sms send=%s recv=%s",
-        target,
-        common_frame_ms,
-        [fmt.wire_token() for fmt in send_candidates],
-        [fmt.wire_token() for fmt in recv_candidates],
-    )
-    return send_candidates, recv_candidates
-
-
-def supports_directional_audio_payloads(peer: Peer | None, entry) -> bool:
-    """Return whether the destination implements the ESP directional SDP profile."""
-    return "directional_audio_v1" in _endpoint_sdp_features(peer, entry)
-
-
 def roster_from_peers(hass: HomeAssistant, peers: list[Peer], registered_entries) -> list:
+    """Share canonical identities without caching a call's Contact selection."""
+    runtime = runtime_data(hass)
+    if runtime is not None and runtime.directory is not None and not runtime.directory.closed:
+        from .directory_runtime import compose_directory_entries
+
+        return compose_directory_entries(hass, peers, registered_entries)
+    return assemble_directory_entries(hass, peers, registered_entries)
+
+
+def merge_registered_entries(entries, registered_entries, endpoint_registry):
+    """Overlay current registrar Contacts without making a second phone."""
+    entries = list(entries)
+    for registered in registered_entries:
+        endpoint = endpoint_registry.by_username(registered.id)
+        metadata = dict(registered.metadata or {})
+        if endpoint is not None:
+            registered = replace(registered, name=endpoint.name, extension=endpoint.extension)
+            declared = next((entry for entry in entries
+                             if entry.metadata.get("endpoint_id") == endpoint.endpoint_id), None)
+            if declared is not None:
+                metadata.setdefault("sip_video_codec", peer_video_codec(None, declared))
+            metadata.update(
+                {
+                    "endpoint_id": endpoint.endpoint_id,
+                    "endpoint_kind": endpoint.kind.value,
+                    "device_id": endpoint.device_id,
+                    "capabilities": sorted(endpoint.capabilities),
+                    "registered": True,
+                }
+            )
+        if endpoint is not None:
+            # The Contact is the transport of the existing physical identity.
+            # It must not create a second phone alongside ESP discovery.
+            entries = [entry for entry in entries
+                       if entry.metadata.get("endpoint_id") != endpoint.endpoint_id]
+        entries.append(replace(registered, metadata=metadata))
+    return entries
+
+
+def assemble_directory_entries(hass: HomeAssistant, peers: list[Peer], registered_entries) -> list:
     from .const import CONF_ASSIST_ENDPOINT_ENABLED, CONF_ASSIST_EXTENSION
     from .groups import collect_groups
     from .roster import RosterEntry, merge_roster_overrides
@@ -511,6 +286,7 @@ def roster_from_peers(hass: HomeAssistant, peers: list[Peer], registered_entries
             RosterEntry(
                 id=peer.sip_uri_user or peer.name,
                 name=peer.name,
+                sip_uri=peer.contact_uri,
                 address=peer.host,
                 extension=peer.extension,
                 port=int(peer.sip_port or 0),
@@ -523,9 +299,6 @@ def roster_from_peers(hass: HomeAssistant, peers: list[Peer], registered_entries
                     "camera_entity_id": str(
                         (peer.device or {}).get("camera_entity_id") or ""
                     ),
-                    "sip_video_codec": str(
-                        (peer.device or {}).get("sip_video_codec") or ""
-                    ),
                     "sip_transport": (
                         str((peer.device or {}).get("sip_transport") or "tcp").lower()
                         if peer.is_ha or peer.device is not None
@@ -533,12 +306,9 @@ def roster_from_peers(hass: HomeAssistant, peers: list[Peer], registered_entries
                     ),
                     "sip_port": peer.sip_port,
                     "rtp_port": peer.rtp_port,
-                    "audio_mode": peer.audio_mode,
-                    "tx_formats": list(peer.tx_formats or []),
-                    "rx_formats": list(peer.rx_formats or []),
-                    "sip_audio_tx_formats": list(peer.sip_audio_tx_formats),
-                    "sip_audio_rx_formats": list(peer.sip_audio_rx_formats),
-                    "sdp_features": sorted(peer.sdp_features),
+                    "registered": bool((peer.device or {}).get("registered")),
+                    "sip_contacts": list((peer.device or {}).get("sip_contacts") or ()),
+
                     "conference_group": peer.conference_group,
                     "conference_ring": bool(peer.conference_ring),
                     "ring_group": peer.ring_group,
@@ -548,22 +318,7 @@ def roster_from_peers(hass: HomeAssistant, peers: list[Peer], registered_entries
     manual_entries = manual_roster_entries(hass)
     entries = merge_roster_overrides(entries, manual_entries)
     endpoint_registry = endpoint_directory(hass)
-    registered_endpoint_ids: set[str] = set()
-    for registered in registered_entries:
-        endpoint = endpoint_registry.by_username(registered.id)
-        metadata = dict(registered.metadata or {})
-        if endpoint is not None:
-            registered_endpoint_ids.add(endpoint.endpoint_id)
-            metadata.update(
-                {
-                    "endpoint_id": endpoint.endpoint_id,
-                    "endpoint_kind": endpoint.kind.value,
-                    "device_id": endpoint.device_id,
-                    "capabilities": sorted(endpoint.capabilities),
-                    "registered": True,
-                }
-            )
-        entries.append(replace(registered, metadata=metadata))
+    entries = merge_registered_entries(entries, registered_entries, endpoint_registry)
     assist = assist_config(hass)
     if assist.get(CONF_ASSIST_ENDPOINT_ENABLED) and assist.get(CONF_ASSIST_EXTENSION):
         extension = assist[CONF_ASSIST_EXTENSION]

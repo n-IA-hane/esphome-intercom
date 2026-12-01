@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections import deque
 import contextlib
 from dataclasses import dataclass, field
 import json
 import logging
+from math import ceil
 import socket
 from pathlib import Path
 import threading
@@ -20,13 +20,18 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 
 from .core import rtp
+from .core.sip_stun import is_stun_message
 from .audio_ws import decode_audio_frame, encode_audio_frame
-from .browser_playback import BrowserPlayback
-from .call_projection import publish_esp_media_route
+from .audio_ws_frames import BrowserAudioReceiver, BrowserPcmPlayout, DeferredAudioFrames
+from .browser_playback import BROWSER_MEDIA_START_TIMEOUT, BrowserPlayback
+from .call_projection import publish_media_route
+from .endpoint_session import CallToken
 from .config import debug_mode, media_capture_enabled
-from .core.audio_format import HA_SIP_PCM_FORMATS
+from .core.audio_format import HA_SIP_PCM_FORMATS, MAX_PCM_FRAME_BYTES
+from .core.audio_pcm import PcmFrameConverter
+from .core.media.bridge import plan_browser_audio
+from .core.sdp import RtpDtmfFormat, RtpPcmFormat
 from .debug_capture import (
-    DEBUG_CAPTURE_DIR,
     DEBUG_CAPTURE_MAX_PENDING_WRITES,
     capture_temp_path,
     capture_session_name,
@@ -44,6 +49,7 @@ from .dtmf import (
     telephone_event_code,
 )
 from .media_debug import merge_media_debug
+from .media_paths import debug_capture_path
 from .media_call_lifetime import (
     active_media_call,
     listen_for_media_call_end as _listen_for_call_end,
@@ -51,16 +57,14 @@ from .media_call_lifetime import (
 from .queue_utils import drain_queue, put_drop_oldest
 from .runtime_data import conference_component, registration_data, require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
-from .sip_client import RtpPayloadEncoder
+from .core.rtp_payload import RtpPayloadEncoder
 from .rtp_audio_receiver import RtpAudioReceiver
 from .media_ws_session import (
     async_claimed_media_websocket,
     async_prepare_media_websocket_request,
 )
-from .websocket_api import (
-    _ha_softphone_store,
-    _publish_ha_softphone_state,
-)
+from .browser_phone_data import _ha_softphone_store
+from .browser_phone_runtime import _publish_ha_softphone_state
 from .websocket_owner import (
     WebSocketOwnerBusyError,
 )
@@ -68,42 +72,9 @@ from .websocket_owner import (
 _LOGGER = logging.getLogger(__name__)
 _DEBUG_CAPTURE_SECONDS = 15
 _DEBUG_TIMING_MAX_SAMPLES = 4096
-_AUDIO_OWNER_HANDOFF_TIMEOUT = 5.0
-# The largest supported browser PCM frame is stereo 48 kHz/s16le/20 ms
-# (3,840 bytes) plus the one-byte framing tag.  Keep a small fixed ceiling so
-# aiohttp never buffers multi-megabyte payloads on this real-time endpoint.
+# Keep control/conference small. SIP reserves the bounded PCM encoder envelope
+# before prepare, so a claim handoff or re-INVITE cannot outgrow its reader.
 _MAX_BROWSER_AUDIO_MESSAGE_BYTES = 4096
-_BROWSER_PLAYOUT_TARGET_MS = 60
-_BROWSER_PLAYOUT_MAX_MS = 200
-
-
-def _conceal_pcm_frame(last_pcm: bytes, frame_bytes: int) -> bytes:
-    """Return one click-free s16le PLC frame which decays to silence."""
-    if frame_bytes < 2 or not last_pcm:
-        return bytes(frame_bytes)
-    last_sample = int.from_bytes(last_pcm[-2:], "little", signed=True)
-    samples = frame_bytes // 2
-    output = bytearray(frame_bytes)
-    for index in range(samples):
-        sample = round(last_sample * (samples - index - 1) / samples)
-        output[index * 2 : index * 2 + 2] = int(sample).to_bytes(
-            2, "little", signed=True
-        )
-    return bytes(output)
-
-
-def _fade_in_pcm_frame(pcm: bytes, fade_samples: int) -> bytes:
-    """Fade in recovered s16le PCM so PLC recovery cannot click."""
-    samples = min(len(pcm) // 2, max(0, fade_samples))
-    if samples == 0:
-        return pcm
-    output = bytearray(pcm)
-    for index in range(samples):
-        offset = index * 2
-        sample = int.from_bytes(pcm[offset : offset + 2], "little", signed=True)
-        sample = round(sample * (index + 1) / samples)
-        output[offset : offset + 2] = int(sample).to_bytes(2, "little", signed=True)
-    return bytes(output)
 
 
 @dataclass(slots=True)
@@ -115,6 +86,8 @@ class _SoftphoneMediaSession:
     send_format: Any
     recv_format: Any
     rtp_socket: socket.socket | None = None
+    rtcp_socket: socket.socket | None = None
+    rtp_reservation: Any = None
     recv_formats: tuple[Any, ...] = ()
     send_formats: tuple[Any, ...] = ()
     match_received_codec: bool = False
@@ -122,11 +95,15 @@ class _SoftphoneMediaSession:
     local_audio_direction: str = "sendrecv"
     remote_audio_connection_held: bool = False
     dtmf_payload_type: int | None = None
+    dtmf_clock_rate: int = 8000
     dtmf_events: frozenset[int] = frozenset()
+    recv_dtmf_formats: tuple[RtpDtmfFormat, ...] = ()
+    send_dtmf_formats: tuple[RtpDtmfFormat, ...] = ()
     send_dtmf_payload_type: int | None = None
     send_dtmf_clock_rate: int = 8000
     send_dtmf_events: frozenset[int] = frozenset()
-    send_dtmf_info: Callable[[str], Any] | None = None
+    send_dtmf_info: Callable[..., Any] | None = None
+    schedule_dtmf: Callable[..., asyncio.Task | None] | None = None
     on_dtmf: Callable[[str], None] | None = None
     conference_room: str = ""
     conference_queue: asyncio.Queue[bytes] | None = None
@@ -135,14 +112,34 @@ class _SoftphoneMediaSession:
     media_generation: int = 0
     update_event: asyncio.Event = field(default_factory=asyncio.Event)
     handoff_transport: Callable[[Callable], Any] | None = None
+    audio_state: Any = None
+    validate_handoff: Callable | None = None
     observe_audio: Callable | None = None
+    call_token: CallToken | None = None
+    application_playback: Any = None
+    remote_audio_rtcp_host: str = ""
+    remote_audio_rtcp_port: int = 0
+    audio_rtcp_allowed: bool = True
+    audio_rtcp_min_interval: float = 0
+    audio_rtcp: Any = None
 
 
-def _rx_queue_frame_limit(frame_ms: int) -> int:
+def _browser_audio_message_limit(session: _SoftphoneMediaSession | None) -> int:
+    """Bound the 48 kHz browser PCM edge across supported in-dialog packet quanta."""
+    if session is None or session.conference_room or not session.local_rtp_port:
+        return _MAX_BROWSER_AUDIO_MESSAGE_BYTES
+    plan = plan_browser_audio(session.send_format, session.recv_format)
+    frame_bytes = int(plan.microphone.nominal_frame_bytes)
+    if not 0 < frame_bytes <= MAX_PCM_FRAME_BYTES:
+        raise ValueError("negotiated browser PCM frame exceeds the local size bound")
+    return max(_MAX_BROWSER_AUDIO_MESSAGE_BYTES, plan.max_message_bytes, frame_bytes + 1)
+
+
+def _rx_queue_frame_limit(frame_ms: int | float) -> int:
     """Keep roughly 160 ms of receive jitter across negotiated ptimes."""
 
-    value = max(1, int(frame_ms))
-    return max(4, min(16, (160 + value - 1) // value))
+    value = max(1.0, float(frame_ms))
+    return max(4, min(16, ceil(160 / value)))
 
 
 class _RtpAudioProtocol(asyncio.DatagramProtocol):
@@ -150,13 +147,15 @@ class _RtpAudioProtocol(asyncio.DatagramProtocol):
         self,
         queue: asyncio.Queue[tuple[bytes, tuple[str, int]]],
         *,
-        frame_ms: int,
+        frame_ms: int | float,
     ) -> None:
         self.queue = queue
         self.frame_limit = _rx_queue_frame_limit(frame_ms)
         self.dropped_packets = 0
 
     def datagram_received(self, data: bytes, addr) -> None:
+        if is_stun_message(data):
+            return
         while self.queue.qsize() >= self.frame_limit:
             try:
                 self.queue.get_nowait()
@@ -166,7 +165,7 @@ class _RtpAudioProtocol(asyncio.DatagramProtocol):
         if put_drop_oldest(self.queue, (data, addr)):
             self.dropped_packets += 1
 
-    def reconfigure_frame_ms(self, frame_ms: int) -> None:
+    def reconfigure_frame_ms(self, frame_ms: int | float) -> None:
         """Apply a new duration bound without swapping a queue waiter."""
 
         self.frame_limit = _rx_queue_frame_limit(frame_ms)
@@ -179,11 +178,12 @@ class _RtpAudioProtocol(asyncio.DatagramProtocol):
 
 
 class _DebugAudioCapture:
-    def __init__(self, call_id: str, *, rx_format: Any, tx_format: Any) -> None:
+    def __init__(self, call_id: str, *, directory: Path, rx_format: Any, tx_format: Any) -> None:
         self.call_id = str(call_id or "call")
+        self.directory = directory
         self.capture_name = capture_session_name(self.call_id)
-        self.rx_format = rx_format.audio_format
-        self.tx_format = tx_format.audio_format
+        self.rx_format = getattr(rx_format, "audio_format", rx_format)
+        self.tx_format = getattr(tx_format, "audio_format", tx_format)
         self.rtp_to_ws = bytearray()
         self.ws_to_rtp = bytearray()
         self.rtp_to_ws_deltas_ms: list[float] = []
@@ -229,9 +229,9 @@ class _DebugAudioCapture:
 
     def write(self, counters: dict[str, int]) -> None:
         safe_name = self.capture_name
-        rx_path = DEBUG_CAPTURE_DIR / f"{safe_name}_ha_ws_rtp_to_browser.wav"
-        tx_path = DEBUG_CAPTURE_DIR / f"{safe_name}_ha_ws_browser_to_rtp.wav"
-        meta_path = DEBUG_CAPTURE_DIR / f"{safe_name}_ha_ws_timing.json"
+        rx_path = self.directory / f"{safe_name}_ha_ws_rtp_to_browser.wav"
+        tx_path = self.directory / f"{safe_name}_ha_ws_browser_to_rtp.wav"
+        meta_path = self.directory / f"{safe_name}_ha_ws_timing.json"
         rx_payload = bytes(self.rtp_to_ws)
         tx_payload = bytes(self.ws_to_rtp)
         meta = {
@@ -246,7 +246,7 @@ class _DebugAudioCapture:
             "ws_send_deltas_ms": self.ws_send_deltas_ms,
             "rtp_tx_deltas_ms": self.rtp_tx_deltas_ms,
         }
-        with debug_capture_transaction():
+        with debug_capture_transaction(self.directory):
             rx_temp = capture_temp_path(rx_path)
             tx_temp = capture_temp_path(tx_path)
             meta_temp = capture_temp_path(meta_path)
@@ -264,7 +264,7 @@ class _DebugAudioCapture:
                 published.append(tx_path)
                 commit_capture_file(meta_temp, meta_path)
                 published.append(meta_path)
-                prune_debug_captures()
+                prune_debug_captures(self.directory)
             except BaseException:
                 # Session names are unique, so these paths cannot refer to a
                 # previous capture. Roll back a partially published group: a
@@ -397,6 +397,8 @@ class VoipAudioWebSocketView(HomeAssistantView):
         hass: HomeAssistant = context.hass
         endpoint_id = context.endpoint_id
         local_bridge = context.local_bridge
+        _local_call, current_session = prepared.resolve_current()
+        max_msg_size = _browser_audio_message_limit(current_session)
 
         try:
             async with async_claimed_media_websocket(
@@ -404,8 +406,8 @@ class VoipAudioWebSocketView(HomeAssistantView):
                 context,
                 prepared.registry,
                 channel="audio",
-                max_msg_size=_MAX_BROWSER_AUDIO_MESSAGE_BYTES,
-                timeout=_AUDIO_OWNER_HANDOFF_TIMEOUT,
+                max_msg_size=max_msg_size,
+                timeout=BROWSER_MEDIA_START_TIMEOUT,
                 local_call=prepared.local_call,
                 publish_state=lambda: _publish_ha_softphone_state(
                     hass, endpoint_id=endpoint_id
@@ -417,7 +419,8 @@ class VoipAudioWebSocketView(HomeAssistantView):
                 local_call, session = prepared.resolve_current()
                 if local_call is not None:
                     lease = prepared.acquire_local_lease(media_owner)
-                    await ws.prepare(request)
+                    if not await claimed.prepare(request):
+                        return ws
                     await _run_local_audio_session(
                         hass,
                         ws,
@@ -426,11 +429,16 @@ class VoipAudioWebSocketView(HomeAssistantView):
                     )
                 else:
                     assert session is not None
-                    await ws.prepare(request)
+                    if not await claimed.prepare(request):
+                        return ws
                     if session.rtp_socket is not None:
                         client = prepared.registry.sip_client_for(session.call_id)
                         if client is not None and getattr(client, "audio_rtp_socket", None) is session.rtp_socket:
                             client.audio_rtp_socket = None
+                    if session.rtcp_socket is not None:
+                        client = prepared.registry.sip_client_for(session.call_id)
+                        if client is not None and getattr(client, "audio_rtcp_socket", None) is session.rtcp_socket:
+                            client.audio_rtcp_socket = None
                     playback = prepared.registry.resource_for(context.call_id, "browser_playback")
                     if playback is None:
                         playback = BrowserPlayback()
@@ -471,7 +479,10 @@ def _active_softphone_media_session(
         return None
     call_id = active.call_id
     registry = active.registry
-    item = registry.resource_for(call_id, "softphone_media") if call_id else None
+    owner_session = registry.get_session(registry.resolve_session_id(call_id))
+    call_token = owner_session.token if owner_session is not None else None
+    item = (registry.resource_for(call_id, f"softphone_media_endpoint:{endpoint_id}")
+            or registry.resource_for(call_id, "softphone_media")) if call_id else None
     if item is not None and item.get("endpoint_id") not in (None, "", endpoint_id):
         item = None
 
@@ -496,6 +507,23 @@ def _active_softphone_media_session(
         return _emit
 
     if item is not None:
+        application_playback = item.get("application_playback")
+        if application_playback is not None:
+            from .browser_paging import BROWSER_PAGING_PCM, BrowserPagingMedia
+
+            application = registry.resource_for(call_id, "browser_paging")
+            current = registry.get_session(call_id)
+            if (not isinstance(application_playback, BrowserPagingMedia)
+                    or application is None or application.media is not application_playback
+                    or current is None or not current.live or current.owner != "paging"
+                    or current.metadata.get("application") != "browser_paging"
+                    or current.metadata.get("endpoint_id") != endpoint_id):
+                return None
+            fmt = RtpPcmFormat(96, "L16", BROWSER_PAGING_PCM.sample_rate, 1, BROWSER_PAGING_PCM.frame_ms)
+            return _SoftphoneMediaSession(call_id=call_id, local_rtp_port=0,
+                call_token=call_token,
+                remote_rtp_host="", remote_rtp_port=0, send_format=fmt, recv_format=fmt,
+                local_audio_direction="recvonly", application_playback=application_playback)
         if item.get("rtp_loopback"):
             rtp_source = item.get("audio_rtp_source")
             if not isinstance(rtp_source, rtp.AudioRtpSenderState):
@@ -505,6 +533,7 @@ def _active_softphone_media_session(
                 item["audio_rtp_source"] = rtp_source
             return _SoftphoneMediaSession(
                 call_id=call_id,
+                call_token=call_token,
                 local_rtp_port=0,
                 remote_rtp_host=str(item["remote_rtp_host"]),
                 remote_rtp_port=int(item["remote_rtp_port"]),
@@ -520,6 +549,7 @@ def _active_softphone_media_session(
 
             return _SoftphoneMediaSession(
                 call_id=call_id,
+                call_token=call_token,
                 local_rtp_port=0,
                 remote_rtp_host="",
                 remote_rtp_port=0,
@@ -539,11 +569,18 @@ def _active_softphone_media_session(
 
             dtmf_formats = source_dtmf_formats(invite)
             dtmf_format = dtmf_formats[0] if dtmf_formats else None
+            send_dtmf_format = getattr(invite, "send_dtmf_format", None)
             retained_source = isinstance(invite, ApplicationCallSource)
             source_client = registry.source_sip_client_for(call_id) if retained_source else None
             return _SoftphoneMediaSession(
                 call_id=invite.call_id,
+                call_token=call_token,
                 local_rtp_port=local_rtp_port,
+                rtp_reservation=item.get("rtp_reservation"),
+                remote_audio_rtcp_host=getattr(invite, "remote_audio_rtcp_host", ""),
+                remote_audio_rtcp_port=getattr(invite, "remote_audio_rtcp_port", 0),
+                audio_rtcp_allowed=invite.audio_rtcp_allowed,
+                audio_rtcp_min_interval=getattr(invite, "audio_rtcp_min_interval", 0),
                 remote_rtp_host=invite.remote_rtp_host,
                 remote_rtp_port=int(invite.remote_rtp_port),
                 send_format=invite.send_format,
@@ -559,17 +596,20 @@ def _active_softphone_media_session(
                 dtmf_payload_type=(
                     dtmf_format.payload_type if dtmf_format is not None else None
                 ),
+                dtmf_clock_rate=dtmf_format.sample_rate if dtmf_format is not None else 8000,
+                recv_dtmf_formats=dtmf_formats,
+                send_dtmf_formats=getattr(invite, "send_dtmf_formats", ()),
                 dtmf_events=(
                     dtmf_format.events if dtmf_format is not None else frozenset()
                 ),
                 send_dtmf_payload_type=(
-                    invite.send_dtmf_payload_type if retained_source else dtmf_format.payload_type if dtmf_format is not None else None
+                    invite.send_dtmf_payload_type if retained_source else send_dtmf_format.payload_type if send_dtmf_format is not None else None
                 ),
                 send_dtmf_clock_rate=(
-                    int(invite.send_dtmf_clock_rate or 8000) if retained_source else dtmf_format.sample_rate if dtmf_format is not None else 8000
+                    int(invite.send_dtmf_clock_rate or 8000) if retained_source else send_dtmf_format.sample_rate if send_dtmf_format is not None else 8000
                 ),
                 send_dtmf_events=(
-                    invite.send_dtmf_events or frozenset() if retained_source else dtmf_format.events if dtmf_format is not None else frozenset()
+                    invite.send_dtmf_events or frozenset() if retained_source else send_dtmf_format.events if send_dtmf_format is not None else frozenset()
                 ),
                 send_dtmf_info=source_client.send_dtmf_info if source_client is not None else None,
                 on_dtmf=_dtmf_callback("left"),
@@ -578,16 +618,24 @@ def _active_softphone_media_session(
 
     client = registry.sip_client_for(call_id) if call_id else None
     if client is not None:
-        if client.dialog is not None:
-            dialog = client.dialog
+        from .media_call_lifetime import selected_browser_dialog
+        dialog = selected_browser_dialog(registry, call_id)
+        if dialog is not None:
             rtp_source = getattr(client, "audio_rtp_source", None)
             if not isinstance(rtp_source, rtp.AudioRtpSenderState):
                 rtp_source = rtp.AudioRtpSenderState.create()
                 client.audio_rtp_source = rtp_source
             return _SoftphoneMediaSession(
                 call_id=dialog.call_id,
+                call_token=call_token,
                 local_rtp_port=int(dialog.local_rtp_port),
                 rtp_socket=getattr(client, "audio_rtp_socket", None),
+                rtcp_socket=getattr(client, "audio_rtcp_socket", None) if dialog.audio_rtcp_allowed else None,
+                rtp_reservation=getattr(client, "media_reservation", None),
+                remote_audio_rtcp_host=getattr(dialog, "remote_audio_rtcp_host", ""),
+                remote_audio_rtcp_port=getattr(dialog, "remote_audio_rtcp_port", 0),
+                audio_rtcp_allowed=dialog.audio_rtcp_allowed,
+                audio_rtcp_min_interval=getattr(dialog, "audio_rtcp_min_interval", 0),
                 remote_rtp_host=dialog.remote_rtp_host,
                 remote_rtp_port=int(dialog.remote_rtp_port),
                 send_format=dialog.send_format,
@@ -595,13 +643,16 @@ def _active_softphone_media_session(
                 recv_formats=getattr(dialog, "recv_formats", ()),
                 send_formats=getattr(dialog, "send_formats", ()),
                 match_received_codec=getattr(dialog, "match_received_codec", False),
-                signaling_host=dialog.remote_host,
+                signaling_host=dialog.signaling_host or dialog.remote_host,
                 local_audio_direction=str(dialog.local_audio_direction),
                 remote_audio_connection_held=bool(
                     dialog.remote_audio_connection_held
                 ),
                 dtmf_payload_type=dialog.dtmf_payload_type,
+                dtmf_clock_rate=dialog.dtmf_clock_rate,
                 dtmf_events=dialog.dtmf_events,
+                recv_dtmf_formats=dialog.recv_dtmf_formats,
+                send_dtmf_formats=dialog.send_dtmf_formats,
                 send_dtmf_payload_type=dialog.send_dtmf_payload_type,
                 send_dtmf_clock_rate=int(dialog.send_dtmf_clock_rate or 8000),
                 send_dtmf_events=dialog.send_dtmf_events or frozenset(),
@@ -765,6 +816,10 @@ async def _run_audio_session(
     endpoint_id: str,
     playback=None,
 ) -> None:
+    if session.application_playback is not None:
+        await _run_application_audio_session(hass, ws, session,
+            handoff_requested=handoff_requested, endpoint_id=endpoint_id, playback=playback)
+        return
     if session.conference_queue is not None:
         await _run_conference_audio_session(
             hass,
@@ -774,12 +829,22 @@ async def _run_audio_session(
             endpoint_id=endpoint_id,
         )
         return
-    frame_ms = max(1, int(session.recv_format.audio_format.frame_ms))
-    queue: asyncio.Queue[tuple[bytes, tuple[str, int]]] = asyncio.Queue(maxsize=16)
+    owner_registry = require_runtime_data(hass).sip
+    owner_session = (owner_registry.get_session(owner_registry.resolve_session_id(session.call_id))
+                     if owner_registry is not None else None)
+    if session.call_token is not None and (
+        owner_session is None or not owner_session.live or owner_session.token != session.call_token
+    ):
+        return
+    browser_plan = plan_browser_audio(session.send_format, session.recv_format)
+    frame_ms = max(1.0, float(session.recv_format.audio_format.frame_ms))
+    queue: asyncio.Queue = asyncio.Queue(maxsize=16)
     protocol = _RtpAudioProtocol(queue, frame_ms=frame_ms)
     loop = asyncio.get_running_loop()
     bound_socket = session.rtp_socket
     session.rtp_socket = None
+    if bound_socket is None and session.rtp_reservation is not None:
+        bound_socket = session.rtp_reservation.take_audio_socket(session.local_rtp_port)
     try:
         if bound_socket is not None:
             transport, _ = await loop.create_datagram_endpoint(lambda: protocol, sock=bound_socket)
@@ -790,6 +855,9 @@ async def _run_audio_session(
     except OSError as err:
         if bound_socket is not None:
             bound_socket.close()
+        if session.rtcp_socket is not None:
+            session.rtcp_socket.close()
+            session.rtcp_socket = None
         _LOGGER.warning(
             "HA softphone audio websocket rejected call_id=%s local_rtp=%s: %s",
             session.call_id,
@@ -801,6 +869,9 @@ async def _run_audio_session(
     except BaseException:
         if bound_socket is not None:
             bound_socket.close()
+        if session.rtcp_socket is not None:
+            session.rtcp_socket.close()
+            session.rtcp_socket = None
         raise
     rtp_source = session.rtp_source
     if rtp_source is None:
@@ -809,6 +880,27 @@ async def _run_audio_session(
     sequence = int(rtp_source.sequence)
     timestamp = int(rtp_source.timestamp)
     ssrc = int(rtp_source.ssrc)
+    rtcp = None
+    if owner_session is not None and session.audio_rtcp_min_interval > 0:
+        from .audio_rtcp import async_get_or_create
+
+        bound_rtcp_socket = session.rtcp_socket
+        if session.audio_rtcp_allowed:
+            session.rtcp_socket = None
+        try:
+            rtcp = await async_get_or_create(hass, owner_session,
+                session.rtp_reservation, session.local_rtp_port,
+                remote_host=session.remote_audio_rtcp_host or session.remote_rtp_host,
+                remote_port=session.remote_audio_rtcp_port or session.remote_rtp_port + 1,
+                local_ssrc=ssrc, clock_rate=session.send_format.rtp_clock_rate,
+                minimum_interval=session.audio_rtcp_min_interval,
+                rtcp_socket=bound_rtcp_socket, audio_rtcp_allowed=session.audio_rtcp_allowed)
+        except BaseException:
+            if bound_rtcp_socket is not None:
+                bound_rtcp_socket.close()
+            transport.close()
+            raise
+        session.audio_rtcp = rtcp
     closed = asyncio.Event()
     counters = {
         "ws_rx": 0,
@@ -834,15 +926,15 @@ async def _run_audio_session(
         "drop_connection_hold": 0,
         "dtmf_rx_events": 0,
     }
-    logged_first_rtp = False
-    latched_rtp_source: tuple[str, int] | None = None
-    latched_rtp_ssrc: int | None = None
-    last_audio_sequence: int | None = None
-    last_audio_timestamp: int | None = None
-    last_audio_format = None
-    remote_rtp_host = str(session.remote_rtp_host)
-    remote_rtp_port = int(session.remote_rtp_port)
+    incoming = BrowserAudioReceiver(session.remote_rtp_host, session.remote_rtp_port)
     applied_media_generation = int(session.media_generation)
+
+    def sender_dtmf_contract():
+        return (RtpDtmfFormat(session.send_dtmf_payload_type, int(session.send_dtmf_clock_rate),
+                             frozenset(session.send_dtmf_events))
+                if session.send_dtmf_payload_type is not None else None)
+
+    applied_dtmf_contract = sender_dtmf_contract()
     last_counter_event = 0.0
     ws_send_lock = asyncio.Lock()
     media_state_lock = asyncio.Lock()
@@ -850,18 +942,20 @@ async def _run_audio_session(
     dtmf_send_lock = asyncio.Lock()
     dtmf_source = None
     dtmf_tasks: set[asyncio.Task[None]] = set()
+    capture_enabled = media_capture_enabled(hass)
+    capture_directory = debug_capture_path(hass) if capture_enabled else None
+    if capture_enabled and capture_directory is None:
+        _LOGGER.warning("HA softphone debug capture unavailable: no Home Assistant media directory configured")
     debug_capture = (
-        _DebugAudioCapture(session.call_id, rx_format=session.recv_format, tx_format=session.send_format)
-        if media_capture_enabled(hass)
+        _DebugAudioCapture(session.call_id, directory=capture_directory,
+                           rx_format=browser_plan.speaker, tx_format=browser_plan.microphone)
+        if capture_directory is not None
         else None
     )
     rtp_decoder: RtpAudioReceiver
     rtp_encoder: RtpPayloadEncoder
-    dtmf_decoder = (
-        RtpDtmfDecoder(session.dtmf_payload_type)
-        if session.dtmf_payload_type is not None
-        else None
-    )
+    tx_converter: PcmFrameConverter
+    dtmf_decoder = None
 
     def publish_counters(*, force: bool = False) -> None:
         nonlocal last_counter_event
@@ -897,16 +991,16 @@ async def _run_audio_session(
                 channel="audio",
                 values={
                     "local_rtp_port": session.local_rtp_port,
-                    "remote_rtp_host": remote_rtp_host,
-                    "remote_rtp_port": remote_rtp_port,
-                    "tx_format": session.send_format.audio_format.wire_token(),
-                    "rx_format": session.recv_format.audio_format.wire_token(),
+                    "remote_rtp_host": incoming.remote_host,
+                    "remote_rtp_port": incoming.remote_port,
+                    "tx_format": browser_plan.microphone.wire_token(),
+                    "rx_format": browser_plan.speaker.wire_token(),
                     "tx_rtp_format": session.send_format.wire_token(),
-                    "rx_rtp_format": session.recv_format.wire_token(),
+                    "rx_rtp_format": (incoming.received_format or session.recv_format).wire_token(),
                     "audio_direction": session.local_audio_direction,
                     "remote_connection_held": session.remote_audio_connection_held,
-                    "expected_browser_tx_frame_bytes": session.send_format.audio_format.nominal_frame_bytes,
-                    "expected_browser_rx_frame_bytes": session.recv_format.audio_format.nominal_frame_bytes,
+                    "expected_browser_tx_frame_bytes": browser_plan.microphone.nominal_frame_bytes,
+                    "expected_browser_rx_frame_bytes": browser_plan.speaker.nominal_frame_bytes,
                     **counters,
                 },
             )
@@ -917,13 +1011,14 @@ async def _run_audio_session(
         _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
 
     def negotiation_payload(*, message_type: str = "") -> dict[str, Any]:
+        current = _ha_softphone_store(hass, endpoint_id)
         payload: dict[str, Any] = {
-            "state": "in_call",
+            "state": str(current.get("state") or "connecting"),
             "call_id": session.call_id,
-            "tx_format": session.send_format.audio_format.wire_token(),
-            "rx_format": session.recv_format.audio_format.wire_token(),
-            "selected_tx_format": session.send_format.audio_format.wire_token(),
-            "selected_rx_format": session.recv_format.audio_format.wire_token(),
+            "tx_format": browser_plan.microphone.wire_token(),
+            "rx_format": browser_plan.speaker.wire_token(),
+            "selected_tx_format": browser_plan.microphone.wire_token(),
+            "selected_rx_format": browser_plan.speaker.wire_token(),
             "selected_tx_rtp_format": session.send_format.wire_token(),
             "selected_rx_rtp_format": session.recv_format.wire_token(),
             "audio_direction": session.local_audio_direction,
@@ -933,55 +1028,117 @@ async def _run_audio_session(
             payload["type"] = message_type
         return payload
 
+    def deferred_audio(receiver, frames):
+        if closed.is_set() or receiver is not rtp_decoder:
+            return
+        batch = DeferredAudioFrames(receiver, tuple(frames), receiver.last_gap_ms)
+        ready, datagrams = [], []
+        while not queue.empty():
+            item = queue.get_nowait()
+            (ready if isinstance(item[0], DeferredAudioFrames) else datagrams).append(item)
+        # Already decoded PCM precedes datagrams the same WS owner has not
+        # processed yet. Keep its original media order across backpressure.
+        while queue.maxsize and len(ready) + 1 + len(datagrams) > queue.maxsize:
+            (datagrams if datagrams else ready).pop(0)
+            protocol.dropped_packets += 1
+        for item in (*ready, (batch, None), *datagrams):
+            queue.put_nowait(item)
+
+    def deferred_audio_error(receiver, error):
+        if not closed.is_set() and receiver is rtp_decoder:
+            counters["drop_error"] += 1
+            _LOGGER.debug("Deferred browser RTP audio drop call_id=%s: %s", session.call_id, error)
+
+    def observe_received_packet(packet, fmt):
+        if rtcp is not None:
+            rtcp.observe_receive(packet, clock_rate=fmt.rtp_clock_rate)
+
+    def bind_reorder_callback(receiver):
+        receiver.set_packet_observer(observe_received_packet)
+        receiver.set_reorder_callback(lambda frames: deferred_audio(receiver, frames),
+            lambda error: deferred_audio_error(receiver, error))
+
+    def publish_audio_state():
+        from .rtp_audio_handoff import RtpAudioHandoff
+
+        session.audio_state = RtpAudioHandoff(rtp_decoder, rtp_encoder, dtmf_decoder, rtp_source,
+            tx_converter, incoming.remote_host, incoming.remote_port, queue, rtcp=rtcp)
+
     async def refresh_media_state(generation: int) -> None:
-        nonlocal applied_media_generation, remote_rtp_host, remote_rtp_port
-        nonlocal latched_rtp_source, latched_rtp_ssrc, logged_first_rtp
-        nonlocal last_audio_sequence, last_audio_timestamp, last_audio_format
-        nonlocal rtp_decoder, rtp_encoder
-        nonlocal dtmf_decoder
+        nonlocal applied_media_generation, applied_dtmf_contract
+        nonlocal rtp_decoder, rtp_encoder, browser_plan, tx_converter
+        nonlocal dtmf_decoder, rtcp
         nonlocal debug_capture
         if generation == applied_media_generation:
             return
-        async with media_state_lock:
+        async with media_state_lock, dtmf_send_lock:
+            if closed.is_set():
+                return
+            generation = int(session.media_generation)
             if generation == applied_media_generation:
                 return
             # Build the complete codec/timing generation before publishing any
             # part of it.  A re-INVITE may change PT, codec, rate or ptime; using
             # the previous encoder with the new RTP metadata would put invalid
             # media on the wire.
+            next_plan = plan_browser_audio(session.send_format, session.recv_format)
             next_decoder = RtpAudioReceiver(
-                session.recv_format, session.recv_formats, previous=rtp_decoder
+                session.recv_format, session.recv_formats, previous=rtp_decoder,
+                output_pcm=next_plan.speaker,
             )
-            next_encoder = RtpPayloadEncoder(session.send_format, send_formats=session.send_formats, match_received_codec=session.match_received_codec)
+            next_encoder = RtpPayloadEncoder(session.send_format, send_formats=session.send_formats,
+                match_received_codec=session.match_received_codec, input_format=next_plan.encoder_input)
             next_dtmf_decoder = (
-                RtpDtmfDecoder(session.dtmf_payload_type)
-                if session.dtmf_payload_type is not None
+                RtpDtmfDecoder(session.recv_dtmf_formats or (RtpDtmfFormat(
+                    session.dtmf_payload_type, session.dtmf_clock_rate, session.dtmf_events),),
+                    audio_receiver=next_decoder)
+                if session.recv_dtmf_formats or session.dtmf_payload_type is not None
                 else None
             )
             protocol.reconfigure_frame_ms(
-                int(session.recv_format.audio_format.frame_ms)
+                session.recv_format.audio_format.frame_ms
             )
-            remote_rtp_host = str(session.remote_rtp_host)
-            remote_rtp_port = int(session.remote_rtp_port)
-            latched_rtp_source = None
-            latched_rtp_ssrc = None
-            logged_first_rtp = False
-            last_audio_sequence = None
-            last_audio_timestamp = None
-            last_audio_format = None
+            incoming.reset(session.remote_rtp_host, session.remote_rtp_port)
+            if (rtcp is None and session.audio_rtcp_allowed
+                    and session.audio_rtcp_min_interval > 0 and owner_session is not None):
+                from .audio_rtcp import async_get_or_create
+                client = (owner_registry.sip_client_for(session.call_id)
+                    or owner_registry.source_sip_client_for(session.call_id))
+                pending_socket = getattr(client, "audio_rtcp_socket", None)
+                rtcp = await async_get_or_create(hass, owner_session, session.rtp_reservation,
+                    session.local_rtp_port,
+                    remote_host=session.remote_audio_rtcp_host or session.remote_rtp_host,
+                    remote_port=session.remote_audio_rtcp_port or session.remote_rtp_port + 1,
+                    local_ssrc=rtp_source.ssrc, clock_rate=session.send_format.rtp_clock_rate,
+                    minimum_interval=session.audio_rtcp_min_interval, rtcp_socket=pending_socket)
+                if client is not None and client.audio_rtcp_socket is pending_socket:
+                    client.audio_rtcp_socket = None
+                session.audio_rtcp = rtcp
+            if rtcp is not None:
+                rtcp.set_reporting_allowed(session.audio_rtcp_allowed)
+                rtcp.remote_host = session.remote_audio_rtcp_host or session.remote_rtp_host
+                rtcp.remote_port = session.remote_audio_rtcp_port or session.remote_rtp_port + 1
             protocol.dropped_packets += drain_queue(queue)
+            rtp_decoder.close()
+            rtp_encoder.close()
             rtp_decoder = next_decoder
             rtp_encoder = next_encoder
             dtmf_decoder = next_dtmf_decoder
+            browser_plan = next_plan
+            tx_converter = PcmFrameConverter(browser_plan.microphone, next_encoder.input_format)
+            bind_reorder_callback(rtp_decoder)
+            publish_audio_state()
             if debug_capture is not None:
                 _schedule_debug_capture_write(hass, debug_capture, counters)
                 debug_capture = _DebugAudioCapture(
                     session.call_id,
-                    rx_format=session.recv_format,
-                    tx_format=session.send_format,
+                    directory=debug_capture.directory,
+                    rx_format=browser_plan.speaker,
+                    tx_format=browser_plan.microphone,
                 )
+            applied_dtmf_contract = sender_dtmf_contract()
             applied_media_generation = generation
-            publish_esp_media_route(hass, session.call_id, browser_media_route())
+            publish_media_route(hass, session.call_id, browser_media_route())
 
     def browser_media_route() -> str:
         return "direct" if all(
@@ -991,8 +1148,16 @@ async def _run_audio_session(
 
     try:
         await ws.send_json(negotiation_payload())
-        rtp_decoder = RtpAudioReceiver(session.recv_format, session.recv_formats)
-        rtp_encoder = RtpPayloadEncoder(session.send_format, send_formats=session.send_formats, match_received_codec=session.match_received_codec)
+        rtp_decoder = RtpAudioReceiver(session.recv_format, session.recv_formats, output_pcm=browser_plan.speaker)
+        dtmf_decoder = (RtpDtmfDecoder(session.recv_dtmf_formats or (RtpDtmfFormat(
+            session.dtmf_payload_type, session.dtmf_clock_rate, session.dtmf_events),),
+            audio_receiver=rtp_decoder)
+            if session.recv_dtmf_formats or session.dtmf_payload_type is not None else None)
+        rtp_encoder = RtpPayloadEncoder(session.send_format, send_formats=session.send_formats,
+            match_received_codec=session.match_received_codec, input_format=browser_plan.encoder_input)
+        tx_converter = PcmFrameConverter(browser_plan.microphone, rtp_encoder.input_format)
+        bind_reorder_callback(rtp_decoder)
+        publish_audio_state()
     except asyncio.CancelledError:
         transport.close()
         raise
@@ -1013,11 +1178,8 @@ async def _run_audio_session(
         session.recv_format.audio_format.wire_token(),
         session.recv_format.wire_token(),
     )
-    publish_esp_media_route(hass, session.call_id, browser_media_route())
+    publish_media_route(hass, session.call_id, browser_media_route())
     async def rtp_to_ws() -> None:
-        nonlocal latched_rtp_source, latched_rtp_ssrc, logged_first_rtp
-        nonlocal remote_rtp_host, remote_rtp_port
-        nonlocal last_audio_sequence, last_audio_timestamp, last_audio_format
         if playback is not None:
             await playback.wait_ready()
         observed_generation = int(session.media_generation)
@@ -1029,94 +1191,22 @@ async def _run_audio_session(
             if observed_generation != session.media_generation:
                 observed_generation = int(session.media_generation)
                 await refresh_media_state(observed_generation)
-            if str(addr[0]) not in {session.remote_rtp_host, session.signaling_host}:
+            if not isinstance(data, DeferredAudioFrames) and str(addr[0]) not in {session.remote_rtp_host, session.signaling_host}:
                 counters["drop_addr"] += 1
                 continue
             try:
-                packet = rtp.parse_packet(data)
-                if (
-                    dtmf_decoder is not None
-                    and packet.payload_type == dtmf_decoder.payload_type
-                ):
-                    digit = dtmf_decoder.decode(data)
-                    event = telephone_event_code(digit)
-                    if (
-                        digit
-                        and event is not None
-                        and event in session.dtmf_events
-                        and session.on_dtmf is not None
-                    ):
-                        session.on_dtmf(digit)
-                        counters["dtmf_rx_events"] += 1
-                    continue
-                if not logged_first_rtp:
-                    _LOGGER.info(
-                        "HA softphone RTP RX first packet call_id=%s from=%s:%s payload_type=%s expected=%s bytes=%d",
-                        session.call_id,
-                        addr[0],
-                        addr[1],
-                        packet.payload_type,
-                        session.recv_format.payload_type,
-                        len(data),
+                if isinstance(data, DeferredAudioFrames):
+                    if data.receiver is not rtp_decoder:
+                        continue
+                    batch = data.frames, data.gap_ms > session.recv_format.frame_ms * 2
+                else:
+                    batch = incoming.decode(
+                        data, addr, session, decoder=rtp_decoder, encoder=rtp_encoder,
+                        dtmf_decoder=dtmf_decoder, dtmf_send_lock=dtmf_send_lock, counters=counters,
                     )
-                    logged_first_rtp = True
-                received_format = rtp_decoder.format_for(packet.payload_type)
-                if received_format is None:
-                    counters["drop_payload_type"] += 1
+                if batch is None:
                     continue
-                if session.local_audio_direction not in {"recvonly", "sendrecv"}:
-                    counters["drop_direction"] += 1
-                    continue
-                if latched_rtp_ssrc is not None and packet.ssrc != latched_rtp_ssrc:
-                    counters["drop_addr"] += 1
-                    continue
-                try:
-                    frames = rtp_decoder.decode(packet.payload_type, packet.payload)
-                except rtp.RtpError as err:
-                    counters["drop_payload_size"] += 1
-                    _LOGGER.debug("HA softphone RTP RX oversized audio drop: %s", err)
-                    continue
-                source = (str(addr[0]), int(addr[1]))
-                if latched_rtp_source is None:
-                    latched_rtp_source = source
-                    latched_rtp_ssrc = packet.ssrc
-                    remote_rtp_host = source[0]
-                    remote_rtp_port = source[1]
-                elif source[0] != latched_rtp_source[0]:
-                    counters["drop_addr"] += 1
-                    continue
-                elif source[1] != latched_rtp_source[1]:
-                    # Preserve the SSRC latch while allowing a NAT mapping to
-                    # change its source port during a long-lived call.
-                    latched_rtp_source = source
-                    remote_rtp_port = source[1]
-                sequence_delta = (
-                    (packet.sequence - last_audio_sequence) & 0xFFFF
-                    if last_audio_sequence is not None
-                    else 0
-                )
-                timestamp_delta = (
-                    (packet.timestamp - last_audio_timestamp) & 0xFFFFFFFF
-                    if last_audio_timestamp is not None
-                    else 0
-                )
-                expected_timestamp_delta = int(
-                    received_format.rtp_timestamp_step
-                )
-                remote_silence_resume = (
-                    last_audio_sequence is not None
-                    and last_audio_format == received_format
-                    and sequence_delta == 1
-                    and timestamp_delta > expected_timestamp_delta * 2
-                )
-                last_audio_sequence = packet.sequence
-                last_audio_timestamp = packet.timestamp
-                last_audio_format = received_format
-                if not dtmf_send_lock.locked() and rtp_encoder.follow_received(received_format):
-                    _LOGGER.info("SIP audio TX follows negotiated RX codec call_id=%s tx=%s",
-                                 session.call_id, rtp_encoder.fmt.wire_token())
-                counters["rtp_rx"] += 1
-                counters["rtp_rx_bytes"] += len(data)
+                frames, remote_silence_resume = batch
                 async with ws_send_lock:
                     if remote_silence_resume:
                         await ws.send_json({"type": "remote_silence_resume"})
@@ -1145,19 +1235,47 @@ async def _run_audio_session(
     active_sessions[active_key] = session
     transport_detached = False
 
-    def handoff_transport(adopt):
-        nonlocal transport_detached
+    def validate_handoff():
         if closed.is_set() or transport_detached or active_sessions.get(active_key) is not session:
             raise RuntimeError("The browser media owner changed before handoff")
-        result = adopt(transport, remote_rtp_host, remote_rtp_port, rtp_source)
+        if (media_state_lock.locked() or rtp_send_lock.locked() or dtmf_send_lock.locked()
+                or any(not task.done() for task in dtmf_tasks)
+                or applied_media_generation != session.media_generation):
+            raise RuntimeError("Browser media has a pending negotiated update or telephone event")
+
+    def handoff_transport(adopt):
+        nonlocal transport_detached
+        validate_handoff()
+        state = session.audio_state
+        state.remote_host, state.remote_port = incoming.remote_host, incoming.remote_port
+        previous_protocol = transport.get_protocol()
+        try:
+            result = adopt(transport, state)
+        except BaseException:
+            if not state.transferred:
+                if transport.get_protocol() is not previous_protocol:
+                    transport.set_protocol(previous_protocol)
+                raise
+            # The successor committed before a later delivery failed. It owns
+            # cleanup; the old WS must not close these same codecs or UDP fd.
+            finish_handoff(state)
+            raise
+        finish_handoff(state)
+        return result
+
+    def finish_handoff(state):
+        nonlocal transport_detached
         transport_detached = True
         closed.set()
         if handoff_requested is not None:
             handoff_requested.set()
         call_ended.set()
-        return result
+        session.audio_state = state
+        state.transferred = True
+        state.transport = transport
 
     session.handoff_transport = handoff_transport
+    session.validate_handoff = validate_handoff
     audio_observers = {}
     def observe_audio(callback, on_end=None):
         detach_rx = rtp_decoder.add_pcm_observer(lambda pcm, fmt: callback("right", pcm, fmt))
@@ -1167,12 +1285,12 @@ async def _run_audio_session(
             audio_observers.pop(callback, None)
         return remove
     session.observe_audio = observe_audio
-    sip_owner = require_runtime_data(hass).sip
-    recording = sip_owner.resource_for(session.call_id, "recording") if sip_owner is not None else None
-    if recording is not None and recording.endpoint.endpoint_id == endpoint_id:
-        try:
-            recording.bind_media(observe_audio)
-        except Exception:
+    from .call_recording import bind_browser_recording
+    try:
+        bind_browser_recording(require_runtime_data(hass), session, endpoint_id)
+    except Exception:
+        recording = owner_registry.resource_for(session.call_id, "recording") if owner_registry is not None else None
+        if recording is not None:
             recording.end("capture_error")
 
     async def session_updates_to_ws() -> None:
@@ -1190,36 +1308,26 @@ async def _run_audio_session(
             async with ws_send_lock:
                 await ws.send_json(negotiation_payload(message_type="media_update"))
 
-    async def browser_to_rtp() -> None:
-        nonlocal sequence, timestamp, remote_rtp_host, remote_rtp_port
-        observed_generation = int(session.media_generation)
-        tx_frames: deque[bytes] = deque()
-        frame_ms = int(session.send_format.audio_format.frame_ms)
-        target_frames = max(1, _BROWSER_PLAYOUT_TARGET_MS // frame_ms)
-        max_frames = max(target_frames, _BROWSER_PLAYOUT_MAX_MS // frame_ms)
-        last_pcm = b""
-        plc_active = False
-        silence_pcm = bytes(int(session.send_format.audio_format.nominal_frame_bytes))
+    async def send_dtmf(digit: str, duration_ms: int) -> bool:
+        """Send one browser digit using RFC 4733, then SIP INFO fallback."""
 
-        async def send_dtmf(digit: str, duration_ms: int) -> None:
-            """Send one browser digit using RFC 4733, then SIP INFO fallback."""
-
-            nonlocal sequence, timestamp, ssrc, dtmf_source
-            event = telephone_event_code(digit)
-            if (
-                event is None
-                or session.send_dtmf_payload_type is None
-                or event not in session.send_dtmf_events
-            ):
-                fallback = session.send_dtmf_info
-                if fallback is not None:
-                    result = fallback(digit)
-                    if asyncio.iscoroutine(result):
-                        await result
-                return
-            async with dtmf_send_lock:
-                event_rate = max(1, int(session.send_dtmf_clock_rate))
-                async with rtp_send_lock:
+        nonlocal sequence, timestamp, ssrc, dtmf_source
+        event = telephone_event_code(digit)
+        await refresh_media_state(int(session.media_generation))
+        async with dtmf_send_lock:
+            async with rtp_send_lock:
+                # Capture one negotiated contract together with its media
+                # generation. A later digit can use a later mapping.
+                # Requested state may change before its browser owner can
+                # apply it. Only the applied generation can retire a digit.
+                contract = (sender_dtmf_contract() if session.media_generation == applied_media_generation
+                            else applied_dtmf_contract)
+                event_payload_type = contract.payload_type if contract is not None else None
+                event_set = contract.events if contract is not None else frozenset()
+                event_generation = applied_media_generation
+                rtp_event = event is not None and event_payload_type is not None and event in event_set
+                if rtp_event:
+                    event_rate = max(1, int(contract.sample_rate))
                     audio_rate = rtp_encoder.fmt.rtp_clock_rate
                     if rtp_source.use_clock_rate(audio_rate):
                         sequence, timestamp, ssrc = rtp_source.sequence, rtp_source.timestamp, rtp_source.ssrc
@@ -1230,101 +1338,96 @@ async def _run_audio_session(
                             dtmf_source.ssrc = (ssrc ^ 0x80000000) or 1
                     event_timestamp = timestamp if shared_clock else dtmf_source.timestamp
                     event_ssrc = ssrc if shared_clock else dtmf_source.ssrc
-                    event_generation = session.media_generation
+            if closed.is_set() or transport_detached:
+                return False
+            if not rtp_event:
+                fallback = session.send_dtmf_info
+                if fallback is None:
+                    return False
+                result = fallback(digit, duration_ms=duration_ms)
+                return bool(await result if asyncio.iscoroutine(result) else result)
 
-                async def emit(duration: int, marker: bool, end: bool) -> bool:
-                    nonlocal sequence
-                    async with rtp_send_lock:
-                        if closed.is_set() or session.media_generation != event_generation:
-                            return False
-                        packet = rtp.build_packet(
-                            rtp.RtpPacket(
-                                payload_type=int(session.send_dtmf_payload_type),
-                                sequence=sequence if shared_clock else dtmf_source.sequence,
-                                timestamp=event_timestamp,
-                                ssrc=event_ssrc,
-                                payload=build_telephone_event_payload(
-                                    digit,
-                                    duration=duration,
-                                    end=end,
-                                ),
-                                marker=marker,
-                            )
+            async def emit(duration: int, marker: bool, end: bool, timestamp_offset: int) -> bool:
+                nonlocal sequence
+                async with rtp_send_lock:
+                    if closed.is_set() or applied_media_generation != event_generation:
+                        return False
+                    packet = rtp.build_packet(
+                        rtp.RtpPacket(
+                            payload_type=int(event_payload_type),
+                            sequence=sequence if shared_clock else dtmf_source.sequence,
+                            timestamp=rtp.next_timestamp(event_timestamp, timestamp_offset),
+                            ssrc=event_ssrc,
+                            payload=build_telephone_event_payload(
+                                digit,
+                                duration=duration,
+                                end=end,
+                            ),
+                            marker=marker,
                         )
-                        transport.sendto(packet, (remote_rtp_host, remote_rtp_port))
-                        if shared_clock:
-                            sequence = rtp.next_sequence(sequence)
-                            rtp_source.sequence = sequence
-                        else:
-                            dtmf_source.sequence = rtp.next_sequence(dtmf_source.sequence)
-                    return True
-
-                await send_rtp_dtmf_event(
-                    digit,
-                    clock_rate=event_rate,
-                    duration_ms=duration_ms,
-                    emit=emit,
-                )
-                if not shared_clock:
-                    dtmf_source.timestamp = rtp.next_timestamp(
-                        event_timestamp, round(max(40, min(5000, duration_ms)) * event_rate / 1000)
                     )
+                    transport.sendto(packet, (incoming.remote_host, incoming.remote_port))
+                    if rtcp is not None:
+                        if shared_clock:
+                            rtcp.observe_send(packet, clock_rate=event_rate)
+                        else:
+                            rtcp.observe_auxiliary_send(packet, clock_rate=event_rate)
+                    if shared_clock:
+                        sequence = rtp.next_sequence(sequence)
+                        rtp_source.sequence = sequence
+                    else:
+                        dtmf_source.sequence = rtp.next_sequence(dtmf_source.sequence)
+                return True
+
+            sent = await send_rtp_dtmf_event(
+                digit,
+                clock_rate=event_rate,
+                duration_ms=duration_ms,
+                emit=emit,
+            )
+            if sent and not shared_clock:
+                dtmf_source.timestamp = rtp.next_timestamp(
+                    event_timestamp, round(max(40, min(5000, duration_ms)) * event_rate / 1000)
+                )
+            return sent
+
+    def schedule_dtmf(digit: str, *, duration_ms: int = 160):
+        if (closed.is_set() or transport_detached or call_ended.is_set()
+                or active_sessions.get(active_key) is not session
+                or telephone_event_code(digit) is None
+                or session.remote_audio_connection_held
+                or session.local_audio_direction not in {"sendonly", "sendrecv"}):
+            return None
+        task = asyncio.create_task(send_dtmf(digit, duration_ms),
+            name=f"voip-browser-dtmf-{session.call_id}-{digit}")
+        dtmf_tasks.add(task)
+        task.add_done_callback(dtmf_tasks.discard)
+        return task
+
+    session.schedule_dtmf = schedule_dtmf
+
+    async def browser_to_rtp() -> None:
+        nonlocal sequence, timestamp
+        observed_generation = int(session.media_generation)
+        playout_buffer = BrowserPcmPlayout(rtp_encoder.input_format, counters)
 
         async def sync_tx_generation() -> bool:
-            nonlocal observed_generation, frame_ms, target_frames, max_frames
-            nonlocal silence_pcm, last_pcm, plc_active
+            nonlocal observed_generation
             if observed_generation == session.media_generation:
                 return False
             observed_generation = int(session.media_generation)
             await refresh_media_state(observed_generation)
-            tx_frames.clear()
-            frame_ms = int(session.send_format.audio_format.frame_ms)
-            target_frames = max(1, _BROWSER_PLAYOUT_TARGET_MS // frame_ms)
-            max_frames = max(target_frames, _BROWSER_PLAYOUT_MAX_MS // frame_ms)
-            silence_pcm = bytes(int(session.send_format.audio_format.nominal_frame_bytes))
-            last_pcm = b""
-            plc_active = False
+            playout_buffer.reconfigure(rtp_encoder.input_format)
             counters["tx_playout_rebuffer"] += 1
             return True
 
         async def playout() -> None:
-            nonlocal sequence, timestamp, ssrc, last_pcm, plc_active
-            started = False
-            prefill_frames = 0
+            nonlocal sequence, timestamp, ssrc
             next_deadline = loop.time()
             while not closed.is_set():
                 if await sync_tx_generation():
-                    started = False
-                    prefill_frames = 0
-                # Pace RTP independently of browser capture startup. Keep the
-                # existing PCM prebuffer while sending negotiated silence.
-                if not started and tx_frames:
-                    prefill_frames += 1
-                    started = (
-                        len(tx_frames) >= target_frames
-                        or prefill_frames >= target_frames
-                    )
-
-                if not started:
-                    pcm = silence_pcm
-                elif tx_frames:
-                    pcm = tx_frames.popleft()
-                    if plc_active:
-                        pcm = _fade_in_pcm_frame(
-                            pcm,
-                            int(session.send_format.audio_format.sample_rate) * 2 // 1000,
-                        )
-                    last_pcm = pcm
-                    plc_active = False
-                else:
-                    pcm = (
-                        silence_pcm
-                        if plc_active
-                        else _conceal_pcm_frame(last_pcm, len(silence_pcm))
-                    )
-                    last_pcm = pcm
-                    plc_active = True
-                    counters["tx_playout_plc"] += 1
+                    playout_buffer.restart_prefill()
+                pcm = playout_buffer.next_frame(rtp_encoder.input_format.sample_rate)
 
                 if not (
                     session.remote_audio_connection_held
@@ -1348,13 +1451,10 @@ async def _run_audio_session(
                                     payload=payload,
                                 )
                             )
-                            transport.sendto(packet, (remote_rtp_host, remote_rtp_port))
-                            if audio_observers:
-                                for observer in tuple(audio_observers):
-                                    try:
-                                        observer("left", pcm, session.send_format.audio_format)
-                                    except Exception:
-                                        audio_observers.pop(observer, None)
+                            transport.sendto(packet, (incoming.remote_host, incoming.remote_port))
+                            if rtcp is not None:
+                                rtcp.update_sender(ssrc, wire_format.rtp_clock_rate)
+                                rtcp.observe_send(packet, clock_rate=wire_format.rtp_clock_rate)
                             sequence = rtp.next_sequence(sequence)
                             rtp_source.sequence = sequence
                             if debug_capture is not None:
@@ -1372,9 +1472,9 @@ async def _run_audio_session(
                     timestamp, rtp_encoder.fmt.rtp_timestamp_step
                 )
                 rtp_source.timestamp = timestamp
-                counters["tx_playout_depth"] = len(tx_frames)
+                counters["tx_playout_depth"] = len(playout_buffer.frames)
                 publish_counters()
-                frame_delay = frame_ms / 1000
+                frame_delay = playout_buffer.frame_ms / 1000
                 next_deadline += frame_delay
                 now = loop.time()
                 if next_deadline <= now:
@@ -1395,15 +1495,7 @@ async def _run_audio_session(
                         if parsed is None:
                             continue
                         digit, duration_ms = parsed
-                        task = asyncio.create_task(
-                            send_dtmf(
-                                digit,
-                                duration_ms,
-                            ),
-                            name=f"voip-browser-dtmf-{session.call_id}-{digit}",
-                        )
-                        dtmf_tasks.add(task)
-                        task.add_done_callback(dtmf_tasks.discard)
+                        schedule_dtmf(digit, duration_ms=duration_ms)
                     except (TypeError, ValueError, json.JSONDecodeError) as err:
                         _LOGGER.debug("HA softphone DTMF control rejected: %s", err)
                     continue
@@ -1415,7 +1507,7 @@ async def _run_audio_session(
                     await sync_tx_generation()
                     counters["ws_rx"] += 1
                     pcm = decode_audio_frame(bytes(msg.data))
-                    expected = int(session.send_format.audio_format.nominal_frame_bytes)
+                    expected = int(browser_plan.microphone.nominal_frame_bytes)
                     if len(pcm) != expected:
                         raise ValueError(f"browser PCM frame has {len(pcm)} bytes, expected {expected}")
                     if playback is not None:
@@ -1423,15 +1515,16 @@ async def _run_audio_session(
                         playback.ready(ws)
                     if debug_capture is not None:
                         debug_capture.note_ws_rx(loop.time(), pcm)
-                    tx_frames.append(pcm)
-                    queue_limit = target_frames if plc_active else max_frames
-                    while len(tx_frames) > queue_limit:
-                        tx_frames.popleft()
-                        counters["tx_playout_late_discard"] += 1
-                    counters["tx_playout_depth"] = len(tx_frames)
-                    counters["tx_playout_peak"] = max(
-                        counters["tx_playout_peak"], len(tx_frames)
-                    )
+                    if (session.remote_audio_connection_held
+                            or session.local_audio_direction not in {"sendonly", "sendrecv"}):
+                        continue
+                    for observer in tuple(audio_observers):
+                        try:
+                            observer("left", pcm, browser_plan.microphone)
+                        except Exception:
+                            audio_observers.pop(observer, None)
+                    for converted in tx_converter.convert(pcm):
+                        playout_buffer.append(converted)
                 except Exception as err:  # noqa: BLE001 - malformed frames cannot stop call control.
                     counters["tx_error"] += 1
                     _LOGGER.debug("HA softphone browser audio TX drop: %s", err)
@@ -1471,8 +1564,14 @@ async def _run_audio_session(
             browser_task.result()
     finally:
         closed.set()
+        if not transport_detached:
+            rtp_decoder.close()
+            rtp_encoder.close()
         remove_call_listener()
+        session.schedule_dtmf = None
         session.handoff_transport = None
+        session.validate_handoff = None
+        session.audio_state = None
         session.observe_audio = None
         for on_end in tuple(audio_observers.values()):
             if on_end is not None:
@@ -1526,6 +1625,78 @@ async def _run_audio_session(
             _schedule_debug_capture_write(hass, debug_capture, counters)
         if caller_cancelled:
             raise asyncio.CancelledError
+
+
+async def _run_application_audio_session(hass, ws, session, *, endpoint_id, playback,
+                                          handoff_requested=None):
+    """Deliver call-owned paging PCM, with no browser capture or RTP loopback."""
+    media = session.application_playback
+    registry = require_runtime_data(hass).sip
+    owner_session = (registry.get_session(registry.resolve_session_id(session.call_id))
+                     if registry is not None else None)
+    owner_token = session.call_token
+
+    async def output():
+        loop = asyncio.get_running_loop()
+        while not media.closed.is_set():
+            await playback.wait_ready()
+            pcm = await media.tx_queue.get()
+            try:
+                await ws.send_bytes(encode_audio_frame(pcm))
+                media.counters["ws_tx"] += 1
+                media.last_output_deadline = loop.time() + session.recv_format.audio_format.frame_ms / 1000
+                await asyncio.sleep(max(0, media.last_output_deadline - loop.time()))
+            finally:
+                media.tx_queue.task_done()
+
+    async def controls():
+        async for msg in ws:
+            if msg.type == WSMsgType.TEXT:
+                try:
+                    payload = json.loads(str(msg.data))
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(payload, dict) and payload.get("type") == "audio_ready":
+                    playback.ready(ws)
+            elif msg.type == WSMsgType.BINARY:
+                # A recipient cannot inject microphone PCM into the announcement.
+                media.counters["drop_direction"] += 1
+            elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
+                return
+
+    call_ended, remove_listener = _listen_for_call_end(hass, session.call_id, endpoint_id)
+    tasks = set()
+    try:
+        await ws.send_json({"state": "in_call", "call_id": session.call_id,
+            "tx_format": session.send_format.audio_format.wire_token(),
+            "rx_format": session.recv_format.audio_format.wire_token(),
+            "selected_tx_format": session.send_format.audio_format.wire_token(),
+            "selected_rx_format": session.recv_format.audio_format.wire_token(),
+            "audio_direction": "recvonly", "video_active": False})
+        tasks = {asyncio.create_task(output()), asyncio.create_task(controls()),
+                 asyncio.create_task(call_ended.wait()), asyncio.create_task(media.closed.wait())}
+        if handoff_requested is not None:
+            tasks.add(asyncio.create_task(handoff_requested.wait()))
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            if not task.cancelled() and task.exception() is not None and not media.closed.is_set():
+                error = task.exception()
+                # Playback closes before the media resource during teardown.
+                # Only this captured call generation can make that close normal.
+                if (isinstance(error, ConnectionError) and owner_session is not None
+                        and owner_token is not None and owner_session.token == owner_token
+                        and owner_session.termination_started.is_set()):
+                    continue
+                media.counters["tx_error"] += 1
+                task.result()
+    finally:
+        remove_listener()
+        for task in tasks:
+            task.cancel()
+        await async_wait_for_cleanup(asyncio.gather(*tasks, return_exceptions=True))
+        ws.force_close()
+        if handoff_requested is None or not handoff_requested.is_set():
+            await media.stop("browser_disconnected")
 
 
 async def _run_conference_audio_session(

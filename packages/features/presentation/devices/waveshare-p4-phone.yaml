@@ -1,6 +1,41 @@
 # P4 telephone screen and optional video surface; frame-arrival gates remain unchanged.
+substitutions:
+  _settings_round: ${ _settings_round | default(false) }
+  _settings_page_id: ${ _settings_page_id | default('videophone_settings_page') }
+  _settings_video: ${ _settings_video | default(false) }
+  settings_home_page_id: ${ settings_home_page_id | default('videophone_page') }
+  settings_options_back_button: ${ settings_options_back_button | default(true) }
+  settings_row_width: ${ settings_row_width | default(1180) }
+  settings_narrow_width: ${ settings_narrow_width | default(1100) }
+  settings_slider_height: ${ settings_slider_height | default(28) }
+  settings_switch_width: ${ settings_switch_width | default(72) }
+  settings_switch_height: ${ settings_switch_height | default(40) }
+  settings_pad_row: ${ settings_pad_row | default(20) }
+  settings_label_font: ${ settings_label_font | default('videophone_small_font') }
+  _fw_playback: ${ _fw_playback | default(false) }
+  _fw_sendspin: ${ _fw_sendspin | default(false) }
 packages:
-  call_media_route: ${ _p4_phone_route if _p4_phone_has_video else {} }
+  settings: !include ../settings/main.yaml
+  phone_presentation: !include
+    file: ../phone.yaml
+    vars:
+      _keypad_name_label: videophone_keypad_value
+      _keypad_duration_label: videophone_keypad_duration
+      _keypad_peer: id(videophone_peer).c_str()
+      _keypad_peer_refresh: update_status
+      _keypad_idle_reset: id(videophone_dial_buffer).clear();
+      _keypad_idle_text: 'id(videophone_dial_buffer).empty() ? "Enter extension or number" : id(videophone_dial_buffer).c_str()'
+      _voicemail_font_id: videophone_small_font
+      _voicemail_y: 6
+      _voicemail_visible_code: lv_disp_get_scr_act(nullptr) == id(videophone_page)->obj && id(videophone_terminal_notice).empty()
+  visibility: !include
+    file: ../visibility.yaml
+    vars:
+      _visibility_extra_code: ${ 'id(update_voicemail_status).execute();' if 'mwi' in firmware_features else '' }
+phone_list_view:
+- id: !extend contacts_list_view
+  text_font: videophone_small_font
+  row_height: 72
 font:
 - file:
     type: gfonts
@@ -10,6 +45,9 @@ font:
   size: 48
   glyphsets:
   - GF_Latin_Core
+  extras:
+  - file: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf
+    glyphs: ["\U000F061C"]
 - file:
     type: gfonts
     family: Noto Sans
@@ -26,6 +64,7 @@ font:
   size: 22
   glyphsets:
   - GF_Latin_Core
+  extras: ${ _voicemail_font_extra if 'mwi' in firmware_features else [] }
 globals:
 - id: videophone_peer
   type: std::string
@@ -50,7 +89,7 @@ lvgl:
   log_level: WARN
   rotation: 270
   on_boot: ${ _p4_phone_video_boot if _p4_phone_has_video else [] }
-  pages: ${ _p4_phone_pages + (_p4_phone_video_pages if _p4_phone_has_video else []) }
+  pages: ${ _p4_phone_pages + _settings_page + (_p4_phone_video_pages if _p4_phone_has_video else []) }
 wifi:
   on_connect:
   - logger.log: WiFi connected
@@ -126,6 +165,7 @@ defaults:
         width: 1280
         height: 720
         bg_color: 0
+        bg_opa: TRANSP
         border_width: 0
         pad_all: 0
         scrollable: false
@@ -148,16 +188,6 @@ defaults:
             text_color: 16777215
             text_font: videophone_small_font
             long_mode: DOT
-        - label:
-            id: p4_video_media_route_label
-            align: LEFT_MID
-            x: 28
-            y: 15
-            width: 840
-            text: ''
-            text_color: 9741240
-            text_font: videophone_small_font
-            long_mode: DOT
         - button:
             align: RIGHT_MID
             x: -28
@@ -178,6 +208,7 @@ defaults:
     bg_color: 461588
     widgets:
     - label:
+        id: videophone_title_label
         align: TOP_MID
         y: 42
         text: P4 VIDEOPHONE
@@ -194,15 +225,6 @@ defaults:
         text_font: videophone_body_font
         long_mode: DOT
     - label:
-        id: p4_call_media_route_label
-        align: TOP_MID
-        y: 190
-        width: 1000
-        text: ''
-        text_align: CENTER
-        text_color: 9741240
-        text_font: videophone_small_font
-    - label:
         id: videophone_peer_label
         align: CENTER
         y: -55
@@ -212,47 +234,17 @@ defaults:
         text_color: 16777215
         text_font: videophone_title_font
         long_mode: DOT
-    - label:
-        align: CENTER
-        y: 30
-        text: Swipe the contact or use the arrows
-        text_color: 6583435
-        text_font: videophone_small_font
     - obj:
-        align: CENTER
-        y: -20
-        width: 1000
-        height: 260
+        id: phone_contacts_container
+        align: TOP_MID
+        y: 240
+        width: 1080
+        height: 420
         bg_opa: TRANSP
         border_width: 0
-        clickable: true
-        gesture_bubble: false
-        on_swipe_left:
-        - lambda: !lambda |-
-            id(videophone_terminal_notice).clear();
-        - voip_stack.next_contact: null
-        on_swipe_right:
-        - lambda: !lambda |-
-            id(videophone_terminal_notice).clear();
-        - voip_stack.prev_contact: null
-    - button:
-        align: BOTTOM_LEFT
-        x: 90
-        y: -125
-        width: 180
-        height: 100
-        bg_color: 1976635
-        radius: 16
-        on_click:
-        - lambda: !lambda |-
-            id(videophone_terminal_notice).clear();
-        - voip_stack.prev_contact: null
-        widgets:
-        - label:
-            align: CENTER
-            text: <
-            text_color: 16777215
-            text_font: videophone_title_font
+        pad_all: 0
+        scroll_dir: VER
+        scrollbar_mode: AUTO
     - button:
         id: videophone_call_button
         align: BOTTOM_MID
@@ -274,24 +266,7 @@ defaults:
             text_color: 16777215
             text_font: videophone_body_font
     - button:
-        align: BOTTOM_RIGHT
-        x: -90
-        y: -125
-        width: 180
-        height: 100
-        bg_color: 1976635
-        radius: 16
-        on_click:
-        - lambda: !lambda |-
-            id(videophone_terminal_notice).clear();
-        - voip_stack.next_contact: null
-        widgets:
-        - label:
-            align: CENTER
-            text: '>'
-            text_color: 16777215
-            text_font: videophone_title_font
-    - button:
+        id: videophone_keypad_button
         align: BOTTOM_LEFT
         x: 90
         y: -24
@@ -300,16 +275,28 @@ defaults:
         bg_color: 3359061
         radius: 12
         on_click:
-        - lvgl.page.show:
-            id: videophone_keypad_page
-            animation: MOVE_RIGHT
-            time: 180ms
+        - if:
+            condition:
+              lambda: return id(phone).is_idle() || id(phone).can_send_dtmf();
+            then:
+            - lambda: |-
+                const bool in_call = id(phone).is_in_call();
+                lv_label_set_text(id(videophone_keypad_action_label), in_call ? "HANG UP" : "CALL");
+                lv_obj_set_style_bg_color(id(videophone_keypad_action_button), lv_color_hex(in_call ? 0xEF4444 : 0x22C55E), LV_PART_MAIN);
+                const int name_width = lv_display_get_horizontal_resolution(lv_display_get_default()) - 120;
+                lv_obj_set_width(id(videophone_keypad_value), in_call ? name_width - 220 : 900);
+                lv_obj_align(id(videophone_keypad_value), in_call ? LV_ALIGN_TOP_LEFT : LV_ALIGN_TOP_MID, in_call ? 60 : 0, 88);
+                if (!in_call) lv_label_set_text(id(videophone_keypad_value), id(videophone_dial_buffer).empty() ? "Enter extension or number" : id(videophone_dial_buffer).c_str());
+            - lvgl.page.show:
+                id: videophone_keypad_page
+                animation: MOVE_RIGHT
+                time: 180ms
         widgets:
         - label:
             align: CENTER
-            text: KEYPAD
+            text: "\U000F061C"
             text_color: 16777215
-            text_font: videophone_small_font
+            text_font: videophone_title_font
     - button:
         align: BOTTOM_RIGHT
         x: -90
@@ -348,7 +335,21 @@ defaults:
         text_align: CENTER
         text_color: 16777215
         text_font: videophone_body_font
-        long_mode: DOT
+        long_mode: SCROLL
+    - label:
+        id: videophone_keypad_duration
+        scrollable: false
+        gesture_bubble: true
+        align: TOP_RIGHT
+        x: -60
+        y: 88
+        width: 200
+        text: '00:00'
+        text_color: 16777215
+        text_font: videophone_small_font
+        text_align: RIGHT
+        long_mode: CLIP
+        hidden: true
     - buttonmatrix:
         align: CENTER
         y: 15
@@ -383,8 +384,12 @@ defaults:
         on_click:
         - lambda: !lambda |-
             static constexpr char KEYS[] = "123456789*0#";
-            if (x >= 12 ||
-                id(videophone_dial_buffer).size() >= 32) return;
+            if (x >= 12) return;
+            if (id(phone).is_in_call()) {
+              id(phone).send_dtmf(KEYS[x]);
+              return;
+            }
+            if (!id(phone).is_idle() || id(videophone_dial_buffer).size() >= 32) return;
             id(videophone_dial_buffer).push_back(KEYS[x]);
             lv_label_set_text(id(videophone_keypad_value),
                               id(videophone_dial_buffer).c_str());
@@ -408,10 +413,11 @@ defaults:
         widgets:
         - label:
             align: CENTER
-            text: CONTACTS
+            text: BACK
             text_color: 16777215
             text_font: videophone_small_font
     - button:
+        id: videophone_keypad_action_button
         align: BOTTOM_MID
         y: -28
         width: 260
@@ -421,22 +427,30 @@ defaults:
         on_click:
         - if:
             condition:
-              lambda: !lambda |-
-                return !id(videophone_dial_buffer).empty();
+              lambda: return id(phone).is_in_call();
             then:
-            - voip_stack.call:
-                target: !lambda |-
-                  return id(videophone_dial_buffer);
-            - lambda: !lambda |-
-                id(videophone_peer) =
-                    id(videophone_dial_buffer);
-                id(videophone_dial_buffer).clear();
-                lv_label_set_text(id(videophone_keypad_value),
-                                  "Enter extension or number");
+            - voip_stack.call_toggle: null
             - script.execute: show_phone_page
+            else:
+            - if:
+                condition:
+                  lambda: !lambda |-
+                    return id(phone).is_idle() && !id(videophone_dial_buffer).empty();
+                then:
+                - voip_stack.call:
+                    target: !lambda |-
+                      return id(videophone_dial_buffer);
+                - lambda: !lambda |-
+                    id(videophone_peer) =
+                        id(videophone_dial_buffer);
+                    id(videophone_dial_buffer).clear();
+                    lv_label_set_text(id(videophone_keypad_value),
+                                      "Enter extension or number");
+                - script.execute: show_phone_page
         widgets:
         - label:
             align: CENTER
+            id: videophone_keypad_action_label
             text: CALL
             text_color: 16777215
             text_font: videophone_small_font
@@ -450,6 +464,7 @@ defaults:
         radius: 12
         on_click:
         - lambda: !lambda |-
+            if (!id(phone).is_idle()) return;
             if (!id(videophone_dial_buffer).empty())
               id(videophone_dial_buffer).pop_back();
             lv_label_set_text(
@@ -461,163 +476,6 @@ defaults:
         - label:
             align: CENTER
             text: DELETE
-            text_color: 16777215
-            text_font: videophone_small_font
-  - id: videophone_settings_page
-    bg_color: 988970
-    widgets:
-    - label:
-        align: TOP_MID
-        y: 28
-        text: SETTINGS
-        text_color: 6333946
-        text_font: videophone_body_font
-    - label:
-        align: TOP_LEFT
-        x: 100
-        y: 115
-        text: Master volume
-        text_color: 16777215
-        text_font: videophone_small_font
-    - slider:
-        id: videophone_volume_slider
-        align: TOP_LEFT
-        x: 100
-        y: 165
-        width: 500
-        height: 28
-        min_value: 0
-        max_value: 100
-        value: !lambda |-
-          return id(master_volume).state;
-        on_release:
-        - number.set:
-            id: master_volume
-            value: !lambda |-
-              return x;
-    - label:
-        align: TOP_RIGHT
-        x: -100
-        y: 115
-        text: Microphone gain
-        text_color: 16777215
-        text_font: videophone_small_font
-    - slider:
-        id: videophone_mic_gain_slider
-        align: TOP_RIGHT
-        x: -100
-        y: 165
-        width: 500
-        height: 28
-        min_value: -20
-        max_value: 30
-        value: !lambda |-
-          return id(mic_gain).state;
-        on_release:
-        - number.set:
-            id: mic_gain
-            value: !lambda |-
-              return x;
-    - button:
-        align: TOP_LEFT
-        x: 100
-        y: 255
-        width: 500
-        height: 82
-        bg_color: 1976635
-        on_click:
-        - switch.toggle: speaker_mute
-        - script.execute: update_videophone_settings
-        widgets:
-        - label:
-            id: videophone_speaker_mute_label
-            align: CENTER
-            text: 'Speaker: active'
-            text_color: 16777215
-            text_font: videophone_small_font
-    - button:
-        align: TOP_RIGHT
-        x: -100
-        y: 255
-        width: 500
-        height: 82
-        bg_color: 1976635
-        on_click:
-        - switch.toggle: mute
-        - script.execute: update_videophone_settings
-        widgets:
-        - label:
-            id: videophone_mic_mute_label
-            align: CENTER
-            text: 'Microphone: active'
-            text_color: 16777215
-            text_font: videophone_small_font
-    - button:
-        align: TOP_LEFT
-        x: 100
-        y: 370
-        width: 500
-        height: 82
-        bg_color: 1976635
-        on_click:
-        - switch.toggle: aec_switch
-        - script.execute: update_videophone_settings
-        widgets:
-        - label:
-            id: videophone_aec_label
-            align: CENTER
-            text: 'AEC: on'
-            text_color: 16777215
-            text_font: videophone_small_font
-    - button:
-        align: TOP_RIGHT
-        x: -100
-        y: 370
-        width: 500
-        height: 82
-        bg_color: 1976635
-        on_click:
-        - switch.toggle: auto_answer_switch
-        - script.execute: update_videophone_settings
-        widgets:
-        - label:
-            id: videophone_auto_answer_label
-            align: CENTER
-            text: 'Auto answer: off'
-            text_color: 16777215
-            text_font: videophone_small_font
-    - button:
-        align: TOP_MID
-        y: 485
-        width: 500
-        height: 82
-        bg_color: 1976635
-        on_click:
-        - switch.toggle: dnd_switch
-        - script.execute: update_videophone_settings
-        widgets:
-        - label:
-            id: videophone_dnd_label
-            align: CENTER
-            text: 'Do not disturb: off'
-            text_color: 16777215
-            text_font: videophone_small_font
-    - button:
-        align: BOTTOM_MID
-        y: -42
-        width: 300
-        height: 82
-        bg_color: 2450411
-        radius: 12
-        on_click:
-        - lvgl.page.show:
-            id: videophone_page
-            animation: MOVE_RIGHT
-            time: 180ms
-        widgets:
-        - label:
-            align: CENTER
-            text: BACK
             text_color: 16777215
             text_font: videophone_small_font
   _p4_phone_video_boot:
@@ -647,9 +505,16 @@ defaults:
         const bool calling = id(phone).is_calling();
         const bool in_call = id(phone).is_in_call();
         const bool idle = id(phone).is_idle();
+        if (in_call) {
+          lv_obj_add_flag(id(videophone_title_label), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_align(id(videophone_keypad_button), LV_ALIGN_TOP_MID, 0, 20);
+        } else {
+          lv_obj_clear_flag(id(videophone_title_label), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_align(id(videophone_keypad_button), LV_ALIGN_BOTTOM_LEFT, 90, -24);
+        }
 
-        std::string peer = id(videophone_peer);
-        if (idle) peer = id(phone).get_current_destination();
+        std::string peer = idle ? id(phone).get_current_destination() : id(phone).get_active_peer_name();
+        if (!idle) id(videophone_peer) = peer;
         if (peer.empty()) peer = "No contact selected";
 
         const char *state = "READY";
@@ -670,6 +535,17 @@ defaults:
           state = id(videophone_terminal_notice).c_str();
         }
 
+        if (idle) {
+          const bool contacts_were_hidden = lv_obj_has_flag(id(phone_contacts_container), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_remove_flag(id(phone_contacts_container), LV_OBJ_FLAG_HIDDEN);
+          if (contacts_were_hidden) id(contacts_list_view).refresh();
+          lv_obj_add_flag(id(videophone_peer_label), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_add_flag(id(videophone_call_button), LV_OBJ_FLAG_HIDDEN);
+        } else {
+          lv_obj_add_flag(id(phone_contacts_container), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_remove_flag(id(videophone_peer_label), LV_OBJ_FLAG_HIDDEN);
+          lv_obj_remove_flag(id(videophone_call_button), LV_OBJ_FLAG_HIDDEN);
+        }
         lv_label_set_text(id(videophone_state_label), state);
         lv_label_set_text(id(videophone_peer_label), peer.c_str());
         lv_label_set_text(id(videophone_call_label), action);
@@ -677,36 +553,16 @@ defaults:
             id(videophone_call_button), lv_color_hex(action_color),
             LV_PART_MAIN);
         ${ 'lv_label_set_text(id(videophone_video_peer_label), peer.c_str());' if _p4_phone_has_video else '' }
+        ${ 'id(update_voicemail_status).execute();' if 'mwi' in firmware_features else '' }
   - id: update_videophone_settings
-    mode: restart
     then:
-    - lambda: !lambda |-
-        char text[48];
-        snprintf(text, sizeof(text), "Speaker: %s",
-                 id(speaker_mute).state ? "muted" : "active");
-        lv_label_set_text(id(videophone_speaker_mute_label), text);
-        snprintf(text, sizeof(text), "Microphone: %s",
-                 id(mute).state ? "muted" : "active");
-        lv_label_set_text(id(videophone_mic_mute_label), text);
-        snprintf(text, sizeof(text), "AEC: %s",
-                 id(aec_switch).state ? "on" : "off");
-        lv_label_set_text(id(videophone_aec_label), text);
-        snprintf(text, sizeof(text), "Auto answer: %s",
-                 id(auto_answer_switch).state ? "on" : "off");
-        lv_label_set_text(id(videophone_auto_answer_label), text);
-        snprintf(text, sizeof(text), "Do not disturb: %s",
-                 id(dnd_switch).state ? "on" : "off");
-        lv_label_set_text(id(videophone_dnd_label), text);
-        lv_slider_set_value(id(videophone_volume_slider),
-                            static_cast<int32_t>(id(master_volume).state),
-                            LV_ANIM_OFF);
-        lv_slider_set_value(id(videophone_mic_gain_slider),
-                            static_cast<int32_t>(id(mic_gain).state),
-                            LV_ANIM_OFF);
+    - script.execute: settings_sync_widgets
   - id: show_phone_page
     mode: restart
     then:
-    - lvgl.page.show: videophone_page
+    - lambda: |-
+        auto *target = id(videophone_page)->obj;
+        if (lv_screen_active() != target) lv_screen_load(target);
     - script.execute: update_status
   - id: clear_videophone_terminal_notice
     mode: restart
@@ -715,6 +571,3 @@ defaults:
     - lambda: !lambda |-
         id(videophone_terminal_notice).clear();
     - script.execute: update_status
-  _p4_phone_route:
-    packages:
-      route: !include '../../../lvgl/p4_call_media_route.yaml'

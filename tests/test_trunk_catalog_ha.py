@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from homeassistant.config_entries import ConfigSubentry
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.voip_stack.config import normalized_trunk_config, trunk_config
 from custom_components.voip_stack.endpoint_registry import EndpointRegistry
@@ -22,6 +22,9 @@ from custom_components.voip_stack.trunk_config import entry_trunk_configs, entry
 from custom_components.voip_stack.trunk_runtime import async_start_sip_trunk, async_stop_sip_trunk
 
 from .test_invite_router_behavior import _invite
+
+from .support.ha_frontend import prepare_frontend_dependency
+
 
 pytestmark = pytest.mark.ha
 
@@ -39,11 +42,13 @@ def custom_integrations(enable_custom_integrations):
 @pytest.fixture
 def catalog(hass):
     records = [ConfigSubentry(subentry_type="trunk", title=name, unique_id=f"trunk:{name}", data={
-        "trunk_id": name, "trunk_enabled": True, "trunk_register": False,
+        "trunk_options_interval": 0, "trunk_id": name, "trunk_enabled": True, "trunk_register": False,
         "trunk_server": "192.0.2.1", "trunk_transport": "udp",
         "trunk_allowed_ips": [source], "trunk_inbound_default_target": target,
     }) for name, source, target in (("home", "192.0.2.1", "Kitchen"), ("work", "192.0.2.2", "Office"))]
-    entry = MockConfigEntry(domain="voip_stack", data={"default_trunk_id": "home"})
+    from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.config import entry_transport_config
+    entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({"default_trunk_id": "home"}))
     entry.add_to_hass(hass)
     for record in records:
         hass.config_entries.async_add_subentry(entry, record)
@@ -51,7 +56,7 @@ def catalog(hass):
     sip = SipEndpointRuntime(allow_dark_sessions=True)
     sip.activate()
     entry.runtime_data = VoipStackRuntime(
-        transport_config={"sip_port": 5060}, assist_config={}, trunk_config=normalized_trunk_config({}),
+        transport_config={**entry_transport_config(entry), "sip_port": 5060}, assist_config={}, trunk_config=normalized_trunk_config({"trunk_options_interval": 30, }),
         endpoints=endpoints, phones=PhoneAdapterRegistry(hass, endpoints), sip=sip,
         trunk_configs=entry_trunk_configs(entry), default_trunk_id=entry_default_trunk(entry, entry_trunk_configs(entry)),
     )
@@ -96,6 +101,19 @@ def test_trunk_rename_does_not_change_identity_or_selection(hass, catalog):
     hass.config_entries.async_update_subentry(catalog, work, title="Office provider")
     assert set(entry_trunk_configs(catalog)) == {"home", "work"}
     assert entry_default_trunk(catalog, entry_trunk_configs(catalog)) == "home"
+
+
+async def test_public_named_trunk_destination_resolves_for_an_account(hass, catalog):
+    from custom_components.voip_stack.endpoint_routing import ha_router_decision
+    from custom_components.voip_stack.router import RouteAction, RouteReason
+
+    await async_start_sip_trunk(hass, local_ip="127.0.0.1")
+    try:
+        decision = ha_router_decision(hass, "trunk.work.202", [], source_endpoint_id="caller")
+        assert decision.action is RouteAction.TRUNK and decision.trunk_id == "work"
+        assert decision.target == "202" and decision.reason is RouteReason.EXPLICIT_ROUTE
+    finally:
+        await async_stop_sip_trunk(hass)
 
 
 class Registrar(asyncio.DatagramProtocol):
@@ -195,6 +213,7 @@ async def test_native_flow_adopts_validated_registration_without_second_register
     peer, port = registrar
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
     form = await hass.config_entries.subentries.async_init((catalog.entry_id, "trunk"), context={"source": "user"})
     form = await hass.config_entries.subentries.async_configure(form["flow_id"], {
         "name": "Carrier", "trunk_enabled": True, "trunk_register": True, "make_default": False,
@@ -226,6 +245,7 @@ async def test_failed_reconfiguration_preserves_live_registration_and_saved_cred
     peer, port = registrar
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
     form = await hass.config_entries.subentries.async_init((catalog.entry_id, "trunk"), context={"source": "user"})
     form = await hass.config_entries.subentries.async_configure(form["flow_id"], {
         "name": "Carrier", "trunk_enabled": True, "trunk_register": True, "make_default": False,
@@ -264,6 +284,7 @@ async def test_tcp_reconfiguration_unregisters_only_the_old_outbound_flow(hass, 
     peer, port = tcp_registrar
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
     form = await hass.config_entries.subentries.async_init((catalog.entry_id, "trunk"), context={"source": "user"})
     form = await hass.config_entries.subentries.async_configure(form["flow_id"], {
         "name": "TCP carrier", "trunk_enabled": True, "trunk_register": True, "make_default": False,
@@ -348,6 +369,7 @@ def test_legacy_trunk_migrates_once_without_losing_phone_settings(hass):
 
 async def test_global_reconfiguration_preserves_named_trunks_and_phone_policies(hass, catalog):
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
     hass.config_entries.async_update_entry(catalog, data={**catalog.data,
         "esphome_phone_policies": {"esp": {"outbound_trunk_id": "work"}},
     })
@@ -399,6 +421,7 @@ async def test_native_flow_live_listener_adopts_new_trunk_and_creates_sensor(has
     peer, port = registrar
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
     form = await hass.config_entries.subentries.async_init((catalog.entry_id, "trunk"), context={"source": "user"})
     form = await hass.config_entries.subentries.async_configure(form["flow_id"], {
         "name": "Carrier", "trunk_enabled": True, "trunk_register": True, "make_default": make_default,
@@ -423,6 +446,27 @@ async def test_native_flow_live_listener_adopts_new_trunk_and_creates_sensor(has
         unsubscribe()
         await async_stop_sip_trunk(hass)
     assert not peer.contacts
+
+
+async def test_global_codec_change_reconciles_inherited_clients(hass, catalog):
+    from custom_components.voip_stack.trunk_runtime import async_reconcile_trunks
+
+    assert await async_start_sip_trunk(hass, local_ip="127.0.0.1")
+    previous = sip_trunks(hass)
+    try:
+        assert all(not client.config.audio_ordered for client in previous.values())
+        hass.config_entries.async_update_entry(catalog, data={**catalog.data,
+            "audio_codecs": [{"codec": "PCMU", "enabled": True}, {"codec": "PCMA", "enabled": False}],
+            "video_codecs": []})
+        await async_reconcile_trunks(hass, catalog)
+        current = sip_trunks(hass)
+        assert current.keys() == previous.keys()
+        assert all(client.config.audio_codecs == ("PCMU",) and client.config.video_codecs == ()
+                   and client.config.audio_ordered and client.config.video_ordered for client in current.values())
+        assert all(not client.ready for client in previous.values())
+        assert all("trunk_audio_codecs" not in item.data for item in catalog.subentries.values())
+    finally:
+        await async_stop_sip_trunk(hass)
 
 
 async def test_sensor_exists_while_saved_trunk_waits_for_runtime_adoption(hass, catalog):
@@ -504,38 +548,94 @@ async def test_startup_heals_saved_deleted_default_without_selecting_survivor(ha
         await async_stop_sip_trunk(hass)
 
 
-async def test_first_trunk_is_default_without_toggle_second_trunk_offers_choice(hass,catalog,registrar,monkeypatch):
+@pytest.mark.parametrize("stored_empty_default", [False, True])
+@pytest.mark.parametrize("make_default", [False, True])
+async def test_native_first_trunk_offers_default_choice_and_persists_it(
+    hass, catalog, registrar, monkeypatch, stored_empty_default, make_default,
+):
     from custom_components.voip_stack import trunk_flow
+    from homeassistant.helpers import issue_registry as ir
+
     peer,port=registrar
     for record in tuple(catalog.subentries.values()):
         hass.config_entries.async_remove_subentry(catalog,record.subentry_id)
-    hass.config_entries.async_update_entry(catalog,data={'default_trunk_id':''})
+    hass.config_entries.async_update_entry(
+        catalog, data={'default_trunk_id': ''} if stored_empty_default else {},
+    )
     catalog.runtime_data.trunk_configs={}
     catalog.runtime_data.default_trunk_id=''
     monkeypatch.setattr(trunk_flow,'async_advertise_host',AsyncMock(return_value='127.0.0.1'))
     hass.config.components.update({'assist_pipeline','ffmpeg','http','lovelace','media_source','network'})
+    prepare_frontend_dependency(hass)
     first=await hass.config_entries.subentries.async_init((catalog.entry_id,'trunk'),context={'source':'user'})
-    assert 'make_default' not in first['data_schema'].schema
+    assert 'make_default' in first['data_schema'].schema
+    assert first['data_schema']({'name': 'First'})['make_default'] is True
     first=await hass.config_entries.subentries.async_configure(first['flow_id'],{
-        'name':'First','trunk_enabled':True,'trunk_register':True})
+        'name':'First','trunk_enabled':True,'trunk_register':True,'make_default':make_default})
     result=await hass.config_entries.subentries.async_configure(first['flow_id'],{
         'trunk_server':'127.0.0.1','trunk_port':port,'trunk_username':'ha','trunk_inbound_default_target':'Kitchen','trunk_password':'test-only'})
     identity=result['data']['trunk_id']
     try:
         await hass.async_block_till_done()
-        assert catalog.data['default_trunk_id']==identity
-        assert catalog.runtime_data.default_trunk_id==identity
+        selected = identity if make_default else ''
+        assert catalog.data['default_trunk_id']==selected
+        assert catalog.runtime_data.default_trunk_id==selected
+        assert entry_default_trunk(catalog, entry_trunk_configs(catalog)) == selected
+        issue = ir.async_get(hass).async_get_issue('voip_stack', 'default_trunk_missing')
+        assert (issue is None) is make_default
         assert sip_trunk(hass,identity).ready
         record=next(s for s in catalog.subentries.values() if s.data['trunk_id']==identity)
         edit=await hass.config_entries.subentries.async_init((catalog.entry_id,'trunk'),
             context={'source':'reconfigure','subentry_id':record.subentry_id})
-        assert 'make_default' not in edit['data_schema'].schema
+        assert 'make_default' in edit['data_schema'].schema
+        assert edit['data_schema']({'name': 'First'})['make_default'] is make_default
         hass.config_entries.subentries.async_abort(edit['flow_id'])
         second=await hass.config_entries.subentries.async_init((catalog.entry_id,'trunk'),context={'source':'user'})
         assert 'make_default' in second['data_schema'].schema
         assert second['data_schema']({'name':'Second'})['make_default'] is False
         hass.config_entries.subentries.async_abort(second['flow_id'])
-        assert catalog.data['default_trunk_id']==identity
+        assert catalog.data['default_trunk_id']==selected
+    finally:
+        await async_stop_sip_trunk(hass)
+
+
+@pytest.mark.parametrize("edited,sole", [("home", True), ("home", False), ("work", False)])
+async def test_native_trunk_uncheck_clears_only_its_own_default(hass, catalog, monkeypatch, edited, sole):
+    from custom_components.voip_stack import peer_snapshot, trunk_flow
+
+    if sole:
+        work = next(item for item in catalog.subentries.values() if item.data['trunk_id'] == 'work')
+        hass.config_entries.async_remove_subentry(catalog, work.subentry_id)
+        catalog.runtime_data.trunk_configs = entry_trunk_configs(catalog)
+    monkeypatch.setattr(trunk_flow, 'async_advertise_host', AsyncMock(return_value='127.0.0.1'))
+    monkeypatch.setattr(peer_snapshot, 'async_advertise_host', AsyncMock(return_value='127.0.0.1'))
+    hass.config.components.update({'assist_pipeline','ffmpeg','http','lovelace','media_source','network'})
+    prepare_frontend_dependency(hass)
+    await async_start_sip_trunk(hass, local_ip='127.0.0.1')
+    record = next(item for item in catalog.subentries.values() if item.data['trunk_id'] == edited)
+    try:
+        form = await hass.config_entries.subentries.async_init(
+            (catalog.entry_id, 'trunk'),
+            context={'source': 'reconfigure', 'subentry_id': record.subentry_id},
+        )
+        assert 'make_default' in form['data_schema'].schema
+        assert form['data_schema']({'name': edited})['make_default'] is (edited == 'home')
+        form = await hass.config_entries.subentries.async_configure(form['flow_id'], {
+            'name': record.title, 'trunk_enabled': True, 'trunk_register': False, 'make_default': False,
+        })
+        result = await hass.config_entries.subentries.async_configure(form['flow_id'], {
+            key: record.data[key] for key in (
+                'trunk_server', 'trunk_allowed_ips', 'trunk_inbound_default_target',
+            )
+        })
+        assert result['type'] == 'abort' and result['reason'] == 'reconfigure_successful', result
+        await hass.async_block_till_done()
+        expected = '' if edited == 'home' else 'home'
+        assert catalog.data['default_trunk_id'] == expected
+        assert catalog.runtime_data.default_trunk_id == expected
+        assert entry_default_trunk(catalog, entry_trunk_configs(catalog)) == expected
+        assert sip_trunk(hass, edited).ready
+        assert catalog.subentries[record.subentry_id].data['trunk_id'] == edited
     finally:
         await async_stop_sip_trunk(hass)
 
@@ -545,6 +645,7 @@ async def test_trunk_flow_persists_codec_choices_and_preserves_them_when_disable
     peer,port=registrar
     monkeypatch.setattr(trunk_flow,'async_advertise_host',AsyncMock(return_value='127.0.0.1'))
     hass.config.components.update({'assist_pipeline','ffmpeg','http','lovelace','media_source','network'})
+    prepare_frontend_dependency(hass)
     form=await hass.config_entries.subentries.async_init((catalog.entry_id,'trunk'),context={'source':'user'})
     form=await hass.config_entries.subentries.async_configure(form['flow_id'],{
         'name':'Limited codecs','trunk_enabled':True,'trunk_register':True,'make_default':False})
@@ -557,6 +658,8 @@ async def test_trunk_flow_persists_codec_choices_and_preserves_them_when_disable
     assert result['type']=='create_entry'
     identity=result['data']['trunk_id']
     try:
+        assert result['data']['trunk_audio_codecs']==[{'codec':'PCMU','enabled':True}]
+        assert result['data']['trunk_video_codecs']==[]
         await hass.async_block_till_done()
         assert sip_trunk(hass,identity).config.audio_codecs==('PCMU',)
         assert sip_trunk(hass,identity).config.video_codecs==()
@@ -567,16 +670,17 @@ async def test_trunk_flow_persists_codec_choices_and_preserves_them_when_disable
             'name':'Limited codecs','trunk_enabled':False,'trunk_register':True,'make_default':False})
         assert result['type']=='abort'
         await hass.async_block_till_done()
-        assert catalog.subentries[record.subentry_id].data['trunk_audio_codecs']==['PCMU']
+        assert catalog.subentries[record.subentry_id].data['trunk_audio_codecs']==[{'codec':'PCMU','enabled':True}]
         assert catalog.subentries[record.subentry_id].data['trunk_video_codecs']==[]
         assert catalog.subentries[record.subentry_id].data['trunk_outbound_media_address']=='198.51.100.22'
     finally:
         await async_stop_sip_trunk(hass)
 
 
-def test_trunk_destination_picker_uses_real_phone_names(hass, catalog):
+def test_trunk_destination_picker_uses_real_phone_names(hass, catalog, monkeypatch):
     from custom_components.voip_stack.config_flow import _trunk_target_choices
     from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    monkeypatch.setattr(hass.config, 'location_name', 'Casa')
     runtime = catalog.runtime_data
     runtime.endpoints.register(PhoneEndpoint(endpoint_id='browser:initial', name='Casa', kind='browser', device_id='home-device'))
     runtime.endpoints.register(PhoneEndpoint(endpoint_id='browser:test', name='Test', kind='browser', device_id='test-device'))
@@ -597,7 +701,7 @@ async def test_home_assistant_stop_unregisters_owned_trunk_binding(hass, catalog
     from custom_components.voip_stack import _register_runtime_shutdown
     peer, port = registrar
     runtime = catalog.runtime_data
-    runtime.trunk_configs = {'home': normalized_trunk_config({
+    runtime.trunk_configs = {'home': normalized_trunk_config({"trunk_options_interval": 30,
         'trunk_enabled': True, 'trunk_register': True,
         'trunk_server': '127.0.0.1', 'trunk_port': port,
         'trunk_username': 'ha', 'trunk_password': 'test-only',
@@ -626,6 +730,7 @@ async def test_home_assistant_stop_unregisters_owned_trunk_binding(hass, catalog
 @pytest.mark.parametrize("address", ["0.0.0.0", "127.0.0.1", "224.0.0.1", "::1", "https://example.org", "192.0.2.1\r\na=sendrecv"])
 async def test_trunk_rejects_invalid_outbound_media_address(hass, catalog, address):
     hass.config.components.update({'assist_pipeline', 'ffmpeg', 'http', 'lovelace', 'media_source', 'network'})
+    prepare_frontend_dependency(hass)
     form = await hass.config_entries.subentries.async_init((catalog.entry_id, 'trunk'), context={'source': 'user'})
     form = await hass.config_entries.subentries.async_configure(form['flow_id'], {
         'name': 'Media address validation', 'trunk_enabled': True, 'trunk_register': True, 'make_default': False,
@@ -642,12 +747,16 @@ async def test_trunk_rejects_invalid_outbound_media_address(hass, catalog, addre
 
 
 @pytest.mark.parametrize("register", [False, True])
-async def test_native_first_trunk_keeps_client_ready_with_eager_entry_listener(hass, catalog, registrar, monkeypatch, register):
+@pytest.mark.parametrize("make_default", [False, True])
+async def test_native_first_trunk_keeps_client_ready_with_eager_entry_listener(
+    hass, catalog, registrar, monkeypatch, register, make_default,
+):
     from custom_components.voip_stack import trunk_flow
     from custom_components.voip_stack.trunk_runtime import async_reconcile_trunks
 
     monkeypatch.setattr(trunk_flow, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
     hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network"})
+    prepare_frontend_dependency(hass)
     for subentry_id in tuple(catalog.subentries):
         hass.config_entries.async_remove_subentry(catalog, subentry_id)
     hass.config_entries.async_update_entry(catalog, data={})
@@ -659,12 +768,14 @@ async def test_native_first_trunk_keeps_client_ready_with_eager_entry_listener(h
             (catalog.entry_id, "trunk"), context={"source": "user"})
         form = await hass.config_entries.subentries.async_configure(form["flow_id"], {
             "name": "First live trunk", "trunk_enabled": True, "trunk_register": register,
+            "make_default": make_default,
         })
         result = await hass.config_entries.subentries.async_configure(form["flow_id"], {
             "trunk_server": "127.0.0.1",
             **({"trunk_username": "ha", "trunk_password": "test-only", "trunk_port": registrar[1]}
                if register else {"trunk_allowed_ips": ["127.0.0.1"]}),
             "trunk_inbound_default_target": "Kitchen",
+            "advanced": {"trunk_options_interval": 30 if register else 0},
         })
         assert result["type"] == "create_entry", result
         await hass.async_block_till_done()
@@ -672,6 +783,8 @@ async def test_native_first_trunk_keeps_client_ready_with_eager_entry_listener(h
         client = sip_trunk(hass, identity)
         assert client is not None and client.ready
         assert catalog.runtime_data.sip.component(f"pending_trunk:{identity}") is None
+        assert catalog.data["default_trunk_id"] == (identity if make_default else "")
+        assert catalog.runtime_data.default_trunk_id == (identity if make_default else "")
     finally:
         unsubscribe()
         await async_stop_sip_trunk(hass)

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import fields
 import importlib.util
 from pathlib import Path
 import sys
@@ -34,8 +34,8 @@ class ServiceValidationError(ValueError):
         self.translation_placeholders = translation_placeholders
 
 
-def _load_endpoint_kind():
-    """Use the production endpoint contract instead of copying its enum."""
+def _load_endpoint_contract():
+    """Use the pure production endpoint model and its HA transport adapter."""
     package_name = "_service_endpoint_kind_contract"
     package = types.ModuleType(package_name)
     package.__path__ = [str(PKG_DIR)]
@@ -45,32 +45,22 @@ def _load_endpoint_kind():
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
-    return module.EndpointKind
+    return module
 
 
-EndpointKind = _load_endpoint_kind()
+_ENDPOINT_CONTRACT = _load_endpoint_contract()
+EndpointKind = _ENDPOINT_CONTRACT.EndpointKind
+PhoneEndpoint = _ENDPOINT_CONTRACT.PhoneEndpoint
 
 
-@dataclass
-class PhoneEndpoint:
-    endpoint_id: str
-    name: str
-    kind: EndpointKind
-    device_id: str = ""
-    entity_ids: frozenset[str] = frozenset()
-    capabilities: frozenset[str] = frozenset()
+EndpointRegistry = importlib.import_module(f"{_ENDPOINT_CONTRACT.__package__}.endpoint_registry").EndpointRegistry
 
 
-class _Registry:
+class _Registry(EndpointRegistry):
     def __init__(self, *endpoints: PhoneEndpoint) -> None:
-        self.endpoints = {item.endpoint_id: item for item in endpoints}
-        self.devices = {item.device_id: item for item in endpoints if item.device_id}
-
-    def get(self, endpoint_id: str) -> PhoneEndpoint | None:
-        return self.endpoints.get(endpoint_id)
-
-    def by_device_id(self, device_id: str) -> PhoneEndpoint | None:
-        return self.devices.get(device_id)
+        super().__init__()
+        for endpoint in endpoints:
+            self.register(endpoint)
 
 
 class _Call:
@@ -96,20 +86,26 @@ def _load_service_endpoints(
     core = types.ModuleType("homeassistant.core")
     core.HomeAssistant = object
     core.ServiceCall = object
+    config_entries = types.ModuleType("homeassistant.config_entries")
+    config_entries.ConfigEntry = object
     exceptions = types.ModuleType("homeassistant.exceptions")
     exceptions.ServiceValidationError = ServiceValidationError
+    exceptions.ConfigEntryError = type("ConfigEntryError", (Exception,), {})
     authorization = types.ModuleType(f"{PKG_NAME}.authorization")
     authorization.async_require_service_endpoint_control = require_endpoint
     authorization.async_require_service_entity_control = require_entities
     const = types.ModuleType(f"{PKG_NAME}.const")
     const.DOMAIN = "voip_stack"
+    const.CONF_SIP_ACCOUNTS = "sip_accounts"
     const.HA_PEER_FALLBACK_NAME = "Home Assistant"
     const.HA_SOFTPHONE_DEVICE_ID = "ha-softphone"
     phone_endpoint = types.ModuleType(f"{PKG_NAME}.phone_endpoint")
     phone_endpoint.DEFAULT_ENDPOINT_ID = "default"
     phone_endpoint.EndpointKind = EndpointKind
     phone_endpoint.PhoneEndpoint = PhoneEndpoint
+    phone_endpoint.ha_client_endpoint = _ENDPOINT_CONTRACT.ha_client_endpoint
     runtime_data = types.ModuleType(f"{PKG_NAME}.runtime_data")
+    runtime_data.sip_registrar = lambda _hass: None
     runtime_data.endpoint_directory = lambda hass: hass.data.get(
         "voip_stack", {}
     ).get("endpoint_registry", _Registry())
@@ -139,6 +135,7 @@ def _load_service_endpoints(
     dependencies = {
         "homeassistant": homeassistant,
         "homeassistant.core": core,
+        "homeassistant.config_entries": config_entries,
         "homeassistant.exceptions": exceptions,
         authorization.__name__: authorization,
         const.__name__: const,
@@ -146,23 +143,35 @@ def _load_service_endpoints(
         runtime_data.__name__: runtime_data,
         service_errors.__name__: service_errors,
     }
+    store_name = f"{PKG_NAME}.store"
+    store_spec = importlib.util.spec_from_file_location(store_name, PKG_DIR / "store.py")
+    if store_spec is None or store_spec.loader is None:
+        raise RuntimeError("cannot load store.py")
+    store = importlib.util.module_from_spec(store_spec)
     with patch.dict(sys.modules, dependencies):
+        store_spec.loader.exec_module(store)
         sys.modules[module_name] = module
         spec.loader.exec_module(module)
-    return module
+    return module, store
 
 
 class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.require_endpoint = AsyncMock()
         self.require_entities = AsyncMock()
-        self.module = _load_service_endpoints(
+        self.module, store = _load_service_endpoints(
             self.require_endpoint,
             self.require_entities,
         )
+        # Keep the production identity visible to mutation dispatch without
+        # leaking this unit's HA storage adapter into later native tests.
+        store_binding = patch.dict(sys.modules, {f"{PKG_NAME}.store": store})
+        store_binding.start()
+        self.addCleanup(store_binding.stop)
         self.hass = types.SimpleNamespace(
             data={"voip_stack": {}},
             config=types.SimpleNamespace(location_name="Casa"),
+            config_entries=types.SimpleNamespace(async_entries=lambda _domain: ()),
         )
 
     def test_browser_selector_requires_a_configured_phone(self) -> None:
@@ -183,13 +192,13 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            "ha-softphone",
+            device_id="ha-softphone",
         )
         esp = PhoneEndpoint(
             "esphome:kitchen",
             "Kitchen",
             EndpointKind.ESPHOME,
-            "esp-device",
+            device_id="esp-device",
         )
         self.hass.data["voip_stack"]["endpoint_registry"] = _Registry(browser, esp)
 
@@ -223,7 +232,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            "ha-softphone",
+            device_id="ha-softphone",
         )
         self.hass.data["voip_stack"]["endpoint_registry"] = _Registry(browser)
 
@@ -260,19 +269,19 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            "ha-softphone",
+            device_id="ha-softphone",
         )
         account = PhoneEndpoint(
             "account:office",
             "Office",
             EndpointKind.SIP_ACCOUNT,
-            "account-device",
+            device_id="account-device",
         )
         esp = PhoneEndpoint(
             "esphome:kitchen",
             "Kitchen",
             EndpointKind.ESPHOME,
-            "esp-device",
+            device_id="esp-device",
         )
         self.hass.data["voip_stack"]["endpoint_registry"] = _Registry(
             browser,
@@ -300,6 +309,41 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             raised.exception.translation_key,
             "phone_not_integration_owned",
         )
+
+    async def test_account_selector_uses_ephemeral_ha_view_and_exact_permissions(self) -> None:
+        account = PhoneEndpoint(
+            "account:desk", "Desk", EndpointKind.SIP_ACCOUNT,
+            extension="480", username="desk", device_id="desk-device",
+            entity_ids=frozenset({"sensor.desk_call_state"}),
+            capabilities=frozenset({"audio", "video", "dtmf"}),
+            availability="available", dnd=True, send_video=True,
+            active_call_id="current-call",
+            offline_policy="forward", offline_forward_target="old-transport-target",
+        )
+        registry = _Registry(account)
+        self.hass.data["voip_stack"]["endpoint_registry"] = registry
+        call = _Call(device_id="desk-device")
+
+        endpoint_id, view = self.module.service_browser_endpoint(self.hass, call, strict=True)
+
+        self.assertEqual(endpoint_id, account.endpoint_id)
+        self.assertIsNot(view, account)
+        self.assertEqual(view.kind, EndpointKind.BROWSER)
+        self.assertEqual(view.offline_policy, _ENDPOINT_CONTRACT.OfflinePolicy.UNAVAILABLE)
+        self.assertEqual(view.offline_forward_target, "")
+        for field in fields(account):
+            if field.name not in {"kind", "offline_policy", "offline_forward_target"}:
+                with self.subTest(field=field.name):
+                    self.assertEqual(getattr(view, field.name), getattr(account, field.name))
+        self.assertIs(registry.get(endpoint_id), account)
+        self.assertEqual(len(registry.endpoints), 1)
+        self.assertEqual(account.kind, EndpointKind.SIP_ACCOUNT)
+        self.assertEqual(account.offline_forward_target, "old-transport-target")
+        self.assertEqual(self.module.service_configured_endpoint(self.hass, call), (endpoint_id, account))
+
+        await self.module.async_require_phone_service_control(self.hass, call, endpoint=view)
+        self.require_endpoint.assert_awaited_once_with(self.hass, call, view)
+        self.require_entities.assert_not_awaited()
 
     def test_configured_selector_requires_an_available_phone(self) -> None:
         with self.assertRaisesRegex(
@@ -330,7 +374,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            "ha-softphone",
+            device_id="ha-softphone",
         )
         self.hass.data["voip_stack"]["endpoint_registry"] = _Registry(browser)
         self.assertEqual(
@@ -394,7 +438,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "default",
             "Dashboard",
             EndpointKind.BROWSER,
-            "ha-softphone",
+            device_id="ha-softphone",
         )
         device = {
             "device_id": "esp-device",
@@ -422,7 +466,7 @@ class ServiceEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             "esphome:kitchen",
             "Kitchen",
             EndpointKind.ESPHOME,
-            "esp-device",
+            device_id="esp-device",
         )
         self.hass.data["voip_stack"]["endpoint_registry"] = _Registry(esp)
 

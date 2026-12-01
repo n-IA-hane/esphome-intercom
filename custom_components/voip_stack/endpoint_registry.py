@@ -167,6 +167,40 @@ class EndpointRegistry:
         )
         return endpoint
 
+    def rekey_accounts(self, mapping, *, apply=True):
+        """Replace configured account keys as one batch without retaining aliases."""
+        from .phone_endpoint import EndpointKind
+
+        future = EndpointRegistry()
+        changed = []
+        for endpoint in self.endpoints:
+            identity = mapping.get(endpoint.endpoint_id, endpoint.endpoint_id)
+            policy = endpoint.policy
+            for field in ("always", "busy", "unavailable", "no_answer"):
+                destination = getattr(policy, field)
+                if destination is not None and destination.target in mapping:
+                    policy = replace(policy, **{field: replace(destination, target=mapping[destination.target])})
+            candidate = replace(endpoint, endpoint_id=identity, username=identity,
+                                kind=EndpointKind.SIP_ACCOUNT, policy=policy,
+                                availability='offline' if endpoint.kind is EndpointKind.ESPHOME else endpoint.availability,
+                                offline_forward_target=mapping.get(endpoint.offline_forward_target, endpoint.offline_forward_target)
+                                ) if endpoint.endpoint_id in mapping else replace(endpoint, policy=policy)
+            if candidate != endpoint:
+                if endpoint.active_call_id:
+                    raise EndpointBusyError(endpoint, endpoint.active_call_id)
+                changed.append((endpoint, candidate))
+            future.register(candidate)
+        if not apply:
+            return
+        self._endpoints = dict(future._endpoints)
+        self.subentry_ids = {mapping.get(key, key): value for key, value in self.subentry_ids.items()}
+        pending = {mapping.get(key, key) for key in self.pending_removals}
+        self.pending_removals.clear()
+        self.pending_removals.update(pending)
+        self._rebuild_indexes()
+        for previous, endpoint in changed:
+            self._emit(EndpointRegistryEvent(EndpointRegistryEventType.UPDATED, endpoint, previous))
+
     def upsert(self, endpoint: PhoneEndpoint) -> PhoneEndpoint:
         """Register or atomically replace one endpoint snapshot."""
         endpoint_key = _key(endpoint.endpoint_id)
@@ -243,7 +277,10 @@ class EndpointRegistry:
         return self._from_index(self._entity_index, entity_id)
 
     def by_name(self, name: object) -> PhoneEndpoint | None:
-        return self._from_index(self._name_index, name)
+        matches = [endpoint for endpoint in self._endpoints.values() if _key(endpoint.name) == _key(name)]
+        if len(matches) > 1:
+            raise EndpointAmbiguousError(str(name), tuple(sorted(endpoint.endpoint_id for endpoint in matches)))
+        return matches[0] if matches else None
 
     def by_extension(self, extension: object) -> PhoneEndpoint | None:
         value = str(extension or "").strip()
@@ -264,10 +301,12 @@ class EndpointRegistry:
         self,
         value: object,
         *,
-        namespace: EndpointLookup | str | None = None,
+        namespace: EndpointLookup | str | tuple[EndpointLookup | str, ...] | None = None,
     ) -> PhoneEndpoint | None:
         """Resolve one qualified identifier or an unqualified unique match."""
-        if namespace is not None:
+        if namespace is None and (account := self.by_username(value)) is not None:
+            return account
+        if namespace is not None and not isinstance(namespace, tuple):
             try:
                 lookup = EndpointLookup(namespace)
             except ValueError as err:
@@ -283,18 +322,21 @@ class EndpointRegistry:
                 EndpointLookup.USERNAME: self.by_username,
             }[lookup](value)
 
+        namespaces = namespace if namespace is not None else tuple(EndpointLookup)
         matches = {
             endpoint.endpoint_id: endpoint
-            for endpoint in (
-                self.get(value),
-                self.by_device_id(value),
-                self.by_entity_id(value),
-                self.by_name(value),
-                self.by_extension(value),
-                self.by_username(value),
-            )
-            if endpoint is not None
+            for lookup in namespaces
+            if (endpoint := self.resolve(value, namespace=lookup)) is not None
         }
+        if not matches and isinstance(namespace, tuple):
+            # Saved YAML aliases share the public directory's compatibility
+            # spelling. Qualified HA and endpoint IDs remain exact identifiers.
+            fields = {EndpointLookup.NAME: "name", EndpointLookup.USERNAME: "username",
+                      EndpointLookup.EXTENSION: "extension"}
+            key = normalize_roster_key(str(value or ""))
+            matches = {endpoint.endpoint_id: endpoint for endpoint in self.endpoints
+                       if key and any(normalize_roster_key(getattr(endpoint, fields[lookup])) == key
+                                      for lookup in namespaces if lookup in fields)}
         if len(matches) > 1:
             raise EndpointAmbiguousError(
                 str(value or "").strip(), tuple(sorted(matches))
@@ -393,35 +435,22 @@ class EndpointRegistry:
         self._validate_index_value(
             endpoint, "device_id", endpoint.device_id, self._device_index, replacing_key
         )
+        self._validate_index_value(
+            endpoint, "account_device_id", endpoint.account_device_id, self._device_index, replacing_key
+        )
         for entity_id in endpoint.entity_ids:
             self._validate_index_value(
                 endpoint, "entity_id", entity_id, self._entity_index, replacing_key
             )
-        for field_name, value in (("name", endpoint.name), ("username", endpoint.username)):
-            value_key = normalize_roster_key(value)
-            if not value_key:
-                continue
-            owner_keys = self._route_index.get(value_key, set()) - {replacing_key}
-            if owner_keys:
-                owner_key = next(iter(owner_keys))
-                self._raise_collision(
-                    endpoint,
-                    field_name,
-                    value,
-                    self._endpoints[owner_key],
-                )
+        self._validate_index_value(endpoint, "username", endpoint.username, self._username_index, replacing_key)
 
-        extension_key = normalize_roster_key(endpoint.extension)
-        if extension_key:
-            owner_keys = self._route_index.get(extension_key, set()) - {replacing_key}
-            for owner_key in owner_keys:
-                owner = self._endpoints[owner_key]
-                if extension_key not in {
-                    normalize_roster_key(owner.name),
-                    normalize_roster_key(owner.username),
-                }:
-                    continue
+        for owner_key, owner in self._endpoints.items():
+            if owner_key == replacing_key:
+                continue
+            if endpoint.extension and _key(endpoint.extension) == _key(owner.username):
                 self._raise_collision(endpoint, "extension", endpoint.extension, owner)
+            if endpoint.username and _key(endpoint.username) == _key(owner.extension):
+                self._raise_collision(endpoint, "username", endpoint.username, owner)
 
     def _validate_index_value(
         self,
@@ -455,11 +484,11 @@ class EndpointRegistry:
         )
 
     def _replace_runtime(
-        self, endpoint: PhoneEndpoint, **changes: object
+        self, endpoint: PhoneEndpoint, *, active_call_id: str
     ) -> PhoneEndpoint:
-        updated = replace(endpoint, **changes)
+        """Replace a call claim without changing any indexed identity field."""
+        updated = replace(endpoint, active_call_id=active_call_id)
         self._endpoints[_key(endpoint.endpoint_id)] = updated
-        self._rebuild_indexes()
         self._emit(
             EndpointRegistryEvent(
                 EndpointRegistryEventType.UPDATED,
@@ -484,6 +513,7 @@ class EndpointRegistry:
         self._route_index.clear()
         for endpoint_key, endpoint in self._endpoints.items():
             self._add_index(self._device_index, endpoint.device_id, endpoint_key)
+            self._add_index(self._device_index, endpoint.account_device_id, endpoint_key)
             for entity_id in endpoint.entity_ids:
                 self._add_index(self._entity_index, entity_id, endpoint_key)
             self._add_index(self._name_index, endpoint.name, endpoint_key)

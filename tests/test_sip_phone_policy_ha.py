@@ -5,8 +5,8 @@ import asyncio
 import pytest
 
 from custom_components.voip_stack.phone_policy import PhonePolicy
-from custom_components.voip_stack.phone_policy_runtime import setup_phone_policy_events
 from custom_components.voip_stack.store import config_entry
+from .support.sip_observer import sip_messages as sip_messages
 from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
@@ -28,7 +28,6 @@ async def test_native_sip_noanswer_forward_preserves_caller_and_cleanup(
             }
         ),
     )
-    setup_phone_policy_events(runtime.hass, config_entry(runtime.hass))
     caller, original, replacement = registered_phones
     await asyncio.to_thread(caller.command, "/dial transfer_b")
     async with asyncio.timeout(3):
@@ -79,7 +78,6 @@ async def test_final_sip_answer_wins_noanswer_timer_before_media_commit(
             }
         ),
     )
-    setup_phone_policy_events(runtime.hass, config_entry(runtime.hass))
     entered, release = asyncio.Event(), asyncio.Event()
     original = outbound_bridge_commit.async_start_sip_bridge_media
 
@@ -117,7 +115,7 @@ async def test_final_sip_answer_wins_noanswer_timer_before_media_commit(
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
-@pytest.mark.parametrize("destination_kind", ["sip_account", "browser", "browser_with_esp_events"])
+@pytest.mark.parametrize("destination_kind", ["sip_account", "browser", "browser_with_esp_events", "sip_unavailable"])
 async def test_native_sip_noanswer_reaches_own_mailbox(
     trunks, registered_phones, tmp_path, monkeypatch, destination_kind
 ):
@@ -134,19 +132,23 @@ async def test_native_sip_noanswer_reaches_own_mailbox(
 
     runtime = trunks
     destination_id = "transfer_b"
-    if destination_kind.startswith("browser"):
+    if destination_kind.startswith("browser") or destination_kind == "sip_unavailable":
         from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
         from custom_components.voip_stack.roster import RosterEntry
 
         destination_id = "casa"
         runtime.runtime.endpoints.register(PhoneEndpoint(
             endpoint_id=destination_id, name=destination_id,
-            device_id="browser-casa", kind=EndpointKind.BROWSER,
-            availability="available",
+            device_id="browser-casa" if destination_kind.startswith("browser") else "",
+            username=destination_id if destination_kind == "sip_unavailable" else "",
+            kind=EndpointKind.BROWSER if destination_kind.startswith("browser") else EndpointKind.SIP_ACCOUNT,
+            availability="available" if destination_kind.startswith("browser") else "offline",
         ))
         runtime.roster.append(RosterEntry(
             destination_id, metadata={"local_ha": True, "endpoint_id": destination_id},
         ))
+        if destination_kind == "sip_unavailable":
+            assert not runtime.calls.component("registrar").registered_contacts(destination_id)
     runtime.hass.config.media_dirs = {"local": str(tmp_path / "media")}
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(
@@ -160,31 +162,31 @@ async def test_native_sip_noanswer_reaches_own_mailbox(
             },
         },
     )
-    runtime.hass.config_entries.async_add_subentry(
-        entry,
-        ConfigSubentry(
-            subentry_type="phone",
-            title=destination_id,
-            unique_id=f"phone:{destination_id}",
-            data={
-                "endpoint_id": destination_id,
-                "name": destination_id,
-                "username": destination_id,
-                "kind": "browser" if destination_kind.startswith("browser") else "sip_account",
-                "voicemail": {"enabled": True, "max_seconds": 2},
-            },
-        ),
-    )
+    account = next((row for row in entry.subentries.values()
+                    if row.subentry_type == "phone" and row.data.get("username") == destination_id), None)
+    settings = {
+        "name": destination_id, "username": destination_id,
+        "kind": "browser" if destination_kind.startswith("browser") else "sip_account",
+        "voicemail": {"enabled": True, "max_seconds": 2},
+    }
+    if account is not None:
+        runtime.hass.config_entries.async_update_subentry(entry, account,
+            data={**account.data, **settings})
+    else:
+        runtime.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
+            subentry_type="phone", title=destination_id,
+            unique_id=f"phone:{destination_id}", data=settings))
     runtime.runtime.endpoints.update(
         destination_id,
         policy=PhonePolicy.from_data(
             {
-                "ringing_timeout": 1,
-                "no_answer": {"kind": "voicemail", "target": destination_id},
+                **({"ringing_timeout": 1} if destination_kind != "sip_unavailable" else {}),
+                "unavailable" if destination_kind == "sip_unavailable" else "no_answer": {
+                    "kind": "voicemail", "target": destination_id,
+                },
             }
         ),
     )
-    setup_phone_policy_events(runtime.hass, entry)
 
     class Speech:
         def async_set_message(self, _text):
@@ -339,7 +341,7 @@ async def test_native_automation_can_speak_to_unanswered_sip_caller(
 @pytest.mark.parametrize("registered_phones", [{"manual": "transfer_b"}], indirect=True)
 @pytest.mark.parametrize("selection", ["phone", "native_trigger"])
 async def test_public_forward_controls_only_its_native_phone_call(
-    trunks, registered_phones, selection
+    trunks, registered_phones, selection, sip_messages
 ):
     from homeassistant.exceptions import ServiceValidationError
     from custom_components.voip_stack.automation_context import (
@@ -358,6 +360,7 @@ async def test_public_forward_controls_only_its_native_phone_call(
         ):
             await asyncio.sleep(0.01)
     session = next(iter(runtime.calls.sessions.values()))
+    original_destination_id = runtime.calls.bridge_link_for(session.call_id)
     with pytest.raises(ServiceValidationError, match="does not own"):
         await runtime.hass.services.async_call(
             "voip_stack",
@@ -398,6 +401,27 @@ async def test_public_forward_controls_only_its_native_phone_call(
         ):
             await asyncio.sleep(0.01)
     assert runtime.runtime.endpoints.get("transfer_c").active_call_id == session.call_id
+    # The established replacement does not wait for the retired transaction.
+    # Its old phone becomes reusable only after the session's cleanup barrier.
+    cleanup = session.named_tasks.get(f"retired-sip-destination-{original_destination_id}")
+    if cleanup is not None:
+        await asyncio.wait_for(asyncio.shield(cleanup), 3)
+    from custom_components.voip_stack.core import sip
+
+    original_messages = [(message, outgoing) for message, _remote, _tcp, outgoing in sip_messages
+                         if message.header("Call-ID") == original_destination_id]
+    cancelled = next(index for index, (message, outgoing) in enumerate(original_messages)
+                     if outgoing and message.method == "CANCEL")
+    final = next(index for index, (message, outgoing) in enumerate(original_messages)
+                 if not outgoing and message.status_code == 487
+                 and sip.parse_cseq(message.header("CSeq")).method == "INVITE")
+    acknowledged = next(index for index, (message, outgoing) in enumerate(original_messages)
+                        if outgoing and message.method == "ACK" and index > final)
+    assert cancelled < final < acknowledged
+    assert original_destination_id not in session.legs
+    assert "transfer_b" not in session.endpoint_claims
+    assert not any(resource.name == f"retired_destination:{original_destination_id}"
+                   for resource in session.resources)
     assert not runtime.runtime.endpoints.get("transfer_b").active_call_id
     await asyncio.to_thread(caller.hangup)
     async with asyncio.timeout(3):
@@ -426,7 +450,6 @@ async def test_native_unanswered_automation_overrides_phone_default(
             }
         ),
     )
-    setup_phone_policy_events(runtime.hass, config_entry(runtime.hass))
 
     class Speech:
         def async_set_message(self, _text):
@@ -645,7 +668,6 @@ async def test_native_sip_busy_response_uses_phone_busy_destination(
             }
         ),
     )
-    setup_phone_policy_events(runtime.hass, config_entry(runtime.hass))
     caller, original, replacement = registered_phones
     if source_kind == "browser":
         from unittest.mock import AsyncMock
@@ -733,7 +755,7 @@ async def test_immediate_sip_failure_obeys_only_matching_phone_policy(
     from custom_components.voip_stack.core import sip
 
     runtime = trunks
-    endpoint = runtime.runtime.endpoints.get("sip:bedroom0")
+    endpoint = runtime.runtime.endpoints.get("bedroom0")
     runtime.runtime.endpoints.update(
         endpoint.endpoint_id,
         availability="available",
@@ -744,17 +766,18 @@ async def test_immediate_sip_failure_obeys_only_matching_phone_policy(
     phone = runtime.phones[0]
     from custom_components.voip_stack.roster import RosterEntry
 
-    runtime.roster.append(
-        RosterEntry(
-            "bedroom0",
-            sip_uri=f"sip:bedroom0@127.0.0.1:{phone.transport.get_extra_info('sockname')[1]}",
-            metadata={
-                "endpoint_id": "sip:bedroom0",
-                "endpoint_kind": "sip_account",
-                "registered": True,
-            },
-        )
+    destination_index = next(index for index, row in enumerate(runtime.roster)
+                             if row.metadata.get("endpoint_id") == endpoint.endpoint_id)
+    runtime.roster[destination_index] = RosterEntry(
+        "bedroom0",
+        sip_uri=f"sip:bedroom0@127.0.0.1:{phone.transport.get_extra_info('sockname')[1]}",
+        metadata={
+            "endpoint_id": "bedroom0",
+            "endpoint_kind": "sip_account",
+            "registered": True,
+        },
     )
+    runtime.runtime.directory.replace(runtime.roster)
     receive = phone.datagram_received
 
     def reject(raw, address):
@@ -861,7 +884,9 @@ async def test_noanswer_policy_tracks_destination_leg_of_answered_caller(
             "parking": {
                 "enabled": True,
                 "timeout": 1,
-                "return_timeout": 10,
+                # Inherit the destination account's one-second budget.
+                # An explicit parking return duration overrides that account.
+                "return_timeout": None,
                 "return_destination": "transfer_b",
             },
         },
@@ -875,14 +900,17 @@ async def test_noanswer_policy_tracks_destination_leg_of_answered_caller(
             }
         ),
     )
-    setup_phone_policy_events(runtime.hass, entry)
     caller, original, replacement = registered_phones
     await asyncio.to_thread(caller.dial, "700")
     session = next(iter(runtime.calls.sessions.values()))
+    token = session.token
+    source_dialog = runtime.calls.component("udp_listener").dialog_key(session.call_id)
     async with asyncio.timeout(4):
         while "Call established" not in replacement.read() or session.owner != "bridge":
             await asyncio.sleep(0.01)
     assert session.live and session.state == "in_call"
+    assert runtime.calls.get_session(token.call_id, generation=token.generation) is session
+    assert runtime.calls.component("udp_listener").dialog_key(session.call_id) == source_dialog
     assert caller.read().count("Call established") == 1
     assert "Call established" not in original.read()
     await asyncio.to_thread(replacement.hangup)

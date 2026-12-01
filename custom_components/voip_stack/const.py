@@ -7,6 +7,7 @@ DOMAIN = "voip_stack"
 EVENT_SIP_MESSAGE = f"{DOMAIN}_sip_message"
 EVENT_SIP_PRESENCE = f"{DOMAIN}_sip_presence"
 SIP_CALL_ENDED_EVENT = "voip_stack.call_ended"
+QUEUE_EVENT = "voip_stack.queue_event"
 CONF_ASSIST_INTENTS = "assist_intents"
 CONF_ASSIST_ENDPOINT_ENABLED = "assist_endpoint_enabled"
 CONF_ASSIST_EXTENSION = "assist_extension"
@@ -51,7 +52,7 @@ TRUNK_INBOUND_MODE_DTMF = "dtmf"
 # Version from manifest.json
 _MANIFEST = Path(__file__).parent / "manifest.json"
 with open(_MANIFEST, encoding="utf-8") as _f:
-    INTEGRATION_VERSION = json.load(_f).get("version", "0.0.0")
+    INTEGRATION_VERSION = json.load(_f).get("version", "unknown")
 
 # Frontend URL base for serving the Lovelace card
 URL_BASE = "/voip-stack"
@@ -64,3 +65,15 @@ VOIP_STACK_RTP_PORT = 40000
 
 CONF_TRUNK_REGISTER = "trunk_register"
 CONF_TRUNK_ALLOWED_IPS = "trunk_allowed_ips"
+
+# Native Home Assistant events shared by call owners and protocol adapters.
+CALL_EVENT = "voip_stack.call_event"
+HA_SOFTPHONE_STATE_EVENT = "voip_stack.ha_softphone_state"
+SIP_CALL_STATE_EVENT = "voip_stack.call_state"
+SIP_INCOMING_CALL_EVENT = "voip_stack.incoming_call"
+SIP_ROUTE_REQUEST_EVENT = "voip_stack.route_request"
+SIP_DTMF_EVENT = "voip_stack.dtmf"
+
+# Dialog subscription leases are separate from SIP registration availability.
+CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES = "max_dialog_subscription_expires"
+DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES = 60

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from .peer_media_profile import legacy_pcm_compatibility
+
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 import logging
+from pathlib import Path
 from typing import Any
 
 from .core import sdp
@@ -12,6 +15,7 @@ from .core.sdp import remote_can_receive, remote_can_send
 from .sip_client import SipCallClient, SipDialog
 from .sip_listener import SipInvite
 from .sip_rtp_bridge import RtpPeer, SipRtpRelay
+from .video_transcoder import jpeg_size_transcode_required
 from .sip_video_relay import (
     SipVideoRtpRelay,
     VideoRtpPeer,
@@ -19,6 +23,25 @@ from .sip_video_relay import (
 
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def bridge_source_audio(invite: SipInvite, destination: SipDialog) -> SipInvite:
+    """Adapt SIP values to the pure bridge plan; signaling still owns commit."""
+    from .core.media.bridge import plan_caller_audio
+
+    plan = plan_caller_audio(invite.remote_sdp,
+        sdp.RtpPcmDirection(invite.send_format, invite.recv_format, invite.recv_formats, invite.send_formats),
+        sdp.RtpPcmDirection(destination.send_format, destination.recv_format),
+        frozen=invite.initial_response_sent, codec_policy=invite.codec_policy,
+        send_capabilities=invite.local_send_capabilities,
+        receive_capabilities=invite.local_recv_capabilities,
+        capabilities=invite.local_audio_capabilities, compatibility=legacy_pcm_compatibility(invite.peer_profile == "dahua"))
+    if (plan.caller.send == invite.send_format and plan.caller.recv == invite.recv_format
+            and plan.caller.recv_formats == invite.recv_formats and plan.caller.send_formats == invite.send_formats):
+        return invite
+    return replace(invite, send_format=plan.caller.send, recv_format=plan.caller.recv,
+                   recv_formats=plan.caller.recv_formats, send_formats=plan.caller.send_formats,
+                   dtmf_direction=plan.caller.dtmf_direction or invite.dtmf_direction)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +90,14 @@ def video_bridge_offer_formats(
     """Offer what the source can receive, with bounded transcoding fallbacks."""
 
     source = source_receive or source_send
+    # This offer's receive recommendation constrains the opposite camera.
+    # The original receiver is source_send, independently of local caller RX.
+    source = replace(source, max_framerate=source_send.max_framerate)
+    if source.encoding == "JPEG" and source.image_attributes is not None:
+        attributes = source.image_attributes
+        if attributes.send is None and attributes.recv is None:
+            source = replace(source, image_attributes=(
+                sdp.ANY_IMAGE_ATTRIBUTES if enable_transcoding else None))
     if target_codec == "":
         return ()
 
@@ -139,7 +170,8 @@ def _video_pair_passthrough_compatible(left_recv, right_send, right_recv, left_s
     )
 
 
-async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, enable_transcoding=False):
+async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, enable_transcoding=False,
+                                          left_peer: VideoRtpPeer | None = None):
     """Negotiate relay media for two offers using the common video contracts."""
     from .media_ports import reserve_sip_video_relay_media
 
@@ -154,11 +186,12 @@ async def async_prepare_invite_pair_video(hass, left_invite, right_invite, *, en
     reservation, sockets = reserve_sip_video_relay_media(hass)
     relay = None
     try:
-        relay = SipVideoRtpRelay(left=invite_video_rtp_peer(left_invite), right=invite_video_rtp_peer(right_invite),
+        relay = SipVideoRtpRelay(left=left_peer if left_peer is not None else invite_video_rtp_peer(left_invite),
+            right=invite_video_rtp_peer(right_invite),
             left_port=reservation.ports[0], right_port=reservation.ports[1],
             left_socket=sockets[0], left_rtcp_socket=sockets[1], right_socket=sockets[2], right_rtcp_socket=sockets[3],
             on_release=lambda _ports: reservation.release())
-        if not compatible:
+        if enable_transcoding:
             relay.configure_transcoding(hass, left_invite.call_id)
         answers = []
         for invite, peer in ((left_invite, right_invite), (right_invite, left_invite)):
@@ -231,6 +264,13 @@ def configure_answered_invite_video_relay(
         if invite.video_format is not None and remote_video is not None
         else None
     )
+    if (source_video is not None and source_video.encoding == "JPEG"
+            and source_video.image_attributes is None
+            and invite.answer_video_format is not None):
+        # A legacy answer on the other dialog cannot erase this receiver's
+        # independently negotiated image limits.
+        source_video = replace(source_video,
+                               image_attributes=invite.answer_video_format.image_attributes)
     source_directional = (
         sdp.video_offer_answer_directional(invite.video_format, source_video)
         if invite.video_format is not None and source_video is not None
@@ -246,12 +286,22 @@ def configure_answered_invite_video_relay(
             dialog.recv_video_format, source_directional.send,
         )
     )
+    if enable_transcoding and remote_video is not None:
+        try:
+            resize = jpeg_size_transcode_required(invite.recv_video_format, dialog.send_video_format) or (
+                jpeg_size_transcode_required(dialog.recv_video_format, invite.send_video_format))
+        except (RuntimeError, ValueError):
+            return None
+        if resize:
+            exact_passthrough = False
     if exact_passthrough:
         assert source_video is not None
         assert source_directional is not None
         relay.left.video_format = source_directional.send
         relay.left.local_video_format = source_directional.recv
         relay.reconfigure_peer("right", dialog_video_rtp_peer(dialog))
+        if enable_transcoding and hass is not None:
+            relay.configure_transcoding(hass, invite.call_id)
     elif (
         enable_transcoding
         and hass is not None
@@ -301,25 +351,34 @@ def configure_answered_invite_video_relay(
 
 def invite_rtp_peer(
     invite: SipInvite,
-    *,
-    established: RtpPeer | None = None,
 ) -> RtpPeer:
-    """Build one inbound peer, retaining an offered established audio mapping."""
+    """Materialize the inbound media contract chosen by the negotiation engine."""
 
-    dtmf = sdp.first_offered_dtmf_format(invite.remote_sdp)
+    dtmf = invite.recv_dtmf_format
+    send_dtmf = invite.send_dtmf_format
     updated = RtpPeer(
+        rtcp_host=invite.remote_audio_rtcp_host,
+        rtcp_port=invite.remote_audio_rtcp_port,
+        rtcp_minimum_interval=invite.audio_rtcp_min_interval,
+        audio_rtcp_allowed=invite.audio_rtcp_allowed,
         host=invite.remote_rtp_host,
         port=invite.remote_rtp_port,
         payload_type=invite.recv_format.payload_type,
         audio_format=invite.recv_format.audio_format,
         rtp_format=invite.recv_format,
         inbound_rtp_formats=tuple(getattr(invite, "recv_formats", ())),
+        outbound_rtp_formats=tuple(invite.send_formats),
         send_payload_type=invite.send_format.payload_type,
         send_audio_format=invite.send_format.audio_format,
         send_rtp_format=invite.send_format,
+        inbound_dtmf_formats=invite.recv_dtmf_formats,
+        outbound_dtmf_formats=invite.send_dtmf_formats,
         dtmf_payload_type=(dtmf.payload_type if dtmf is not None else None),
         dtmf_clock_rate=(dtmf.sample_rate if dtmf is not None else 8000),
         dtmf_events=(dtmf.events if dtmf is not None else frozenset()),
+        send_dtmf_payload_type=send_dtmf.payload_type if send_dtmf is not None else None,
+        send_dtmf_clock_rate=send_dtmf.sample_rate if send_dtmf is not None else None,
+        send_dtmf_events=send_dtmf.events if send_dtmf is not None else frozenset(),
         can_send=invite.remote_audio_direction in {"sendonly", "sendrecv"},
         can_receive=(
             invite.remote_audio_direction in {"recvonly", "sendrecv"}
@@ -328,48 +387,20 @@ def invite_rtp_peer(
         connection_held=invite.remote_audio_connection_held,
         signaling_host=invite.source_host,
     )
-    if established is None:
-        return updated
-    offered = {
-        (
-            item.payload_type,
-            item.encoding,
-            item.sample_rate,
-            item.channels,
-        )
-        for item in sdp.offered_pcm_formats(
-            invite.remote_sdp,
-            allow_dahua_pcm=invite.peer_profile == "dahua",
-        )
-    }
-
-    def is_offered(item: sdp.RtpPcmFormat) -> bool:
-        return (
-            item.payload_type,
-            item.encoding,
-            item.sample_rate,
-            item.channels,
-        ) in offered
-
-    inbound = established.inbound_rtp_format
-    outbound = established.outbound_rtp_format
-    if not (is_offered(inbound) and is_offered(outbound)):
-        return updated
-    return replace(
-        updated,
-        payload_type=inbound.payload_type,
-        audio_format=inbound.audio_format,
-        rtp_format=inbound,
-        send_payload_type=outbound.payload_type,
-        send_audio_format=outbound.audio_format,
-        send_rtp_format=outbound,
-    )
+    # The negotiation engine already applied established mappings and the
+    # new receiver bounds. Reusing the preceding peer here would erase a
+    # valid ptime/maxptime change accepted by that same engine.
+    return updated
 
 
 def dialog_rtp_peer(dialog: SipDialog) -> RtpPeer:
     """Build the relay peer represented by one established outbound dialog."""
 
     return RtpPeer(
+        rtcp_host=dialog.remote_audio_rtcp_host,
+        rtcp_port=dialog.remote_audio_rtcp_port,
+        rtcp_minimum_interval=dialog.audio_rtcp_min_interval,
+        audio_rtcp_allowed=dialog.audio_rtcp_allowed,
         host=dialog.remote_rtp_host,
         port=dialog.remote_rtp_port,
         payload_type=dialog.recv_format.payload_type,
@@ -381,6 +412,8 @@ def dialog_rtp_peer(dialog: SipDialog) -> RtpPeer:
         send_payload_type=dialog.send_format.payload_type,
         send_audio_format=dialog.send_format.audio_format,
         send_rtp_format=dialog.send_format,
+        inbound_dtmf_formats=dialog.recv_dtmf_formats,
+        outbound_dtmf_formats=dialog.send_dtmf_formats,
         dtmf_payload_type=dialog.dtmf_payload_type,
         dtmf_clock_rate=dialog.dtmf_clock_rate,
         dtmf_events=dialog.dtmf_events,
@@ -393,7 +426,7 @@ def dialog_rtp_peer(dialog: SipDialog) -> RtpPeer:
             and not dialog.remote_audio_connection_held
         ),
         connection_held=dialog.remote_audio_connection_held,
-        signaling_host=dialog.remote_host,
+        signaling_host=dialog.signaling_host or dialog.remote_host,
     )
 
 
@@ -430,7 +463,7 @@ def dialog_video_rtp_peer(dialog: SipDialog) -> VideoRtpPeer:
         ),
         video_format=dialog.video_format,
         local_video_format=dialog.recv_video_format,
-        signaling_host=dialog.remote_host,
+        signaling_host=dialog.signaling_host or dialog.remote_host,
         connection_held=dialog.remote_video_connection_held,
     )
 
@@ -443,6 +476,7 @@ def build_invite_client_relay(
     dest_relay_port: int,
     debug: bool = False,
     debug_capture: bool = False,
+    capture_directory: Path | None = None,
     on_release: Callable[[tuple[int, int]], None] | None = None,
 ) -> SipRtpRelay:
     """Build the RTP relay for an inbound INVITE bridged to an outbound client."""
@@ -455,6 +489,7 @@ def build_invite_client_relay(
         right_port=dest_relay_port,
         debug=debug,
         debug_capture=debug_capture,
+        capture_directory=capture_directory,
         capture_name=f"{invite.call_id}_{client.dialog_ids.call_id}",
         on_release=on_release,
     )
@@ -471,6 +506,7 @@ def build_local_client_relay(
     capture_name: str,
     debug: bool = False,
     debug_capture: bool = False,
+    capture_directory: Path | None = None,
     on_release: Callable[[tuple[int, int]], None] | None = None,
 ) -> SipRtpRelay:
     """Build a browser-loopback to established SIP dialog RTP relay.
@@ -489,6 +525,7 @@ def build_local_client_relay(
         right_port=dest_relay_port,
         debug=debug,
         debug_capture=debug_capture,
+        capture_directory=capture_directory,
         capture_name=capture_name,
         on_release=on_release,
     )

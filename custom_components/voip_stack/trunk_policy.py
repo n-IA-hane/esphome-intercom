@@ -5,6 +5,31 @@ from __future__ import annotations
 import ipaddress
 
 
+def inbound_trunk_destination(config, *, default="HA") -> str:
+    """Retain the saved unknown-number decision across older trunk schemas."""
+    policy = str(config.get("trunk_inbound_unknown_target") or "fallback").strip()
+    if policy not in {"fallback", "reject"}:
+        raise ValueError("Invalid legacy trunk unknown-number policy")
+    if policy == "reject":
+        return ""
+    return str(config.get("trunk_inbound_default_target", default) or "").strip()
+
+
+def authenticated_inbound_trunk(configs, username: str) -> str:
+    """Resolve an existing account's explicit peer binding after Digest succeeds."""
+    principal = str(username or "").casefold()
+    if not principal:
+        return ""
+    matches = [(identity, config) for identity, config in configs.items()
+               if str(config.get("trunk_inbound_account") or "").strip().casefold() == principal]
+    if not matches:
+        return ""
+    enabled = [identity for identity, config in matches if config.get("trunk_enabled", False)]
+    if len(enabled) != 1:
+        raise ValueError("The authenticated SIP account needs one enabled incoming trunk")
+    return enabled[0]
+
+
 def select_trunk_id(configs, default_id: str, *, requested_id: str = "", phone_trunk_id: str = "") -> str:
     """Resolve an explicit choice, phone preference or default without failover."""
     selected = str(requested_id or phone_trunk_id or default_id or "").strip()
@@ -23,7 +48,8 @@ def validate_static_trunk_sources(configs) -> None:
     """Reject overlapping source rules on the same signaling transport."""
     seen = []
     for identity, config in configs.items():
-        if not config.get("trunk_enabled", False) or config.get("trunk_register", True):
+        if (not config.get("trunk_enabled", False) or config.get("trunk_register", True)
+                or config.get("trunk_inbound_account")):
             continue
         transport = str(config.get("trunk_transport") or "udp").casefold()
         for network in trusted_networks(config.get("trunk_allowed_ips")):
@@ -38,9 +64,9 @@ def identify_inbound_trunk(clients, host: str, port: int, transport: str, *, flo
     """Bind an owned flow, or require one unambiguous trusted source match."""
     if flow_trunk_id:
         client = clients.get(flow_trunk_id)
-        return flow_trunk_id if client is not None and trunk_available(client) else ""
+        return flow_trunk_id if client is not None and trunk_inbound_source_available(client) else ""
     matches = [identity for identity, client in clients.items()
-               if trunk_available(client) and client.accepts_inbound_source(host, port, transport)]
+               if trunk_inbound_source_available(client) and client.accepts_inbound_source(host, port, transport)]
     if contact_line and matches:
         matches = [identity for identity in matches if getattr(clients[identity], "contact_line", "") == contact_line]
         if not matches:
@@ -48,6 +74,11 @@ def identify_inbound_trunk(clients, host: str, port: int, transport: str, *, flo
     if len(matches) > 1:
         raise ValueError("Incoming SIP source matches multiple trunks")
     return matches[0] if matches else ""
+
+
+def trunk_inbound_source_available(trunk) -> bool:
+    """Keep source authentication separate from the outbound reachability gate."""
+    return bool(getattr(trunk, "inbound_source_ready", trunk_available(trunk)))
 
 
 def trusted_networks(values):
@@ -70,10 +101,12 @@ EXTERNAL_CALL_BLOCKED_ENDPOINTS = "external_call_blocked_endpoints"
 
 def external_call_denied(config, *endpoint_ids, session=None) -> str:
     """Return a restricted stable phone identity, never match caller display text."""
+    metadata = getattr(session, "metadata", {}) or {}
+    if caller := metadata.get("registration_only_caller"):
+        return str(caller)
     blocked = frozenset(config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ()))
     if not blocked:
         return ""
-    metadata = getattr(session, "metadata", {}) or {}
     candidates = (*endpoint_ids, *(metadata.get("policy_endpoint_ids") or ()), *(metadata.get(key, "") for key in (
         "source_endpoint_id", "dest_endpoint_id", "endpoint_id",
     )))
@@ -83,11 +116,13 @@ def external_call_denied(config, *endpoint_ids, session=None) -> str:
 def call_external_call_denied(runtime, call_id: str, *endpoint_ids) -> str:
     """Preserve the restriction through existing call/group ownership links."""
     config = getattr(runtime, "transport_config", {}) or {}
-    if not config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS):
-        return ""
+    return registry_external_call_denied(config, getattr(runtime, "sip", None), call_id, *endpoint_ids)
+
+
+def registry_external_call_denied(config, calls, call_id, *endpoint_ids):
+    """Follow the existing source call to keep its original outbound policy."""
     if denied := external_call_denied(config, *endpoint_ids):
         return denied
-    calls = getattr(runtime, "sip", None)
     seen = set()
     while calls is not None and call_id and call_id not in seen:
         seen.add(call_id)

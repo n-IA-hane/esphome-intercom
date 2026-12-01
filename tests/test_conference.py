@@ -10,13 +10,15 @@ import socket
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from pathlib import Path
+from uuid import uuid4
 
 import voluptuous as vol
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PKG_NAME = "custom_components.voip_stack"
+PKG_NAME = "voip_stack_conference_test"
 PKG_DIR = ROOT / "custom_components" / "voip_stack"
 CORE_MODULES = {"rtp", "sdp", "sip"}
 
@@ -25,6 +27,18 @@ class _FakeUnauthorized(Exception):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args)
         self.details = kwargs
+
+
+class _FakeServiceValidationError(ValueError):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args)
+        self.details = kwargs
+
+
+class _FakeContext:
+    def __init__(self, id=None, user_id=None, parent_id=None):
+        self.id = id or uuid4().hex
+        self.user_id, self.parent_id = user_id, parent_id
 
 
 def _install_ha_fakes() -> None:
@@ -52,12 +66,17 @@ def _install_ha_fakes() -> None:
     sys.modules.setdefault("voluptuous", vol)
 
     core.HomeAssistant = getattr(core, "HomeAssistant", type("HomeAssistant", (), {}))
+    core.Context = getattr(core, "Context", _FakeContext)
     core.ServiceCall = getattr(core, "ServiceCall", type("ServiceCall", (), {}))
     core.callback = getattr(core, "callback", lambda fn: fn)
     exceptions.Unauthorized = getattr(
         exceptions, "Unauthorized", _FakeUnauthorized
     )
     exceptions.UnknownUser = getattr(exceptions, "UnknownUser", _FakeUnauthorized)
+    exceptions.ServiceValidationError = getattr(
+        exceptions, "ServiceValidationError", _FakeServiceValidationError
+    )
+    exceptions.ConfigEntryError = getattr(exceptions, "ConfigEntryError", type("ConfigEntryError", (Exception,), {}))
     config_entries.ConfigEntry = getattr(config_entries, "ConfigEntry", type("ConfigEntry", (), {}))
     config_entries.ConfigSubentry = getattr(
         config_entries, "ConfigSubentry", type("ConfigSubentry", (), {})
@@ -73,10 +92,6 @@ def _install_ha_fakes() -> None:
 
 def _load_module(name: str):
     _install_ha_fakes()
-    if "custom_components" not in sys.modules:
-        root_pkg = types.ModuleType("custom_components")
-        root_pkg.__path__ = [str(ROOT / "custom_components")]
-        sys.modules["custom_components"] = root_pkg
     if PKG_NAME not in sys.modules:
         pkg = types.ModuleType(PKG_NAME)
         pkg.__path__ = [str(PKG_DIR)]
@@ -143,13 +158,16 @@ const = _load_module("const")
 class _FakeBus:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict]] = []
+        self.contexts: list[object | None] = []
 
-    def async_fire(self, event_type: str, event: dict) -> None:
+    def async_fire(self, event_type: str, event: dict, *, context=None) -> None:
         self.events.append((event_type, dict(event)))
+        self.contexts.append(context)
 
 
 class _FakeHass:
     def __init__(self, *, activate_calls: bool = True) -> None:
+        self.loop = asyncio.get_running_loop()
         endpoints = endpoint_registry_module.EndpointRegistry()
         endpoints.register(
             phone_endpoint.PhoneEndpoint(
@@ -169,13 +187,16 @@ class _FakeHass:
             tasks=set(),
             calls=None,
             endpoints=endpoints,
+            directory=None,
             preferred_phone_device_id="ha-softphone",
+            ha_bindings=None,
             sip=None,
             shutdown_task=None,
             rtp_port_pool={},
             next_rtp_port=0,
             softphones={},
             softphone_presence={},
+            sip_bridge_state={},
             media=types.SimpleNamespace(
                 sessions_for=lambda _channel: {},
                 owners_for=lambda _channel: {},
@@ -192,8 +213,8 @@ class _FakeHass:
     def async_create_task(self, coro):
         return asyncio.create_task(coro)
 
-    def async_create_background_task(self, coro, _name):
-        return asyncio.create_task(coro)
+    def async_create_background_task(self, coro, name, eager_start=True):
+        return asyncio.create_task(coro, name=name, eager_start=eager_start)
 
 
 def _test_runtime(hass):
@@ -281,6 +302,12 @@ class ConferenceMixerTest(unittest.TestCase):
 
 
 class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        registry = sys.modules["homeassistant.helpers.entity_registry"]
+        self.enterContext(patch.object(registry, "async_get", return_value=types.SimpleNamespace(
+            async_get_entity_id=lambda *_args: None)))
+        self.enterContext(patch.object(sys.modules["homeassistant.helpers"], "entity_registry", registry, create=True))
+
     @staticmethod
     def _invite(*, call_id: str = "source-call"):
         fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
@@ -400,41 +427,34 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(registry.endpoint_claims_snapshot())
         self.assertFalse(endpoints.require("kitchen").active_call_id)
 
-    async def test_media_timeout_respects_direction_hold_and_ha_listener(self) -> None:
+    async def test_dtx_silence_keeps_the_participant_until_dialog_termination(self) -> None:
         hass = _FakeHass()
         room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
-        now = 100.0
+        output = asyncio.Queue()
+        leg = conference._ConferenceLeg(call_id="silent", caller="Desk", role="manual",
+            remote_host="127.0.0.1", remote_port=40000, local_out=output,
+            in_converter=conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT),
+            out_converter=conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT))
+        room.legs["silent"] = leg
+        now = 1.0
 
-        def leg(**updates):
-            values = {
-                "call_id": "leg",
-                "caller": "Desk",
-                "role": "manual",
-                "remote_host": "127.0.0.1",
-                "remote_port": 40000,
-                "in_converter": conference.PcmFrameConverter(
-                    conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT
-                ),
-                "out_converter": conference.PcmFrameConverter(
-                    conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT
-                ),
-                "last_rx": now - conference.CONFERENCE_INACTIVITY_S - 1,
-            }
-            values.update(updates)
-            return conference._ConferenceLeg(**values)
+        def clock():
+            nonlocal now
+            now += 11.0
+            return now
 
-        self.assertTrue(room._rx_inactivity_expired(leg(can_receive=True), now))
-        self.assertFalse(room._rx_inactivity_expired(leg(can_receive=False), now))
-        self.assertFalse(
-            room._rx_inactivity_expired(
-                leg(can_receive=True, connection_held=True), now
-            )
-        )
-        self.assertFalse(
-            room._rx_inactivity_expired(
-                leg(can_receive=True, local_out=asyncio.Queue()), now
-            )
-        )
+        with patch.object(conference, "time", types.SimpleNamespace(monotonic=clock)):
+            mixer = asyncio.create_task(room._mix_loop())
+            try:
+                for _ in range(3):
+                    self.assertEqual(await asyncio.wait_for(output.get(), .5), bytes(conference.CONFERENCE_FRAME_BYTES))
+                self.assertGreater(now, 30)
+                self.assertIn("silent", room.legs)
+                self.assertFalse(room._closed)
+            finally:
+                mixer.cancel()
+                await asyncio.gather(mixer, return_exceptions=True)
+        await room.close(reason="test_done")
 
     async def test_legacy_connection_hold_suppresses_conference_tx_and_keeps_clock(self) -> None:
         hass = _FakeHass()
@@ -541,42 +561,28 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(calls, ["terminate", "close", "release"])
 
-    async def test_inbound_media_timeout_signals_before_releasing_rtp_port(self) -> None:
+    async def test_inbound_cleanup_uses_the_dialog_owner_before_releasing_the_port(self) -> None:
         hass = _FakeHass()
-        calls: list[str] = []
+        calls = []
 
-        async def on_timeout(call_id: str, reason: str) -> None:
+        async def terminate(call_id, reason, initiator):
             calls.append(f"signal:{call_id}:{reason}")
 
-        room = conference.ConferenceRoom(
-            hass,
-            name="Conference",
-            local_ip="127.0.0.1",
-            on_inbound_timeout=on_timeout,
-        )
+        room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
 
         class Reservation:
-            def release(self) -> None:
+            def release(self):
                 calls.append("release")
 
-        leg = conference._ConferenceLeg(
-            call_id="inbound",
-            caller="Desk",
-            role="manual",
-            remote_host="127.0.0.1",
-            remote_port=40000,
-            in_converter=conference.PcmFrameConverter(
-                conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT
-            ),
-            out_converter=conference.PcmFrameConverter(
-                conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT
-            ),
-            port_reservation=Reservation(),
-        )
-
-        await room._dispose_leg(leg, reason="media_timeout")
-
-        self.assertEqual(calls, ["signal:inbound:media_timeout", "release"])
+        leg = conference._ConferenceLeg(call_id="inbound", caller="Desk", role="manual",
+            remote_host="127.0.0.1", remote_port=40000,
+            in_converter=conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT),
+            out_converter=conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT),
+            port_reservation=Reservation())
+        with patch.object(conference, "EndpointTerminationHandler",
+                return_value=types.SimpleNamespace(terminate_reason=terminate)):
+            await room._dispose_leg(leg, reason="local_hangup")
+        self.assertEqual(calls, ["signal:inbound:local_hangup", "release"])
 
     async def test_cancelled_room_close_finishes_client_and_releases_port(self) -> None:
         hass = _FakeHass()
@@ -683,6 +689,39 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(manager._closed)
         self.assertFalse(manager.rooms)
+
+    async def test_empty_mixer_exits_while_last_leave_owns_close(self) -> None:
+        hass = _FakeHass()
+        room = conference.ConferenceRoom(hass, name="Conference", local_ip="127.0.0.1")
+        scheduled = asyncio.Event()
+        finish_close = asyncio.Event()
+        close = room._close
+
+        async def delayed_close(**kwargs):
+            # The last leave scheduled the closer but its body has not run.
+            scheduled.set()
+            await finish_close.wait()
+            await close(**kwargs)
+
+        async def final_mix_tick():
+            await scheduled.wait()
+            await room._mix_loop()
+
+        with patch.object(room, "_close", delayed_close):
+            mixer = room._task = asyncio.create_task(final_mix_tick())
+            leave = asyncio.create_task(room.close(reason="local_hangup"))
+            try:
+                done, _ = await asyncio.wait({mixer}, timeout=1)
+                self.assertIn(mixer, done, "Mixer waited for the closer that must join it")
+                mixer.result()
+            finally:
+                # On regression, unwind the barrier without hanging the test runner.
+                if not mixer.done() and room._close_task:
+                    room._close_task.cancel()
+                finish_close.set()
+                await asyncio.gather(leave, mixer, return_exceptions=True)
+            self.assertTrue(room._closed)
+            self.assertIsNone(room._task)
 
     async def test_room_that_closes_itself_is_removed_from_manager(self) -> None:
         hass = _FakeHass()
@@ -1264,6 +1303,40 @@ class ConferenceRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Conference", manager.rooms)
         pool = hass.runtime.rtp_port_pool
         self.assertFalse(pool["used"])
+
+
+    async def test_cn_period_uses_existing_mix_ticks_and_stops_when_primary_returns(self):
+        primary = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
+        cn = sdp.RtpPcmFormat(13, "CN", 8000, 1, 20)
+        receiver = conference.RtpAudioReceiver(primary, (primary, cn))
+        room = conference.ConferenceRoom(_FakeHass(), name="CN room", local_ip="127.0.0.1")
+        source = conference._ConferenceLeg(call_id="source", caller="Desk", role="manual",
+            remote_host="127.0.0.1", remote_port=40000, decoder=receiver,
+            in_converter=conference.PcmFrameConverter(primary.audio_format, conference.CONFERENCE_FORMAT),
+            out_converter=conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, primary.audio_format),
+            can_send=False)
+        output = asyncio.Queue()
+        listener = conference._ConferenceLeg(call_id="listener", caller="Listener", role="manual",
+            remote_host="", remote_port=0, local_out=output,
+            in_converter=conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT),
+            out_converter=conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT))
+        room.legs = {"source": source, "listener": listener}
+        sid = rtp.build_packet(rtp.RtpPacket(13, 1, 0, 55, bytes([40])))
+        room.handle_rtp("source", sid, ("127.0.0.1", 40000))
+        room._task = asyncio.create_task(room._mix_loop())
+        try:
+            frames = [await asyncio.wait_for(output.get(), .5) for _ in range(4)]
+            self.assertTrue(all(len(frame) == conference.CONFERENCE_FRAME_BYTES and any(frame) for frame in frames))
+            self.assertTrue(receiver.comfort_noise_active)
+            self.assertIn("source", room.legs)
+            voice = rtp.build_packet(rtp.RtpPacket(0, 2, 160, 55, bytes([255]) * 160))
+            room.handle_rtp("source", voice, ("127.0.0.1", 40000))
+            resumed = [await asyncio.wait_for(output.get(), .5) for _ in range(5)]
+            self.assertFalse(receiver.comfort_noise_active)
+            self.assertEqual(resumed[-2:], [bytes(conference.CONFERENCE_FRAME_BYTES)] * 2)
+        finally:
+            await room.close(reason="test_done")
+        self.assertFalse(receiver.comfort_noise_active)
 
 
 if __name__ == "__main__":

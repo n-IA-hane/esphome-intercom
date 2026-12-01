@@ -1,11 +1,15 @@
 # Waveshare 1.85C BOX V2 processing choices
 
 For other boards and microphone wiring, see Audio Stack's
-[illustrated microphone guide](https://github.com/n-IA-hane/esphome-audio-stack/blob/dev/README.md#microphone-wiring-and-delivery-illustrated).
+[illustrated microphone guide](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/README.md#microphone-wiring-and-delivery-illustrated).
 
 Use the [unified FULL YAML](../yamls/full-experience/single-bus/waveshare-s3-touch-lcd-1.85c-box-v2-full.yaml)
 for the V2 board (SKU 30684). V1 and the headless Waveshare S3 Audio are different
 hardware profiles. ESPHome 2026.10.0 or newer is required.
+
+The V2 FULL profile is supported, including standalone AEC/downmix and
+dual-microphone AFE choices. Use the unified entrypoint for new installations;
+older V2 entrypoints remain compatibility aliases.
 
 ## Select the microphone delivery and processor
 
@@ -32,6 +36,11 @@ independent switch in the dual-microphone profile. VAD remains available as
 **Voice Activity Detector** and **Voice Detected**. **Echo Cancellation** and
 **AEC Mode** keep their existing names; AFE also contains an AEC stage.
 
+Maintained FULL presets start in **SR HIGH** (`sr_high_perf`) and expose only
+SR HIGH and **SR LOW** (`sr_low_cost`). The separate VoIP-only presets retain
+FD choices. The historical FD measurements below describe their identified
+firmware, not the current FULL default.
+
 SIP may use UDP or TCP; RTP audio remains UDP. The existing `transport.yaml`
 sets this scalar directly, without separate duplicate transport packages.
 Older `full-aec.yaml` and `full-afe.yaml` entrypoints remain compatible aliases.
@@ -39,8 +48,14 @@ Older `full-aec.yaml` and `full-afe.yaml` entrypoints remain compatible aliases.
 Audio Stack owns capture, channel selection, conversion and optional downmix.
 The processor receives its normal one/two-channel input, independently of
 whether the microphones came from TDM or conventional I2S Left/Right slots.
-See the [general microphone-delivery guide](https://github.com/n-IA-hane/esphome-audio-stack/blob/dev/docs/AUDIO_TUNING.md)
+See the [general microphone-delivery guide](https://github.com/n-IA-hane/esphome-audio-stack/blob/main/docs/AUDIO_TUNING.md)
 for codec-free wiring and actual channel-count limitations.
+
+Current preview FULL display profiles also include a separate JPEG receive
+path with VoIP. It does not create a camera or an H.264 decoder on this S3 board.
+See [S3 receive display](SIP_VIDEO.md#esp32-s3-receive-display) and
+[preview sources](DEPLOYMENT_GUIDE.md#development-preview-firmware). Negotiated
+video pauses the wake-word recognizer without changing its saved enable choice.
 
 ## One physical calibration for this board
 
@@ -65,6 +80,20 @@ optimization to fit the existing OTA slots. Standalone AEC retains `PERF`.
 No animation pose, source image, display resolution or application feature was
 removed. A root `v2_compiler_optimization` override remains possible, but every
 custom build must pass its actual partition-size check.
+
+## Physical buttons
+
+The V2 has one programmable button on **GPIO0/BOOT**. The other button is
+**RESET**, wired directly to the ESP32-S3 `CHIP_PU` reset input, so it cannot
+be reassigned to Call/Answer in firmware. See the
+[manufacturer's V2 schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.85C/ESP32-S3-Touch-LCD-1.85C_V2.pdf).
+
+In the maintained FULL interface, a short press stops a ringing timer first.
+Otherwise, an active or pending Assist interaction takes priority: pressing
+the button cancels Assist while an established audio call remains active.
+When Assist is inactive, the existing view-specific phone and voice controls
+apply. Options uses a centered title and swipe navigation, without a Back
+button; swipe down from its fixed header to return to the preceding view.
 
 ## Physical checks on 2026-10-22
 

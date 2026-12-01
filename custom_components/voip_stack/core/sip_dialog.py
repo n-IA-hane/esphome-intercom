@@ -56,7 +56,10 @@ class DialogSignalingState:
     local_sdp_session_id: int = 0
     local_sdp_session_version: int = 0
     local_sdp_body: str = ""
+    # The last accepted peer offer survives answers to our own re-offers.
+    peer_offer_sdp: bytes | None = field(default=None, repr=False, compare=False)
     peer_supports_from_change: bool = False
+    peer_supports_update: bool = False
     session_timer: sip.SipSessionTimer = field(default_factory=sip.SipSessionTimer)
 
 
@@ -127,6 +130,7 @@ def build_dialog_request(
     route_set: tuple[str, ...] = (),
     contact_uri: str = "",
     transport: str = "UDP",
+    via_sent_by: tuple[str, int | None] | None = None,
     local_display_name: str = "",
     remote_display_name: str = "",
     extra_headers: tuple[tuple[str, str], ...] = (),
@@ -152,6 +156,7 @@ def build_dialog_request(
         contact_uri=contact_uri or local_uri,
         content_type=content_type,
         transport=transport,
+        via_sent_by=via_sent_by,
         local_display_name=local_display_name,
         remote_display_name=remote_display_name,
     )

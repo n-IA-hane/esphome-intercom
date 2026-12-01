@@ -17,6 +17,49 @@ is the wire-format reference for custom firmware and integrations, not a request
 to replace your whole roster JSON by hand. See [basic concepts](CONCEPTS.md)
 for the difference between a phone, contact, extension and external number.
 
+## Standard LDAP directory
+
+LDAP and the persistent managed-phone directory are part of **2026.12.0-dev**;
+use matching preview firmware for managed ESP directory provisioning. SIP BLF,
+presence and voicemail MWI are separate services already present in stable.
+
+Home Assistant owns one persistent directory. The phonebook sensor, JSON
+export and LDAP service are projections of the same contacts,
+not separate contact databases. Managed phone identities remain listed while
+offline; availability describes current reachability without deleting identity.
+Native HA device and entity IDs survive explicit account edits. An automatically
+named managed account follows an effective ESPHome name change while idle.
+An explicitly edited SIP username remains the chosen login; changing only the
+HA hardware display label does not replace it. See [ESP account naming](ESP_REGISTRATION.md#how-the-esp-gets-its-sip-username).
+
+Open **VoIP Stack > Reconfigure > LDAP directory** to configure the listener,
+base DN, anonymous-search policy and certificate/key paths. The TLS option
+selects implicit LDAPS; a certificate and key also permit StartTLS on the normal
+listener. Simple bind without TLS exposes credentials on the network. Enabled
+phone accounts authenticate independently of whether a SIP registration is
+currently active; revoked or removed accounts lose access.
+
+The defaults are TCP port `1389`, base DN `ou=phonebook,dc=voip` and anonymous
+searches disabled. Configure a compatible SIP phone's LDAP client with the HA
+host and the selected listener settings. This is a standard directory service,
+not an alternative SIP registration or call-control channel.
+
+Compatible managed ESP firmware receives its directory configuration privately
+and refreshes after effective directory changes. A successful query replaces
+the phone's LDAP snapshot atomically. A temporary connection/listener failure
+retains its last valid snapshot; administrative disabling is a separate action.
+HA Repairs reports listener or TLS setup failures.
+
+Phone `uid` values are the literal SIP account username, up to 64 UTF-8 bytes.
+Other entries use their public route identity, up to 1024 UTF-8 bytes. Their
+encoded SIP URI is limited to 2048 bytes. HA device IDs associate provisioning
+records; they are not SIP usernames or LDAP phone UIDs.
+
+Entries retain their phone, group or service kind. Only eligible phone entries
+are automatic BLF targets. LDAP contact records and public roster metadata do
+not contain account passwords. SIP voicemail access and MWI are separate from
+the directory service.
+
 ## ESP static contacts
 
 Declare static local entries directly in `voip_stack` only when an ESP must
@@ -56,14 +99,15 @@ Rules:
 - Name-only entries are logical targets and can be resolved or bridged by HA.
 - A numeric target from an ESP is routed to HA. HA resolves `extension` as an
   internal target and `number` as an external trunk target.
-- HA-managed sync through `sensor.voip_phonebook` is the recommended path.
-  Static contacts are local additions for offline/custom installs, not a second
-  central roster.
+- LDAP is the standard shared phonebook for compatible managed ESP firmware.
+  The sensor and JSON export remain available for HA clients and diagnostics.
+  LDAP is the sole dynamic ESP provider. Static contacts remain local additions
+  for offline or custom installations.
 
 The ESP-local schema is intentionally smaller than the HA central-contact
 schema. Fields such as `address`, `sip_uri`, `extension`, `number`, group
-membership, and media capabilities are authored on HA or discovered from
-endpoint entities, then normalized before HA pushes the roster to ESPs.
+membership are authored on HA. Standard SIP/SDP supplies current media evidence.
+The canonical directory projects public routes through LDAP.
 
 The contact `name` is the only user-facing identity field required by an ESP
 static contact. Users do not need to provide a second underscore-safe version
@@ -74,27 +118,33 @@ of the same name. SIP keeps routing and presentation separate on the wire:
 - an incoming caller display is read from the peer's `From` header, not
   replaced from the roster.
 
-For the ESP itself, ESPHome's node name is the stable URI user and
-`friendly_name` is the SIP display name. For example, node
-`waveshare-p4-touch` with friendly name `Waveshare P4 Touch` sends both values
-in their standard SIP roles without asking the YAML author to duplicate them.
+On a registered ESP line, the URI user is the literal account username.
+Managed accounts default to ESPHome's effective `friendly_name`, or effective
+node name when absent, including ESPHome's native MAC suffix when enabled. A
+user-configured account username remains authoritative. The SIP display label
+can differ from that username.
 
 ## HA roster
 
-HA owns the central `sensor.voip_phonebook` roster. It contains ESP peers,
-HA itself, local SIP endpoints registered to HA, manual phone endpoints,
-trunk-routed external targets when configured, and groups.
+![Shared phonebook and endpoint resolution](images/phonebook-endpoint.png)
 
-ESP discovery starts from `text_sensor platform: voip_stack type: endpoint`.
-That endpoint state is deliberately short and does not contain group lists. If
-an ESP participates in PBX groups, HA reads `text platform: voip_stack
-type: ring_groups`, `text platform: voip_stack type: conference_groups` and
-`switch platform: voip_stack conference_ring` from the same ESPHome device.
+HA owns the central directory and its `sensor.voip_phonebook` projection. It
+contains managed ESP identities, logical HA phones, configured local SIP
+accounts, manual contacts, callable services, groups and configured external
+targets. A saved identity does not require an active Contact binding. Routing
+still checks the destination's actual availability and call policy.
 
-From 2026.10.0 the component creates this HA interface when API is configured.
-Enable `api: custom_services: true`; no HA phone package is required. Disable
-it with `voip_stack.ha_integration: false` for an autonomous SIP endpoint.
-See [the entity and migration guide](ESP_ENTITY_SURFACE.md).
+Native SIP account subentries own usernames, credentials, labels, extensions and
+call policy. Current registrar Contacts and standard SIP/SDP own signaling routes
+and media capabilities. ESPHome DeviceInfo identifies associated hardware and API
+controls; native camera entities remain available for previews. Hardware API
+availability alone does not make an account callable.
+
+The sensor keeps its existing entity ID, unique ID, count state and `roster_json`
+attribute. Its diagnostic `phonebook` attribute uses six fields per entry:
+`name|SIP username|host|SIP port|RTP port|transport`. RTP port `0` means that no
+media endpoint has been negotiated. This attribute is never parsed for routing
+or sent to ESP phones.
 
 Roster entries use JSON fields:
 
@@ -115,9 +165,8 @@ Routing is data-driven:
 - `extension` is a local/internal alias used by HA routing and inbound DTMF;
 - `number` is an external/public number used through the optional trunk;
 - registered SIP accounts become callable contacts while registered;
-- HA and discovered ESP entries are generated automatically.
-- group entries are generated automatically from endpoint or manual-contact
-  membership declarations.
+- Configured accounts remain represented when offline; current Contacts determine SIP reachability.
+- Ring and queue entries project native group records and their ordered membership.
 
 Manual contacts and service calls use the same minimum contract:
 
@@ -131,21 +180,17 @@ data:
 `name` is the only required field. `extension` is an optional internal alias.
 `number` is an optional external/public number.
 `address`, `sip_uri`, `transport`, `port`, and `rtp_port` are optional
-and are filled by ESP endpoint publication, manual entries or SIP account
-registration when available.
+and come from configured contacts or current SIP account registrations.
 
 Group membership uses the same roster metadata for every endpoint type:
 
-- ESP peers publish a short endpoint identity plus optional sibling entities:
-  `text.voip_conference_groups`, `text.voip_ring_groups` and
-  `switch.voip_conference_ring`. HA re-reads the device whenever those entities
-  change and rebuilds the central roster.
-- Manual contacts and registered SIP endpoints can declare
-  `conference_group`, `conference_ring` and `ring_group` through
-  `voip_stack.add_contact` or account services.
-- The HA softphone publishes a virtual endpoint using the same identity
-  contract. Its entity state stays short (`online` / `unavailable`) and the
-  full endpoint string is stored in the sensor `endpoint` attribute.
+- Native ring and queue subentries own one ordered `members` list. Phone settings
+  and firmware membership controls project those records; they do not create a
+  second authoritative member list.
+- Conference membership remains account configuration. Manual contacts use their
+  public route, and account services preserve existing membership on unrelated edits.
+- HA clients use their associated SIP account identity. Their state entities are
+  presentation and call-state projections, not a directory source.
 - HA creates one name-only `ha_bridge` roster entry per group with
   `metadata.group_type` set to `conference` or `ring` and
   `metadata.members` containing the member names. Conference entries may also
@@ -173,24 +218,26 @@ Central roster services:
 - `voip_stack.set_contacts`: replace manual contacts from a JSON
   roster document.
 - `voip_stack.clear_contacts`: clear manual central contacts.
-- `voip_stack.push_phonebook`: push the current roster immediately to
-  online ESP devices.
+- `voip_stack.push_phonebook`: request a central directory rebuild and
+  synchronization of any changed managed LDAP generation.
 - `voip_stack.export_phonebook`: return the current roster privately in the
   administrator-only service response for diagnostics/backup.
 
 ESPHome also exposes native API actions such as
-`esphome.<slug>_add_contact`, `esphome.<slug>_remove_contact`,
-`esphome.<slug>_set_contacts`, `esphome.<slug>_flush_contacts` and
-`esphome.<slug>_update_contacts`. These are local ESP actions: they change only
-that device's mirror/manual entries. In HA-managed installs, prefer the central
-`voip_stack.*` services above and let HA push `sensor.voip_phonebook` to the
-devices.
+`esphome.<slug>_add_contact`, `esphome.<slug>_remove_contact` and
+`esphome.<slug>_flush_contacts`. These are
+local ESP actions for manual static entries. In HA-managed installs, prefer the central
+`voip_stack.*` services above and let the directory coordinator deliver the
+current directory generation through LDAP. `sensor.voip_phonebook` exposes the
+same projection for diagnostics; disabling the sensor does not stop delivery.
 
-HA pushes the canonical roster whenever the phonebook sensor changes. It also
-refreshes after ESPHome registers an `esphome.<slug>_set_roster_json` service,
-which covers the common reboot timing where a device's endpoint sensor appears
-before its action service is callable. `voip_stack.push_phonebook` remains a
-diagnostic/manual recovery tool, not the normal synchronization path.
+HA refreshes the directory and delivers its canonical roster when the owning
+account, device or configuration changes. Delivery also observes the native
+ESPHome action inventory, so a device reconnect does not depend on sensor
+publication order. `voip_stack.push_phonebook` requests a central rebuild for
+diagnostics; `refresh_ldap_directory` on the phone requests an LDAP query.
+Rebuild and upload matching ESP firmware when upgrading from the removed JSON
+roster delivery, and update maintained HA packages together.
 
 Local SIP accounts are created with `voip_stack.create_account`.
 The `username` becomes the SIP username and central roster ID. If `password` is
@@ -210,18 +257,19 @@ affecting the call.
 - `name` resolves through the phonebook.
 - Phone/number targets require HA routing.
 - `ha_bridge: true` forces HA to act as a SIP bridge.
-- If HA has a registered trunk, external numbers and unresolved number-like
-  targets can route through the trunk.
-- Inbound trunk DTMF digits resolve against phonebook `extension` values. No
-  DTMF route hint means "use the configured inbound default target". A
-  received explicit route hint that cannot be resolved terminates as
-  `route_not_found`; it does not silently fall back to HA or another target.
-- When the experimental automation override is enabled, HA automations select
-  the initial target from the `route_requested` occurrence on
-  `event.voip_stack_call` by calling
-  `voip_stack.select_inbound_destination`. `voip_stack.route` is the advanced
-  action for explicitly pending route decisions, not the ordinary initial
-  destination selector.
+- External numbers and unresolved number-like targets can use the selected
+  available trunk. Registered trunks need a usable registration; static trunks
+  use their configured route without REGISTER.
+- Inbound trunks use DID and called-address matching, then their configured
+  destination. An explicit Automation menu can collect digits and forward to
+  a phonebook `extension`; an unknown selected extension is not silently
+  replaced with another destination.
+- A matching native `voip_stack.route_requested` trigger opens a bounded
+  initial decision window; its action selects the target with
+  `voip_stack.select_inbound_destination`. Legacy Event Entity rules use the
+  experimental automation-routing opt-in. `voip_stack.route` remains the
+  advanced action for explicitly pending decisions. See the
+  [automation cookbook](AUTOMATION_DIALPLAN.md#override-the-initial-destination).
 - Missing or incompatible media routes must fail explicitly with SIP terminal
   reasons such as `media_incompatible` or `transport_unreachable`.
 

@@ -1,0 +1,48 @@
+{
+  "id": "trunk-fritzbox-g711-16khz-issue-94",
+  "title": "FRITZ!Box offers G.711 at a 16 kHz clock next to the standard codecs",
+  "source": {
+    "kind": "reconstructed",
+    "origin": "GitHub issue 94. The public log lists the six mappings in the order 9, 8, 0, 120, 121, 101. The original bytes, the media line, packet time attributes and session fields are unknown. This case checks acceptance with standard packet times under the phone policy; it does not prove the reported payload 120 audio path, which test_fritzbox_pcma_packets_are_reframed_to_assist_duration covers.",
+    "redaction": "addresses replaced with RFC 5737 ranges"
+  },
+  "peer": {
+    "kind": "trunk",
+    "user_agent": "",
+    "profile": ""
+  },
+  "steps": [
+    {
+      "op": "answer_offer",
+      "sdp": "01_offer.sdp",
+      "policy": "phone"
+    }
+  ],
+  "expect": [
+    {
+      "outcome": "accept",
+      "send": {
+        "ptime": 20
+      },
+      "recv": {
+        "ptime": 20
+      },
+      "dtmf": {
+        "clock": 8000,
+        "payload": 101
+      },
+      "answer_payloads": [
+        9,
+        8,
+        0,
+        101
+      ]
+    }
+  ],
+  "rules": [
+    "S1",
+    "S2",
+    "T2",
+    "R1"
+  ]
+}

@@ -2,25 +2,23 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 import logging
 from typing import TYPE_CHECKING, Any, Callable
 
 from homeassistant.core import HomeAssistant
 
-from .core.audio_format import HA_TRUNK_AUDIO_FORMATS
+from .codec_settings import effective_codec_policy
 from .const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
 from .endpoint_lifecycle import create_runtime_task
+from .inbound_identity import inbound_from_uri
+from .outbound_identity import outbound_identity
 from .endpoint_routing import (
     EndpointRouteResolver,
-    peer_audio_formats,
+    bridge_audio_profile,
     peer_for_target,
     peer_video_codec,
-    roster_entry_formats,
-    sip_target_audio_profile,
     sip_target_rtp_audio_profile,
-    sip_target_has_unspecified_audio,
-    supports_directional_audio_payloads,
 )
 from .media_ports import (
     RtpPortReservation,
@@ -29,16 +27,18 @@ from .media_ports import (
 )
 from .outbound_attempts import BrowserLeg, OutboundLeg
 from .pbx_routing import roster_entry_for_target
-from .peer_media_profile import resolve_peer_media_profile
 from .peer import sip_uri_for_peer
 from .runtime_data import preferred_browser_phone, sip_trunk
 from .trunk_signaling import reuse_registered_trunk_flow
+from .trunk_selection import trunk_destination_uri
 from .trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS, call_external_call_denied, is_any_trunk_uri
-from .core.sip import parse_sip_uri
+from .core.sip import SipUri, parse_sip_uri
 from .sip_bridge import build_pending_invite_video_relay, video_bridge_offer_formats
 from .sip_client import SipCallClient
 
 if TYPE_CHECKING:
+    from .forward_operation import ForwardOperation
+    from .pending_sip_destination import RetainedSourceMedia
     from .peer import Peer
     from .roster import RosterEntry
     from .sip_listener import SipInvite
@@ -51,16 +51,18 @@ class OutboundLegPolicy:
     """Policy differences applied by the common outbound-leg builder."""
 
     local_uri_user: str = ""
+    call_id: str = ""
     local_identity_uri: str = ""
     auth_username: str = ""
     username: str = ""
     password: str = ""
     outbound_proxy: str = ""
-    force_common_audio: bool = False
     reuse_registered_flow: bool = True
     use_trunk_flow: bool = False
     allow_video: bool = True
     trunk_id: str = ""
+    retained_source_media: RetainedSourceMedia | None = None
+    prepared_audio_owner: ForwardOperation | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(slots=True)
@@ -83,6 +85,7 @@ class EndpointDialer:
         """Resolve one member to a remote SIP URI and its source record."""
 
         peer = peer_for_target(member, peers)
+        entry = roster_entry_for_target(member, entries)
         if peer is not None and peer.host:
             return (
                 sip_uri_for_peer(
@@ -91,10 +94,14 @@ class EndpointDialer:
                     fallback_user=member,
                 ),
                 peer,
-                None,
+                entry,
             )
-        entry = roster_entry_for_target(member, entries)
         if entry is None:
+            from .router import RouteAction
+
+            decision = self.route_resolver.route(member, entries)
+            if decision.action in {RouteAction.DIRECT, RouteAction.BRIDGE, RouteAction.FORWARD} and decision.sip_uri:
+                return parse_sip_uri(decision.sip_uri), None, None
             return None, None, None
         if entry.sip_uri:
             return parse_sip_uri(entry.sip_uri), None, entry
@@ -106,7 +113,7 @@ class EndpointDialer:
                 or self.config["sip_port"]
             )
             return (
-                parse_sip_uri(f"sip:{entry.id}@{entry.address}:{bridge_port}"),
+                SipUri(entry.id, entry.address, bridge_port),
                 None,
                 entry,
             )
@@ -123,7 +130,16 @@ class EndpointDialer:
         endpoint = self.route_resolver.logical_endpoint(member, peers, entries)
         if endpoint is None and self.route_resolver.is_ha_target(member):
             endpoint = preferred_browser_phone(self.hass)
-        if endpoint is None or not endpoint.kind.is_softphone:
+        return self.browser_leg_for_endpoint(endpoint, member)
+
+    def browser_leg_for_endpoint(self, endpoint, member: str) -> BrowserLeg | None:
+        """Use one eligibility rule for resolved accounts and routed members."""
+        from .account_runtime import account_has_ha_binding
+
+        if endpoint is None or not (endpoint.kind.is_softphone or (
+            endpoint.supports_ha_client
+            and account_has_ha_binding(self.hass, endpoint.endpoint_id)
+        )):
             return None
         return BrowserLeg(
             member=member,
@@ -162,65 +178,79 @@ class EndpointDialer:
         )
         member_entry = roster_entry_override or member_entry
         uri = parse_sip_uri(uri_override) if uri_override else resolved_uri
+        if uri is None:
+            from .router import RouteAction
+            from .trunk_selection import select_call_trunk
+
+            dial_target = str(getattr(member_entry, "number", "") or member)
+            decision = self.route_resolver.route(dial_target, roster_entries)
+            if decision.action is RouteAction.TRUNK:
+                inherited = policy.trunk_id or (invite.outbound_trunk_id if invite is not None else "") or decision.trunk_id
+                selected = select_call_trunk(self.hass, inherited=inherited)
+                if selected.available:
+                    cfg = selected.config
+                    uri = trunk_destination_uri(cfg, decision.target)
+                    policy = replace(policy, use_trunk_flow=True, trunk_id=selected.identity,
+                        username=str(cfg.get("trunk_username") or ""),
+                        auth_username=str(cfg.get("trunk_auth_username") or ""),
+                        password=str(cfg.get("trunk_password") or ""),
+                        outbound_proxy=str(cfg.get("trunk_outbound_proxy") or ""))
         if uri is None or self.route_resolver.is_local_listener_uri(uri):
             return None
-        if self.config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS):
+        target_endpoint = self.route_resolver.logical_endpoint(member, peers, roster_entries)
+        codec_policy = effective_codec_policy(self.hass,
+            endpoint_id=endpoint_id_override or (target_endpoint.endpoint_id if target_endpoint is not None else ""),
+            trunk_id=policy.trunk_id if policy.use_trunk_flow else None)
+        registration_only = (getattr(invite, "authenticated_username", "")
+                             and not getattr(invite, "received_via_trunk", False)
+                             and not getattr(invite, "identified_source_endpoint_id", ""))
+        if self.config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS) or registration_only or source_call_id:
             from .runtime_data import require_runtime_data
 
             access_runtime = require_runtime_data(self.hass)
-            if (policy.use_trunk_flow or is_any_trunk_uri(access_runtime, str(uri))) and call_external_call_denied(
+            if (policy.use_trunk_flow or is_any_trunk_uri(access_runtime, str(uri))) and (registration_only or call_external_call_denied(
                 access_runtime, invite.call_id if invite is not None else source_call_id
-            ):
+            )):
                 _LOGGER.info("External call denied for group or forward member=%s", member)
                 return None
         owns_ports = port_reservation is None
         ports = port_reservation or RtpPortReservation.allocate(self.hass)
         video_relay = None
         try:
-            remote_tx_formats = peer_audio_formats(
-                peer_target,
-                "tx_formats",
-            ) or roster_entry_formats(member_entry, "tx_formats")
-            remote_rx_formats = peer_audio_formats(
-                peer_target,
-                "rx_formats",
-            ) or roster_entry_formats(member_entry, "rx_formats")
-            sip_send_formats, sip_recv_formats = sip_target_audio_profile(
-                remote_tx_formats=remote_tx_formats,
-                remote_rx_formats=remote_rx_formats,
-                target=member,
-            )
+            local_audio_port = ports.ports[local_rtp_port_index]
+            if policy.prepared_audio_owner is not None:
+                if policy.retained_source_media is not None:
+                    raise RuntimeError("Outbound audio has conflicting prepared owners")
+                owned_socket = policy.prepared_audio_owner.prepared_outbound_audio_socket()
+                local_audio_port = owned_socket.getsockname()[1]
+            elif policy.retained_source_media is not None:
+                from .endpoint_lifecycle import call_registry
+                policy.retained_source_media.validate(call_registry(self.hass))
+                if ports is not policy.retained_source_media.reservation:
+                    raise RuntimeError("retained caller reservation changed before dial")
+            else:
+                ports.bind_audio_sockets(ports=(ports.ports[local_rtp_port_index],))
             rtp_audio_profile = sip_target_rtp_audio_profile(
-                peer_target,
                 member_entry,
+                codec_policy=codec_policy,
+                peer_user_agent=peer_user_agent_override or None,
+                trunk=policy.use_trunk_flow,
             )
             bridge_to_softphone = bool(
                 member_entry is not None
                 and member_entry.sip_uri
                 and member_entry.metadata.get("registered")
             )
-            peer_profile = resolve_peer_media_profile(
-                member_entry.metadata if member_entry is not None else None,
-                user_agent_override=peer_user_agent_override or None,
-            )
-            if bridge_to_softphone or policy.force_common_audio or peer_profile.is_dahua or peer_profile.include_dahua_pcm:
-                sip_send_formats = list(HA_TRUNK_AUDIO_FORMATS)
-                sip_recv_formats = list(HA_TRUNK_AUDIO_FORMATS)
-                rtp_audio_profile = None
-            elif rtp_audio_profile is not None:
-                sip_send_formats = list(rtp_audio_profile.send_formats)
-                sip_recv_formats = list(rtp_audio_profile.recv_formats)
-            target_endpoint = self.route_resolver.logical_endpoint(
-                member,
-                peers,
-                roster_entries,
-            )
+            if invite is not None:
+                rtp_audio_profile = bridge_audio_profile(invite, rtp_audio_profile)
+            sip_send_formats = list(rtp_audio_profile.send_formats)
+            sip_recv_formats = list(rtp_audio_profile.recv_formats)
             target_video_codec = peer_video_codec(peer_target, member_entry)
             video_failure_reason = ""
             trunk = (
                 sip_trunk(self.hass, policy.trunk_id) if policy.trunk_id else sip_trunk(self.hass)
             ) if policy.use_trunk_flow else None
-            trunk_allows_video = trunk is None or trunk.config.video_codecs != ()
+            trunk_allows_video = codec_policy.video != () and (trunk is None or trunk.config.video_codecs != ())
             if (
                 invite is not None
                 and invite.video_format is not None
@@ -262,44 +292,42 @@ class EndpointDialer:
                         member,
                         err,
                     )
+            # These RTP rows are the complete engine plan; the SIP writer
+            # numbers them without expanding a second capability catalog.
+            caller_user = policy.local_uri_user or (invite.routing_caller if invite is not None else local_name)
+            identity = None
+            identity_config = {}
+            if policy.use_trunk_flow:
+                from .config import trunk_config
+
+                identity_config = trunk_config(self.hass, policy.trunk_id or None)
+                identity = outbound_identity(
+                    self.hass, identity_config, invite=invite, caller_user=caller_user,
+                    caller_name=local_name, source_call_id=source_call_id,
+                )
             client = SipCallClient(
+                audio_rtcp_min_interval=float(self.config["audio_rtcp_min_interval"]),
+                max_forwards=max(0, invite.max_forwards - 1) if invite is not None and invite.max_forwards is not None else 70,
+                **({"call_id": policy.call_id} if policy.call_id else {}),
+                codec_policy=codec_policy,
                 local_ip=self.local_ip,
-                local_name=local_name,
-                local_uri_user=(
-                    policy.local_uri_user
-                    or (
-                        invite.routing_caller
-                        if invite is not None
-                        else local_name
-                    )
-                ),
-                local_identity_uri=policy.local_identity_uri,
+                local_name=identity.name if identity is not None else local_name,
+                local_uri_user=str(identity_config.get("trunk_username") or caller_user),
+                local_identity_uri=(identity.uri if identity is not None
+                                    else policy.local_identity_uri or inbound_from_uri(invite)),
+                fixed_local_identity=identity.fixed if identity is not None else False,
                 local_sip_port=int(self.config["sip_port"]),
-                local_rtp_port=ports.ports[local_rtp_port_index],
+                local_rtp_port=local_audio_port,
                 supported_send_formats=sip_send_formats,
                 supported_recv_formats=sip_recv_formats,
-                supported_send_rtp_formats=(
-                    rtp_audio_profile.send_rtp_formats
-                    if rtp_audio_profile is not None
-                    else None
-                ),
-                supported_recv_rtp_formats=(
-                    rtp_audio_profile.recv_rtp_formats
-                    if rtp_audio_profile is not None
-                    else None
-                ),
+                supported_send_rtp_formats=rtp_audio_profile.send_rtp_formats,
+                supported_recv_rtp_formats=rtp_audio_profile.recv_rtp_formats,
                 signaling_transport=self.sip_uri_transport(uri),
                 auth_username=policy.auth_username,
                 username=policy.username,
                 password=policy.password,
                 outbound_proxy=policy.outbound_proxy,
-                include_common_codecs=(
-                    bridge_to_softphone or policy.force_common_audio or peer_profile.is_dahua or peer_profile.include_dahua_pcm
-                    or sip_target_has_unspecified_audio(peer_target, member_entry)
-                ),
-                allow_directional_audio_payloads=supports_directional_audio_payloads(
-                    peer_target, member_entry
-                ),
+                include_common_codecs=False,
                 peer_user_agent=(
                     str(peer_user_agent_override or "").strip()
                     or str(
@@ -311,8 +339,8 @@ class EndpointDialer:
                         or ""
                     ).strip()
                 ),
-                include_dahua_pcm=peer_profile.include_dahua_pcm,
-                match_received_codec=peer_profile.match_received_codec,
+                include_dahua_pcm=rtp_audio_profile.include_dahua_pcm,
+                match_received_codec=rtp_audio_profile.match_received_codec,
                 local_video_rtp_port=(
                     video_relay.right_port if video_relay is not None else 0
                 ),
@@ -339,18 +367,22 @@ class EndpointDialer:
                     self.config.get(CONF_VIDEO_TRANSCODING, False)
                 ),
             )
-            if not policy.use_trunk_flow:
-                from .sip_runtime import configure_local_contact
-                configure_local_contact(self.hass, client)
+            from .sip_runtime import configure_local_contact
+            configure_local_contact(self.hass, client)
             if policy.use_trunk_flow:
+                from .trunk_media import borrow_pending_media
+                borrow_pending_media(client, ports, video_relay)
                 reuse_registered_trunk_flow(sip_trunk(self.hass, policy.trunk_id) if policy.trunk_id else sip_trunk(self.hass), client)
             elif policy.reuse_registered_flow:
+                from .sip_runtime import select_registered_outbound_flow
                 self.enable_reused_tcp_connection(
                     self.hass,
                     client,
                     uri,
                     target=member,
                     default_sip_port=int(self.config["sip_port"]),
+                    selected_flow=select_registered_outbound_flow(self.hass, uri,
+                        entry=member_entry, peer=peer_target),
                 )
             return OutboundLeg(
                 member=member,

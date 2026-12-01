@@ -9,8 +9,10 @@ from typing import Any, Literal, Mapping
 
 from homeassistant.core import HomeAssistant
 
+from .counterpart_display import counterpart_display
 from .endpoint_session import (
     CallToken,
+    CleanupStage,
     EndpointCallSession,
     LegPhase,
     SessionPhase,
@@ -33,6 +35,7 @@ class CallProjectionEvent:
 
 _RESERVED_FIELDS = {"state", "sip_state", "call_id", "caller", "callee", "endpoint_id"}
 _TERMINAL_PHONE_PROJECTIONS = "terminal_phone_projections"
+_BRIDGE_PRESENTATION = "bridge_presentation"
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -83,7 +86,15 @@ class CallStatePublisher:
         endpoint_ids.update(endpoint for scope, endpoint in deliveries if scope == "phone")
         for endpoint_id in endpoint_ids:
             endpoint = runtime.endpoints.get(endpoint_id)
-            if endpoint is None or not endpoint.kind.is_softphone:
+            if endpoint is None or not endpoint.supports_ha_client:
+                continue
+            if ("phone", endpoint_id) not in deliveries and not endpoint.kind.is_softphone and not any(
+                leg.endpoint_id == endpoint_id and leg.role == "ha_softphone"
+                and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
+                for leg in session.legs.values()
+            ):
+                # Native SIP accounts are projected by PhoneStateObserver.
+                # A prior HA delivery still needs its final release projection.
                 continue
             if deliveries.get(("phone", endpoint_id)) == snapshot:
                 continue
@@ -94,7 +105,7 @@ class CallStatePublisher:
             if endpoint_id not in session.endpoint_claims:
                 store = runtime.softphones.get(endpoint_id, {})
                 if store.get("call_id") == session.call_id:
-                    from .websocket_api import _set_ha_softphone_call_state
+                    from .browser_phone_runtime import _set_ha_softphone_call_state
                     _set_ha_softphone_call_state(
                         self.hass, "cancelled", endpoint_id=endpoint_id,
                         call_id=session.call_id, caller=session.caller, callee=session.callee,
@@ -108,10 +119,25 @@ class CallStatePublisher:
                 self.hass, session, endpoint_id,
                 leg_id=leg_id if leg is not None else "",
                 direction="outgoing" if source else "incoming",
-                peer_name=session.callee if source else session.caller,
+                peer_name=counterpart_display(
+                    session.metadata.get("connected_party") if source else session.caller,
+                    fallback=session.callee if source else session.caller,
+                    endpoint=runtime.endpoints.get(str(session.metadata.get(
+                        "dest_endpoint_id" if source else "source_endpoint_id") or session.metadata.get("target_endpoint_id") or "")),
+                    directory=runtime.directory,
+                    updated=bool(source and session.metadata.get("connected_uri")),
+                    display_name=session.metadata.get("connected_display_name" if source else "caller_name", ""),
+                ),
                 event_type="state_changed",
             )
-        if snapshot not in deliveries.values():
+        presentation = session.metadata.get(_BRIDGE_PRESENTATION)
+        described = (isinstance(presentation, dict) and presentation.get("context") == (
+            snapshot.owner, snapshot.state, snapshot.callee, snapshot.route_kind))
+        if described and deliveries.get((_BRIDGE_PRESENTATION, "")) != presentation:
+            publish_bridge_projection(self.hass, session,
+                **{**presentation["details"], "route_kind": snapshot.route_kind})
+            deliveries[(_BRIDGE_PRESENTATION, "")] = presentation
+        elif snapshot not in deliveries.values():
             publish_bridge_projection(self.hass, session, route_kind=session.route_kind,
                                       event_type="state_changed")
 
@@ -129,8 +155,68 @@ def bind_state_publisher(hass, registry):
         registry.adopt_component("state_publisher", publisher, closer=publisher.close)
 
 
-def publish_esp_media_route(hass: HomeAssistant, call_id: str, route: str) -> None:
-    """Project a committed media owner's decision onto its physical call legs."""
+def stage_bridge_presentation(session, **details):
+    """Describe an accepted operation for its existing state publisher."""
+    if not session.live:
+        return False
+    session.update_metadata(**{_BRIDGE_PRESENTATION: {
+        "operation": session.event_context.sequence,
+        "context": (session.owner, session.state, session.callee, session.route_kind),
+        "details": dict(details),
+    }})
+    return True
+
+
+def _bind_media_route_diagnostics(hass, registry, session) -> None:
+    """Keep the existing projection attached to its current relay owner."""
+    from .sip_rtp_bridge import SipRtpRelay
+
+    token = session.token
+
+    def bind(resource):
+        relay = resource.value
+        if not resource.name.startswith("relay:") or not isinstance(relay, SipRtpRelay):
+            return
+        relay.bind_video_processing_observer()
+        name = f"media_route_projection:{id(resource):x}"
+        if any(item.name == name for item in session.resources):
+            return
+
+        def current():
+            return (session.owns(token) and session.state == "in_call"
+                    and registry.get_session(token.call_id, generation=token.generation) is session
+                    and any(item is resource and item.value is relay for item in session.resources))
+
+        def changed(route):
+            if relay.on_media_route_changed is not changed or not current():
+                return
+            publish_media_route(hass, session.call_id, route)
+
+        def processing_changed():
+            if relay.on_media_processing_changed is not processing_changed or not current():
+                return
+            from .pbx_media_diagnostics import publish_media_processing
+
+            data = runtime_data(hass)
+            if data is not None:
+                publish_media_processing(hass, data, session)
+
+        def close(_reason):
+            if relay.on_media_route_changed is changed:
+                relay.on_media_route_changed = None
+            if relay.on_media_processing_changed is processing_changed:
+                relay.on_media_processing_changed = None
+
+        session.add_resource(name, changed, close, stage=CleanupStage.OBSERVER)
+        relay.on_media_route_changed = changed
+        relay.on_media_processing_changed = processing_changed
+
+    for resource in tuple(session.resources):
+        bind(resource)
+
+
+def publish_media_route(hass: HomeAssistant, call_id: str, route: str) -> None:
+    """Keep the committed bridge decision in PBX diagnostics only."""
     if route not in {"direct", "ha_transcoding"}:
         raise ValueError("invalid committed media route")
     data = runtime_data(hass)
@@ -139,6 +225,7 @@ def publish_esp_media_route(hass: HomeAssistant, call_id: str, route: str) -> No
     session = data.sip.get_session(call_id)
     if session is None or not session.live or session.state != "in_call":
         return
+    _bind_media_route_diagnostics(hass, data.sip, session)
     # Local media endpoints such as Assist share relay lifecycle ownership,
     # but do not expose a relay's media-route decision.
     if any(
@@ -148,57 +235,9 @@ def publish_esp_media_route(hass: HomeAssistant, call_id: str, route: str) -> No
     ):
         route = "ha_transcoding"
     session.update_metadata(committed_media_route=route)
-    token = session.token
-    targets: dict[str, str] = {}
-    destination_id = str(session.metadata.get("dest_endpoint_id") or "")
-    destination_call_id = str(session.metadata.get("bridge_dest_call_id") or "")
-    endpoint_ids = set(session.endpoint_claims)
-    endpoint_ids.update(
-        str(session.metadata.get(key) or "")
-        for key in ("source_endpoint_id", "dest_endpoint_id", "target_endpoint_id")
-    )
-    for endpoint_id in endpoint_ids - {""}:
-        endpoint = data.endpoints.get(endpoint_id)
-        if endpoint is None or not endpoint.device_id:
-            continue
-        leg_call_id = next(
-            (leg.sip_call_id for leg in session.legs.values()
-             if leg.endpoint_id == endpoint_id and leg.sip_call_id),
-            destination_call_id if endpoint_id == destination_id and destination_call_id else session.call_id,
-        )
-        targets[endpoint.device_id] = leg_call_id
-    if not targets:
-        return
+    from .pbx_media_diagnostics import publish_media_processing
 
-    async def notify() -> None:
-        from .device_resolver import get_resolver
-        from .esphome_actions import async_call_action, has_action
-
-        devices = await get_resolver(hass).list_devices()
-        for device in devices:
-            device_id = str(device.get("device_id") or "")
-            leg_call_id = targets.get(device_id)
-            if not leg_call_id or not has_action(hass, device, "set_media_route"):
-                continue
-            if (not session.owns(token) or session.state != "in_call"
-                    or session.metadata.get("committed_media_route") != route):
-                return
-            delivered = session.metadata.setdefault("esp_media_routes", {})
-            value = (leg_call_id, route)
-            if delivered.get(device_id) == value:
-                continue
-            try:
-                await async_call_action(hass, device, "set_media_route", {
-                    "call_id": leg_call_id, "route": route,
-                })
-            except Exception:
-                # Presentation must never fail an established media session.
-                _LOGGER.debug("ESP media route projection failed", exc_info=True)
-            else:
-                if session.owns(token) and session.metadata.get("committed_media_route") == route:
-                    delivered[device_id] = value
-
-    session.create_task(notify(), name=f"voip-media-route-{session.call_id}")
+    publish_media_processing(hass, data, session)
 
 
 def stage_phone_termination_projection(
@@ -246,7 +285,9 @@ def publish_call_projection(
     )
     if not live_projection and not terminal_projection:
         return False
-    if live_projection and event.scope == "phone":
+    if event.scope == "phone":
+        # A completed source can outlive the phone's handoff to another call.
+        # Its terminal event must not clear that current owner's media view.
         endpoint = runtime_data.endpoints.get(event.endpoint_id)
         active_call_id = str(getattr(endpoint, "active_call_id", "") or "")
         if (
@@ -272,8 +313,15 @@ def publish_call_projection(
     if publisher is not None:
         publisher.acknowledge(session, event.scope, event.endpoint_id)
     metadata = session.metadata
+    if metadata.get("dialed_target"):
+        details.setdefault("dialed_target", metadata["dialed_target"])
+    if metadata.get("connected_uri"):
+        details.setdefault("connected_uri", metadata["connected_uri"])
+    for key in ("connected_display_name", "caller_name"):
+        if key in metadata:
+            details.setdefault(key, metadata[key])
     if event.scope == "phone":
-        from .websocket_api import _set_ha_softphone_call_state
+        from .browser_phone_runtime import _set_ha_softphone_call_state
 
         endpoint = runtime_data.endpoints.get(event.endpoint_id)
         _set_ha_softphone_call_state(
@@ -291,7 +339,7 @@ def publish_call_projection(
             **details,
         )
     else:
-        from .websocket_api import _set_sip_bridge_call_state
+        from .browser_phone_runtime import _set_sip_bridge_call_state
 
         _set_sip_bridge_call_state(
             hass,
@@ -312,7 +360,7 @@ def publish_bridge_projection(
     intent: TerminationIntent | None = None,
     **details: Any,
 ) -> bool:
-    return publish_call_projection(
+    published = publish_call_projection(
         hass,
         session,
         CallProjectionEvent(
@@ -322,6 +370,12 @@ def publish_bridge_projection(
             details=MappingProxyType(dict(details)),
         ),
     )
+    if published and session.live and session.state == "in_call":
+        _bind_media_route_diagnostics(hass, require_runtime_data(hass).sip, session)
+        from .pbx_media_diagnostics import publish_media_processing
+
+        publish_media_processing(hass, require_runtime_data(hass), session)
+    return published
 
 
 def publish_phone_projection(

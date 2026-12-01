@@ -3,13 +3,17 @@
 
 from __future__ import annotations
 
+from importlib import import_module
+
 from .voip_phase1_support import (
     _load_sip_transport_with_homeassistant_stubs,
     asyncio,
     audio_format,
     codec_capabilities,
     g722_codec,
+    optional_codec_backends,
     patch,
+    recorded_tcp_connections,
     rtp,
     sdp,
     sip,
@@ -90,11 +94,7 @@ class SipProfileTest(unittest.TestCase):
         self.assertNotIn("PCMU/8000", body)
 
     def test_trunk_offer_includes_available_common_codec_fallbacks(self) -> None:
-        with patch.object(
-            sdp,
-            "common_sip_codecs",
-            return_value=frozenset({"OPUS", "G722"}),
-        ):
+        with optional_codec_backends({"OPUS","G722"}):
             body = sdp.build_offer_directional(
                 "192.168.1.20",
                 "192.168.1.20",
@@ -103,7 +103,16 @@ class SipProfileTest(unittest.TestCase):
                 list(audio_format.HA_TRUNK_AUDIO_FORMATS),
                 include_common_codecs=True,
             )
-        self.assertIn("m=audio 40000 RTP/AVP 98 9 8 0", body)
+        # None preserves the local catalog; the explicit ordered policy below
+        # preserves the original Opus-first trunk preference when requested.
+        self.assertIn("m=audio 40000 RTP/AVP 96 97 98 9 8 0", body)
+        CodecPolicy=import_module(codec_capabilities.__package__+".codec_policy").CodecPolicy
+        with optional_codec_backends({"OPUS","G722"}):
+            ordered=sdp.build_offer_directional("192.168.1.20","192.168.1.20",40000,
+                list(audio_format.HA_TRUNK_AUDIO_FORMATS),list(audio_format.HA_TRUNK_AUDIO_FORMATS),
+                include_common_codecs=True,
+                codec_policy=CodecPolicy(audio=("OPUS","G722","PCMA","PCMU","L16","L24","PCM")))
+        self.assertIn("m=audio 40000 RTP/AVP 98 9 8 0", ordered)
         self.assertIn("a=rtpmap:98 OPUS/48000/2", body)
         self.assertIn(
             "a=fmtp:98 stereo=0;sprop-stereo=0;maxaveragebitrate=28000",
@@ -115,11 +124,8 @@ class SipProfileTest(unittest.TestCase):
         self.assertIn("a=ptime:20", body)
 
     def test_trunk_offer_does_not_advertise_unavailable_optional_codecs(self) -> None:
-        with patch.object(
-            sdp,
-            "common_sip_codecs",
-            return_value=frozenset(),
-        ):
+        # S1: the real probe sees failing native encoder/decoder adapters.
+        with optional_codec_backends(set()):
             body = sdp.build_offer_directional(
                 "192.168.1.20",
                 "192.168.1.20",
@@ -164,7 +170,7 @@ class SipProfileTest(unittest.TestCase):
         self.assertEqual(selected.send.wire_token(), "pt=9:G722/8000/1/20ms")
         self.assertEqual(selected.recv.audio_format.sample_rate, 16000)
 
-    def test_optional_codec_capabilities_require_both_encoder_and_decoder(self) -> None:
+    def test_optional_codec_capabilities_require_working_adapters(self) -> None:
         class CodecContext:
             @staticmethod
             def create(name: str, mode: str):
@@ -176,10 +182,13 @@ class SipProfileTest(unittest.TestCase):
         codec_capabilities.common_sip_codecs.cache_clear()
         try:
             with patch.dict(sys.modules, {"av": fake_av}):
-                self.assertEqual(
-                    codec_capabilities.common_sip_codecs(),
-                    frozenset({"G722"}),
-                )
+                available = codec_capabilities.common_sip_codecs()
+                self.assertNotIn("OPUS", available)
+                # Creating a bare context is insufficient: this fake cannot
+                # open or process packets, so it must not advertise G.722.
+                self.assertNotIn("G722", available)
+                self.assertNotIn("G726-32", available)
+                self.assertIn("CN", available)  # The RFC 3389 adapter is pure.
         finally:
             codec_capabilities.common_sip_codecs.cache_clear()
 
@@ -246,9 +255,18 @@ class SipProfileTest(unittest.TestCase):
         self.assertEqual(decoder.audio_format.frame_ms, 20)
 
     def test_g722_relay_advances_rtp_clock_by_160_not_pcm_samples(self) -> None:
+        encoders = []
+
         class PassthroughCodec:
+            has_pending_pcm = False
+
             def __init__(self, fmt, **_kwargs) -> None:
                 self.fmt = fmt
+                self.close_calls = 0
+                encoders.append(self)
+
+            def close(self) -> None:
+                self.close_calls += 1
 
             def follow_received(self, _received):
                 return False
@@ -262,9 +280,13 @@ class SipProfileTest(unittest.TestCase):
         class Transport:
             def __init__(self) -> None:
                 self.sent: list[bytes] = []
+                self.closed = False
 
             def sendto(self, packet: bytes, _addr) -> None:
                 self.sent.append(packet)
+
+            def close(self) -> None:
+                self.closed = True
 
         pcm = audio_format.AudioFormat(16000, "s16le", 1, 20)
         l16 = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
@@ -310,6 +332,10 @@ class SipProfileTest(unittest.TestCase):
         self.assertEqual(len(transport.sent), 1)
         self.assertEqual(rtp.parse_packet(transport.sent[0]).timestamp, 1000)
         self.assertEqual(relay.right.timestamp, 1160)
+        self.assertEqual([encoder.close_calls for encoder in encoders], [0, 0])
+        asyncio.run(relay.stop())
+        self.assertEqual([encoder.close_calls for encoder in encoders], [1, 1])
+        self.assertTrue(transport.closed)
 
     def test_trunk_opus_answer_negotiates_48k_stereo_20ms(self) -> None:
         answer = (
@@ -531,7 +557,10 @@ class SipProfileTest(unittest.TestCase):
         client._invite_transaction_active = True
         client._received_provisional = True
 
-        client.cancel()
+        async def cancel_in_transaction_loop():
+            return client.cancel()
+
+        self.assertTrue(asyncio.run(cancel_in_transaction_loop()))
 
         raw, addr = client.transport.sent[0]  # type: ignore[union-attr]
         parsed = sip.parse_message(raw)
@@ -593,13 +622,16 @@ class SipProfileTest(unittest.TestCase):
         self.assertEqual(bye.method, "BYE")
         self.assertIn("SIP/2.0/TCP 192.168.1.10:43123", bye.header("Via"))
 
-    def test_invite_carries_intercom_display_identity_headers(self) -> None:
+    def test_invite_uses_standard_display_names_without_private_identity_headers(self) -> None:
         class FakeTransport:
             def __init__(self) -> None:
                 self.sent: list[tuple[bytes, tuple[str, int]]] = []
 
             def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
                 self.sent.append((data, addr))
+
+            def close(self) -> None:
+                return None
 
         client = sip_client.SipCallClient(
             local_ip="192.168.1.10",
@@ -608,7 +640,9 @@ class SipProfileTest(unittest.TestCase):
             local_sip_port=5060,
             local_rtp_port=41000,
         )
-        client.transport = FakeTransport()  # type: ignore[assignment]
+        transport = FakeTransport()
+        client.transport = transport  # type: ignore[assignment]
+        writers = self.enterContext(recorded_tcp_connections(transport.sent))
         asyncio.run(
             client.invite(
                 target="cucina_phone",
@@ -619,21 +653,12 @@ class SipProfileTest(unittest.TestCase):
             )
         )
 
-        raw, _ = client.transport.sent[0]  # type: ignore[union-attr]
+        raw, _ = transport.sent[0]
         parsed = sip.parse_message(raw)
-        self.assertEqual(
-            parsed.header("X-Voip-Stack-Caller-Name"),
-            "Waveshare P4 Touch",
-        )
-        self.assertEqual(
-            parsed.header("X-Voip-Stack-Caller-Route"),
-            "waveshare-p4-touch",
-        )
-        self.assertEqual(parsed.header("X-Voip-Stack-Dest-Name"), "Cucina")
-        self.assertEqual(
-            parsed.header("X-Voip-Stack-Dest-Route"),
-            "cucina_phone",
-        )
+        self.assertLessEqual(len(raw), 1300)
+        self.assertIn("SIP/2.0/UDP ", parsed.header("Via"))
+        self.assertFalse(writers)
+        self.assertFalse(any(name.lower().startswith("x-voip-stack-") for name, _ in parsed.headers))
         self.assertEqual(
             parsed.header("From").split(";tag=", 1)[0],
             '"Waveshare P4 Touch" <sip:waveshare-p4-touch@192.168.1.10:5060;transport=udp>',
@@ -646,23 +671,23 @@ class SipProfileTest(unittest.TestCase):
     def test_name_address_preserves_display_name_and_escapes_quotes(self) -> None:
         rendered = sip.format_name_addr(
             "sip:public@192.0.2.10",
-            'Dio Cane "Casa" \\ ingresso',
+            'Front Desk "Main" \\ entrance',
         )
 
         self.assertEqual(
             rendered,
-            '"Dio Cane \\"Casa\\" \\\\ ingresso" <sip:public@192.0.2.10>',
+            '"Front Desk \\"Main\\" \\\\ entrance" <sip:public@192.0.2.10>',
         )
         self.assertEqual(
             sip.name_addr_display_name(rendered),
-            'Dio Cane "Casa" \\ ingresso',
+            'Front Desk "Main" \\ entrance',
         )
 
     def test_name_address_rejects_header_injection(self) -> None:
         with self.assertRaises(sip.SipError):
             sip.format_name_addr(
                 "sip:public@192.0.2.10",
-                "Dio Cane\r\nVia: bad",
+                "Front Desk\r\nVia: bad",
             )
 
     def test_invite_preserves_registered_contact_request_uri_params(self) -> None:
@@ -774,6 +799,8 @@ class SipProfileTest(unittest.TestCase):
         self.assertEqual(sip_transport.sip_terminal_status("sip_500"), ("error", 500, "sip_500"))
         self.assertEqual(sip_transport.sip_public_state("sip_500"), "transport_unreachable")
         self.assertEqual(sip_transport.sip_public_state("route_requested"), "route_requested")
+        self.assertEqual(sip_transport.sip_public_state("forwarded"), "idle")
+        self.assertEqual(sip_transport.sip_terminal_reason("forwarded"), "forwarded")
         self.assertEqual(sip_transport.sip_terminal_reason("sip_500"), "sip_500")
         self.assertEqual(
             sip_transport.sip_failure_response("sip_500"),

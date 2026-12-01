@@ -1,6 +1,6 @@
-const WS_AUDIO = 1;
 const WS_SUBSCRIBE_CALL_EVENTS = "voip_stack/subscribe_call_events";
 const WS_SUBSCRIBE_HA_SOFTPHONE = "voip_stack/subscribe_ha_softphone_state";
+const WS_SUBSCRIBE_PHONE_STATES = "voip_stack/subscribe_phone_states";
 const MODULE_VERSION = (() => {
   try {
     return new URL(import.meta.url).searchParams.get("v") || "dev";
@@ -8,23 +8,27 @@ const MODULE_VERSION = (() => {
     return "dev";
   }
 })();
-const { RINGTONE_REPEAT_MS, playVoipRingtone } =
-  await import(`./ringtone.js?v=${encodeURIComponent(MODULE_VERSION)}`);
-const {
-  desiredAudioPaths,
-  normaliseAudioDirection,
-  normaliseAudioMode,
-  resolveSessionFormats,
-  sameAudioFormat,
-} = await import(`./voip-stack-media-model.js?v=${encodeURIComponent(MODULE_VERSION)}`);
-const {
-  normaliseSoftphoneSelector,
-  softphoneScopeKey,
-  softphoneStateMatches,
-} = await import(`./voip-stack-session-model.js?v=${encodeURIComponent(MODULE_VERSION)}`);
-const { BrowserMediaDevices, exactDeviceConstraint } = await import(
-  `./voip-stack-media-devices.js?v=${encodeURIComponent(MODULE_VERSION)}`
-);
+const [
+  { RINGTONE_REPEAT_MS, playVoipRingtone },
+  {
+    desiredAudioPaths,
+    normaliseAudioDirection,
+    normaliseAudioMode,
+    resolveSessionFormats,
+    sameAudioFormat,
+  },
+  { normaliseSoftphoneSelector, softphoneScopeKey, softphoneStateMatches },
+  { BrowserMediaDevices, exactDeviceConstraint },
+  { phoneCallPresentation, publicDialTarget, isEstablishedCallState, hasAttachableCallMedia, softphoneOutgoingVideoIntent },
+  { BrowserAudioSession, AudioSetupSupersededError, settleWithin },
+] = await Promise.all([
+  import(`./ringtone.js?v=${encodeURIComponent(MODULE_VERSION)}`),
+  import(`./voip-stack-media-model.js?v=${encodeURIComponent(MODULE_VERSION)}`),
+  import(`./voip-stack-session-model.js?v=${encodeURIComponent(MODULE_VERSION)}`),
+  import(`./voip-stack-media-devices.js?v=${encodeURIComponent(MODULE_VERSION)}`),
+  import(`./voip-stack-card-model.js?v=${encodeURIComponent(MODULE_VERSION)}`),
+  import(`./voip-stack-audio-session.js?v=${encodeURIComponent(MODULE_VERSION)}`),
+]);
 const CONTROL_ACK_TIMEOUT_MS = 3000;
 const AUDIO_NEGOTIATION_TIMEOUT_MS = 3000;
 const BUS_SUBSCRIBE_RETRY_MS = 2000;
@@ -33,16 +37,19 @@ const MEDIA_CLIENT_GLOBAL_KEY = "__voipStackMediaClientId";
 const MEDIA_CLIENT_SESSION_KEY = "voip_stack_media_client_id";
 const MEDIA_RECONNECT_ATTEMPTS = 3;
 const MEDIA_RECONNECT_DELAY_MS = 250;
-const MEDIA_CLEANUP_TIMEOUT_MS = 750;
-const MAX_AUDIO_WS_BUFFER_MS = 120;
-const MIN_AUDIO_WS_BUFFER_FRAMES = 4;
 const ACTIVE_SOFTPHONE_STATES = new Set([
   "calling",
   "remote_ringing",
   "ringing",
   "connecting",
   "in_call",
+  "held",
   "terminating",
+]);
+const TERMINAL_SOFTPHONE_STATES = new Set([
+  "idle", "ended", "failed", "timeout", "busy", "declined", "cancelled",
+  "media_incompatible", "transport_unreachable", "auth_required_unsupported",
+  "protocol_error", "error",
 ]);
 const TERMINAL_CALL_EVENT_TYPES = new Set([
   "ended",
@@ -50,27 +57,6 @@ const TERMINAL_CALL_EVENT_TYPES = new Set([
   "declined",
   "failed",
 ]);
-
-class AudioSetupSupersededError extends Error {
-  constructor() {
-    super("Audio setup superseded");
-  }
-}
-
-function settleWithin(promise, timeoutMs = MEDIA_CLEANUP_TIMEOUT_MS) {
-  let timer;
-  const schedule = globalThis.setTimeout || globalThis.window?.setTimeout;
-  const cancel = globalThis.clearTimeout || globalThis.window?.clearTimeout;
-  if (!schedule) return Promise.resolve(promise).catch(() => {});
-  return Promise.race([
-    Promise.resolve(promise).catch(() => {}),
-    new Promise((resolve) => {
-      timer = schedule(resolve, timeoutMs);
-    }),
-  ]).finally(() => {
-    if (timer && cancel) cancel(timer);
-  });
-}
 
 function controlWithin(promise, timeoutMs = 3000) {
   let timer;
@@ -97,10 +83,15 @@ function mediaClientInstanceId() {
     if (/^[A-Za-z0-9][A-Za-z0-9._~-]{15,127}$/.test(existing)) return existing;
   } catch (_) {}
   try {
-    const existing = String(sessionStorage.getItem(MEDIA_CLIENT_SESSION_KEY) || "");
-    if (/^[A-Za-z0-9][A-Za-z0-9._~-]{15,127}$/.test(existing)) {
-      try { globalThis[MEDIA_CLIENT_GLOBAL_KEY] = existing; } catch (_) {}
-      return existing;
+    const navigation = globalThis.performance?.getEntriesByType?.("navigation")?.[0];
+    const reloading = navigation ? navigation.type === "reload"
+      : globalThis.performance?.navigation?.type === 1;
+    if (reloading) {
+      const existing = String(sessionStorage.getItem(MEDIA_CLIENT_SESSION_KEY) || "");
+      if (existing.startsWith("media2-") && /^[A-Za-z0-9][A-Za-z0-9._~-]{15,127}$/.test(existing)) {
+        try { globalThis[MEDIA_CLIENT_GLOBAL_KEY] = existing; } catch (_) {}
+        return existing;
+      }
     }
   } catch (_) {}
   let generated = "";
@@ -112,9 +103,9 @@ function mediaClientInstanceId() {
     // Assistant signs the complete path including it before WebSocket use.
     generated = `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
   }
-  // Keep the media identity across a reload of this browsing context. The
-  // backend pins every call to this value, so another device cannot race the
-  // originating page and steal its microphone, camera, or RTP sockets.
+  generated = `media2-${generated}`;
+  // A newly opened window can copy sessionStorage. Only a real reload may
+  // reconnect this document's previous media identity and backend lease.
   try { globalThis[MEDIA_CLIENT_GLOBAL_KEY] = generated; } catch (_) {}
   try { sessionStorage.setItem(MEDIA_CLIENT_SESSION_KEY, generated); } catch (_) {}
   return generated;
@@ -132,28 +123,26 @@ class VoipStackEngine extends EventTarget {
     this._audioMode = "full_duplex";
     this._microphoneAntiAlias = true;
     this._audioDirection = "sendrecv";
-    this._txFormat = null;
-    this._rxFormat = null;
+    this._microphoneMuted = false;
     this._lastSessionPayload = null;
-    this._audioReady = false;
-    this._preparedAudio = null;
-    this._audioSetupGeneration = 0;
-    this._mediaStream = null;
-    this._audioContext = null;
-    this._captureNode = null;
-    this._captureSink = null;
-    this._source = null;
-    this._playbackNode = null;
-    this._playbackAnalyser = null;
-    this._audioLevel = 0;
-    this._audioLevelFrame = 0;
-    this._microphoneSwitchGeneration = 0;
-    this._outputSwitchGeneration = 0;
+    this._preparedAudioIntent = null;
     this._mediaDevices = new BrowserMediaDevices();
+    this._audioSession = new BrowserAudioSession({
+      getPreference: (kind) => this._mediaDevices.preference(kind),
+      captureEnabled: () => this._canSendAudio() && !this._microphoneMuted,
+      onCapture: (buffer) => this._sendAudio(buffer),
+      onPlaybackStats: (stats) => {
+        this._stats = { ...this._stats, ...stats };
+        this._emit();
+      },
+      onLevel: (level) => this.dispatchEvent(new CustomEvent("audio-level", { detail: {
+        level, call_id: this._callId, endpoint_id: this._endpointId,
+      } })),
+    });
     this._mediaDevices.addEventListener("change", (event) => {
       this.dispatchEvent(new CustomEvent("media-devices", { detail: {
         ...event.detail,
-        supports_output_selection: this._supportsAudioOutputSelection(),
+        supports_output_selection: this._audioSession.supportsOutputSelection(),
       } }));
       void this._recoverRemovedMediaDevices(event.detail);
     });
@@ -170,14 +159,44 @@ class VoipStackEngine extends EventTarget {
     this._softphoneSubscriberSelectors = new Map();
     this._lastSoftphoneStates = new Map();
     this._softphoneScopeSubscriptions = new Map();
+    this._phoneStateSubscribers = new Set();
+    this._phoneStates = new Map();
+    this._phoneStateRevision = null;
+    this._phoneStateUnsub = null;
+    this._phoneStatePending = null;
+    this._phoneStateEpoch = 0;
+    this._phoneStateFailed = false;
+    this._phoneStateRevoked = false;
+    this._phoneStateReady = (force = false) => {
+      if (this._phoneStateRevoked) return;
+      this._resetPhoneStateSubscription("runtime_ready");
+      this._ensurePhoneStateSubscription();
+      this._resetSoftphoneScopeSubscriptions(force !== true);
+      this._ensureBusSubscriptions(this._busConnection);
+    };
+    this._phoneStateDisconnected = () => {
+      this._resetSoftphoneScopeSubscriptions();
+      this._phoneStates.clear();
+      this._phoneStateRevision = null;
+      for (const listener of this._phoneStateSubscribers) {
+        try { listener({ kind: "reset", reason: "disconnected" }); } catch (error) { console.error(error); }
+      }
+    };
+    this._dashboardOperations = new Map();
     this._controlWaiter = null;
     this._connectPromise = null;
     this._connectGeneration = 0;
+    this._callGeneration = 0;
     this._sessionAttachKey = "";
     this._sessionAttachPromise = null;
     this._mediaClientId = mediaClientInstanceId();
     this._mediaIntent = null;
     this._mediaRecoveryAttempts = new Set();
+    // Auto Answer media results are cached in the engine so they survive HA
+    // recreating the card, e.g. on a dashboard view change or during a call;
+    // see checkAutoAnswerMedia().
+    this._autoAnswerMedia = new Map();
+    this._watchedMediaPermissions = new Set();
     // Media ownership belongs to the page-level engine, not to one Lovelace
     // element. Home Assistant may recreate a card while an outbound call is
     // ringing; the replacement must still be able to attach that call's media.
@@ -185,6 +204,7 @@ class VoipStackEngine extends EventTarget {
       const stored = JSON.parse(sessionStorage.getItem(SOFTPHONE_MEDIA_SESSIONS_KEY) || "{}");
       this._ownedSoftphoneCalls = new Map(
         Object.entries(stored)
+          .map(([endpointId, value]) => [endpointId, typeof value === "object" ? value?.call_id : value])
           .filter(([endpointId, callId]) => endpointId && callId)
           .map(([endpointId, callId]) => [String(endpointId), String(callId)]),
       );
@@ -194,7 +214,6 @@ class VoipStackEngine extends EventTarget {
     this._ringtoneRequests = new Map();
     this._ringtoneContext = null;
     this._ringtoneTimer = null;
-    this._audioFrameBuffer = null;
     this._video = null;
     this._videoLoadPromise = null;
     this._videoCanvas = null;
@@ -239,24 +258,25 @@ class VoipStackEngine extends EventTarget {
     const conn = hass?.connection || null;
     if (!conn) return;
     if (conn !== this._busConnection) {
+      this._busConnection?.removeEventListener?.("ready", this._phoneStateReady);
+      this._busConnection?.removeEventListener?.("disconnected", this._phoneStateDisconnected);
+      this._phoneStateRevoked = false;
+      this._resetPhoneStateSubscription("connection_changed");
       if (this._busUnsub) this._busUnsub();
       this._busUnsub = null;
       this._busSubscribePending = false;
-      for (const record of this._softphoneScopeSubscriptions.values()) {
-        try { record.unsub?.(); } catch (_) {}
-        record.unsub = null;
-        record.pending = false;
-        record.invalid = false;
-      }
+      this._resetSoftphoneScopeSubscriptions();
       if (this._busSubscribeRetryTimer) clearTimeout(this._busSubscribeRetryTimer);
       this._busSubscribeRetryTimer = null;
       this._busConnection = conn;
+      conn.addEventListener?.("ready", this._phoneStateReady);
+      conn.addEventListener?.("disconnected", this._phoneStateDisconnected);
     }
     this._ensureBusSubscriptions(conn);
   }
 
   _scheduleBusSubscriptionRetry(conn) {
-    if (this._busConnection !== conn || this._busSubscribeRetryTimer) return;
+    if (this._busConnection !== conn || this._busSubscribeRetryTimer || !this._wantsBusSubscription()) return;
     this._busSubscribeRetryTimer = setTimeout(() => {
       this._busSubscribeRetryTimer = null;
       if (this._busConnection === conn) this._ensureBusSubscriptions(conn);
@@ -264,7 +284,8 @@ class VoipStackEngine extends EventTarget {
   }
 
   _wantsBusSubscription() {
-    return this._callSubscribers.size > 0 || this.active || this._ownedSoftphoneCalls.size > 0;
+    return this._callSubscribers.size > 0 || this.active || this._ownedSoftphoneCalls.size > 0 ||
+      (this._phoneStateSubscribers.size > 0 && !this._phoneStateRevoked);
   }
 
   _ensureBusSubscriptions(conn) {
@@ -279,7 +300,9 @@ class VoipStackEngine extends EventTarget {
     }
     if (wanted && !this._busUnsub && !this._busSubscribePending) {
       this._busSubscribePending = true;
-      conn.subscribeMessage((event) => this._onBusEvent(event), { type: WS_SUBSCRIBE_CALL_EVENTS, include_activity: true })
+      conn.subscribeMessage((event) => {
+        if (conn === this._busConnection) this._onBusEvent(event);
+      }, { type: WS_SUBSCRIBE_CALL_EVENTS, include_activity: true, include_runtime_ready: true })
       .then((unsub) => {
         if (this._busConnection === conn && this._wantsBusSubscription()) this._busUnsub = unsub;
         else unsub();
@@ -295,6 +318,105 @@ class VoipStackEngine extends EventTarget {
     for (const record of this._softphoneScopeSubscriptions.values()) {
       this._ensureSoftphoneScopeSubscription(conn, record);
     }
+    this._ensurePhoneStateSubscription();
+  }
+
+  _resetPhoneStateSubscription(reason) {
+    this._phoneStateEpoch++;
+    try { this._phoneStateUnsub?.(); } catch (_) {}
+    this._phoneStateUnsub = null;
+    this._phoneStatePending = null;
+    this._phoneStateFailed = false;
+    this._phoneStateRevision = null;
+    this._phoneStates.clear();
+    for (const listener of this._phoneStateSubscribers) {
+      try { listener({ kind: "reset", reason }); } catch (error) { console.error(error); }
+    }
+  }
+
+  _ensurePhoneStateSubscription() {
+    const conn = this._busConnection;
+    if (!conn || !this._phoneStateSubscribers.size || this._phoneStateUnsub ||
+        this._phoneStatePending || this._phoneStateFailed || this._phoneStateRevoked) return;
+    const epoch = ++this._phoneStateEpoch;
+    const pending = {};
+    this._phoneStatePending = pending;
+    Promise.resolve().then(() => conn.subscribeMessage((event) => {
+      if (epoch !== this._phoneStateEpoch || conn !== this._busConnection) return;
+      if (event?.kind === "closed") {
+        this._resetPhoneStateSubscription(event.reason || "closed");
+        this._phoneStateFailed = true;
+        if (event.reason === "permissions_revoked") {
+          this._phoneStateRevoked = true;
+          this._ensureBusSubscriptions(this._busConnection);
+        }
+        return;
+      }
+      if (!["snapshot", "delta"].includes(event?.kind) ||
+          !Number.isSafeInteger(event.revision)) return;
+      if (event.kind === "snapshot") {
+        this._phoneStates.clear();
+      } else {
+        if (this._phoneStateRevision !== null && event.revision <= this._phoneStateRevision) return;
+        if (this._phoneStateRevision === null || event.revision !== this._phoneStateRevision + 1) {
+          this._resetPhoneStateSubscription("revision_gap");
+          this._ensurePhoneStateSubscription();
+          return;
+        }
+      }
+      this._phoneStateRevision = event.revision;
+      for (const id of event.removed || []) this._phoneStates.delete(id);
+      for (const phone of event.phones || []) {
+        if (phone?.endpoint_id) this._phoneStates.set(phone.endpoint_id, phone);
+      }
+      for (const listener of this._phoneStateSubscribers) {
+        try { listener(event); } catch (error) { console.error("voip-stack-engine phone state", error); }
+      }
+    }, { type: WS_SUBSCRIBE_PHONE_STATES })).then((unsubscribe) => {
+      if (epoch === this._phoneStateEpoch && conn === this._busConnection &&
+          this._phoneStateSubscribers.size) this._phoneStateUnsub = unsubscribe;
+      else unsubscribe();
+    }).catch((error) => {
+      if (epoch !== this._phoneStateEpoch) return;
+      this._phoneStateFailed = true;
+      for (const listener of this._phoneStateSubscribers) {
+        try { listener({ kind: "error", error: error?.message || String(error) }); }
+        catch (failure) { console.error(failure); }
+      }
+    }).finally(() => {
+      if (this._phoneStatePending === pending) this._phoneStatePending = null;
+    });
+  }
+
+  subscribePhoneStates(listener) {
+    this._phoneStateSubscribers.add(listener);
+    if (this._phoneStateRevision !== null) {
+      listener({ kind: "snapshot", revision: this._phoneStateRevision,
+        phones: [...this._phoneStates.values()] });
+    }
+    this._ensureBusSubscriptions(this._busConnection);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this._phoneStateSubscribers.delete(listener);
+      if (!this._phoneStateSubscribers.size) {
+        this._resetPhoneStateSubscription("unsubscribed");
+        this._ensureBusSubscriptions(this._busConnection);
+      }
+    };
+  }
+
+  phoneStateFor(endpointId, deviceId = "") {
+    if (this._phoneStateRevision === null || this._phoneStateFailed) return null;
+    const phone = this._phoneStates.get(String(endpointId || ""));
+    if (phone) return phone;
+    if (deviceId) {
+      for (const candidate of this._phoneStates.values()) {
+        if (candidate.device_id === deviceId) return candidate;
+      }
+    }
+    return null;
   }
 
   _isUnknownEndpointError(err) {
@@ -307,20 +429,49 @@ class VoipStackEngine extends EventTarget {
 
   _ensureSoftphoneScopeSubscription(conn, record) {
     if (!record || record.unsub || record.pending || record.invalid || this._busConnection !== conn) return;
+    const generation = record.generation || 0;
+    const current = () => this._busConnection === conn &&
+      this._softphoneScopeSubscriptions.get(record.key) === record &&
+      (record.generation || 0) === generation;
     record.pending = true;
     const request = { type: WS_SUBSCRIBE_HA_SOFTPHONE };
     if (record.selector.endpoint_id) request.endpoint_id = record.selector.endpoint_id;
     if (record.selector.device_id) request.device_id = record.selector.device_id;
+    let initialSnapshot = true;
     conn.subscribeMessage(
-      (event) => this._onSoftphoneState(event, record.selector),
+      (event) => {
+        if (!current() || record.invalid) return;
+        if (event?.kind === "closed") {
+          // This is a loss of this client's view, not termination of the call.
+          record.invalid = true;
+          try { record.unsub?.(); } catch (_) {}
+          record.unsub = null;
+          const previous = [...this._lastSoftphoneStates.values()].find(
+            state => softphoneStateMatches(state, record.selector),
+          );
+          this._onSoftphoneState({
+            kind: "closed", endpoint_id: event.endpoint_id || previous?.endpoint_id || record.selector.endpoint_id || "",
+            device_id: event.device_id || previous?.device_id || record.selector.device_id || "",
+            state: "unavailable", sip_state: "unavailable", availability: "unavailable",
+            can_control: false, can_attach_media: false, available: false,
+            subscription_error: event.reason || "permissions_revoked",
+          }, record.selector, { authoritative: true, previousCallId: String(previous?.call_id || "") });
+          return;
+        }
+        const previous = initialSnapshot ? [...this._lastSoftphoneStates.values()].find(
+          state => softphoneStateMatches(state, record.selector),
+        ) : null;
+        const context = initialSnapshot
+          ? { authoritative: true, previousCallId: String(previous?.call_id || "") } : null;
+        initialSnapshot = false;
+        this._onSoftphoneState(event, record.selector, context);
+      },
       request,
     ).then((unsub) => {
-      if (this._busConnection === conn && this._softphoneScopeSubscriptions.get(record.key) === record) {
-        record.unsub = unsub;
-      } else {
-        unsub();
-      }
+      if (current() && !record.invalid) record.unsub = unsub;
+      else unsub();
     }).catch((err) => {
+      if (!current()) return;
       if (this._isUnknownEndpointError(err)) {
         record.invalid = true;
         this._onSoftphoneState({
@@ -337,9 +488,21 @@ class VoipStackEngine extends EventTarget {
       console.warn("voip-stack-engine: HA softphone subscription failed", err);
       this._scheduleBusSubscriptionRetry(conn);
     }).finally(() => {
-      record.pending = false;
+      if (current()) record.pending = false;
     });
   }
+
+  _resetSoftphoneScopeSubscriptions(skipPending = false) {
+    for (const record of this._softphoneScopeSubscriptions.values()) {
+      if (skipPending && record.pending) continue;
+      record.generation = (record.generation || 0) + 1;
+      try { record.unsub?.(); } catch (_) {}
+      record.unsub = null;
+      record.pending = false;
+      record.invalid = false;
+    }
+  }
+
 
   get active() {
     return this._state !== "IDLE";
@@ -361,9 +524,38 @@ class VoipStackEngine extends EventTarget {
     return this._mediaCleanupPromise !== null;
   }
 
+  get microphoneMuted() {
+    return this._microphoneMuted;
+  }
+
+  canMuteMicrophone(callId, endpointId) {
+    return this.ownsSoftphoneSession(callId, endpointId) &&
+      this._callId === String(callId || "") && this._endpointId === String(endpointId || "");
+  }
+
+  setMicrophoneMuted(muted, { call_id: callId, endpoint_id: endpointId } = {}) {
+    if (!this.canMuteMicrophone(callId, endpointId)) return false;
+    const next = Boolean(muted);
+    if (next !== this._microphoneMuted) {
+      this._microphoneMuted = next;
+      this._audioSession.applyMicrophoneEnabled();
+      this._persistOwnedSoftphoneCalls();
+      this._emit();
+    }
+    return true;
+  }
+
   _persistOwnedSoftphoneCalls() {
     try {
-      const entries = Object.fromEntries(this._ownedSoftphoneCalls);
+      let previous;
+      try { previous = JSON.parse(sessionStorage.getItem(SOFTPHONE_MEDIA_SESSIONS_KEY) || "{}"); } catch (_) {}
+      const entries = Object.fromEntries([...this._ownedSoftphoneCalls].map(([endpointId, callId]) => {
+        const current = endpointId === this._endpointId && callId === this._callId;
+        const saved = previous?.[endpointId];
+        const muted = current ? this._microphoneMuted :
+          saved?.call_id === callId && saved?.microphone_muted === true;
+        return [endpointId, muted ? { call_id: callId, microphone_muted: true } : callId];
+      }));
       if (Object.keys(entries).length) {
         sessionStorage.setItem(SOFTPHONE_MEDIA_SESSIONS_KEY, JSON.stringify(entries));
       } else {
@@ -380,6 +572,7 @@ class VoipStackEngine extends EventTarget {
     else this._ownedSoftphoneCalls.delete(endpoint);
     this._persistOwnedSoftphoneCalls();
     this._syncControlHealthMonitor();
+    this._syncUnmountedSoftphoneState(this._lastSoftphoneStates.get(`endpoint:${endpoint}`));
     return true;
   }
 
@@ -419,6 +612,8 @@ class VoipStackEngine extends EventTarget {
     const endpointId = this._mediaIntent.endpointId;
     this._mediaIntent = null;
     if (!this._ownedSoftphoneCalls.has(endpointId)) void this._discardPreparedAudio();
+    this._syncUnmountedSoftphoneState(this._lastSoftphoneStates.get(`endpoint:${endpointId}`));
+    this._releaseUnusedSoftphoneScopes();
     return true;
   }
 
@@ -429,12 +624,66 @@ class VoipStackEngine extends EventTarget {
     if (!wanted || wanted === this._ownedSoftphoneCalls.get(endpoint)) {
       const owned = this._ownedSoftphoneCalls.has(endpoint);
       this._ownedSoftphoneCalls.delete(endpoint);
-      if (owned && this._preparedAudio?.endpointId === endpoint) {
+      if (endpoint === this._endpointId || !this._ownedSoftphoneCalls.size) this._microphoneMuted = false;
+      if (owned && this._preparedAudioIntent?.endpointId === endpoint) {
         void this._discardPreparedAudio();
       }
       this._persistOwnedSoftphoneCalls();
       this._syncControlHealthMonitor();
+      this._releaseUnusedSoftphoneScopes();
+      this._ensureBusSubscriptions(this._busConnection);
     }
+  }
+
+  _softphoneScopeHasSession(record) {
+    const selector = record.selector;
+    const endpointId = selector.endpoint_id || [...this._lastSoftphoneStates.values()].find(
+      (state) => String(state.device_id || state.endpoint_device_id || "") === selector.device_id,
+    )?.endpoint_id;
+    return Boolean(endpointId && (this.softphoneCallIdFor(endpointId) ||
+      this._mediaIntent?.endpointId === endpointId));
+  }
+
+  _releaseUnusedSoftphoneScopes() {
+    for (const [key, record] of this._softphoneScopeSubscriptions) {
+      if (record.refs || this._softphoneScopeHasSession(record)) continue;
+      try { record.unsub?.(); } catch (_) {}
+      this._softphoneScopeSubscriptions.delete(key);
+    }
+  }
+
+  _syncUnmountedSoftphoneState(state) {
+    if (!state) return;
+    const endpointId = String(state.endpoint_id || "");
+    const owned = this.softphoneCallIdFor(endpointId);
+    if (!owned || this._mediaIntent?.endpointId === endpointId ||
+        this._dashboardOperations.has(endpointId) ||
+        [...this._softphoneSubscribers].some((listener) =>
+          softphoneStateMatches(state, this._softphoneSubscriberSelectors.get(listener) || {}))) return;
+    const callId = String(state.call_id || "");
+    const sync = async () => {
+      if (hasAttachableCallMedia(state) && callId === owned && state.media_owner !== "other" && state.can_attach_media !== false) {
+        let microphoneAntiAlias = true;
+        try {
+          microphoneAntiAlias = localStorage.getItem(
+            `voip_microphone_anti_alias_${state.device_id || endpointId}`,
+          ) !== "false";
+        } catch (_) {}
+        await this.resumeSession({ ...state, softphone: true,
+          microphone_anti_alias: microphoneAntiAlias }, state.device_id, state);
+      } else if (callId === owned &&
+          TERMINAL_SOFTPHONE_STATES.has(String(state.state || "").toLowerCase())) {
+        // Cached phone idle before INVITE is not a terminal observation of
+        // the newly claimed call. Cleanup needs that exact dialog identity.
+        await this._releaseTerminalMedia(owned, endpointId);
+      }
+    };
+    void sync().catch((error) => {
+      if (error instanceof AudioSetupSupersededError) return;
+      this.dispatchEvent(new CustomEvent("error", {
+        detail: { message: error?.message || String(error) },
+      }));
+    });
   }
 
   _syncControlHealthMonitor() {
@@ -632,7 +881,7 @@ class VoipStackEngine extends EventTarget {
   _mediaAttachOwnedByOther(snapshot, callId) {
     if (!snapshot) return false;
     return (
-      String(snapshot.media_owner || "") === "other" &&
+      (snapshot.can_attach_media === false || String(snapshot.media_owner || "") === "other") &&
       String(snapshot.call_id || "") === String(callId || "") &&
       ACTIVE_SOFTPHONE_STATES.has(String(snapshot.state || "").toLowerCase())
     );
@@ -647,6 +896,21 @@ class VoipStackEngine extends EventTarget {
       this._endpointId === endpoint &&
       this._callId === wanted
     ) return true;
+    const snapshot = this._lastSoftphoneStates.get(`endpoint:${endpoint}`);
+    if (String(snapshot?.call_id || "") === wanted && snapshot?.media_handoff) {
+      const predecessor = String(snapshot.media_handoff.previous_call_id || "");
+      if (!predecessor || snapshot.media_handoff.endpoint_id !== endpoint ||
+          (!this.ownsSoftphoneSession(predecessor, endpoint) &&
+            !this.ownsSoftphoneSession(wanted, endpoint))) return false;
+    }
+    const predecessor = String(snapshot?.media_handoff?.previous_call_id || "");
+    const retainedClaim = this.ownsSoftphoneSession(wanted, endpoint) ||
+      (predecessor && snapshot.media_handoff.endpoint_id === endpoint &&
+        this.ownsSoftphoneSession(predecessor, endpoint));
+    const backendOwner = String(snapshot?.call_id || "") === wanted &&
+      snapshot.media_owner === "self" && snapshot.can_attach_media !== false &&
+      hasAttachableCallMedia(snapshot);
+    if (!retainedClaim && !backendOwner) return false;
     const attemptKey = `${endpoint}|${wanted}`;
     if (this._mediaRecoveryAttempts.has(attemptKey)) {
       return this.ownsSoftphoneSession(wanted, endpoint);
@@ -681,6 +945,21 @@ class VoipStackEngine extends EventTarget {
     return true;
   }
 
+  // Move presentation between views of the same phone without changing its
+  // page-owned media session or acquiring another microphone.
+  focusSoftphoneView(owner, controllerKey, endpointId) {
+    const endpoint = String(endpointId || "").trim();
+    const key = String(controllerKey || "").trim();
+    if (!owner || owner.isConnected === false || !key || !endpoint) return false;
+    if (this._callId && this._endpointId && this._endpointId !== endpoint) return false;
+    if (this._softphoneControllers.get(key) === owner) return true;
+    const previous = this._softphoneControllers.get(key);
+    this._softphoneControllers.set(key, owner);
+    if (previous && this._videoCanvasOwner === previous) this.releaseVideoCanvas(previous);
+    this._emit();
+    return true;
+  }
+
   releaseSoftphoneController(owner, endpointId) {
     const endpoint = String(endpointId || "").trim();
     if (!owner || this._softphoneControllers.get(endpoint) !== owner) return false;
@@ -696,6 +975,8 @@ class VoipStackEngine extends EventTarget {
   get videoActive() {
     return Boolean(this._video?.active);
   }
+
+  get videoCanvasOwner() { return this._videoCanvasOwner; }
 
   get videoVisible() {
     return Boolean(this._callId && this._video?.callId === this._callId && this._video.visible);
@@ -738,47 +1019,27 @@ class VoipStackEngine extends EventTarget {
     return Boolean(this._video?.canSend);
   }
 
+  videoCameraEnabledFor(endpointId, callId) {
+    const video = this._video;
+    if (!callId || !endpointId || this._callId !== callId || this._endpointId !== endpointId ||
+        !video?.active || video.callId !== callId || video.endpointId !== endpointId) return null;
+    return video.cameraEnabled;
+  }
+
   get mediaDeviceState() {
     return {
       ...this._mediaDevices.state,
-      supports_output_selection: this._supportsAudioOutputSelection(),
+      supports_output_selection: this._audioSession.supportsOutputSelection(),
     };
   }
 
   get audioLevel() {
-    return this._audioLevel;
-  }
-
-  _supportsAudioOutputSelection(context = this._audioContext) {
-    if (typeof context?.setSinkId === "function") return true;
-    const Ctor = window.AudioContext || window.webkitAudioContext;
-    return typeof Ctor?.prototype?.setSinkId === "function";
+    return this._audioSession.level;
   }
 
   async refreshMediaDevices(options = {}) {
     await this._mediaDevices.refresh(options);
     return this.mediaDeviceState;
-  }
-
-  _audioCaptureConstraints(deviceId, processing = true) {
-    const base = processing
-      ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-      : {};
-    return exactDeviceConstraint(base, deviceId);
-  }
-
-  async _openAudioInput(deviceId, { exact = false, processing = true } = {}) {
-    const selected = String(deviceId || "");
-    try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: selected ? this._audioCaptureConstraints(selected, processing) : processing ? this._audioCaptureConstraints("", true) : true,
-      });
-    } catch (err) {
-      if (exact || !selected) throw err;
-      return navigator.mediaDevices.getUserMedia({
-        audio: processing ? this._audioCaptureConstraints("", true) : true,
-      });
-    }
   }
 
   async setMediaDevice(kind, deviceId = "") {
@@ -803,72 +1064,22 @@ class VoipStackEngine extends EventTarget {
   }
 
   async _selectMicrophone(deviceId, remember) {
-    const generation = ++this._microphoneSwitchGeneration;
-    const context = this._audioContext;
-    const captureNode = this._captureNode;
-    const stream = await this._openAudioInput(deviceId, { exact: true, processing: true });
-    const track = stream?.getAudioTracks?.()[0];
-    if (!track) {
-      stream?.getTracks?.().forEach((item) => item.stop());
-      throw new Error("No microphone audio track is available.");
-    }
-    const settings = track.getSettings?.() || {};
-    if (!context || !captureNode) {
-      stream.getTracks().forEach((item) => item.stop());
-    } else {
-      if (
-        generation !== this._microphoneSwitchGeneration ||
-        context !== this._audioContext ||
-        captureNode !== this._captureNode
-      ) {
-        stream.getTracks().forEach((item) => item.stop());
-        throw new Error("Microphone selection was superseded");
-      }
-      const source = context.createMediaStreamSource(stream);
-      source.connect(captureNode);
-      const previousSource = this._source;
-      const previousStream = this._mediaStream;
-      this._source = source;
-      this._mediaStream = stream;
-      try { previousSource?.disconnect(); } catch (_) {}
-      previousStream?.getTracks?.().forEach((item) => item.stop());
-    }
-    if (remember) this._mediaDevices.commit("audioinput", deviceId, settings);
-    else this._mediaDevices.setActive("audioinput", settings.deviceId || deviceId);
-    await this._mediaDevices.refresh();
-    return this.mediaDeviceState;
+    return this._audioSession.selectMicrophone(deviceId, async (settings) => {
+      if (remember) this._mediaDevices.commit("audioinput", deviceId, settings);
+      else this._mediaDevices.setActive("audioinput", settings.deviceId || deviceId);
+      this.recordAutoAnswerMedia("audio", true);
+      await this._mediaDevices.refresh();
+      return this.mediaDeviceState;
+    });
   }
 
   async _selectAudioOutput(deviceId, remember) {
-    const generation = ++this._outputSwitchGeneration;
-    let selected = deviceId;
-    if (selected && typeof navigator.mediaDevices?.selectAudioOutput === "function") {
-      selected = String((await navigator.mediaDevices.selectAudioOutput({
-        deviceId: selected,
-      }))?.deviceId || selected);
-    }
-    let context = this._audioContext;
-    let temporary = false;
-    if (!context) {
-      context = this._createAudioContext();
-      temporary = true;
-    }
-    try {
-      if (typeof context.setSinkId !== "function") {
-        if (selected) throw new Error("This browser controls audio output through the operating system.");
-      } else {
-        await context.setSinkId(selected);
-      }
-      if (generation !== this._outputSwitchGeneration) {
-        throw new Error("Audio output selection was superseded");
-      }
+    return this._audioSession.selectAudioOutput(deviceId, async (selected) => {
       if (remember) this._mediaDevices.commit("audiooutput", selected, { deviceId: selected });
       else this._mediaDevices.setActive("audiooutput", selected);
       await this._mediaDevices.refresh();
       return this.mediaDeviceState;
-    } finally {
-      if (temporary) await settleWithin(context.close());
-    }
+    });
   }
 
   async _selectCamera(deviceId, remember) {
@@ -910,97 +1121,20 @@ class VoipStackEngine extends EventTarget {
     }
   }
 
-  async _loadAudioWorklets(context, { capture, playback }) {
-    const modules = [];
-    if (capture) modules.push("voip-stack-processor.js");
-    if (playback) modules.push("voip-stack-playback-processor.js");
-    await Promise.all(modules.map((name) => context.audioWorklet.addModule(
-      `/voip-stack/${name}?v=${encodeURIComponent(MODULE_VERSION)}`,
-    )));
-  }
-
-  async prepareAudioCall({ needsMicrophone = true } = {}) {
-    if (window.isSecureContext === false) {
-      throw new Error("Browser audio requires Home Assistant over HTTPS or another secure context.");
-    }
-    const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextCtor || typeof globalThis.AudioWorkletNode !== "function") {
-      throw new Error("This browser does not provide the Web Audio features required for calls.");
-    }
-    if (needsMicrophone && !navigator.mediaDevices?.getUserMedia) {
-      throw new Error("Microphone access is unavailable in this browser or Home Assistant app.");
-    }
-    await this._discardPreparedAudio();
-    const resources = {
-      endpointId: this._mediaIntent?.endpointId || "",
-      audioContext: null, mediaStream: null, source: null, captureSink: null,
-      ready: false, cancel: null,
-    };
-    this._preparedAudio = resources;
-    const assertCurrent = () => {
-      if (this._preparedAudio !== resources) throw new Error("Audio preparation cancelled");
-    };
+  async prepareAudioCall(options = {}) {
+    const intent = { endpointId: this._mediaIntent?.endpointId || "" };
+    this._preparedAudioIntent = intent;
     try {
-      if (needsMicrophone) {
-        const stream = await this._openAudioInput(
-          this._mediaDevices.preference("audioinput"), { processing: true },
-        );
-        if (this._preparedAudio !== resources) {
-          for (const track of stream?.getTracks?.() || []) track.stop();
-          assertCurrent();
-        }
-        resources.mediaStream = stream;
-        if (!stream?.getAudioTracks?.()[0]) throw new Error("No microphone audio track is available.");
-      }
-      // Open output after capture selects the native communication audio route.
-      const context = resources.audioContext = this._createAudioContext();
-      if (context.state === "suspended") await context.resume();
-      assertCurrent();
-      const output = this._mediaDevices.preference("audiooutput");
-      if (output && typeof context.setSinkId === "function") {
-        await context.setSinkId(output).catch(() => context.setSinkId(""));
-        assertCurrent();
-      }
-      if (resources.mediaStream) {
-        resources.source = context.createMediaStreamSource(resources.mediaStream);
-        resources.captureSink = context.createGain();
-        resources.captureSink.gain.value = 0;
-        resources.source.connect(resources.captureSink).connect(context.destination);
-      }
-      // Load processors before INVITE/answer so immediate RTP does not wait on downloads.
-      await this._loadAudioWorklets(context, { capture: needsMicrophone, playback: true });
-      assertCurrent();
-      // Confirm actual rendering before SIP starts, including device startup.
-      const probe = context.createBufferSource();
-      probe.buffer = context.createBuffer(1, 1, context.sampleRate);
-      probe.connect(context.destination);
-      try {
-        await new Promise((resolve, reject) => {
-          resources.cancel = () => reject(new Error("Audio preparation cancelled"));
-          probe.onended = resolve;
-          probe.start();
-        });
-      } finally {
-        resources.cancel = null;
-        probe.onended = null;
-        try { probe.stop(); } catch (_) {}
-        probe.disconnect();
-      }
-      assertCurrent();
-      resources.ready = true;
-      return true;
+      return await this._audioSession.prepare(options);
     } catch (err) {
-      if (this._preparedAudio === resources) await this._discardPreparedAudio();
+      if (this._preparedAudioIntent === intent) this._preparedAudioIntent = null;
       throw err;
     }
   }
 
   async _discardPreparedAudio() {
-    const resources = this._preparedAudio;
-    this._preparedAudio = null;
-    if (!resources) return;
-    resources.cancel?.();
-    await this._disposeAudioResources(resources);
+    this._preparedAudioIntent = null;
+    await this._audioSession.discardPrepared();
   }
 
   suspendVideoForHangup(
@@ -1028,26 +1162,89 @@ class VoipStackEngine extends EventTarget {
     return this._video ? this._video.close() : Promise.resolve();
   }
 
-  async prepareVideoCameraPermission({
-    persistentOnly = false,
-  } = {}) {
-    if (!navigator.mediaDevices?.getUserMedia) return false;
-    if (persistentOnly) {
-      if (!navigator.permissions?.query) return false;
-      try {
-        const permission = await navigator.permissions.query({ name: "camera" });
-        if (permission.state === "granted") return true;
-        return false;
-      } catch (_) {
-        return false;
-      }
+  // Check if the microphone or camera is available to auto-answer a call. We
+  // can't reliably do that without potentially prompting the user for
+  // permission, so we should do it in advance, at a time when a user is likely
+  // to be present to interact with the prompt, rather than waiting until a
+  // call arrives, which could prompt the user with no context.
+  // Each media kind has one result for the whole page, not per card, so
+  // recreating a card on a view change never checks again, and concurrent
+  // callers share one check. A user gesture (recordAutoAnswerMedia) or a
+  // permission change (resetAutoAnswerMedia) replaces it.
+  checkAutoAnswerMedia(kind) {
+    const media = kind === "video" ? "video" : "audio";
+    let entry = this._autoAnswerMedia.get(media);
+    if (!entry) {
+      entry = { result: null, promise: null };
+      this._autoAnswerMedia.set(media, entry);
+      entry.promise = this._probeAutoAnswerMedia(media).then((result) => {
+        // A reset or a user gesture may have replaced this entry while the
+        // probe was running; a stale result must not overwrite it.
+        if (this._autoAnswerMedia.get(media) === entry) {
+          entry.result = result;
+          this._emit();
+        }
+        return result;
+      });
     }
-    // A manual call is allowed to request camera permission.  In particular,
-    // Android/iOS companion WebViews may report `denied` or an unsupported
-    // state through the Permissions API while getUserMedia() can still open
-    // the camera through the native application permission.  The real media
-    // acquisition is authoritative here, as it was before multi-phone
-    // per-endpoint camera preferences were introduced.
+    return entry.promise;
+  }
+
+  autoAnswerMediaResult(kind) {
+    return this._autoAnswerMedia.get(kind === "video" ? "video" : "audio")?.result || null;
+  }
+
+  // The card's Auto Answer and Send Camera UI toggles open the device when
+  // tapped; save that result to avoid trying to open it again.
+  recordAutoAnswerMedia(kind, ready) {
+    const result = { ready: Boolean(ready) };
+    this._autoAnswerMedia.set(kind === "video" ? "video" : "audio", {
+      result,
+      promise: Promise.resolve(result),
+    });
+    this._emit();
+  }
+
+  resetAutoAnswerMedia(kind = "") {
+    if (kind) this._autoAnswerMedia.delete(kind === "video" ? "video" : "audio");
+    else this._autoAnswerMedia.clear();
+    this._emit();
+  }
+
+  // The check behind checkAutoAnswerMedia. If the Permissions API returns
+  // `granted` we can trust it; however, Android/iOS WebViews grant through
+  // the native app while reporting `prompt` or `denied`, so any other state
+  // is checked by attempting to open the device, which may show a permission
+  // prompt (the browser's, or Android's in an app).
+  async _probeAutoAnswerMedia(media) {
+    try {
+      const status = await navigator.permissions?.query?.({
+        name: media === "video" ? "camera" : "microphone",
+      });
+      if (status) this._watchMediaPermission(media, status);
+      if (status?.state === "granted") return { ready: true };
+    } catch (_) {
+      // Unsupported permission names fall through to a real acquisition.
+    }
+    const ready = media === "video"
+      ? await this.prepareVideoCameraPermission()
+      : await this.prepareMicrophonePermission();
+    return { ready };
+  }
+
+  // Desktop browsers fire `change` when site settings change, so a saved
+  // failure can recover without a reload. Android WebViews never fire it.
+  _watchMediaPermission(media, status) {
+    if (this._watchedMediaPermissions.has(media)) return;
+    if (typeof status.addEventListener !== "function") return;
+    this._watchedMediaPermissions.add(media);
+    status.addEventListener("change", () => this.resetAutoAnswerMedia(media));
+  }
+
+  // Check if access to the camera is available, by attempting to open it then
+  // releasing it. This may prompt for permission.
+  async prepareVideoCameraPermission() {
+    if (!navigator.mediaDevices?.getUserMedia) return false;
     let stream = null;
     try {
       const base = {
@@ -1072,6 +1269,13 @@ class VoipStackEngine extends EventTarget {
     } finally {
       for (const track of stream?.getTracks?.() || []) track.stop();
     }
+  }
+
+  // The microphone counterpart of prepareVideoCameraPermission. Unlike
+  // prepareAudioCall, it releases the microphone straight away instead of
+  // keeping it open for the next call.
+  async prepareMicrophonePermission() {
+    return this._audioSession.probeMicrophonePermission();
   }
 
   async _loadVideo() {
@@ -1134,6 +1338,10 @@ class VoipStackEngine extends EventTarget {
   }
 
   _onBusEvent(event) {
+    if (event?.event_type === "voip_stack.runtime_ready") {
+      this._phoneStateReady(true);
+      return;
+    }
     if (event?.event_type === "voip_stack.activity") {
       this._lastActivityEvent = event;
       for (const cb of this._callSubscribers) {
@@ -1197,14 +1405,24 @@ class VoipStackEngine extends EventTarget {
     };
   }
 
-  _onSoftphoneState(state, subscriptionSelector = null) {
-    if (!state) return;
+  rememberSoftphoneState(state) {
+    if (!state) return false;
     const endpointId = String(state.endpoint_id || "").trim();
     const deviceId = String(state.device_id || state.endpoint_device_id || "").trim();
-    if (!endpointId && !deviceId) return;
+    if (!endpointId && !deviceId) return false;
     const key = endpointId ? `endpoint:${endpointId}` : `device:${deviceId}`;
     this._lastSoftphoneState = state;
     this._lastSoftphoneStates.set(key, state);
+    return true;
+  }
+
+  _onSoftphoneState(state, subscriptionSelector = null, context = null) {
+    if (!this.rememberSoftphoneState(state)) return;
+    void this._adoptSoftphoneReplacement(state).catch((error) => {
+      if (error instanceof AudioSetupSupersededError) return;
+      this.dispatchEvent(new CustomEvent("error", { detail: error?.message || String(error) }));
+    });
+    if (state.kind !== "closed") this._syncUnmountedSoftphoneState(state);
     for (const cb of this._softphoneSubscribers) {
       const selector = this._softphoneSubscriberSelectors.get(cb) || {};
       // Dispatch only through the subscription owned by this callback so one
@@ -1214,8 +1432,33 @@ class VoipStackEngine extends EventTarget {
         softphoneScopeKey(selector) !== softphoneScopeKey(subscriptionSelector)
       ) continue;
       if (!softphoneStateMatches(state, selector)) continue;
-      try { cb(state); } catch (err) { console.error("voip-stack-engine softphone subscriber", err); }
+      try { cb(state, context); } catch (err) { console.error("voip-stack-engine softphone subscriber", err); }
     }
+  }
+
+  async _adoptSoftphoneReplacement(state) {
+    const endpointId = String(state?.endpoint_id || "");
+    const callId = String(state?.call_id || "");
+    const previousCallId = String(state?.media_handoff?.previous_call_id || "");
+    const ownedPredecessor = this.ownsSoftphoneSession(previousCallId, endpointId);
+    const current = () => !this._pageHiding && endpointId && callId && previousCallId &&
+      callId !== previousCallId && state.media_handoff?.endpoint_id === endpointId &&
+      isEstablishedCallState(state.state) && state.can_attach_media === true &&
+      (this.ownsSoftphoneSession(previousCallId, endpointId) ||
+        this.ownsSoftphoneSession(callId, endpointId));
+    if (!ownedPredecessor || !current()) return false;
+    // Recheck the existing backend client/user guard before moving a local
+    // claim. Account observers receive the same state, never the media lease.
+    const authorized = await this._mediaAttachState(callId, endpointId);
+    if (!current() || !authorized || authorized.call_id !== callId ||
+        authorized.media_handoff?.previous_call_id !== previousCallId ||
+        authorized.media_handoff?.endpoint_id !== endpointId ||
+        !isEstablishedCallState(authorized.state) || authorized.can_attach_media !== true ||
+        !["self", "available"].includes(authorized.media_owner)) return false;
+    this.claimSoftphoneSession(callId, endpointId);
+    await this.resumeSession(this._browserPhoneInfo(authorized),
+      authorized.session_device_id || authorized.device_id, authorized);
+    return true;
   }
 
   subscribeSoftphoneState(cb, selector = {}) {
@@ -1245,12 +1488,225 @@ class VoipStackEngine extends EventTarget {
       this._softphoneSubscribers.delete(cb);
       this._softphoneSubscriberSelectors.delete(cb);
       record.refs = Math.max(0, record.refs - 1);
-      if (record.refs) return;
+      if (record.refs || this._softphoneScopeHasSession(record)) return;
       try { record.unsub?.(); } catch (_) {}
       if (this._softphoneScopeSubscriptions.get(key) === record) {
         this._softphoneScopeSubscriptions.delete(key);
       }
     };
+  }
+
+  _dashboardIsBrowser(owner) {
+    return Boolean(owner?.ha_client_supported || owner?.softphone ||
+      ["browser", "sip_account"].includes(owner?.kind || owner?.endpoint_type));
+  }
+
+  _browserPhoneInfo(owner) {
+    let microphoneAntiAlias = owner.microphone_anti_alias;
+    if (microphoneAntiAlias === undefined) {
+      try {
+        microphoneAntiAlias = localStorage.getItem(
+          `voip_microphone_anti_alias_${owner.device_id || owner.endpoint_id || "preferred"}`,
+        ) !== "false";
+      } catch (_) { microphoneAntiAlias = true; }
+    }
+    return { ...owner, softphone: true, microphone_anti_alias: microphoneAntiAlias };
+  }
+
+  async _dashboardSnapshot(owner) {
+    if (!owner?.device_id || !owner?.endpoint_id || !this._hass) {
+      throw new Error("Choose a phone in the dashboard editor.");
+    }
+    if (this._dashboardIsBrowser(owner)) {
+      const connection = this._busConnection;
+      const scopes = [...this._softphoneScopeSubscriptions.values()]
+        .filter(record => (record.selector.endpoint_id || record.selector.device_id) &&
+          softphoneStateMatches(owner, record.selector))
+        .map(record => [record, record.generation || 0]);
+      const state = await this._hass.callWS({ type: "voip_stack/ha_softphone_state",
+        device_id: owner.device_id, media_client_id: this.mediaClientId });
+      // A query sent before revocation cannot repopulate a retracted view.
+      if (connection !== this._busConnection ||
+          this._lastSoftphoneStates.get(`endpoint:${owner.endpoint_id}`)?.kind === "closed" ||
+          scopes.some(([record, generation]) => record.invalid ||
+            (record.generation || 0) !== generation || this._softphoneScopeSubscriptions.get(record.key) !== record)) {
+        throw new Error("The phone state request was superseded.");
+      }
+      this.rememberSoftphoneState(state);
+      return state;
+    }
+    const phone = this._phoneStates.get(owner.endpoint_id) || {};
+    const selected = (phone.calls || []).find((call) => call.direction === "incoming" && call.state === "early")
+      || phone.calls?.[0];
+    return { ...phone, ...selected, call_id: selected?.id || "",
+      state: selected?.state === "early" ? "ringing" : phone.state };
+  }
+
+  async _dashboardOperation(owner, operation) {
+    const endpointId = String(owner?.endpoint_id || "");
+    if (!endpointId || !owner?.device_id) throw new Error("Choose a phone in the dashboard editor.");
+    if (this._dashboardOperations.has(endpointId)) throw new Error("A phone command is already in progress.");
+    const token = {};
+    const browser = this._dashboardIsBrowser(owner);
+    if (browser && !this.tryAcquireMediaIntent(endpointId, token)) {
+      throw new Error("This browser is already handling another phone call.");
+    }
+    this._dashboardOperations.set(endpointId, token);
+    try { return await operation(browser, token); }
+    finally {
+      // Releasing intent can synchronize an unmounted card. Keep this command
+      // as the owner until that release has finished, then sync once below.
+      if (browser) this.releaseMediaIntent(token);
+      if (this._dashboardOperations.get(endpointId) === token) this._dashboardOperations.delete(endpointId);
+      const committed = this._lastSoftphoneStates.get(`endpoint:${endpointId}`);
+      if (browser && committed) await this.dashboardSyncOwner(owner, committed);
+      this._emit();
+    }
+  }
+
+  async dashboardSyncOwner(owner, snapshot) {
+    return this.syncOwnedSoftphoneState(owner, snapshot);
+  }
+
+  async syncOwnedSoftphoneState(owner, snapshot) {
+    if (!this._dashboardIsBrowser(owner) || !snapshot) return;
+    const endpointId = String(owner.endpoint_id || "");
+    const callId = String(snapshot.call_id || "");
+    if (String(snapshot.endpoint_id || endpointId) !== endpointId) return;
+    if (this._dashboardOperations.has(endpointId) || this._mediaIntent?.endpointId === endpointId) return;
+    if (hasAttachableCallMedia(snapshot) && this.ownsSoftphoneSession(callId, endpointId) &&
+        snapshot.media_owner !== "other" && snapshot.can_attach_media !== false) {
+      return this.resumeSession(this._browserPhoneInfo(owner), owner.device_id, snapshot);
+    }
+    const owned = this.softphoneCallIdFor(endpointId);
+    if (owned && callId === owned &&
+        TERMINAL_SOFTPHONE_STATES.has(String(snapshot.state || "").toLowerCase())) {
+      await this._releaseTerminalMedia(owned, endpointId);
+    }
+  }
+
+  async dashboardStartCall(owner, target, context = {}) {
+    return this._dashboardOperation(owner, async (browser, operation) => {
+      operation.kind = "call";
+      operation.shouldAbort = () => operation.cancelled || context.shouldAbort?.() === true;
+      let current = await this._dashboardSnapshot(owner);
+      if (operation.shouldAbort()) return {superseded: true};
+      if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
+      const destination = publicDialTarget(target);
+      if (!destination) throw new Error("This contact has no destination.");
+      if (!browser) {
+        return this._hass.callService("voip_stack", "call", { device_id: owner.device_id, destination });
+      }
+      await this.prepareAudioCall({ needsMicrophone: true });
+      current = await this._dashboardSnapshot(owner);
+      if (operation.shouldAbort()) return {superseded: true};
+      if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
+      let videoIntent = softphoneOutgoingVideoIntent(current, target);
+      if (videoIntent.sendVideo) {
+        const permitted = await this.prepareVideoCameraPermission({ endpointId: owner.endpoint_id });
+        // A permission prompt may outlive a preference change or another call.
+        current = await this._dashboardSnapshot(owner);
+        if (operation.shouldAbort()) return {superseded: true};
+        if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
+        videoIntent = softphoneOutgoingVideoIntent(current, target);
+        videoIntent.sendVideo = videoIntent.sendVideo && permitted;
+      }
+      return this.startHaSoftphone(target, this._browserPhoneInfo(owner), {
+        device_id: owner.device_id, endpoint_id: owner.endpoint_id, callee: destination,
+        ...videoIntent, shouldAbort: operation.shouldAbort,
+      });
+    });
+  }
+
+  async dashboardAnswer(owner, snapshot) {
+    const callId = String(snapshot?.call_id || snapshot?.id || "");
+    let result;
+    await this._dashboardOperation(owner, async (browser) => {
+      let current = await this._dashboardSnapshot(owner);
+      const ringing = (state) => String(state.call_id || "") === callId &&
+        phoneCallPresentation(state).incoming;
+      if (!callId || !ringing(current)) throw new Error("This incoming call is no longer ringing.");
+      if (browser) {
+        const direction = current.audio_direction || "sendrecv";
+        await this.prepareAudioCall({ needsMicrophone: ["sendonly", "sendrecv"].includes(direction) });
+        current = await this._dashboardSnapshot(owner);
+        if (!ringing(current)) throw new Error("This incoming call is no longer ringing.");
+        this.claimSoftphoneSession(callId, owner.endpoint_id);
+      }
+      let answered = false;
+      try {
+        await this._hass.callService("voip_stack", "answer", {
+          device_id: owner.device_id, call_id: callId,
+          ...(browser ? { media_client_id: this.mediaClientId, send_video: false } : {}),
+        });
+        answered = true;
+        result = await this._dashboardSnapshot(owner);
+      } catch (error) {
+        if (browser && !answered && !(this.active && this.callId === callId && this.endpointId === owner.endpoint_id)) {
+          this.releaseSoftphoneSession(callId, owner.endpoint_id);
+        }
+        throw error;
+      }
+    });
+    return result;
+  }
+
+  async dashboardTerminate(action, owner, snapshot) {
+    if (!["decline", "hangup"].includes(action)) throw new Error("Unknown phone command.");
+    const callId = String(snapshot?.call_id || snapshot?.id || "");
+    if (!callId) throw new Error("The call has already ended.");
+    if (action === "decline") {
+      const current = await this._dashboardSnapshot(owner);
+      if (String(current.call_id || "") !== callId || !phoneCallPresentation(current).incoming) {
+        throw new Error("This incoming call is no longer ringing.");
+      }
+    }
+    const pending = this._dashboardOperations.get(String(owner.endpoint_id || ""));
+    const current = this._lastSoftphoneStates.get(`endpoint:${owner.endpoint_id}`);
+    if (action === "hangup" && pending?.kind === "call" &&
+        (pending.shouldAbort() || String(current?.call_id || "") === callId)) {
+      // Terminal control supersedes this originate, whose service response may
+      // still be pending. Retire only its existing command/media intent token.
+      pending.cancelled = true;
+      this.releaseMediaIntent(pending);
+      if (this._dashboardOperations.get(owner.endpoint_id) === pending) {
+        this._dashboardOperations.delete(owner.endpoint_id);
+      }
+    }
+    const generation = action === "hangup" && Number.isSafeInteger(snapshot.generation) && snapshot.generation > 0
+      ? { expected_generation: snapshot.generation } : {};
+    if (this._dashboardIsBrowser(owner)) {
+      return this.terminateSoftphoneCall(action, { device_id: owner.device_id,
+        endpoint_id: owner.endpoint_id, call_id: callId, ...generation });
+    }
+    return this._hass.callService("voip_stack", action, { device_id: owner.device_id, call_id: callId, ...generation });
+  }
+
+  async dashboardPickup(owner, target, candidate) {
+    if (!candidate?.pickup_available || !candidate?.id || !target?.device_id) {
+      throw new Error("This phone has no ringing call available for pickup.");
+    }
+    let result;
+    await this._dashboardOperation(owner, async (browser) => {
+      const current = await this._dashboardSnapshot(owner);
+      if (current.state !== "idle") throw new Error("The selected phone is already busy or unavailable.");
+      if (browser) await this.prepareAudioCall({ needsMicrophone: true });
+      const reply = await this._hass.callWS({ type: "call_service", domain: "voip_stack",
+        service: "pickup", return_response: true, service_data: {
+          device_id: owner.device_id, target_device_id: target.device_id,
+          call_id: candidate.id, expected_generation: candidate.generation,
+          leg_id: candidate.leg_id,
+          ...(browser ? { media_client_id: this.mediaClientId } : {}),
+        } });
+      result = reply?.response || reply;
+      if (browser) {
+        result = await this._dashboardSnapshot(owner);
+        if (result.call_id && ACTIVE_SOFTPHONE_STATES.has(String(result.state || ""))) {
+          this.claimSoftphoneSession(result.call_id, owner.endpoint_id);
+        }
+      }
+    });
+    return result;
   }
 
   setRingtoneRequest(key, active, enabled) {
@@ -1310,7 +1766,8 @@ class VoipStackEngine extends EventTarget {
     return `${proto}//${window.location.host}${signed.path || path}`;
   }
 
-  async _connect(deviceId, callId = "", endpointId = "") {
+  async _connect(deviceId, callId = "", endpointId = "", callGeneration = 0) {
+    const wantedGeneration = Number.isSafeInteger(callGeneration) && callGeneration > 0 ? callGeneration : 0;
     const wantedCallId = String(callId || "");
     const wantedEndpointId = String(endpointId || "").trim();
     if (!wantedEndpointId || !deviceId) {
@@ -1320,27 +1777,42 @@ class VoipStackEngine extends EventTarget {
       this._ws &&
       this._deviceId === deviceId &&
       this._endpointId === wantedEndpointId &&
-      this._callId === wantedCallId &&
+      this._callId === wantedCallId && this._callGeneration === wantedGeneration &&
       this._ws.readyState === WebSocket.OPEN
     ) return this._lastSessionPayload;
     if (
       this._connectPromise &&
       this._deviceId === deviceId &&
       this._endpointId === wantedEndpointId &&
-      this._callId === wantedCallId &&
+      this._callId === wantedCallId && this._callGeneration === wantedGeneration &&
       this._ws &&
       this._ws.readyState === WebSocket.CONNECTING
     ) {
       return this._connectPromise;
     }
     const connectGeneration = ++this._connectGeneration;
-    await this.close("switch", true, true);
+    const sameOwnedCall = this.ownsSoftphoneSession(wantedCallId, wantedEndpointId) &&
+      this._endpointId === wantedEndpointId && this._callId === wantedCallId;
+    const preserveVideo = sameOwnedCall && wantedGeneration > 0 &&
+      this._callGeneration === wantedGeneration &&
+      this._video?.callId === wantedCallId && this._video?.endpointId === wantedEndpointId;
+    await this.close("switch", true, true, preserveVideo);
     if (connectGeneration !== this._connectGeneration) {
       throw new Error("Audio WebSocket superseded before connect");
     }
     this._deviceId = deviceId;
     this._endpointId = wantedEndpointId;
     this._callId = wantedCallId;
+    this._callGeneration = wantedGeneration;
+    if (!sameOwnedCall) {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(SOFTPHONE_MEDIA_SESSIONS_KEY) || "{}")[wantedEndpointId];
+        this._microphoneMuted = this.ownsSoftphoneSession(wantedCallId, wantedEndpointId) &&
+          saved?.call_id === wantedCallId && saved?.microphone_muted === true;
+      } catch (_) {
+        this._microphoneMuted = false;
+      }
+    }
     this._lastSessionPayload = null;
     const wsUrl = await this._wsUrl(deviceId, wantedCallId, wantedEndpointId);
     if (
@@ -1479,36 +1951,18 @@ class VoipStackEngine extends EventTarget {
   }
 
   _isTerminalControlReply(msg) {
-    return !!msg?.error || ["in_call", "idle", "error"].includes(String(msg?.state || "").toLowerCase());
+    return !!msg?.error || ["in_call", "held", "idle", "error"].includes(String(msg?.state || "").toLowerCase());
   }
 
   _sendAudio(buffer) {
-    if (!this._ws || this._ws.readyState !== WebSocket.OPEN) return;
-    if (!this._canSendAudio()) return;
-    const bytes = new Uint8Array(buffer);
-    if (!bytes.byteLength) return;
-    const bytesPerSample = this._txFormat?.pcmFormat === "s16le" ? 2 :
-      this._txFormat?.pcmFormat === "s24le" ? 3 : 4;
-    const bytesPerSecond = Number(this._txFormat?.sampleRate || 0) *
-      Number(this._txFormat?.channels || 0) * bytesPerSample;
-    const maxBufferedBytes = Math.max(
-      bytes.byteLength * MIN_AUDIO_WS_BUFFER_FRAMES,
-      Math.ceil(bytesPerSecond * MAX_AUDIO_WS_BUFFER_MS / 1000),
-    );
-    if (this._ws.bufferedAmount >= maxBufferedBytes) {
+    const result = this._audioSession.send(buffer, this._ws, this._canSendAudio(), this._microphoneMuted);
+    if (result > 0) {
+      this._stats.sent++;
+      if ((this._stats.sent & 31) === 0) this._emit();
+    } else if (result < 0) {
       this._stats.tx_dropped++;
       if ((this._stats.tx_dropped & 31) === 1) this._emit();
-      return;
     }
-    if (!this._audioFrameBuffer || this._audioFrameBuffer.byteLength !== bytes.byteLength + 1) {
-      this._audioFrameBuffer = new Uint8Array(bytes.byteLength + 1);
-    }
-    const frame = this._audioFrameBuffer;
-    frame[0] = WS_AUDIO;
-    frame.set(bytes, 1);
-    this._ws.send(frame);
-    this._stats.sent++;
-    if ((this._stats.sent & 31) === 0) this._emit();
   }
 
   _handleMessage(event) {
@@ -1519,85 +1973,23 @@ class VoipStackEngine extends EventTarget {
           this._lastSessionPayload = { ...(this._lastSessionPayload || {}), ...msg };
         }
         if (msg.audio_direction) {
-          if (this._audioReady) void this._reconcileAudioMedia(msg);
+          if (this._audioSession.ready) void this._reconcileAudioMedia(msg);
           else this._audioDirection = normaliseAudioDirection(msg.audio_direction);
-        } else if (this._audioReady && (msg.tx_format || msg.rx_format)) {
+        } else if (this._audioSession.ready && (msg.tx_format || msg.rx_format)) {
           void this._reconcileAudioMedia(msg);
         }
         if (msg.state) this._setState(String(msg.state).toUpperCase());
         if (msg.type === "remote_silence_resume") {
-          this._playbackNode?.port.postMessage({ type: "remote_silence_resume" });
+          this._audioSession.resumeRemoteSilence();
         }
         if (msg.error) this.dispatchEvent(new CustomEvent("error", { detail: msg.error }));
         this._resolveControlWaiter(msg);
       } catch (_) {}
       return;
     }
-    const raw = new Uint8Array(event.data);
-    if (
-      raw[0] !== WS_AUDIO ||
-      raw.byteLength < 2 ||
-      !this._playbackNode ||
-      !this._canReceiveAudio()
-    ) return;
-    this._playbackNode.port.postMessage({ type: "audio", buffer: event.data, byteOffset: 1 }, [event.data]);
+    if (!this._audioSession.receive(event.data, this._canReceiveAudio())) return;
     this._stats.received++;
     if ((this._stats.received & 31) === 0) this._emit();
-  }
-
-  _createAudioContext() {
-    const Ctor = window.AudioContext || window.webkitAudioContext;
-    return new Ctor();
-  }
-
-  _emitAudioLevel(level) {
-    const next = Math.max(0, Math.min(1, Number(level) || 0));
-    if (Math.abs(next - this._audioLevel) < 0.005) return;
-    this._audioLevel = next;
-    this.dispatchEvent(new CustomEvent("audio-level", { detail: {
-      level: next,
-      call_id: this._callId,
-      endpoint_id: this._endpointId,
-    } }));
-  }
-
-  _startAudioLevel(analyser) {
-    this._stopAudioLevel();
-    if (!analyser) return;
-    const schedule = globalThis.requestAnimationFrame || window.requestAnimationFrame;
-    if (typeof schedule !== "function") return;
-    analyser.fftSize = 256;
-    analyser.smoothingTimeConstant = 0.5;
-    const samples = new Float32Array(analyser.fftSize);
-    let lastSampleAt = 0;
-    let smoothed = 0;
-    const tick = (timestamp = performance.now()) => {
-      if (this._playbackAnalyser !== analyser) return;
-      if (timestamp - lastSampleAt >= 50) {
-        lastSampleAt = timestamp;
-        analyser.getFloatTimeDomainData(samples);
-        let power = 0;
-        for (const sample of samples) power += sample * sample;
-        const rms = Math.sqrt(power / samples.length);
-        const decibels = rms > 0 ? 20 * Math.log10(rms) : -100;
-        const target = rms < 0.003
-          ? 0
-          : Math.max(0, Math.min(1, (decibels + 50) / 35));
-        smoothed += (target - smoothed) * (target > smoothed ? 0.4 : 0.16);
-        this._emitAudioLevel(smoothed < 0.01 ? 0 : smoothed);
-      }
-      this._audioLevelFrame = schedule(tick);
-    };
-    this._audioLevelFrame = schedule(tick);
-  }
-
-  _stopAudioLevel() {
-    const cancel = globalThis.cancelAnimationFrame || window.cancelAnimationFrame;
-    if (this._audioLevelFrame && typeof cancel === "function") {
-      cancel(this._audioLevelFrame);
-    }
-    this._audioLevelFrame = 0;
-    this._emitAudioLevel(0);
   }
 
   async _setupAudio(deviceInfo, negotiated = null, attachKey = "") {
@@ -1606,156 +1998,33 @@ class VoipStackEngine extends EventTarget {
     const formats = resolveSessionFormats(negotiated);
     const microphoneAntiAlias = deviceInfo?.microphone_anti_alias !== false;
     const { capture, playback } = desiredAudioPaths(audioMode, audioDirection);
-    const setupGeneration = ++this._audioSetupGeneration;
     const expectedCallId = this._callId;
-    const prepared = this._preparedAudio?.ready ? this._preparedAudio : null;
-    if (prepared) this._preparedAudio = null;
-    prepared?.source?.disconnect();
-    prepared?.captureSink?.disconnect();
-    const resources = {
-      audioContext: prepared?.audioContext || null,
-      mediaStream: prepared?.mediaStream || null,
-      captureNode: null,
-      captureSink: null,
-      source: null,
-      playbackNode: null,
-      playbackAnalyser: null,
-    };
-    const assertCurrent = () => {
-      if (
-        setupGeneration !== this._audioSetupGeneration ||
-        this._callId !== expectedCallId
-      ) {
-        throw new AudioSetupSupersededError();
-      }
-      if (attachKey && this._sessionAttachKey !== attachKey) {
-        throw new AudioSetupSupersededError();
-      }
-    };
-
-    try {
-      assertCurrent();
-      if (capture || playback) {
-        resources.audioContext ||= this._createAudioContext();
-        if (resources.audioContext.state === "suspended") {
-          await resources.audioContext.resume();
-          assertCurrent();
+    if (this._audioSession.prepared?.ready) this._preparedAudioIntent = null;
+    await this._audioSession.setup({ capture, playback, formats, microphoneAntiAlias }, {
+      assertCurrent: () => {
+        if (this._callId !== expectedCallId || (attachKey && this._sessionAttachKey !== attachKey)) {
+          throw new AudioSetupSupersededError();
         }
-        const output = this._mediaDevices.preference("audiooutput");
-        if (output && resources.audioContext.sinkId !== output && typeof resources.audioContext.setSinkId === "function") {
-          try {
-            await resources.audioContext.setSinkId(output);
-            assertCurrent();
-          } catch (_) {
-            await resources.audioContext.setSinkId("").catch(() => {});
-          }
+      },
+      activate: () => {
+        this._audioMode = audioMode;
+        this._microphoneAntiAlias = microphoneAntiAlias;
+        this._audioDirection = audioDirection;
+        this._applyAudioDirection(audioDirection);
+        const audio = this._audioSession;
+        if (audio.mediaStream) {
+          const settings = audio.mediaStream.getAudioTracks?.()[0]?.getSettings?.() || {};
+          this._mediaDevices.setActive("audioinput", settings.deviceId || "");
         }
-      }
-
-      if (!capture && resources.mediaStream) {
-        for (const track of resources.mediaStream.getTracks()) track.stop();
-        resources.mediaStream = null;
-      }
-      if (!capture && !playback && resources.audioContext) {
-        await resources.audioContext.close();
-        resources.audioContext = null;
-      }
-      if (capture || playback) {
-        await this._loadAudioWorklets(resources.audioContext, {
-          capture: capture && !prepared?.mediaStream,
-          playback: playback && !prepared,
-        });
-        assertCurrent();
-      }
-      if (capture) {
-        resources.mediaStream ||= await this._openAudioInput(
-          this._mediaDevices.preference("audioinput"),
-          { processing: true },
-        );
-        assertCurrent();
-        resources.source = resources.audioContext.createMediaStreamSource(resources.mediaStream);
-        resources.captureNode = new AudioWorkletNode(resources.audioContext, "voip-stack-processor", {
-          processorOptions: {
-            format: formats.tx,
-            antiAlias: microphoneAntiAlias,
-          },
-        });
-        resources.captureNode.port.onmessage = (event) => {
-          if (
-            this._captureNode === resources.captureNode &&
-            event.data?.type === "audio"
-          ) this._sendAudio(event.data.buffer);
-        };
-        resources.source.connect(resources.captureNode);
-        resources.captureSink = resources.audioContext.createGain();
-        resources.captureSink.gain.value = 0;
-        resources.captureNode
-          .connect(resources.captureSink)
-          .connect(resources.audioContext.destination);
-      }
-
-      if (playback) {
-        resources.playbackNode = new AudioWorkletNode(
-          resources.audioContext,
-          "voip-stack-playback-processor",
-          {
-            outputChannelCount: [formats.rx.channels],
-            processorOptions: { format: formats.rx },
-          },
-        );
-        resources.playbackNode.port.onmessage = (event) => {
-          if (
-            this._playbackNode !== resources.playbackNode ||
-            event.data?.type !== "stats"
-          ) return;
-          this._stats = { ...this._stats, ...event.data };
-          this._emit();
-        };
-        if (typeof resources.audioContext.createAnalyser === "function") {
-          resources.playbackAnalyser = resources.audioContext.createAnalyser();
-          resources.playbackNode
-            .connect(resources.playbackAnalyser)
-            .connect(resources.audioContext.destination);
-        } else {
-          resources.playbackNode.connect(resources.audioContext.destination);
+        if (audio.audioContext) {
+          this._mediaDevices.setActive("audiooutput", String(audio.audioContext.sinkId || ""));
         }
-      }
-      assertCurrent();
-      const previous = this._takeAudioResources();
-      this._audioMode = audioMode;
-      this._microphoneAntiAlias = microphoneAntiAlias;
-      this._audioDirection = audioDirection;
-      this._txFormat = formats.tx;
-      this._rxFormat = formats.rx;
-      this._audioContext = resources.audioContext;
-      this._mediaStream = resources.mediaStream;
-      this._captureNode = resources.captureNode;
-      this._captureSink = resources.captureSink;
-      this._source = resources.source;
-      this._playbackNode = resources.playbackNode;
-      this._playbackAnalyser = resources.playbackAnalyser;
-      this._audioReady = true;
-      this._applyAudioDirection(audioDirection);
-      if (resources.mediaStream) {
-        const settings = resources.mediaStream.getAudioTracks?.()[0]?.getSettings?.() || {};
-        this._mediaDevices.setActive("audioinput", settings.deviceId || "");
-      }
-      if (resources.audioContext) {
-        this._mediaDevices.setActive(
-          "audiooutput",
-          String(resources.audioContext.sinkId || ""),
-        );
-      }
-      this._startAudioLevel(resources.playbackAnalyser);
-      await this._disposeAudioResources(previous);
-    } catch (err) {
-      await this._disposeAudioResources(resources);
-      throw err;
-    }
+      },
+    });
   }
 
   async _reconcileAudioMedia(update = {}) {
-    if (!this._audioReady || !this._callId) return;
+    if (!this._audioSession.ready || !this._callId) return;
     const negotiated = { ...(this._lastSessionPayload || {}), ...(update || {}) };
     if (update?.tx_format || update?.rx_format) this._lastSessionPayload = negotiated;
     const direction = normaliseAudioDirection(
@@ -1764,10 +2033,10 @@ class VoipStackEngine extends EventTarget {
     const formats = resolveSessionFormats(negotiated);
     const desired = desiredAudioPaths(this._audioMode, direction);
     if (
-      sameAudioFormat(formats.tx, this._txFormat) &&
-      sameAudioFormat(formats.rx, this._rxFormat) &&
-      desired.capture === Boolean(this._captureNode) &&
-      desired.playback === Boolean(this._playbackNode)
+      sameAudioFormat(formats.tx, this._audioSession.txFormat) &&
+      sameAudioFormat(formats.rx, this._audioSession.rxFormat) &&
+      desired.capture === Boolean(this._audioSession.captureNode) &&
+      desired.playback === Boolean(this._audioSession.playbackNode)
     ) {
       this._applyAudioDirection(direction);
       return;
@@ -1804,13 +2073,7 @@ class VoipStackEngine extends EventTarget {
     const nextDirection = normaliseAudioDirection(value);
     let changed = nextDirection !== this._audioDirection;
     this._audioDirection = nextDirection;
-    const enabled = this._canSendAudio();
-    for (const track of this._mediaStream?.getAudioTracks?.() || []) {
-      if (track.enabled !== enabled) {
-        track.enabled = enabled;
-        changed = true;
-      }
-    }
+    changed = this._audioSession.applyMicrophoneEnabled() || changed;
     // Engine state listeners reconcile the authoritative call snapshot. An
     // unconditional event here made an unchanged reconciliation call itself
     // synchronously until Chrome exhausted the JavaScript stack, most often
@@ -1821,8 +2084,13 @@ class VoipStackEngine extends EventTarget {
   async _setupAudioOrAbort(deviceId, deviceInfo, reply, attachKey = "", endpointId = "") {
     let connected = false;
     const callId = String(reply?.call_id || "");
+    const isCurrent = () => !attachKey || this._sessionAttachKey === attachKey;
+    const assertCurrent = () => {
+      if (!isCurrent()) throw new AudioSetupSupersededError();
+    };
     try {
       const beforeAttach = await this._mediaAttachState(callId, endpointId);
+      assertCurrent();
       if (this._mediaAttachOwnedByOther(beforeAttach, callId)) {
         // Only the browser that originated or answered the call may attach
         // media. A spectator can observe call state but must discard its
@@ -1837,7 +2105,9 @@ class VoipStackEngine extends EventTarget {
       let negotiated = null;
       for (let attempt = 0; attempt < MEDIA_RECONNECT_ATTEMPTS; attempt++) {
         try {
-          negotiated = await this._connect(deviceId, callId, endpointId);
+          assertCurrent();
+          negotiated = await this._connect(deviceId, callId, endpointId, Number(beforeAttach?.generation || reply?.generation || 0));
+          assertCurrent();
           break;
         } catch (err) {
           const superseded = attachKey && this._sessionAttachKey !== attachKey;
@@ -1856,7 +2126,9 @@ class VoipStackEngine extends EventTarget {
       connected = true;
       await this._setupAudio(
         deviceInfo,
-        { ...(reply || {}), ...(negotiated || {}) },
+        { ...(reply || {}), ...(negotiated || {}),
+          selected_tx_format: negotiated?.selected_tx_format || negotiated?.tx_format,
+          selected_rx_format: negotiated?.selected_rx_format || negotiated?.rx_format },
         attachKey,
       );
       if (attachKey && this._sessionAttachKey !== attachKey) {
@@ -1867,7 +2139,7 @@ class VoipStackEngine extends EventTarget {
       // yet publishable; reconcile once after the atomic initial commit.
       await this._reconcileAudioMedia(this._lastSessionPayload || {});
       if (attachKey && this._sessionAttachKey !== attachKey) return false;
-      if (this._playbackNode && this._audioContext?.state === "running" && this._ws?.readyState === WebSocket.OPEN) {
+      if (this._audioSession.playbackNode && this._audioSession.audioContext?.state === "running" && this._ws?.readyState === WebSocket.OPEN) {
         this._ws.send(JSON.stringify({ type: "audio_ready" }));
       }
       return true;
@@ -1883,6 +2155,7 @@ class VoipStackEngine extends EventTarget {
       // real browser media-format/setup failure is still fatal for this leg.
       if (!connected) {
         const afterFailure = await this._mediaAttachState(callId, endpointId);
+        if (!isCurrent()) return false;
         if (this._mediaAttachOwnedByOther(afterFailure, callId)) {
           // The ownership race happened between preflight and WebSocket
           // admission. `_connect()` already discarded its losing socket.
@@ -1892,8 +2165,10 @@ class VoipStackEngine extends EventTarget {
         const expectedTerminalRace =
           this._mediaAttachNoLongerBelongsHere(afterFailure, callId);
         this.releaseSoftphoneSession(callId, endpointId);
-        await this.close("media_attach_conflict");
-        this._forceIdle();
+        const cleanup = this.close("media_attach_conflict");
+        const cleanupGeneration = this._connectGeneration;
+        await cleanup;
+        if (this._connectGeneration !== cleanupGeneration || this._sessionAttachKey) return false;
         if (expectedTerminalRace) return false;
         console.error("voip-stack-engine: audio setup failed", err);
         this.dispatchEvent(new CustomEvent("error", {
@@ -1916,14 +2191,23 @@ class VoipStackEngine extends EventTarget {
           device_id: deviceId,
           reason: "media_incompatible",
         }).catch(() => {});
+        if (!isCurrent()) return false;
       }
-      await this.close("audio_setup_failed");
+      const cleanup = this.close("audio_setup_failed");
+      const cleanupGeneration = this._connectGeneration;
+      await cleanup;
+      if (this._connectGeneration !== cleanupGeneration || this._sessionAttachKey) return false;
       this._setState("ERROR");
       return false;
     }
   }
 
   async startHaSoftphone(target, softphoneInfo, context = {}) {
+    const destination = typeof target === "string"
+      ? target.trim()
+      : String(context.callee || publicDialTarget(target)).trim();
+    if (!destination) throw new Error("This contact has no destination.");
+    const targetInfo = typeof target === "object" && target !== null ? target : {};
     await this._waitForMediaCleanup();
     this._resetStats();
     let endpointId = String(context.endpoint_id || softphoneInfo?.endpoint_id || "").trim();
@@ -1934,9 +2218,10 @@ class VoipStackEngine extends EventTarget {
       service: "call",
       return_response: true,
       service_data: {
-        destination: context.callee || target.name || target.device_id || "",
+        destination,
         call_id: context.call_id || "",
         send_video: Boolean(context.sendVideo),
+        receive_video: typeof context.receiveVideo === "boolean" ? context.receiveVideo : true,
         media_client_id: this._mediaClientId,
       },
     };
@@ -1956,28 +2241,30 @@ class VoipStackEngine extends EventTarget {
     if (typeof context.shouldAbort === "function" && context.shouldAbort()) {
       if (
         callId &&
-        ["calling", "connecting", "remote_ringing", "ringing", "in_call"].includes(state)
+        ["calling", "connecting", "remote_ringing", "ringing", "in_call", "held"].includes(state)
       ) {
         await this._hass.callService("voip_stack", "hangup", {
           call_id: callId,
           device_id: deviceId,
           reason: "superseded",
+          ...(Number.isSafeInteger(reply.generation) && reply.generation > 0
+            ? {expected_generation: reply.generation} : {}),
         }).catch(() => {});
       }
       return { ...(reply || {}), superseded: true };
     }
-    if (!["calling", "connecting", "remote_ringing", "ringing", "in_call"].includes(state)) {
+    if (!["calling", "connecting", "remote_ringing", "ringing", "in_call", "held"].includes(state)) {
       this._setState("IDLE");
       return reply;
     }
     this.claimSoftphoneSession(callId, endpointId);
-    if (state === "in_call") {
+    if (hasAttachableCallMedia(reply)) {
       const mediaInfo = {
         ...(softphoneInfo || {}),
-        ...(target || {}),
+        ...targetInfo,
         device_id: deviceId,
         endpoint_id: endpointId,
-        audio_mode: target?.audio_mode || softphoneInfo?.audio_mode || "full_duplex",
+        audio_mode: targetInfo.audio_mode || softphoneInfo?.audio_mode || "full_duplex",
       };
       await this.resumeSession(mediaInfo, deviceId, { ...(reply || {}), endpoint_id: endpointId });
     }
@@ -2004,8 +2291,7 @@ class VoipStackEngine extends EventTarget {
 
   async resumeSession(deviceInfo, sessionDeviceId, statePayload) {
     if (this._pageHiding) return;
-    const state = String(statePayload?.state || "").toLowerCase();
-    if (state !== "in_call") return;
+    if (!hasAttachableCallMedia(statePayload)) return;
     const deviceId = sessionDeviceId || statePayload?.session_device_id || statePayload?.device_id || this._deviceId;
     const endpointId = String(statePayload?.endpoint_id || deviceInfo?.endpoint_id || "").trim();
     if (!deviceId || !endpointId) return;
@@ -2014,10 +2300,13 @@ class VoipStackEngine extends EventTarget {
     // HA device after answer; treating that metadata update as a new attach
     // tears down a healthy RTP/WebSocket pipeline and loses the first video
     // keyframe.
-    const attachKey = `${endpointId}|${statePayload?.call_id || ""}`;
-    if (this._sessionAttachPromise && this._sessionAttachKey === attachKey) {
+    const callKey = `${endpointId}|${statePayload?.call_id || ""}|${Number(statePayload?.generation || 0)}`;
+    if (this._sessionAttachPromise && this._sessionAttachKey?.callKey === callKey) {
       return this._sessionAttachPromise;
     }
+    // The logical leg may reconnect after close with the same Call-ID. Its
+    // new attempt must not share identity with a retired async continuation.
+    const attachKey = { callKey };
     this._sessionAttachKey = attachKey;
     // Defer the actual attach until after `_sessionAttachPromise` has been
     // installed below. `_connect()` synchronously emits an intermediate
@@ -2041,14 +2330,15 @@ class VoipStackEngine extends EventTarget {
   async reconcileSession(statePayload) {
     const callId = String(statePayload?.call_id || "");
     if (
-      String(statePayload?.state || "").toLowerCase() !== "in_call" ||
+      !hasAttachableCallMedia(statePayload) ||
       !callId ||
       this._callId !== callId
     ) return;
-    if (statePayload.audio_direction) {
-      this._lastSessionPayload = { ...(this._lastSessionPayload || {}), ...statePayload };
-      if (this._audioReady) await this._reconcileAudioMedia(statePayload);
-      else this._audioDirection = normaliseAudioDirection(statePayload.audio_direction);
+    if (statePayload.audio_direction && !this._audioSession.ready) {
+      // Account snapshots may lag the replaced consultation. Once attached,
+      // this audio WebSocket owns both PCM formats and media direction;
+      // its media_update messages also carry hold and resume changes.
+      this._audioDirection = normaliseAudioDirection(statePayload.audio_direction);
     }
     await this._ensureVideo(statePayload);
   }
@@ -2062,11 +2352,11 @@ class VoipStackEngine extends EventTarget {
     if (
       this._ws &&
       this._endpointId === endpointId &&
-      this._callId === callId &&
+      this._callId === callId && this._callGeneration === Number(statePayload?.generation || 0) &&
       this._ws.readyState === WebSocket.OPEN &&
-      this._audioReady
+      this._audioSession.ready
     ) {
-      this._setState("IN_CALL");
+      this._setState(isEstablishedCallState(statePayload.state) ? "IN_CALL" : String(statePayload.state).toUpperCase());
       void this._ensureVideo(statePayload);
       return;
     }
@@ -2079,7 +2369,7 @@ class VoipStackEngine extends EventTarget {
       endpointId,
     )) return;
     if (this._sessionAttachKey !== attachKey) return;
-    this._setState("IN_CALL");
+    this._setState(isEstablishedCallState(statePayload.state) ? "IN_CALL" : String(statePayload.state).toUpperCase());
     // Video is optional and directionally independent from the audio call.
     // In particular, a real browser may leave getUserMedia pending while it
     // asks for camera permission. Never make audio attachment or call control
@@ -2135,10 +2425,8 @@ class VoipStackEngine extends EventTarget {
     ) return;
 
     if (video.active && video.callId === wantedCallId) {
-      await video.setCameraEnabled(
-        Boolean(statePayload?.send_video),
-        wantedEndpoint,
-      );
+      // The existing media socket publishes committed camera choices. A phone
+      // preference snapshot cannot override this call's authenticated contract.
       return;
     }
     if (this._videoAttachPromise && this._videoAttachCallId === wantedCallId) {
@@ -2187,29 +2475,40 @@ class VoipStackEngine extends EventTarget {
     this._stats = { sent: 0, received: 0, tx_dropped: 0, buffered_frames: 0, frames_drop: 0, underruns: 0 };
   }
 
-  async close(_reason = "", preserveAttach = false, preserveConnect = false) {
+  async close(_reason = "", preserveAttach = false, preserveConnect = false, preserveVideo = false) {
     const previousCleanup = this._mediaCleanupPromise;
     let finishCleanup;
     const currentCleanup = new Promise((resolve) => { finishCleanup = resolve; });
     this._mediaCleanupPromise = currentCleanup;
     try {
-      if (!preserveConnect) this._connectGeneration++;
-      this._videoAttachGeneration++;
-      this._videoAttachPromise = null;
-      this._videoAttachCallId = "";
-      this._videoHangupSuspendedKey = "";
+      if (!preserveConnect) {
+        this._connectGeneration++;
+        if (_reason !== "pagehide" || !this.ownsSoftphoneSession(this._callId, this._endpointId)) {
+          this._microphoneMuted = false;
+          this._persistOwnedSoftphoneCalls();
+        }
+      }
+      if (!preserveVideo) {
+        this._videoAttachGeneration++;
+        this._videoAttachPromise = null;
+        this._videoAttachCallId = "";
+        this._videoHangupSuspendedKey = "";
+      }
       if (!preserveAttach) this._sessionAttachKey = "";
       const ws = this._ws;
       this._ws = null;
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
         try { ws.close(); } catch (_) {}
       }
-      this._callId = "";
+      if (!preserveVideo) {
+        this._callId = "";
+        this._callGeneration = 0;
+      }
       // New sessions wait on the page-level cleanup gate and cannot overlap
       // camera/encoder/AudioContext destruction from the previous call.
       const preparedCleanup = preserveConnect ? Promise.resolve() : this._discardPreparedAudio();
       const audioCleanup = this._cleanupAudio("close");
-      const videoCleanup = this._video ? this._video.close() : Promise.resolve();
+      const videoCleanup = !preserveVideo && this._video ? this._video.close() : Promise.resolve();
       await settleWithin(Promise.allSettled([
         previousCleanup || Promise.resolve(),
         audioCleanup,
@@ -2227,59 +2526,17 @@ class VoipStackEngine extends EventTarget {
     if (cleanup) await cleanup.catch(() => {});
   }
 
-  _detachAudioResources() {
-    this._audioSetupGeneration++;
-    this._microphoneSwitchGeneration++;
-    this._outputSwitchGeneration++;
-    this._audioReady = false;
+  async _cleanupAudio(_reason) {
+    const resources = this._audioSession.detach();
     if (this._controlWaiter) {
       window.clearTimeout(this._controlWaiter.timer);
       this._controlWaiter.resolve(null);
       this._controlWaiter = null;
     }
-    return this._takeAudioResources();
-  }
-
-  _takeAudioResources() {
-    this._stopAudioLevel();
-    const resources = {
-      captureNode: this._captureNode,
-      captureSink: this._captureSink,
-      source: this._source,
-      mediaStream: this._mediaStream,
-      playbackNode: this._playbackNode,
-      playbackAnalyser: this._playbackAnalyser,
-      audioContext: this._audioContext,
-    };
-    this._captureNode = null;
-    this._captureSink = null;
-    this._source = null;
-    this._mediaStream = null;
-    this._playbackNode = null;
-    this._playbackAnalyser = null;
-    this._audioContext = null;
-    this._audioFrameBuffer = null;
-    return resources;
-  }
-
-  async _disposeAudioResources(resources = {}) {
-    try { resources.captureNode?.disconnect(); } catch (_) {}
-    try { resources.captureSink?.disconnect(); } catch (_) {}
-    try { resources.source?.disconnect(); } catch (_) {}
-    try { resources.mediaStream?.getTracks?.().forEach((track) => track.stop()); } catch (_) {}
-    try { resources.playbackNode?.disconnect(); } catch (_) {}
-    try { resources.playbackAnalyser?.disconnect(); } catch (_) {}
-    if (resources.audioContext) {
-      await settleWithin(resources.audioContext.close());
-    }
-  }
-
-  async _cleanupAudio(_reason) {
-    const resources = this._detachAudioResources();
     this._mediaDevices.setActive("audioinput", "");
     this._mediaDevices.setActive("audiooutput", "");
     this._forceIdle();
-    await this._disposeAudioResources(resources);
+    await this._audioSession.dispose(resources);
   }
 }
 

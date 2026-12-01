@@ -1,30 +1,22 @@
-"""SIP phone device resolver.
-
-Registry structure is stable enough to cache, but endpoint availability is not:
-phonebook rebuilds must parse the current HA states every time so reconnects
-cannot keep an ESP out of the roster with a stale cached device list.
-"""
+"""Resolve native ESPHome hardware and controls independently of SIP routing."""
 
 from __future__ import annotations
 
-import logging
 from typing import Optional
 
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .core.audio_format import parse_audio_format_list
 from .const import DOMAIN
 from .runtime_data import runtime_data
 
-_LOGGER = logging.getLogger(__name__)
 _ENTITY_ROLE_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("voip_endpoint", ("voip_endpoint",)),
     ("voip_state", ("voip_state",)),
     ("voip_extension", ("voip_extension",)),
     ("voip_transport", ("voip_transport",)),
     ("voip_ring_groups", ("voip_ring_groups",)),
+    ("voip_queues", ("voip_queues",)),
     ("voip_conference_groups", ("voip_conference_groups",)),
     ("voip_conference_ring", ("voip_ring_on_conference",)),
     ("video_send", ("video_send", "send_video")),
@@ -39,11 +31,11 @@ _ENTITY_ROLE_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("call", ("call",)),
 )
 _ENTITY_ROLE_DOMAINS: dict[str, frozenset[str]] = {
-    "voip_endpoint": frozenset({"sensor", "text_sensor"}),
     "voip_state": frozenset({"sensor", "text_sensor"}),
     "voip_extension": frozenset({"text"}),
     "voip_transport": frozenset({"sensor", "text_sensor"}),
     "voip_ring_groups": frozenset({"text"}),
+    "voip_queues": frozenset({"text"}),
     "voip_conference_groups": frozenset({"text"}),
     "voip_conference_ring": frozenset({"switch"}),
     "video_send": frozenset({"switch"}),
@@ -89,319 +81,59 @@ def entity_role(entity: object) -> str:
     return ""
 
 
-def _format_tokens(formats: list) -> list[str]:
-    return [fmt.wire_token() for fmt in formats]
-
-
 def slugify_route_id(raw: str) -> str:
     """Match the slug ESPHome uses for `esphome.{slug}_start_call` services."""
     return "".join(c if c.isalnum() else "_" for c in (raw or "").lower()).strip("_")
 
 
-def _esphome_entry_for_host(hass: HomeAssistant, host: str):
-    for entry in hass.config_entries.async_entries("esphome"):
-        if entry.data.get("host") == host:
-            return entry
-    return None
-
-
-def _valid_port(value: str) -> int | None:
-    try:
-        port = int(value)
-    except (TypeError, ValueError):
-        return None
-    return port if 1 <= port <= 65535 else None
-
-
-def _valid_audio_mode(value: str | None) -> str | None:
-    mode = (value or "full_duplex").strip().lower()
-    if mode in ("full_duplex", "mic_only", "speaker_only"):
-        return mode
-    return None
-
-
-def _parse_bool(value: object) -> bool:
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _sip_video_codec(extras: list[str]) -> str:
-    """Return the compile-time SIP video codec advertised by an ESP endpoint."""
-    for token in extras:
-        key, separator, value = token.partition("=")
-        if separator and key.strip().casefold() == "video":
-            codec = value.strip().casefold()
-            return codec if codec in {"jpeg", "h264"} else ""
-    return ""
-
-
-def _sip_audio_formats(extras: list[str], direction: str) -> list[str]:
-    """Return normalized standard RTP codec capabilities from endpoint extras."""
-    expected_keys = {f"audio_{direction}", "at" if direction == "tx" else "ar"}
-    compact_encodings = {
-        "o": "OPUS",
-        "l": "L16",
-        "h": "L24",
-        "a": "PCMA",
-        "u": "PCMU",
-        "g": "G722",
-    }
-    for token in extras:
-        key, separator, value = token.partition("=")
-        normalized_key = key.strip().casefold()
-        if not separator or normalized_key not in expected_keys:
-            continue
-        out: list[str] = []
-        for raw in value.replace(",", ";").split(";"):
-            parts = [part.strip() for part in raw.split("/")]
-            if len(parts) != 4:
-                continue
-            encoding = compact_encodings.get(parts[0].casefold(), parts[0].upper())
-            if encoding not in {"OPUS", "G722", "PCMA", "PCMU", "L16", "L24"}:
-                continue
-            try:
-                rate, channels, frame_ms = map(int, parts[1:])
-            except ValueError:
-                continue
-            if normalized_key in {"at", "ar"}:
-                rate *= 1000
-            if rate <= 0 or channels not in {1, 2} or frame_ms not in {10, 16, 20, 32}:
-                continue
-            if encoding == "OPUS" and (rate != 48000 or channels != 2):
-                continue
-            out.append(f"{encoding}/{rate}/{channels}/{frame_ms}")
-        return out[:8]
-    return []
-
-
-def _sdp_features(extras: list[str]) -> list[str]:
-    """Return explicitly advertised, versioned SDP extensions."""
-
-    for token in extras:
-        key, separator, value = token.partition("=")
-        normalized_key = key.strip().casefold()
-        if not separator or normalized_key not in {"sdp_features", "sf"}:
-            continue
-        if normalized_key == "sf" and value.strip().casefold() == "d1":
-            return ["directional_audio_v1"]
-        return [
-            feature
-            for feature in (
-                item.strip().casefold() for item in value.split(";")
-            )
-            if feature in {"directional_audio_v1"}
-        ]
-    return []
-
-
-def parse_voip_endpoint(value: str | None) -> dict | None:
-    """Parse the project endpoint standard published by ESP voip_stack.
-
-    Name|host|sip_port|rtp_port|audio_mode|tx_formats|rx_formats|sip_tcp|extension[|extras...]
-
-    Group membership is intentionally not carried in this state payload. ESP
-    devices publish group membership through sibling voip_stack text/switch
-    entities so the endpoint state stays below Home Assistant's state limit.
-    """
-    if not value:
-        return None
-    text = value.strip()
-    if not text or text.lower() in ("unknown", "unavailable"):
-        return None
-    parts = [part.strip() for part in text.split("|")]
-    if len(parts) < 5:
-        return None
-
-    name, host = parts[0], parts[1]
-    if not name or not host:
-        return None
-
-    def parse_formats(first: int) -> tuple[str, list, list] | None:
-        mode = _valid_audio_mode(parts[first] if len(parts) > first else None)
-        if mode is None:
-            _LOGGER.warning("Ignoring voip endpoint with unsupported audio role: %r", text)
-            return None
-        try:
-            tx_formats = parse_audio_format_list(parts[first + 1] if len(parts) > first + 1 else None)
-            rx_formats = parse_audio_format_list(parts[first + 2] if len(parts) > first + 2 else None)
-        except ValueError as err:
-            _LOGGER.warning("Invalid voip endpoint audio formats in %r: %s", text, err)
-            return None
-        return mode, tx_formats, rx_formats
-
-    primary_port = _valid_port(parts[2])
-    secondary_port = _valid_port(parts[3])
-    if primary_port is None or secondary_port is None:
-        return None
-    if len(parts) == 5:
-        _LOGGER.warning("Ignoring voip endpoint using obsolete no-format shape: %r", text)
-        return None
-    if len(parts) < 8:
-        return None
-    parsed_tail = parse_formats(4)
-    if parsed_tail is None:
-        return None
-    mode, tx_formats, rx_formats = parsed_tail
-    transport_token = parts[7].lower()
-    if transport_token not in ("sip_tcp", "sip_udp"):
-        return None
-    sip_transport = "tcp" if transport_token == "sip_tcp" else "udp"
-    extras = parts[9:] if len(parts) > 9 else []
-    sip_audio_tx_formats = _sip_audio_formats(extras, "tx")
-    sip_audio_rx_formats = _sip_audio_formats(extras, "rx")
-    if (not tx_formats and not sip_audio_tx_formats) or (
-        not rx_formats and not sip_audio_rx_formats
-    ):
-        _LOGGER.debug(
-            "VoIP endpoint did not publish SIP audio formats, negotiation will use the HA offer: %r",
-            text,
-        )
-    return {
-        "name": name,
-        "sip_transport": sip_transport,
-        "host": host,
-        "sip_port": primary_port,
-        "rtp_port": secondary_port,
-        "audio_mode": mode,
-        "tx_formats": tx_formats,
-        "rx_formats": rx_formats,
-        "extension": parts[8] if len(parts) >= 9 else "",
-        "extras": extras,
-        "sip_video_codec": _sip_video_codec(extras),
-        "sip_audio_tx_formats": sip_audio_tx_formats,
-        "sip_audio_rx_formats": sip_audio_rx_formats,
-        "sdp_features": _sdp_features(extras),
-    }
-
-
 class VoipDeviceResolver:
-    """Single source of truth for "which VoIP devices exist"."""
+    """Resolve native phone hardware and its existing Home Assistant controls."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
 
-    def route_id_for_host(self, host: str) -> str:
-        """ESPHome node_name slug for `host`, used as ESPHome service prefix."""
-        entry = _esphome_entry_for_host(self.hass, host)
-        if entry is None:
-            # Fallback: hostname (.local) in entry.data["host"] vs IP from
-            # device_registry. Walk device_registry for any device whose
-            # connections include this IP, then walk its config_entries.
-            entry = self._esphome_entry_via_device(host)
-            if entry is None:
-                return ""
-        raw = entry.data.get("device_name") or entry.title or ""
-        return slugify_route_id(raw)
-
-    def sip_uri_user_for_host(self, host: str, device=None) -> str:
-        """Return the stable ESPHome node name used as the SIP URI user."""
-
-        entry = _esphome_entry_for_host(self.hass, host)
-        if entry is None and device is not None:
-            entry_id = str(device.config_entry_id or "")
-            candidate = self.hass.config_entries.async_get_entry(entry_id)
-            if candidate is not None and candidate.domain == "esphome":
-                entry = candidate
-        if entry is None:
-            return ""
-        return str(entry.data.get("device_name") or "").strip()
-
-    def _esphome_entry_via_device(self, host: str):
-        device_registry = dr.async_get(self.hass)
-        for device in device_registry.devices.values():
-            for conn_type, conn_value in device.connections:
-                if conn_value != host:
-                    continue
-                if 'ip' not in conn_type.lower() and conn_type != 'network_ip':
-                    continue
-                entry_id = str(device.config_entry_id or "")
-                entry = self.hass.config_entries.async_get_entry(entry_id)
-                if entry and entry.domain == "esphome":
-                    return entry
-        return None
-
     async def list_devices(self) -> list[dict]:
-        """Return current VoIP devices by parsing live endpoint states."""
+        """Read native phone hardware; DeviceInfo never supplies a SIP route."""
         entity_registry = er.async_get(self.hass)
         device_registry = dr.async_get(self.hass)
-
-        # First pass: device IDs owning an voip_endpoint entity, plus
-        # an entities-by-device bucket for the second pass.
-        voip_device_ids: set[str] = set()
-        entities_by_device: dict[str, list] = {}
+        entry = next((item for item in self.hass.config_entries.async_entries(DOMAIN)
+                      if getattr(item, "source", None) != "ignore"), None)
+        provisioner = getattr(getattr(entry, "runtime_data", None), "phone_provisioning", None)
+        entities_by_device = {}
+        phone_device_ids = set()
         for entity in entity_registry.entities.values():
-            if entity.device_id is None:
-                continue
-            # This resolver is the legacy ESPHome transport inventory.  The
-            # integration also exposes logical browser-phone entities whose
-            # object ids intentionally contain ``voip_endpoint``; treating
-            # those as ESP devices produces a misleading "missing endpoint"
-            # warning and can hide the canonical logical endpoint path.
-            if str(getattr(entity, "platform", "") or "") == DOMAIN:
+            if entity.device_id is None or entity.platform != "esphome":
                 continue
             entities_by_device.setdefault(entity.device_id, []).append(entity)
-            if entity_role(entity) == "voip_endpoint":
-                voip_device_ids.add(entity.device_id)
-
-        out: list[dict] = []
-        for device_id in sorted(voip_device_ids):
+            if entity_role(entity) == "voip_state":
+                phone_device_ids.add(entity.device_id)
+        result = []
+        for device_id in sorted(phone_device_ids):
             device = device_registry.async_get(device_id)
-            if not device:
+            if device is None:
                 continue
-
-            esphome_id = self._device_esphome_id(device)
-            entities = self._collect_entities(entities_by_device.get(device_id, []))
-            endpoint_entity_id = entities.get("voip_endpoint")
-            endpoint_state = self.hass.states.get(endpoint_entity_id) if endpoint_entity_id else None
-            endpoint = parse_voip_endpoint(endpoint_state.state if endpoint_state else None)
-            if endpoint is None:
-                _LOGGER.debug(
-                    "Skipping VoIP device %s: missing/invalid voip_endpoint",
-                    device.name or esphome_id or device_id,
-                )
+            origin = self.hass.config_entries.async_get_entry(str(device.config_entry_id or ""))
+            if origin is None or origin.domain != "esphome":
                 continue
-            route_id = self.route_id_for_host(endpoint["host"])
-            sip_uri_user = self.sip_uri_user_for_host(endpoint["host"], device)
-            if not route_id:
-                route_id = self._route_id_from_device(device)
+            if provisioner is not None and provisioner.is_removed(origin.entry_id, device_id):
+                continue
+            native = getattr(origin, "runtime_data", None)
+            info = getattr(native, "device_info", None)
+            node_name = str(getattr(info, "name", "") or origin.data.get("device_name") or "")
+            route_id = slugify_route_id(node_name) or self._route_id_from_device(device)
+            entities = self._collect_entities(entities_by_device[device_id])
             if route_id:
                 entities["start_call_service"] = f"esphome.{route_id}_start_call"
-            ring_group = self._state_value(entities.get("voip_ring_groups"))
-            conference_group = self._state_value(entities.get("voip_conference_groups"))
-            extension = self._state_value(entities.get("voip_extension")) or endpoint.get("extension") or ""
-            camera_entity_id = entities.get("camera", "")
-            capabilities = {"audio", "dtmf"}
-            if endpoint.get("sip_video_codec"):
-                capabilities.add("video")
-            if camera_entity_id:
-                capabilities.add("camera_preview")
-
-            out.append({
-                "device_id": device_id,
-                "name": endpoint["name"],
-                "sip_uri_user": sip_uri_user,
-                "route_id": route_id,
-                "host": endpoint["host"],
-                "sip_port": endpoint.get("sip_port"),
-                "rtp_port": endpoint.get("rtp_port"),
-                "sip_transport": endpoint.get("sip_transport") or "",
-                "extension": extension,
-                "conference_group": conference_group,
-                "conference_ring": _parse_bool(self._state_value(entities.get("voip_conference_ring"))),
-                "ring_group": ring_group,
-                "audio_mode": endpoint["audio_mode"],
-                "tx_formats": _format_tokens(endpoint["tx_formats"]),
-                "rx_formats": _format_tokens(endpoint["rx_formats"]),
-                "sip_audio_tx_formats": list(endpoint.get("sip_audio_tx_formats") or []),
-                "sip_audio_rx_formats": list(endpoint.get("sip_audio_rx_formats") or []),
-                "sdp_features": list(endpoint.get("sdp_features") or []),
-                "sip_video_codec": endpoint.get("sip_video_codec") or "",
-                "camera_entity_id": camera_entity_id,
-                "capabilities": sorted(capabilities),
-                "esphome_id": esphome_id,
-                "entities": entities,
+            result.append({
+                "device_id": device_id, "origin_entry_id": origin.entry_id,
+                "name": device.name_by_user or device.name or getattr(info, "friendly_name", "") or node_name or "ESPHome phone",
+                "route_id": route_id, "api_host": str(origin.data.get("host") or ""),
+                "esphome_id": self._device_esphome_id(device), "entities": entities,
+                "camera_entity_id": entities.get("camera", ""),
+                "api_available": bool(getattr(native, "available", False)
+                    and getattr(getattr(native, "client", None), "is_connected", False)),
             })
-
-        return out
+        return result
 
     async def resolve_target(self, call: ServiceCall) -> Optional[dict]:
         """Match a service call's target selector to one of our devices."""
@@ -423,6 +155,10 @@ class VoipDeviceResolver:
                         device_ids.add(entry.device_id)
         if not device_ids:
             return None
+        runtime = runtime_data(self.hass)
+        if runtime is not None:
+            device_ids.update(endpoint.device_id for selected in tuple(device_ids)
+                              if (endpoint := runtime.endpoints.by_device_id(selected)) is not None)
         for dev in await self.list_devices():
             if dev["device_id"] in device_ids:
                 return dev
@@ -453,14 +189,6 @@ class VoipDeviceResolver:
             if role and role not in out:
                 out[role] = eid
         return out
-
-    def _state_value(self, entity_id: str | None) -> str:
-        if not entity_id:
-            return ""
-        state = self.hass.states.get(entity_id)
-        if state is None or str(state.state or "").strip().lower() in ("unknown", "unavailable"):
-            return ""
-        return str(state.state or "").strip()
 
 
 def get_resolver(hass: HomeAssistant) -> VoipDeviceResolver:
