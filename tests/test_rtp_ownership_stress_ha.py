@@ -118,7 +118,7 @@ async def test_application_first_rtp_uses_permanent_clock_with_native_eager_task
         assert not audio.transport.is_closing()
     finally:
         await media.stop()
-        await lab.calls.request_termination(call_id, TerminationIntent("test_done"))
+        await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
         peer.close()
 
 
@@ -202,7 +202,7 @@ async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_le
             await resumed.stop()
             await resumed.stop()
             assert runtime.rtp_port_pool["used"] == expected_live
-            await lab.calls.request_termination(call_id, TerminationIntent("test_cycle_complete"))
+            await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_cycle_complete"))
             assert runtime.rtp_port_pool["used"] == baseline
             assert source.stream.rtp_socket.fileno() < 0 and video_stream.rtp_socket.fileno() < 0
             assert tuple(sock.fileno() for sock in baseline_owner._audio_sockets) == baseline_fds
@@ -214,7 +214,7 @@ async def test_105_transfer_park_pickup_video_connection_cycles_preserve_live_le
         for owner in reversed(owners):
             await owner.stop()
         if call_id in lab.calls.sessions:
-            await lab.calls.request_termination(call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_cleanup"))
         baseline_owner.release()
         for peer in peers:
             peer.close()

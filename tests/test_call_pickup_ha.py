@@ -822,7 +822,7 @@ async def test_directed_pickup_of_parking_return_keeps_answered_caller(
             result = await asyncio.wait_for(asyncio.shield(returning), 4)
             assert result.committed_for(session)
             forward.assert_not_called()  # The account's existing fork owns pickup.
-            assert route["future"].result()["endpoint_id"] == "browser-picker"
+            assert route["future"].result().endpoint_id == "browser-picker"
             assert gate.closed and runtime.calls.resource_for(session.call_id, "fork_answer") is None
             assert runtime.calls.get_session(token.call_id, generation=token.generation) is session
             assert set(session.endpoint_claims) == {"transfer_a", "browser-picker"}
@@ -860,7 +860,7 @@ async def test_directed_pickup_of_parking_return_keeps_answered_caller(
         for active in tuple(runtime.calls.sessions.values()):
             if active.live:
                 from custom_components.voip_stack.endpoint_session import TerminationIntent
-                await runtime.calls.request_termination(active.call_id, TerminationIntent("test_cleanup"))
+                await runtime.calls.request_termination(active.call_id, TerminationIntent.from_external("test_cleanup"))
         if browser_task is not None and not browser_task.done():
             browser.force_close()
             browser_task.cancel()
@@ -1599,9 +1599,26 @@ async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_
     ("selected-call", 7, "picker", True, False),
 ])
 def test_browser_pickup_authorization_requires_exact_call_token_and_phone(call_id, generation, endpoint_id, terminal, expected):
+    from types import SimpleNamespace
     from custom_components.voip_stack.call_pickup import PickupClaim
     from custom_components.voip_stack.endpoint_session import CallToken, EndpointCallSession, SessionPhase
+    from custom_components.voip_stack.pickup_destination import BrowserPickupDestination
     session = EndpointCallSession(call_id, generation,
         phase=SessionPhase.TERMINATING if terminal else SessionPhase.RINGING)
     claim = PickupClaim("picker", token=CallToken("selected-call", 7))
+    BrowserPickupDestination(None, SimpleNamespace(endpoint_id="picker")).authorize_claim(claim)
     assert claim.authorizes_browser_answer(session, endpoint_id) is expected
+
+
+@pytest.mark.parametrize("endpoint_id", ["picker", ""])
+def test_sip_pickup_claim_grants_no_browser_answer_authority(endpoint_id):
+    from types import SimpleNamespace
+    from custom_components.voip_stack.call_pickup import PickupClaim
+    from custom_components.voip_stack.endpoint_session import EndpointCallSession, SessionPhase
+    from custom_components.voip_stack.pickup_destination import PickupDestination
+
+    session = EndpointCallSession("native-pickup", 9, phase=SessionPhase.RINGING)
+    claim = PickupClaim("picker", token=session.token)
+    PickupDestination(None, SimpleNamespace(endpoint_id="picker")).authorize_claim(claim)
+    assert not claim.authorizes_browser_answer(session, endpoint_id)
+    assert not claim.authorizes_browser_answer(None, endpoint_id)

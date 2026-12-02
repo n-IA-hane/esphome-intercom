@@ -280,7 +280,7 @@ async def test_native_hardware_automation_and_entity_ids_survive_settings_import
     lab.runtime.sip.claim_endpoint(session.call_id, "Box", role="destination")
     await lab.hass.async_block_till_done()
     assert seen == [{"message": "kept-trigger"}]
-    await lab.runtime.sip.request_termination(session.call_id, TerminationIntent("test_complete"))
+    await lab.runtime.sip.request_termination(session.call_id, TerminationIntent.from_external("test_complete"))
 
 
 async def test_failed_creation_commit_rolls_back_settings_policy_groups_and_native_registries(legacy_pair, monkeypatch):

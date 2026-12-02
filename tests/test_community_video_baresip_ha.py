@@ -1,5 +1,8 @@
 """Independent registered H.264 peers exercise a receive-only video panel route."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from collections import defaultdict
 import json
@@ -108,7 +111,7 @@ async def test_real_h264_peers_keep_audio_during_receive_only_panel_direction_ch
         result["resources_zero"] = result["passed"] = True
     finally:
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         for index, peer in enumerate(registered_phones):
             if peer.proc.poll() is None:
                 await asyncio.to_thread(peer.close)

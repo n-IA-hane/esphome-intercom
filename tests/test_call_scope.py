@@ -73,29 +73,23 @@ def _load_call_scope():
 
 call_scope = _load_call_scope()
 
-
-class _Registry:
-    def __init__(self) -> None:
-        self.sessions: dict[str, SimpleNamespace] = {}
-        self.aliases: dict[str, str] = {}
-        self.pending_routes: dict[str, dict] = {}
-
-    def resolve_session_id(self, call_id: str) -> str:
-        return self.aliases.get(call_id, call_id)
-
-    def control_session(self, call_id: str):
-        return self.sessions.get(self.resolve_session_id(call_id))
-
-    def artifact_items(self, _name: str):
-        return iter(self.pending_routes.items())
-
-
 class CallScopeTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.registry = _Registry()
+        from .voip_phase1_support import _load_intercom_module
+        self.registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime(allow_dark_sessions=True)
+        self.endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
+        self.phone_type = _load_intercom_module("phone_endpoint").PhoneEndpoint
+        self.registry.bind_endpoint_registry(self.endpoints)
 
-    def add(self, call_id: str, **metadata) -> None:
-        self.registry.sessions[call_id] = SimpleNamespace(metadata=metadata)
+    def add(self, call_id: str, *, claimed=(), kind="browser", state="ringing",
+            claim_role="destination", **metadata) -> None:
+        self.registry.upsert(call_id, state=state, owner="router", **metadata)
+        for endpoint_id in claimed:
+            if self.endpoints.get(endpoint_id) is None:
+                self.endpoints.register(self.phone_type(endpoint_id=endpoint_id, name=endpoint_id, kind=kind))
+            self.registry.claim_endpoint(call_id, endpoint_id, role=claim_role)
+            self.registry.observe_leg(call_id, f"browser:{endpoint_id}", role="ha_softphone",
+                endpoint_id=endpoint_id, state=state)
 
     def test_unscoped_call_does_not_invent_a_master_endpoint(self) -> None:
         self.add("legacy")
@@ -107,6 +101,7 @@ class CallScopeTest(unittest.TestCase):
     def test_local_call_is_controllable_by_both_endpoints(self) -> None:
         self.add(
             "local",
+            claimed=("casa", "test"),
             endpoint_id="casa",
             source_endpoint_id="casa",
             dest_endpoint_id="test",
@@ -122,6 +117,7 @@ class CallScopeTest(unittest.TestCase):
     def test_ring_group_exposes_every_ringing_endpoint(self) -> None:
         self.add(
             "group",
+            claimed=("casa", "test"),
             endpoint_id="casa",
             ring_endpoint_ids=("casa", "test", ""),
         )
@@ -131,23 +127,37 @@ class CallScopeTest(unittest.TestCase):
         )
 
     def test_leg_alias_resolves_to_authoritative_session(self) -> None:
-        self.add("session", endpoint_id="test")
-        self.registry.aliases["leg"] = "session"
+        self.add("session", claimed=("test",), endpoint_id="test")
+        self.registry.leg_index["leg"] = "session"
         self.assertEqual(call_scope.call_endpoint_id(self.registry, "leg"), "test")
 
     def test_single_pending_route_is_scoped_and_must_be_unambiguous(self) -> None:
-        self.add("casa-call", endpoint_id="casa")
-        self.add("test-call", endpoint_id="test")
-        self.registry.pending_routes = {"casa-call": {}, "test-call": {}}
+        self.add("casa-call", claimed=("casa",), kind="sip_account", state="in_call",
+            claim_role="source", endpoint_id="casa")
+        self.add("test-call", claimed=("test",), endpoint_id="test")
+        self.registry.set_pending_route("casa-call", {})
+        self.registry.set_pending_route("test-call", {})
         hass = SimpleNamespace(registry=self.registry)
 
         self.assertEqual(
             call_scope.single_pending_route_call_id(hass, "casa"),
             "casa-call",
         )
-        self.add("casa-call-2", endpoint_id="casa")
-        self.registry.pending_routes["casa-call-2"] = {}
+        self.add("casa-call-2", claimed=("casa",), kind="sip_account",
+            claim_role="source", endpoint_id="casa")
+        self.registry.set_pending_route("casa-call-2", {})
         self.assertEqual(call_scope.single_pending_route_call_id(hass, "casa"), "")
+
+    def test_metadata_does_not_grant_control_without_a_claim(self) -> None:
+        self.add("history", endpoint_id="casa", source_endpoint_id="casa",
+            dest_endpoint_id="test", ring_endpoint_ids=("casa", "test"))
+        self.assertFalse(call_scope.call_endpoint_ids(self.registry, "history"))
+
+    def test_released_claim_cannot_be_restored_by_a_still_owned_old_leg(self) -> None:
+        self.add("history", claimed=("casa",), endpoint_id="casa")
+        self.registry.release_endpoint_claim("history", "casa")
+        self.assertIn("browser:casa", self.registry.get_session("history").legs)
+        self.assertFalse(call_scope.call_belongs_to_endpoint(self.registry, "history", "casa"))
 
 
 if __name__ == "__main__":

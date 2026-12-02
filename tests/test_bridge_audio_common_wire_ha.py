@@ -293,7 +293,7 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         audio.close()
 
 

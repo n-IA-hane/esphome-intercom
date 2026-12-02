@@ -42,6 +42,44 @@ endpoint_session = _load_module("endpoint_session")
 
 
 class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_control_handoff_revokes_previous_authority_and_rollback_restores_it(self):
+        session = endpoint_session.EndpointCallSession("control", 1)
+        session.owner = "bridge"
+        original = session.control
+        first_application = types.SimpleNamespace(session=session)
+        with self.assertRaisesRegex(RuntimeError, "publication failed"):
+            with endpoint_session.SessionHandoff(None, session):
+                session.owner = "parking"
+                session.control.bind_application(first_application)
+                failed = session.control
+                self.assertIs(failed.application, first_application)
+                with self.assertRaisesRegex(RuntimeError, "control changed"):
+                    original.require_current()
+                raise RuntimeError("publication failed")
+        self.assertIs(session.control, original)
+        original.require_current()
+        with self.assertRaisesRegex(RuntimeError, "control changed"):
+            failed.require_current()
+
+    async def test_same_application_kind_does_not_reuse_previous_authority(self):
+        session = endpoint_session.EndpointCallSession("control", 1)
+        session.owner = "automation"
+        first, second = (types.SimpleNamespace(session=session) for _ in range(2))
+        session.control.bind_application(first)
+        original = session.control
+        session.control.bind_application(second)
+        self.assertIs(session.control.application, second)
+        with self.assertRaisesRegex(RuntimeError, "control changed"):
+            original.require_application(first)
+
+    async def test_control_cannot_restore_another_call_or_bind_its_application(self):
+        first = endpoint_session.EndpointCallSession("first", 1)
+        second = endpoint_session.EndpointCallSession("second", 1)
+        with self.assertRaisesRegex(RuntimeError, "another call"):
+            first.restore_control(second.control)
+        with self.assertRaisesRegex(RuntimeError, "another call"):
+            first.control.bind_application(types.SimpleNamespace(session=second))
+
     async def test_eager_factory_cannot_run_before_session_owns_task(self):
         session = endpoint_session.EndpointCallSession("eager", 1)
         loop = asyncio.get_running_loop()
@@ -65,7 +103,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         session = endpoint_session.EndpointCallSession("indirect", 1)
         seen = []
         async def helper():
-            session.start_termination(endpoint_session.TerminationIntent("local_hangup"))
+            session.start_termination(endpoint_session.TerminationIntent.from_external("local_hangup"))
             seen.append(session.cleanup_waits_for(asyncio.current_task()))
         async def parent():
             await asyncio.shield(asyncio.create_task(helper()))
@@ -92,10 +130,10 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         )
 
         first = session.start_termination(
-            endpoint_session.TerminationIntent("local_hangup")
+            endpoint_session.TerminationIntent.from_external("local_hangup")
         )
         second = session.start_termination(
-            endpoint_session.TerminationIntent("duplicate")
+            endpoint_session.TerminationIntent.from_external("duplicate")
         )
         self.assertIs(first, second)
         await first
@@ -107,15 +145,15 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_termination_intent_derives_one_public_state_policy(self) -> None:
         self.assertEqual(
-            endpoint_session.TerminationIntent("remote_hangup").public_state,
+            endpoint_session.TerminationIntent.from_external("remote_hangup").public_state,
             "idle",
         )
         self.assertEqual(
-            endpoint_session.TerminationIntent("busy").public_state,
+            endpoint_session.TerminationIntent.from_external("busy").public_state,
             "busy",
         )
         self.assertEqual(
-            endpoint_session.TerminationIntent("protocol_error").public_state,
+            endpoint_session.TerminationIntent.from_external("protocol_error").public_state,
             "transport_unreachable",
         )
 
@@ -131,18 +169,18 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(
             session.claim_termination(
-                endpoint_session.TerminationIntent("remote_hangup")
+                endpoint_session.TerminationIntent.from_external("remote_hangup")
             )
         )
         self.assertFalse(
-            session.claim_termination(endpoint_session.TerminationIntent("duplicate"))
+            session.claim_termination(endpoint_session.TerminationIntent.from_external("duplicate"))
         )
         self.assertIs(session.phase, endpoint_session.SessionPhase.TERMINATING)
         self.assertEqual(session.terminal_reason, "remote_hangup")
         self.assertEqual(events, [])
 
         result = await session.start_termination(
-            endpoint_session.TerminationIntent("duplicate")
+            endpoint_session.TerminationIntent.from_external("duplicate")
         )
 
         self.assertEqual(result.reason, "remote_hangup")
@@ -154,7 +192,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         session.add_resource("blocked", object(), lambda _reason: gate.wait())
 
         cleanup = session.start_termination(
-            endpoint_session.TerminationIntent("cancelled")
+            endpoint_session.TerminationIntent.from_external("cancelled")
         )
 
         self.assertIs(session.phase, endpoint_session.SessionPhase.TERMINATING)
@@ -175,7 +213,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         session.add_resource("blocked", object(), lambda _reason: gate.wait())
 
         cleanup = session.start_termination(
-            endpoint_session.TerminationIntent(
+            endpoint_session.TerminationIntent.from_external(
                 "local_hangup",
                 initiator=endpoint_session.TerminationInitiator.LOCAL_USER,
             )
@@ -212,7 +250,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await session.terminate(
-            endpoint_session.TerminationIntent("remote_hangup")
+            endpoint_session.TerminationIntent.from_external("remote_hangup")
         )
 
         self.assertEqual(
@@ -246,7 +284,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await session.terminate(
-            endpoint_session.TerminationIntent("cancelled")
+            endpoint_session.TerminationIntent.from_external("cancelled")
         )
 
         self.assertEqual(
@@ -275,11 +313,11 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
             )
         )
         first = asyncio.create_task(
-            session.terminate(endpoint_session.TerminationIntent("remote_hangup"))
+            session.terminate(endpoint_session.TerminationIntent.from_external("remote_hangup"))
         )
         await entered.wait()
         second = asyncio.create_task(
-            session.terminate(endpoint_session.TerminationIntent("duplicate"))
+            session.terminate(endpoint_session.TerminationIntent.from_external("duplicate"))
         )
         release.set()
 
@@ -307,7 +345,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
             stage=endpoint_session.CleanupStage.MEDIA,
         )
         waiter = asyncio.create_task(
-            session.terminate(endpoint_session.TerminationIntent("cancelled"))
+            session.terminate(endpoint_session.TerminationIntent.from_external("cancelled"))
         )
         await entered.wait()
         waiter.cancel()
@@ -344,7 +382,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         )
         await started.wait()
 
-        await session.terminate(endpoint_session.TerminationIntent("local_hangup"))
+        await session.terminate(endpoint_session.TerminationIntent.from_external("local_hangup"))
 
         self.assertEqual(events, ["watcher.cancelled", "relay.closed"])
 
@@ -371,7 +409,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await session.terminate(
-            endpoint_session.TerminationIntent("protocol_error")
+            endpoint_session.TerminationIntent.from_external("protocol_error")
         )
 
         self.assertEqual(events, ["broken", "leg"])
@@ -388,7 +426,7 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
         )
 
         result = await session.terminate(
-            endpoint_session.TerminationIntent("remote_hangup")
+            endpoint_session.TerminationIntent.from_external("remote_hangup")
         )
 
         self.assertEqual(events, ["resource:remote_hangup"])
@@ -401,14 +439,14 @@ class EndpointCallSessionTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(
             session.claim_termination(
-                endpoint_session.TerminationIntent("remote_hangup")
+                endpoint_session.TerminationIntent.from_external("remote_hangup")
             )
         )
         transferred = session.release_resource("relay", value=relay)
 
         self.assertIs(transferred.value, relay)
         cleanup = session.start_termination(
-            endpoint_session.TerminationIntent("remote_hangup")
+            endpoint_session.TerminationIntent.from_external("remote_hangup")
         )
         with self.assertRaisesRegex(RuntimeError, "cleanup has started"):
             session.release_resource("relay")

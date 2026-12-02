@@ -63,7 +63,7 @@ async def test_pickup_override_reaches_the_existing_forward_owner(browser_lab, o
         lab.phones[1].answer()
         result = await asyncio.wait_for(task, 3)
         assert result["state"] == "in_call" and result["call_id"] == session.call_id
-        await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+        await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -140,7 +140,7 @@ async def test_browser_announcement_has_the_same_inherit_and_zero_semantics(pagi
     try:
         await asyncio.sleep(.15)
         if override == 0:
-            assert not task.done() and session.live
+            assert not task.done() and session.live, repr(task.exception()) if task.done() else session.state
         else:
             assert task.done()
             with pytest.raises(ServiceValidationError):

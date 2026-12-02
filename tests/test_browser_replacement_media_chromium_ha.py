@@ -1,5 +1,8 @@
 """An answered real Chromium card follows its authenticated SIP Replaces successor."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import json
 import wave
@@ -175,6 +178,6 @@ async def test_real_card_adopts_replaces_successor_with_duplex_pcm_and_reuse(
             if peer.proc.poll() is None:
                 await asyncio.to_thread(peer.command, '/hangupall')
         for session in list(runtime.calls.sessions.values()):
-            await runtime.calls.terminate_call_wait(session.call_id, reason='test_done')
+            await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, 'test_done'))
         await card.close()
         await spectator.close()

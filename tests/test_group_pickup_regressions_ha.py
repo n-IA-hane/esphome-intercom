@@ -1,5 +1,8 @@
 """Real fork/route owners for browser-only group pickup and rollback."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from types import SimpleNamespace
 
@@ -16,8 +19,8 @@ from custom_components.voip_stack.ring_group_fork import (
 )
 from custom_components.voip_stack.call_pickup import _pickup_group_phone
 from custom_components.voip_stack.route_decisions import set_pending_route_decision
+from custom_components.voip_stack.routing_selection import RouteChoice
 from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
-from custom_components.voip_stack.call_projection import observe_phone_leg_projection
 from custom_components.voip_stack.phone_state import phone_states
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
@@ -112,7 +115,7 @@ def prepare_browser_group(runtime):
         runtime.runtime.endpoints.register(endpoint)
         endpoints.append(endpoint)
     session = runtime.calls.upsert(
-        "pickup-group", state="ringing", caller="Caller", callee="Group"
+        "pickup-group", state="ringing", owner="ring_group", caller="Caller", callee="Group"
     )
     route = {
         "future": runtime.hass.loop.create_future(),
@@ -135,14 +138,8 @@ def prepare_browser_group(runtime):
         runtime.calls.claim_endpoint(
             session.call_id, endpoint.endpoint_id, role="group_candidate"
         )
-        observe_phone_leg_projection(
-            runtime.hass,
-            runtime.calls,
-            session,
-            endpoint.endpoint_id,
-            "ringing",
-            leg_id="browser:" + endpoint.endpoint_id,
-        )
+        runtime.calls.observe_leg(session.call_id, "browser:" + endpoint.endpoint_id,
+            role="ha_softphone", endpoint_id=endpoint.endpoint_id, state="ringing")
     return session, route, gate, endpoints
 
 
@@ -211,7 +208,7 @@ async def test_declined_browser_pickup_retries_preserve_canonical_state(trunks):
             "action": "answer_ha",
         },
     )
-    assert route["future"].result()["endpoint_id"] == b.endpoint_id
+    assert route["future"].result().endpoint_id == b.endpoint_id
     fresh = runtime.calls.upsert("next-call", state="ringing")
     assert runtime.calls.claim_endpoint(fresh.call_id, a.endpoint_id)
     assert runtime.runtime.endpoints.get(a.endpoint_id).active_call_id == fresh.call_id
@@ -226,7 +223,7 @@ async def test_declined_browser_pickup_retries_preserve_canonical_state(trunks):
         "cancel",
         "other_winner",
         "new_generation",
-        "projection",
+        "observation",
         "concurrent_member",
     ],
 )
@@ -237,7 +234,6 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
     from custom_components.voip_stack import (
         softphone_commands,
         softphone_answer,
-        call_projection,
     )
     from custom_components.voip_stack.endpoint_session import LegPhase
 
@@ -245,14 +241,8 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
     session, route, gate, (_, b, c) = prepare_browser_group(runtime)
     prior_leg = None
     if existing_leg:
-        observe_phone_leg_projection(
-            runtime.hass,
-            runtime.calls,
-            session,
-            c.endpoint_id,
-            "cancelled",
-            leg_id="browser:" + c.endpoint_id,
-        )
+        runtime.calls.observe_leg(session.call_id, "browser:" + c.endpoint_id,
+            role="ha_softphone", endpoint_id=c.endpoint_id, state="cancelled")
         prior_leg = session.legs["browser:" + c.endpoint_id]
         previous_candidate = BrowserLeg(c.name, c.endpoint_id, c.name, c.device_id)
         gate.browser_legs.append(previous_candidate)
@@ -272,6 +262,8 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
     unsubscribe = runtime.hass.bus.async_listen(
         CALL_EVENT, callback(lambda event: events.append(event.data))
     )
+    committed = []
+    unsubscribe_state = runtime.calls.subscribe_state(committed.append)
     before_members = route["ring_group_endpoint_ids"]
     before_metadata = session.metadata["ring_endpoint_ids"]
     resolve = softphone_commands.async_resolve_browser_call_command
@@ -305,7 +297,7 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
                 )
             )
         if failure == "new_generation":
-            await runtime.calls.terminate_call_wait(session.call_id, reason="cancelled")
+            await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "cancelled"))
             fresh = runtime.calls.upsert(session.call_id, state="ringing")
             runtime.calls.claim_endpoint(fresh.call_id, c.endpoint_id)
         elif failure == "other_winner":
@@ -336,20 +328,16 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
     )
     if failure == "answer":
         monkeypatch.setattr(softphone_answer, "async_answer_browser_call", fail_answer)
-    if failure == "projection":
-        publish = call_projection.publish_phone_projection
-        first = True
+    if failure == "observation":
+        observe = runtime.calls.observe_leg
 
-        def fail_projection(*args, **kwargs):
-            nonlocal first
-            if first:
-                first = False
-                raise ServiceValidationError("injected projection failure")
-            return publish(*args, **kwargs)
+        def fail_observation(call_id, leg_id, **kwargs):
+            result = observe(call_id, leg_id, **kwargs)
+            if leg_id == "browser:" + c.endpoint_id and kwargs.get("state") == "ringing":
+                raise ServiceValidationError("injected participant admission failure")
+            return result
 
-        monkeypatch.setattr(
-            call_projection, "publish_phone_projection", fail_projection
-        )
+        monkeypatch.setattr(runtime.calls, "observe_leg", fail_observation)
     call = ServiceCall(
         runtime.hass,
         "voip_stack",
@@ -362,6 +350,7 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
         await _pickup_group_phone(call, c, session)
     await runtime.hass.async_block_till_done()
     unsubscribe()
+    unsubscribe_state()
     if fresh is not None:
         assert fresh.generation != session.generation
         assert c.endpoint_id in fresh.endpoint_claims
@@ -388,10 +377,16 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
     else:
         assert session.legs["browser:" + c.endpoint_id] is prior_leg
         assert prior_leg.state == "cancelled"
+    departed = [leg for snapshot in committed
+        if snapshot.call_id == session.call_id and snapshot.generation == session.generation
+        and c.endpoint_id not in snapshot.participants
+        for leg in snapshot.legs if leg.endpoint_id == c.endpoint_id]
+    assert departed and departed[-1].state == "cancelled"
+    assert departed[-1].phase == LegPhase.CLOSED.value
     projected = [e for e in events if e.get("endpoint_id") == c.endpoint_id]
-    assert projected and projected[-1]["state"] == (
-        "cancelled" if existing_leg else "idle"
-    )
+    assert projected and projected[-1]["state"] == "cancelled"
+    assert projected[-1]["reason"] == "cancelled"
+    assert all(event.get("event_type") != "answered" for event in projected)
     assert phone_states(runtime.hass)[c.endpoint_id]["state"] == "idle"
     assert session.legs["browser:" + b.endpoint_id].phase is not LegPhase.CLOSED
     assert "ha_context" not in session.metadata
@@ -405,7 +400,7 @@ async def test_browser_candidate_rollback_is_attempt_and_generation_scoped(
                 "action": "answer_ha",
             },
         )
-        assert route["future"].result()["endpoint_id"] == b.endpoint_id
+        assert route["future"].result().endpoint_id == b.endpoint_id
 
 
 @pytest.mark.parametrize("mixed", [False, True])
@@ -471,7 +466,7 @@ async def test_failed_confirmation_keeps_answerers_and_allows_retry(
             assert not ticket.accepted and not commits
             return
         if ending == "source_terminated":
-            await session.terminate(TerminationIntent("cancelled"))
+            await session.terminate(TerminationIntent.from_external("cancelled"))
             result, _ = await asyncio.wait_for(task, 0.2)
             assert (
                 result.outcome.disposition is DialDisposition.CANCELLED and not commits
@@ -656,8 +651,9 @@ async def test_ready_route_control_precedes_answer_after_failed_pickup(
         assert not ticket.committed.done()
         set_pending_route_decision(runtime.hass, {"call_id": session.call_id, "action": action,
             "destination": "Alternate" if action != "cancel" else "", "endpoint_id": "caller"})
-        await until(lambda: bool(decision))
-        assert decision["action"] == action
+        await until(decision.done)
+        assert isinstance(decision.result(), RouteChoice)
+        assert decision.result().action == action
         if ordinary_answers:
             ready.set()
             await until(branch_task.done)
@@ -721,7 +717,7 @@ async def test_prepared_sip_branch_is_owned_during_external_confirmation(ending)
             with pytest.raises(asyncio.CancelledError):
                 await task
         elif ending == "terminate":
-            await session.terminate(TerminationIntent("cancelled"))
+            await session.terminate(TerminationIntent.from_external("cancelled"))
             result = await task
             assert result.outcome.disposition is DialDisposition.CANCELLED
         else:

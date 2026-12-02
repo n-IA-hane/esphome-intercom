@@ -1,6 +1,8 @@
 """Mailbox deposit uses the existing local application and SIP session owners."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from contextvars import copy_context
@@ -14,8 +16,8 @@ from typing import ClassVar
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
+from .call_activity import CallActivityKind
 from .automation_context import current_execution
-from .call_projection import publish_bridge_projection
 from .duration_policy import resolve_service_timeout
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CleanupStage, TerminationIntent
@@ -79,21 +81,21 @@ class VoicemailCall(LocalCallApplication):
             self.detach_capture = self.media.decoder.add_pcm_observer(
                 lambda pcm, fmt: self.writer.offer(pcm, fmt, offset=self.hass.loop.time() - started)
             )
-            publish_bridge_projection(self.hass, self.session, event_type="voicemail_recording", route_kind="voicemail")
+            self.session.record_activity(CallActivityKind.VOICEMAIL_RECORDING)
             try:
                 await asyncio.wait_for(self.writer.failed.wait(), maximum if maximum else None)
             except TimeoutError:
                 pass
-            registry.request_termination(self.session.call_id, TerminationIntent("voicemail_complete", public_state="idle"),
+            registry.request_termination(self.session.call_id, TerminationIntent(TerminalReason.COMPLETED, public_state="idle", detail='voicemail_complete'),
                                          generation=self.session.generation)
         except asyncio.CancelledError:
             if self.session.live:
-                registry.request_termination(self.session.call_id, TerminationIntent("voicemail_cancelled", public_state="idle"),
+                registry.request_termination(self.session.call_id, TerminationIntent(TerminalReason.CANCELLED, public_state="idle", detail='voicemail_cancelled'),
                                              generation=self.session.generation)
             raise
         except Exception:
             _LOGGER.exception("Voicemail application failed call_id=%s", self.session.call_id)
-            registry.request_termination(self.session.call_id, TerminationIntent("voicemail_unavailable", public_state="idle", response_status=503),
+            registry.request_termination(self.session.call_id, TerminationIntent(TerminalReason.UNAVAILABLE, public_state="idle", response_status=503, detail='voicemail_unavailable'),
                                          generation=self.session.generation)
         finally:
             if self.detach_capture is not None:
@@ -169,7 +171,7 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
     """Acquire one current session and attach its mailbox deposit application."""
     registry = call_registry(hass)
     session.ensure_live()
-    owner, revision, generation = session.owner, session.revision, session.generation
+    control, revision, generation = session.control, session.revision, session.generation
     from .voicemail_config import require_voicemail_config
     from .voicemail_menu import VoicemailMenu
 
@@ -186,7 +188,7 @@ async def start_voicemail_application(hass, session, invite, endpoint, local_ip,
     recorded_caller = session.callee if previous is not None and previous.outgoing else session.caller
     claimed = registry.transition(
         session.call_id, owner="voicemail", route_kind="voicemail", callee=label,
-        expected_owner=owner, expected_revision=revision, expected_generation=generation,
+        expected_control=control, expected_revision=revision, expected_generation=generation,
     )
     if claimed is None:
         raise ServiceValidationError("The call changed before voicemail could take control")
@@ -241,7 +243,7 @@ async def route_voicemail_call(runtime, invite, decision, registry, source_endpo
         await start_voicemail_application(runtime.hass, session, invite, mailbox, runtime.local_ip,
                                          mode=mode, caller_endpoint_id=invite.identified_source_endpoint_id)
     except Exception:
-        registry.request_termination(invite.call_id, TerminationIntent("voicemail_unavailable", response_status=503),
+        registry.request_termination(invite.call_id, TerminationIntent(TerminalReason.UNAVAILABLE, response_status=503, detail='voicemail_unavailable'),
                                      generation=session.generation)
         raise
     return SipInviteResult(180, "Ringing", to_tag="", defer_final=True)

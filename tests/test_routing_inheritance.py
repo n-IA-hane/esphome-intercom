@@ -1,5 +1,8 @@
 """Origin and authorization survive the retirement of a related source call."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import importlib
 from pathlib import Path
 import sys
@@ -32,7 +35,7 @@ async def test_child_keeps_source_permissions_after_parent_has_ended(registratio
     runtime = SimpleNamespace(transport_config=config, sip=calls)
     expected = "legacy" if registration_only else "restricted"
     assert policy.call_external_call_denied(runtime, child.call_id) == expected
-    await calls.terminate_call_wait(parent.call_id, reason="remote_hangup")
+    await calls.terminate_call_wait(parent.call_id, intent=legacy_intent_for(calls.terminate_call_wait, "remote_hangup"))
     assert calls.get_session(parent.call_id) is None and child.live
     assert policy.call_external_call_denied(runtime, child.call_id) == expected
     assert child.metadata["origin"] == "trunk"
@@ -52,7 +55,7 @@ async def test_live_parent_policy_changes_remain_effective_after_retirement():
     assert not policy.call_external_call_denied(runtime, child.call_id)
     parent.update_metadata(policy_endpoint_ids=("restricted",))
     assert policy.call_external_call_denied(runtime, child.call_id) == "restricted"
-    await calls.terminate_call_wait(parent.call_id, reason="remote_hangup")
+    await calls.terminate_call_wait(parent.call_id, intent=legacy_intent_for(calls.terminate_call_wait, "remote_hangup"))
     assert policy.call_external_call_denied(runtime, child.call_id) == "restricted"
     runtime.transport_config[policy.EXTERNAL_CALL_BLOCKED_ENDPOINTS] = []
     assert not policy.call_external_call_denied(runtime, child.call_id)
@@ -115,7 +118,7 @@ async def test_policy_resolution_does_not_reenable_control_of_absorbed_consultat
         assert calls.resolve_session_id(consultation.call_id) == original.call_id
         assert calls.control_session(consultation.call_id) is None
         assert policy.call_external_call_denied(runtime, consultation.call_id) == "restricted"
-        await calls.request_termination(consultation.call_id, session_module.TerminationIntent("forwarded"))
+        await calls.request_termination(consultation.call_id, session_module.TerminationIntent.from_external("forwarded"))
         assert calls.get_session(consultation.call_id) is None
         assert calls.control_session(consultation.call_id) is None
         assert policy.call_external_call_denied(runtime, consultation.call_id) == "restricted"

@@ -395,7 +395,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
                 pcm_format=relay_to_local.audio_format)
             return browser.prepared_attachment
         browser.prepare_attachment = prepare_attachment
-        browser.activate_attachment = lambda: None
+        browser.activate_attachment = lambda **_: None
         connection = DirectBrowserConnection(hass, leg, session_call_id=dialog.call_id,
             endpoint_id="browser", active_session=browser)
         sockets = leg.stream.rtp_socket, leg.stream.rtcp_socket
@@ -811,7 +811,7 @@ class SipBridgeTest(unittest.IsolatedAsyncioTestCase):
             if relay is not None:
                 await close_relay(relay)
             for session in tuple(registry.sessions.values()):
-                await session.terminate(TerminationIntent("test_complete"))
+                await session.terminate(TerminationIntent.from_external("test_complete"))
             await ha_server.stop()
             await dest_server.stop()
             dest_transport.close()

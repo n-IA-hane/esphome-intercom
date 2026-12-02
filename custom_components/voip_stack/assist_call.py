@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .call_projection import publish_bridge_projection
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CleanupStage
 from .local_application import LocalCallApplication
@@ -15,12 +14,11 @@ class AssistCall(LocalCallApplication):
     """No-answer keeps the existing conversation, context and RTP consumer."""
 
     owner: ClassVar[str] = "assist"
+    resource_prefix: ClassVar[str] = "assist_application"
     conversation: object = None
 
     async def resume(self):
         self.require_current()
-        publish_bridge_projection(self.hass, self.session, direction="incoming",
-                                  event_type="state_changed", route_kind="assist")
 
     async def release_media_for_forward(self):
         if self.conversation is not None:
@@ -47,6 +45,7 @@ def attach_assist_application(hass, session, invite, media, contact_name, local_
         local_source=registry.resource_for(session.call_id, "browser_source"))
     registry.own_resource(session.call_id, f"assist_application:{session.call_id}", application,
                           application.close, stage=CleanupStage.MEDIA, generation=session.generation)
+    session.control.bind_application(application)
     registry.set_pending_invite(session.call_id, invite)
     if registry.resource_for(session.call_id, "preanswered") is None:
         registry.attach_media(session.call_id, {

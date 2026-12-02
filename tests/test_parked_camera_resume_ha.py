@@ -228,7 +228,18 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
                 await asyncio.sleep(0)
             assert not task.done()
         elif change == 'owner':
-            state.lab.calls.transition(state.call_id, owner='successor', state='in_call')
+            from custom_components.voip_stack.endpoint_session import SessionHandoff
+            from custom_components.voip_stack.media_camera_authorization import request_camera_send
+            session = state.lab.calls.get_session(state.call_id)
+            old_control = session.control
+            with SessionHandoff(state.lab.calls, session):
+                state.lab.calls.transition(state.call_id, owner='successor', state='in_call')
+            successor_control = session.control
+            assert successor_control is not old_control
+            # A fresh explicit consent belongs to the new control. Cleanup of
+            # the suspended operation must not restore its older OFF snapshot.
+            assert request_camera_send(state.lab.hass, session,
+                picker.endpoint_id, True).admitted().apply()
         elif change == 'descriptor':
             state.lab.calls.take_media(state.call_id)
             successor = dict(media)
@@ -251,7 +262,8 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
             with pytest.raises(RuntimeError, match='changed|stale'):
                 await asyncio.wait_for(task, 3)
             if change == 'owner':
-                assert state.lab.calls.get_session(state.call_id).owner == 'successor'
+                assert state.lab.calls.get_session(state.call_id).control is successor_control
+                assert media['camera_send_authorized'] is True
             elif change == 'descriptor':
                 assert state.lab.calls.resource_for(state.call_id, 'softphone_media') is successor
                 assert successor == media
@@ -276,7 +288,7 @@ async def test_pending_camera_choice_cannot_mutate_a_successor_or_escape_cancell
         if change in {'owner', 'descriptor'}:
             from custom_components.voip_stack.endpoint_session import TerminationIntent
             candidate = state.client._prepared_reinvite[1]
-            await state.lab.calls.request_termination(state.call_id, TerminationIntent('superseded_generation'))
+            await state.lab.calls.request_termination(state.call_id, TerminationIntent.from_external('superseded_generation'))
             await wait_until(lambda: not state.lab.calls.sessions)
             assert state.client.dialog is None
             assert state.client.prepared_reinvite_identity(candidate) is None
@@ -517,9 +529,15 @@ async def test_committed_parking_rejects_old_browser_camera_before_browser_relea
     from custom_components.voip_stack.owned_sip_source import OwnedSipSource
     state = source_call
     picker = await configured_picker(state)
+    await verify_pcm_only(state)
+    identity = audio_identity(state)
+    session = state.lab.calls.get_session(state.call_id)
+    token = session.token
     installed, release = asyncio.Event(), asyncio.Event()
+    retiring = []
     native_retire = OwnedSipSource._retire_browser_connection
     async def pause(source):
+        retiring.append(source)
         installed.set()
         await release.wait()
         return await native_retire(source)
@@ -528,19 +546,47 @@ async def test_committed_parking_rejects_old_browser_camera_before_browser_relea
         'device_id': picker.device_id}, blocking=True, return_response=True))
     try:
         await asyncio.wait_for(installed.wait(), 3)
-        source = state.lab.calls.resource_for(state.call_id, 'owned_sip_source')
-        assert source.adopted and source.successor is not None
+        assert not park.done()
+        source = retiring[0]
+        assert source.adopted and source.successor is None
+        assert state.lab.calls.resource_for(state.call_id, 'owned_sip_source') is None
         application = state.lab.calls.resource_for(state.call_id, 'parking')
-        assert application is not None and application.media is source.successor
+        assert application is not None and session.control.application is application
+        assert state.lab.calls.resource_for(state.call_id, 'relay') is application.media
         assert application.media.video_hold.current
-        assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['state'] == 'in_call'
+        hold = application.media.video_hold
+        assert picker.endpoint_id not in session.endpoint_claims
+        assert not state.lab.runtime.endpoints.require(picker.endpoint_id).active_call_id
+        assert _ha_softphone_store(state.lab.hass, picker.endpoint_id)['state'] == 'idle'
         before = len(state.peer.events)
         await state.lab.hass.services.async_call('voip_stack', 'set_send_video', {
             'device_id': picker.device_id, 'send_video': False}, blocking=True)
         assert len(state.peer.events) == before
         assert state.client._prepared_reinvite is None
+        assert application.media.video_hold is hold and hold.current
+        assert audio_identity(state) == identity and not identity[-1].released
+        # An idle card may change its next-call preference, but its stale
+        # camera command must leave the parked caller and accepted media live.
+        from custom_components.voip_stack.core.audio_format import AudioFormat
+        while not state.peer.phone.audio.empty():
+            state.peer.phone.audio.get_nowait()
+        async def frames():
+            for _ in range(8):
+                yield struct.pack('<960h', *([4312] * 960))
+        await application.media.play_pcm_stream(frames(), source_format=AudioFormat(48000, frame_ms=20))
+        async with asyncio.timeout(2):
+            while True:
+                packet = rtp.parse_packet((await state.peer.phone.audio.get())[0])
+                values = struct.unpack(f'!{len(packet.payload) // 2}h', packet.payload)
+                if values and abs(sum(values) / len(values) - 4312) < 20:
+                    break
+        assert session.live and session.token == token and not park.done()
         release.set()
         assert (await asyncio.wait_for(park, 3))['slot'] == '701'
+        assert audio_identity(state) == identity and hold.current
+        await pickup(state, picker)
+        await verify_resumed_browser_media(state, picker, receive_video=state.peer.direction == 'sendrecv')
+        assert session.live and session.token == token and audio_identity(state) == identity
     finally:
         release.set()
         await asyncio.gather(park, return_exceptions=True)

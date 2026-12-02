@@ -202,9 +202,9 @@ async def _sip_pcm(lab, caller, second, audio):
         returned = rtp.parse_packet(await lab.hass.loop.sock_recv(audio, 4096))
         assert set(struct.unpack("!320h", returned.payload)) == {3100}
 
-async def _source(lab):
+async def _source(lab, username="local-origin"):
     """Open an independent authenticated SIP account outside the trunk ACL."""
-    account = SipAccount("local-origin", "Source", "fixture-source-password")
+    account = SipAccount(username, "Source", "fixture-source-password")
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=account.username, username=account.username,
         name="Source", kind=EndpointKind.SIP_ACCOUNT, availability="available"))
     lab.roster.append(RosterEntry(account.username, address="127.0.0.2", metadata={"endpoint_id": account.username}))

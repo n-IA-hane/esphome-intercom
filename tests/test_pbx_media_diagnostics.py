@@ -176,7 +176,7 @@ async def test_native_sensor_tracks_both_directions_packets_and_cleanup(hass, ph
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id).attributes["calls"][0]["audio_tx"] == "inactive"
         assert hass.states.get(first.entity_id).attributes["calls"][0]["audio_rx"] == "resampled"
-        await phones.calls.request_termination(session.call_id, TerminationIntent("done"))
+        await phones.calls.request_termination(session.call_id, TerminationIntent.from_external("done"))
         await hass.async_block_till_done()
         assert hass.states.get(first.entity_id).state == "idle"
         assert hass.states.get(first.entity_id).attributes["calls"] == []
@@ -201,8 +201,8 @@ async def test_multiple_calls_stay_distinct_and_unsupported_adapters_stay_unknow
     assert state == "mixed"
     assert {item["call_id"] for item in attributes["calls"]} == {one.call_id, two.call_id}
     assert attributes["call_count"] == 2
-    await phones.calls.request_termination(one.call_id, TerminationIntent("done"))
-    await phones.calls.request_termination(two.call_id, TerminationIntent("done"))
+    await phones.calls.request_termination(one.call_id, TerminationIntent.from_external("done"))
+    await phones.calls.request_termination(two.call_id, TerminationIntent.from_external("done"))
     browser = attach(phones, relay(), "browser", source_role="ha_softphone")
     state, attributes = diagnostics.account_media_processing(phones.runtime, "office", phone_states(hass)["office"]["calls"])
     assert state == "unknown"
@@ -222,7 +222,7 @@ async def test_relay_handoff_rejects_old_processing_callback(hass, phones):
     active = media.on_media_processing_changed
     try:
         assert active is not retired
-        await phones.calls.request_termination(first.call_id, TerminationIntent("replaced"))
+        await phones.calls.request_termination(first.call_id, TerminationIntent.from_external("replaced"))
         media.left_to_right_clock.observe_format(media.left.inbound_rtp_format)
         media.right_to_left_clock.observe_format(media.right.inbound_rtp_format)
         retired()

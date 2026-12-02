@@ -347,6 +347,8 @@ async def test_camera_preference_keeps_real_pcm_owner_and_packets(
     local, control = bind_media_pair()
     owner = camera.runtime.sip.upsert("camera-call", owner="ha_softphone", state="in_call", endpoint_id="kitchen")
     camera.runtime.sip.claim_endpoint(owner.call_id, "kitchen", role="source")
+    camera.runtime.sip.observe_leg(owner.call_id, "browser:kitchen", role="ha_softphone",
+                                  endpoint_id="kitchen", state="in_call")
     session = view._SoftphoneMediaSession(
         call_id="camera-call",
         local_rtp_port=local.getsockname()[1],

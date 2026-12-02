@@ -11,18 +11,23 @@ from .endpoint_lifecycle import call_registry
 
 def application_owns_browser_answer(session) -> bool:
     """A local application has already claimed this session's inbound answer."""
-    return session is not None and session.owner in {"automation", "assist", "voicemail"}
+    return session is not None and session.control.application is not None
+
+
+def live_browser_sessions(registry, endpoint_id):
+    """Return current claimed browser participants, without consulting HA views."""
+    return tuple(session for session in registry.sessions.values()
+        if session.live and endpoint_id in session.endpoint_claims
+        and session.browser_participant(endpoint_id) is not None)
 
 
 def has_ringing_destination(session, endpoint_id: str = "") -> bool:
     """A retained answered caller can have a different leg still ringing."""
+    if not session.live:
+        return False
     if session.state in {"ringing", "remote_ringing"}:
         return True
-    return session.owner == "router" and any(
-        leg.role == "callee" and leg.state in {"ringing", "remote_ringing"}
-        and (not endpoint_id or leg.endpoint_id == endpoint_id)
-        for leg in session.legs.values()
-    )
+    return bool(session.control.ringing_participants(endpoint_id))
 
 
 def pending_routes(hass: HomeAssistant) -> dict:
@@ -43,35 +48,17 @@ def take_pending_route(hass: HomeAssistant, call_id: str) -> dict | None:
 def call_endpoint_id(registry, call_id: str) -> str:
     """Return the primary browser endpoint owning a logical call."""
     session = registry.control_session(call_id)
-    return str(
+    primary = str(
         ((session.metadata if session is not None else {}) or {}).get("endpoint_id")
         or ""
     ).strip()
+    return primary if primary in call_endpoint_ids(registry, call_id) else ""
 
 
 def call_endpoint_ids(registry, call_id: str) -> frozenset[str]:
-    """Return every logical phone participating in one call.
-
-    Ordinary SIP calls retain the singular ``endpoint_id``. Local browser
-    calls and ring groups add the participating endpoint identities so every
-    legitimate leg can control and attach media to the same logical call.
-    """
+    """Return the live phones claimed by the call, excluding historical labels."""
     session = registry.control_session(call_id)
-    metadata = (session.metadata if session is not None else {}) or {}
-    endpoint_ids = {
-        str(metadata.get(key) or "").strip()
-        for key in (
-            "endpoint_id",
-            "source_endpoint_id",
-            "dest_endpoint_id",
-            "target_endpoint_id",
-        )
-    }
-    endpoint_ids.update(
-        str(value or "").strip() for value in (metadata.get("ring_endpoint_ids") or ())
-    )
-    endpoint_ids.discard("")
-    return frozenset(endpoint_ids)
+    return frozenset(session.endpoint_claims) if session is not None and session.live else frozenset()
 
 
 def call_belongs_to_endpoint(registry, call_id: str, endpoint_id: str) -> bool:

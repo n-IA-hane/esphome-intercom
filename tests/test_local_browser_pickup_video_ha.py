@@ -259,7 +259,7 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
         video_socket.close()
         audio_socket.close()
         if call_id and lab.calls.get_session(call_id):
-            await lab.calls.request_termination(call_id, TerminationIntent('test_done'))
+            await lab.calls.request_termination(call_id, TerminationIntent.from_external('test_done'))
         try:
             await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 3)
         finally:
@@ -274,20 +274,38 @@ async def test_ringing_local_browser_camera_reaches_jpeg_picker(
 
 
 @pytest.mark.parametrize('invalid_owner', ['stale_generation', 'ended', 'different_owner'])
-def test_losing_pickup_does_not_adopt_stale_or_changed_owner(invalid_owner):
+async def test_losing_pickup_does_not_adopt_stale_or_changed_owner(hass, lab, monkeypatch, invalid_owner):
     from unittest.mock import Mock
-    from custom_components.voip_stack.local_softphone_runtime import PendingLocalSource, LocalCallState
+    from custom_components.voip_stack.local_softphone_runtime import (
+        PendingLocalSource, async_setup_local_softphone_bridge, start_local_softphone_call,
+    )
+    from custom_components.voip_stack.call_control import CallControl
+    from custom_components.voip_stack.endpoint_session import SessionHandoff
 
-    session = SimpleNamespace(call_id='original', generation=7, live=True, owner='local_bridge', state='in_call')
-    if invalid_owner == 'ended':
-        session.live = False
-    if invalid_owner == 'different_owner':
-        session.owner = 'bridge'
-    registry = SimpleNamespace(get_session=Mock(return_value=None if invalid_owner == 'stale_generation' else session),
-                               claim_endpoint=Mock())
-    current = SimpleNamespace(caller_state=LocalCallState.IN_CALL, callee_state=LocalCallState.IN_CALL)
-    source = SimpleNamespace(outgoing=False, committed=False, registry=registry,
-        token=SimpleNamespace(call_id='original', generation=7), bridge=SimpleNamespace(get_call=lambda _: current))
-    PendingLocalSource.preserve_answered_local_claims(source)
-    registry.get_session.assert_called_once_with('original', generation=7)
-    registry.claim_endpoint.assert_not_called()
+    for endpoint in ('source', 'receiver'):
+        lab.runtime.endpoints.register(PhoneEndpoint(endpoint, endpoint, 'browser', availability='available'))
+    bridge = async_setup_local_softphone_bridge(hass)
+    ringing = start_local_softphone_call(hass, 'source', 'receiver', call_id='original')
+    source = PendingLocalSource(hass, ringing, '127.0.0.1', int(lab.runtime.transport_config['sip_port']))
+    bridge.answer(ringing.call_id, 'receiver', 'answering-document')
+    session = lab.calls.get_session(ringing.call_id)
+    token = session.token
+    if invalid_owner in {'stale_generation', 'ended'}:
+        await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
+        if invalid_owner == 'stale_generation':
+            successor = start_local_softphone_call(hass, 'source', 'receiver', call_id='original')
+            assert lab.calls.get_session(successor.call_id).generation != token.generation
+    else:
+        with SessionHandoff(lab.calls, session):
+            bridge.detach_established(session.call_id, 'source')
+            lab.calls.transition(session.call_id, control=CallControl(session, session.owner))
+        assert session.control is not source.original_control
+        assert bridge.get_call(session.call_id) is None
+    claims = lab.calls.endpoint_claims_snapshot()
+    endpoint_calls = {item.endpoint_id: item.active_call_id for item in lab.runtime.endpoints.endpoints}
+    adopt = Mock(wraps=lab.calls.claim_endpoint)
+    monkeypatch.setattr(lab.calls, 'claim_endpoint', adopt)
+    source.preserve_answered_local_claims()
+    adopt.assert_not_called()
+    assert lab.calls.endpoint_claims_snapshot() == claims
+    assert {item.endpoint_id: item.active_call_id for item in lab.runtime.endpoints.endpoints} == endpoint_calls

@@ -46,20 +46,20 @@ async def test_overlapping_camera_choices_commit_and_leave_dialog_reusable(hass,
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
-@pytest.mark.parametrize("change", ["hangup", "replacement", "generation", "cancel"])
+@pytest.mark.parametrize("change", ["participant_departure", "replacement", "generation", "cancel"])
 async def test_queued_camera_choice_cannot_mutate_a_stale_or_cancelled_owner(hass, socket_enabled, monkeypatch, change):
     from custom_components.voip_stack.endpoint_session import EndpointCallSession
 
     async with camera_context(hass, monkeypatch) as lab:
         lock = lab.session.video_intent_lock
         snapshot = owner_snapshot(lab)
-        generation, state = lab.session.generation, lab.store["state"]
+        generation = lab.session.generation
         await lock.acquire()
         task = asyncio.create_task(lab.choose(False))
         try:
             await asyncio.sleep(0)
-            if change == "hangup":
-                lab.store["state"] = "idle"
+            if change == "participant_departure":
+                assert lab.registry.release_endpoint_claim(lab.call_id, "phone")
             elif change == "replacement":
                 lab.registry.sessions[lab.call_id] = EndpointCallSession(lab.call_id, generation + 1)
             elif change == "generation":
@@ -79,7 +79,6 @@ async def test_queued_camera_choice_cannot_mutate_a_stale_or_cancelled_owner(has
         finally:
             lab.registry.sessions[lab.call_id] = lab.session
             lab.session.generation = generation
-            lab.store["state"] = state
             if lock.locked():
                 lock.release()
             if not task.done():

@@ -81,6 +81,38 @@ async def duplex(lab, socket):
         "account-call", "office", lab.peer.token), 1) == pcm
 
 
+async def test_local_websocket_dtmf_keeps_current_parties_when_card_render_is_stale(media_account):
+    from homeassistant.core import callback
+    from custom_components.voip_stack.const import SIP_DTMF_EVENT
+
+    lab = media_account
+    received = lab.hass.loop.create_future()
+
+    @callback
+    def observe(event):
+        if not received.done():
+            received.set_result(event.data)
+
+    detach = lab.hass.bus.async_listen(SIP_DTMF_EVENT, observe)
+    socket = await lab.client.ws_connect("/audio" + lab.query)
+    try:
+        assert (await socket.receive_json())["state"] == "in_call"
+        caller, callee = lab.call.caller, lab.call.callee
+        assert caller and callee
+        lab.phones.runtime.softphones.setdefault("kitchen", {}).update(
+            caller="Stale caller", callee="Stale callee")
+        await socket.send_json({"type": "dtmf", "digit": "5"})
+        event = await asyncio.wait_for(received, 1)
+        assert event["call_id"] == lab.call.call_id
+        assert (event["caller"], event["callee"]) == (caller, callee)
+        assert event["source"] == callee and event["source_leg"] == "callee"
+        assert event["digit"] == "5" and event["transport"] == "websocket"
+        await duplex(lab, socket)
+    finally:
+        detach()
+        await socket.close()
+
+
 @pytest.mark.parametrize("policy", ["read", "control"])
 async def test_new_media_attachment_requires_current_account_control(media_account, policy):
     lab = media_account
@@ -126,7 +158,8 @@ async def test_account_remapped_while_controller_lock_is_held_cannot_be_claimed(
 
 
 @pytest.mark.parametrize("phase", ["claim", "upgrade"])
-async def test_revocation_during_media_setup_cannot_start_the_PCM_loop(media_account, monkeypatch, phase):
+@pytest.mark.parametrize("revocation", ["permission", "participant"])
+async def test_revocation_during_media_setup_cannot_start_the_PCM_loop(media_account, monkeypatch, phase, revocation):
     from custom_components.voip_stack import audio_ws_view, media_ws_session
 
     lab = media_account
@@ -160,8 +193,13 @@ async def test_revocation_during_media_setup_cannot_start_the_PCM_loop(media_acc
     try:
         await asyncio.wait_for(entered.wait(), 1)
         owner = lab.phones.runtime.media.owners_for("audio").get("kitchen|account-call")
-        lab.allowed.remove("sensor.kitchen_access")
-        lab.hass.bus.async_fire(EVENT_USER_UPDATED, {"user_id": lab.user.id})
+        if revocation == "permission":
+            lab.allowed.remove("sensor.kitchen_access")
+            lab.hass.bus.async_fire(EVENT_USER_UPDATED, {"user_id": lab.user.id})
+        else:
+            # The call and connection remain live while the leaving leg's
+            # asynchronous retirement runs; only this participation is revoked.
+            lab.phones.calls.release_endpoint_claim(lab.call.call_id, "kitchen")
         await lab.hass.async_block_till_done()
         proceed.set()
         try:

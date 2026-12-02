@@ -87,7 +87,7 @@ async def test_public_transfer_service_defers_logical_offline_and_builtin_target
         assert lab.runtime.endpoints.get(offline.endpoint_id) == offline, "REFER must not execute or rewrite PhonePolicy"
         assert lab.calls.component("parking") is None, "Target classification must not create a parking application"
     finally:
-        await lab.calls.request_termination(call_id, TerminationIntent("test_done"))
+        await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
     assert_call_resources_released(lab)
 
 
@@ -190,7 +190,7 @@ async def test_public_transfer_to_local_application_addresses_pbx_on_real_sip_pe
         assert references[0].user == (extension or identity)
         assert lab.calls.get_session(call_id).live, "Rejected REFER must retain the original conversation"
     finally:
-        await lab.calls.request_termination(call_id, TerminationIntent("test_done"))
+        await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
         if queue_manager is not None:
             await queue_manager.close()
             lab.runtime.queues = None
@@ -454,7 +454,8 @@ def test_transfer_uses_address_contact_route_not_current_peer(destination):
 def test_attended_transfer_addresses_the_known_gruu_instance():
     consultation = _established("consult", "remote", "desk")
     consultation.dialog.remote_target_uri = "sip:desk@pbx.example;gr=instance-a"
-    target = call_transfer._attended_target(consultation)
+    from custom_components.voip_stack.sip_leg_control import attended_target
+    target = attended_target(consultation)
     assert target.uri == "sip:desk@pbx.example;gr=instance-a"
     assert target.replaces.call_id == "consult"
 

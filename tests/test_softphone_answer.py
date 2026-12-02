@@ -52,25 +52,6 @@ def softphone_answer(monkeypatch):
         },
         "config": {"transport_config": Mock(return_value={"video_camera_send": True})},
         "const": {"CONF_VIDEO_CAMERA_SEND": "video_camera_send", "DOMAIN": "voip_stack"},
-        "fsm": {
-            "CallState": SimpleNamespace(
-                IN_CALL=SimpleNamespace(value="in_call"),
-                CANCELLED=SimpleNamespace(value="cancelled"),
-            ),
-            "TerminalReason": SimpleNamespace(
-                PROTOCOL_ERROR=SimpleNamespace(value="protocol_error")
-            ),
-        },
-        "endpoint_session": {
-            "TerminationIntent": type(
-                "TerminationIntent",
-                (),
-                {
-                    "__init__": lambda self, reason: setattr(self, "reason", reason),
-                    "bye": classmethod(lambda cls, reason: cls(reason)),
-                },
-            ),
-        },
         "endpoint_termination": {
             "EndpointTerminationHandler": lambda _hass: SimpleNamespace(
                 terminate=AsyncMock(return_value=True)

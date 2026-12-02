@@ -14,11 +14,15 @@ from .endpoint_session import (
     CallToken,
     CleanupStage,
     EndpointCallSession,
+    LegKind,
     LegPhase,
+    SipTerminationDisposition,
+    TerminationInitiator,
     SessionPhase,
     TerminationIntent,
 )
 from .runtime_data import require_runtime_data, runtime_data
+from .fsm import TerminalReason
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,36 +38,37 @@ class CallProjectionEvent:
 
 
 _RESERVED_FIELDS = {"state", "sip_state", "call_id", "caller", "callee", "endpoint_id"}
-_TERMINAL_PHONE_PROJECTIONS = "terminal_phone_projections"
-_BRIDGE_PRESENTATION = "bridge_presentation"
 _LOGGER = logging.getLogger(__name__)
 
 
-class CallStatePublisher:
-    """Deliver committed state through the existing HA projection adapters.
+def _state_change_only(previous, current):
+    """Keep the hold occurrence, but do not answer an established call again."""
+    return previous == current or previous == "held" and current == "in_call"
 
-    A single loop callback per live generation lets the operation attach its
-    presentation details synchronously. Missing explicit projections are filled
-    from the committed state, never by changing the call to match a card.
+
+class CallStatePublisher:
+    """The sole adapter from committed session facts to HA call views.
+
+    The registry batches each operation before publishing its committed
+    inventory. Deliver it at that boundary: a fast 180 followed by 200 in the
+    same event-loop turn must retain both ordered observations. No feature
+    chooses a view, pushes state, or acknowledges a delivery on its own.
     """
 
     def __init__(self, hass, registry):
         self.hass = hass
         self.registry = registry
-        self.pending = {}
         self.delivered = {}
+        self.activities = {}
         self.unsubscribe = registry.subscribe_state(self.changed)
 
     def changed(self, snapshot):
         token = (snapshot.call_id, snapshot.generation)
         if snapshot.phase == SessionPhase.TERMINATED.value:
-            handle = self.pending.pop(token, None)
-            if handle is not None:
-                handle.cancel()
             self.delivered.pop(token, None)
+            self.activities.pop(token, None)
             return
-        if token not in self.pending:
-            self.pending[token] = self.hass.loop.call_soon(self.flush, token)
+        self.flush(token)
 
     def acknowledge(self, session, scope, endpoint_id=""):
         if session.committed_state is not None and session.live:
@@ -71,95 +76,100 @@ class CallStatePublisher:
             self.delivered.setdefault(token, {})[(scope, endpoint_id)] = session.committed_state
 
     def flush(self, token):
-        self.pending.pop(token, None)
+        from .call_activity import CallActivityKind
+        from .call_presentation import activity_details, browser_leg, projection_details
+
         session = self.registry.get_session(token[0], generation=token[1])
         if session is None or not session.live or session.committed_state is None:
             self.delivered.pop(token, None)
+            self.activities.pop(token, None)
             return
         snapshot = session.committed_state
-        if not session.owner or session.metadata.get("event_only"):
+        if session.phase is SessionPhase.NEW or session.metadata.get("event_only"):
             return
         runtime = require_runtime_data(self.hass)
         deliveries = self.delivered.setdefault(token, {})
+        consumed = self.activities.setdefault(token, set())
+        activities = tuple(item for item in snapshot.activities
+                           if item.sequence not in consumed)
         endpoint_ids = set(snapshot.participants)
         endpoint_ids.update(leg.endpoint_id for leg in snapshot.legs if leg.endpoint_id)
         endpoint_ids.update(endpoint for scope, endpoint in deliveries if scope == "phone")
-        for endpoint_id in endpoint_ids:
+        projected_phone = False
+        for endpoint_id in sorted(endpoint_ids):
             endpoint = runtime.endpoints.get(endpoint_id)
             if endpoint is None or not endpoint.supports_ha_client:
                 continue
-            if ("phone", endpoint_id) not in deliveries and not endpoint.kind.is_softphone and not any(
-                leg.endpoint_id == endpoint_id and leg.role == "ha_softphone"
-                and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
-                for leg in session.legs.values()
-            ):
-                # Native SIP accounts are projected by PhoneStateObserver.
-                # A prior HA delivery still needs its final release projection.
+            leg = browser_leg(session, endpoint_id)
+            if (("phone", endpoint_id) not in deliveries and not endpoint.kind.is_softphone
+                    and leg is None):
                 continue
-            if deliveries.get(("phone", endpoint_id)) == snapshot:
+            previous = deliveries.get(("phone", endpoint_id))
+            if previous == snapshot:
                 continue
-            if endpoint.active_call_id and endpoint.active_call_id != session.call_id:
+            if endpoint.active_call_id and self.registry.resolve_session_id(endpoint.active_call_id) != session.call_id:
                 continue
-            leg_id = f"browser:{endpoint_id}"
-            leg = session.legs.get(leg_id)
+            details = projection_details(runtime, session, endpoint_id)
+            participant_activities = [item for item in activities if item.endpoint_id == endpoint_id]
+            if participant_activities:
+                details.update(activity_details(participant_activities[-1]))
+                # Native HA actions can run eagerly inside event delivery and
+                # commit another state before this projection returns. Reserve
+                # each occurrence before calling those external observers.
+                consumed.update(item.sequence for item in participant_activities)
             if endpoint_id not in session.endpoint_claims:
-                store = runtime.softphones.get(endpoint_id, {})
-                if store.get("call_id") == session.call_id:
-                    publish_phone_departure(self.hass, session, endpoint_id)
+                if ((previous is not None and endpoint_id in previous.participants)
+                        or participant_activities):
+                    publish_phone_departure(self.hass, session, endpoint_id, **details)
+                deliveries[("phone", endpoint_id)] = snapshot
                 continue
-            if leg is not None and leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}:
-                continue
-            source = endpoint_id == session.metadata.get("source_endpoint_id")
-            publish_phone_projection(
-                self.hass, session, endpoint_id,
-                leg_id=leg_id if leg is not None else "",
-                direction="outgoing" if source else "incoming",
-                peer_name=counterpart_display(
-                    session.metadata.get("connected_party") if source else session.caller,
-                    fallback=session.callee if source else session.caller,
-                    endpoint=runtime.endpoints.get(str(session.metadata.get(
-                        "dest_endpoint_id" if source else "source_endpoint_id") or session.metadata.get("target_endpoint_id") or "")),
-                    directory=runtime.directory,
-                    updated=bool(source and session.metadata.get("connected_uri")),
-                    display_name=session.metadata.get("connected_display_name" if source else "caller_name", ""),
-                ),
-                event_type="state_changed",
-            )
-        presentation = session.metadata.get(_BRIDGE_PRESENTATION)
-        described = (isinstance(presentation, dict) and presentation.get("context") == (
-            snapshot.owner, snapshot.state, snapshot.callee, snapshot.route_kind))
-        if described and deliveries.get((_BRIDGE_PRESENTATION, "")) != presentation:
-            publish_bridge_projection(self.hass, session,
-                **{**presentation["details"], "route_kind": snapshot.route_kind})
-            deliveries[(_BRIDGE_PRESENTATION, "")] = presentation
-        elif snapshot not in deliveries.values():
-            publish_bridge_projection(self.hass, session, route_kind=session.route_kind,
-                                      event_type="state_changed")
+            # A terminal leg can belong to a live fork or a continuing call.
+            # Its own outcome releases the view; it never terminates the session.
+            if previous is not None and not participant_activities:
+                old_leg = next((item for item in previous.legs
+                                if leg is not None and item.leg_id == leg.leg_id), None)
+                previous_state = old_leg.state if old_leg is not None else previous.state
+                current_state = leg.state if leg is not None else snapshot.state
+                if _state_change_only(previous_state, current_state):
+                    details["event_type"] = "state_changed"
+            projected_phone = publish_phone_projection(self.hass, session, endpoint_id,
+                leg_id=leg.leg_id if leg is not None else "", **details) or projected_phone
+        aggregate = projection_details(runtime, session)
+        occurrences = [item for item in activities
+                       if item.kind is not CallActivityKind.PARTICIPANT_RELEASED]
+        if occurrences:
+            for activity in occurrences:
+                if activity.sequence in consumed:
+                    continue
+                consumed.add(activity.sequence)
+                publish_bridge_projection(self.hass, session, **(aggregate | activity_details(activity)))
+        elif (not projected_phone or session.metadata.get("bridge_dest_call_id")
+                or any(leg.kind in {LegKind.SIP, LegKind.ESPHOME, LegKind.TRUNK}
+                       and (leg.role in {"caller", "trunk"}
+                            or session.endpoint_claims.get(leg.endpoint_id) in {"source", "caller"})
+                       and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
+                       for leg in session.legs.values())):
+            # A native caller still needs the aggregate observation when a
+            # browser wins. That topology has no second SIP dialog/link.
+            previous = deliveries.get(("sip_bridge", ""))
+            if previous != snapshot:
+                if previous is not None and _state_change_only(previous.state, snapshot.state):
+                    aggregate["event_type"] = "state_changed"
+                publish_bridge_projection(self.hass, session, **aggregate)
+        # A reentrant projection may already have delivered newer occurrences.
+        # Consumption is monotonic; the outer operation cannot rewind it.
+        consumed.update(item.sequence for item in activities)
 
     async def close(self):
         self.unsubscribe()
-        for handle in self.pending.values():
-            handle.cancel()
-        self.pending.clear()
         self.delivered.clear()
+        self.activities.clear()
 
 
 def bind_state_publisher(hass, registry):
     if registry.component("state_publisher") is None:
         publisher = CallStatePublisher(hass, registry)
         registry.adopt_component("state_publisher", publisher, closer=publisher.close)
-
-
-def stage_bridge_presentation(session, **details):
-    """Describe an accepted operation for its existing state publisher."""
-    if not session.live:
-        return False
-    session.update_metadata(**{_BRIDGE_PRESENTATION: {
-        "operation": session.event_context.sequence,
-        "context": (session.owner, session.state, session.callee, session.route_kind),
-        "details": dict(details),
-    }})
-    return True
 
 
 def _bind_media_route_diagnostics(hass, registry, session) -> None:
@@ -195,6 +205,7 @@ def _bind_media_route_diagnostics(hass, registry, session) -> None:
             data = runtime_data(hass)
             if data is not None:
                 publish_media_processing(hass, data, session)
+            session.state_changed()
 
         def close(_reason):
             if relay.on_media_route_changed is changed:
@@ -234,21 +245,6 @@ def publish_media_route(hass: HomeAssistant, call_id: str, route: str) -> None:
 
     publish_media_processing(hass, data, session)
 
-
-def stage_phone_termination_projection(
-    session: EndpointCallSession,
-    endpoint_id: str,
-    **details: Any,
-) -> bool:
-    """Store endpoint-specific terminal presentation on its owning session."""
-
-    endpoint_id = str(endpoint_id or "").strip()
-    if not endpoint_id or not session.live:
-        return False
-    staged = dict(session.metadata.get(_TERMINAL_PHONE_PROJECTIONS) or {})
-    staged[endpoint_id] = dict(details)
-    session.update_metadata(**{_TERMINAL_PHONE_PROJECTIONS: staged})
-    return True
 
 
 def publish_call_projection(
@@ -391,8 +387,19 @@ def publish_phone_departure(hass, session, endpoint_id, **details):
     endpoint = runtime.endpoints.get(endpoint_id)
     if endpoint is not None and endpoint.active_call_id not in {"", session.call_id}:
         return False
+    from .call_presentation import browser_leg
+    from .fsm import CallState, sip_public_state
+    leg = browser_leg(session, endpoint_id)
+    state = sip_public_state(leg.state) if leg is not None else CallState.CANCELLED
+    if state not in {CallState.IDLE, CallState.BUSY, CallState.DECLINED,
+                     CallState.CANCELLED, CallState.MEDIA_INCOMPATIBLE,
+                     CallState.TRANSPORT_UNREACHABLE, CallState.AUTH_REQUIRED_UNSUPPORTED}:
+        # A topology release can precede protocol retirement. It cannot keep
+        # a released view ringing or connected, but a committed participant
+        # outcome (busy/declined/etc.) must retain its own public state.
+        state = CallState.CANCELLED
     from .browser_phone_runtime import _set_ha_softphone_call_state
-    _set_ha_softphone_call_state(hass, "cancelled", endpoint_id=endpoint_id,
+    _set_ha_softphone_call_state(hass, state, endpoint_id=endpoint_id,
         call_id=session.call_id, caller=session.caller, callee=session.callee,
         **{"reason": "forwarded", "event_type": "state_changed", **details})
     return True
@@ -421,28 +428,106 @@ def publish_phone_projection(
     )
 
 
-def observe_phone_leg_projection(
+
+def project_session_termination(
     hass: HomeAssistant,
-    registry: Any,
     session: EndpointCallSession,
-    endpoint_id: str,
-    state: str,
-    *,
-    leg_id: str,
-    role: str = "ha_softphone",
-    **details: Any,
-) -> bool:
-    observed = registry.observe_leg(
-        session.call_id,
-        leg_id,
-        role=role,
-        state=state,
-        endpoint_id=endpoint_id,
-        generation=session.generation,
+    intent: TerminationIntent,
+) -> None:
+    """Project one terminal session without taking lifecycle ownership."""
+
+    metadata = session.metadata
+    runtime = runtime_data(hass)
+    directory = getattr(runtime, "directory", None)
+    phone_endpoint_ids = {
+        str(metadata.get("endpoint_id") or "").strip(),
+        *(
+            str(value or "").strip()
+            for value in (metadata.get("ring_endpoint_ids") or ())
+        ),
+        *(
+            leg.endpoint_id
+            for leg in session.legs.values()
+            if leg.endpoint_id and leg.kind is LegKind.BROWSER
+        ),
+    }
+    phone_endpoint_ids.discard("")
+    remote = intent.initiator is TerminationInitiator.REMOTE_PEER
+    event = (
+        "SIP_RESPONSE"
+        if intent.sip_disposition is SipTerminationDisposition.FINAL_RESPONSE
+        else "CANCEL"
+        if intent.reason == TerminalReason.CANCELLED.value
+        else "BYE"
     )
-    return bool(
-        observed
-        and publish_phone_projection(
-            hass, session, endpoint_id, leg_id=leg_id, **details
+    common = {
+        "call_id": session.call_id,
+        "reason": intent.reason,
+        "origin": "remote" if remote else "self",
+        "last_sip_event": event,
+    }
+    for key in ("connected_party", "connected_uri", "connected_display_name", "caller_name", "target_device_id", "sip_uri"):
+        if value := str(metadata.get(key) or ""):
+            common[key] = value
+    if intent.response_status:
+        common["sip_status_code"] = intent.response_status
+    phone_projected = False
+    for endpoint_id in phone_endpoint_ids:
+        if (session.termination_participants is not None
+                and endpoint_id not in session.termination_participants):
+            # Releasing an offer/participation already committed its own
+            # result. Teardown of the continuing source cannot overwrite it.
+            continue
+        source = endpoint_id == metadata.get("source_endpoint_id")
+        actor = metadata.get("termination_endpoint_id")
+        details = {"direction": "outgoing" if source else "incoming"}
+        if actor:
+            details["origin"] = "self" if endpoint_id == actor else "remote"
+        peer_name = counterpart_display(
+            details.pop("peer_name", "")
+            or (
+                (metadata.get("connected_party") or session.callee)
+                if endpoint_id == metadata.get("source_endpoint_id")
+                else session.caller
+                if endpoint_id == metadata.get("dest_endpoint_id")
+                else session.caller
+                if str(details.get("direction") or metadata.get("direction") or "")
+                == "incoming"
+                else session.caller
+                if remote
+                else session.callee
+            ),
+            fallback=session.callee if endpoint_id == metadata.get("source_endpoint_id") else session.caller,
+            directory=directory,
+            updated=bool(metadata.get("connected_uri") and endpoint_id == metadata.get("source_endpoint_id")),
+            display_name=metadata.get("connected_display_name" if endpoint_id == metadata.get("source_endpoint_id") else "caller_name", ""),
         )
-    )
+        direction = str(
+            details.pop("direction", "") or metadata.get("direction") or ""
+        )
+        phone_projected = publish_phone_projection(
+            hass,
+            session,
+            endpoint_id,
+            intent=intent,
+            peer_name=peer_name,
+            direction=direction or ("incoming" if remote else ""),
+            **(common | details),
+        ) or phone_projected
+    # A phone already handed to another call cannot carry this old terminal.
+    # Keep that occurrence on the existing call event path without its cache.
+    if metadata.get("bridge_dest_call_id") or (
+        not phone_projected and session.route_kind
+    ):
+        publish_bridge_projection(
+            hass,
+            session,
+            intent=intent,
+            peer_name=counterpart_display(metadata.get("connected_party"), fallback=session.callee,
+                                          directory=directory, updated=bool(metadata.get("connected_uri")),
+                                          display_name=metadata.get("connected_display_name", "")),
+            target=session.callee,
+            terminal_reason=intent.reason,
+            route_kind=session.route_kind,
+            **common,
+        )

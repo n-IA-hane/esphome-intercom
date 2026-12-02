@@ -1,5 +1,8 @@
 """An accepted remote hold updates the existing passive phone subscription."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import json
 
@@ -191,7 +194,7 @@ async def test_remote_hold_resume_updates_existing_monitor(lab, tmp_path, monkey
             invite.cancel()
         await asyncio.gather(invite, return_exceptions=True)
         for session in list(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         transport.close()
         audio.close()

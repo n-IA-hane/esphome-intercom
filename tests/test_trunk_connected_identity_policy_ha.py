@@ -70,7 +70,7 @@ async def test_transferred_trunk_leg_respects_forced_from_on_update_and_bye(trun
         assert len(provider.invites) == 1 and len(target.invites) == 1
         assert runtime.calls.resource_for(call_id, "relay") is not None
 
-        await runtime.calls.request_termination(call_id, TerminationIntent("test_complete"))
+        await runtime.calls.request_termination(call_id, TerminationIntent.from_external("test_complete"))
         await wait_until(lambda: not runtime.calls.sessions)
         bye = next(message for message in reversed(provider.requests) if message.method == "BYE")
         assert sip.parse_sip_uri(bye.header("From")).user == expected
@@ -78,4 +78,4 @@ async def test_transferred_trunk_leg_respects_forced_from_on_update_and_bye(trun
     finally:
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
-                await runtime.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+                await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))

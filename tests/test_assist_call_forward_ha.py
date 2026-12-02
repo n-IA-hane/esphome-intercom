@@ -1,5 +1,8 @@
 """Assist forwards its real SIP call, retaining its consumer on no answer."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import struct
 import socket as socket
@@ -455,14 +458,14 @@ async def test_browser_assist_to_browser_keeps_the_original_socket_and_duplex_au
             await wait_until(lambda: any(len(frame) == output.nominal_frame_bytes
                 and all(abs(value - sample) <= 1 for value in struct.unpack(f"<{len(frame)//2}h", frame))
                 for frame in receiver.frames))
-        await lab.calls.terminate_call_wait(session.call_id, reason="local_hangup")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
         await asyncio.wait_for(session.terminated.wait(), 2)
         await asyncio.gather(*workers)
         assert not lab.calls.sessions and not lab.runtime.media.owners_for("audio")
         assert not lab.runtime.rtp_port_pool.get("used")
     finally:
         if session.live:
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         if task is not None and not task.done():
             task.cancel()
         if task is not None:

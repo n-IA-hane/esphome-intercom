@@ -1,4 +1,6 @@
 """Manage ESP phone identities through ESPHome's existing private API owner."""
+from .fsm import TerminalReason
+
 
 import asyncio
 from dataclasses import replace
@@ -748,7 +750,7 @@ class EspHomeProvisioner:
             for session in tuple(owner.sessions.values()):
                 if (endpoint_id in session.endpoint_claims
                         or any(leg.endpoint_id == endpoint_id for leg in session.legs.values())):
-                    await EndpointTerminationHandler(self.hass).terminate_reason(session.call_id, "phone_removed")
+                    await EndpointTerminationHandler(self.hass).terminate_reason(session.call_id, TerminalReason.PHONE_REMOVED)
                     if not self._owned():
                         return
             for key, task in tuple(self.runtime.capability_probes.items()):

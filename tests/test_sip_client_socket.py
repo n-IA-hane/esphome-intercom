@@ -49,14 +49,29 @@ def _chosen_answer(invite, host, port):
         dtmf_direction=invite.dtmf_direction, remote_sdp=invite.remote_sdp)
 
 
-def _owned_browser_media_runtime(hass, view, session):
-    """Publish the actual signaling owner before attaching a browser consumer."""
+def _claimed_browser_runtime(hass, call_id, *, owner="ha_softphone"):
+    """Publish the permanent browser participant and its real endpoint claim."""
     registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime()
     registry.activate()
-    registry.upsert(session.call_id, state="in_call", owner="ha_softphone")
+    runtime = attach_runtime(hass, registry)
+    endpoints = _load_intercom_module("phone_endpoint")
+    runtime.endpoints.register(endpoints.PhoneEndpoint(endpoint_id="default",
+        name="Browser", kind=endpoints.EndpointKind.BROWSER))
+    registry.bind_endpoint_registry(runtime.endpoints)
+    registry.upsert(call_id, state="in_call", owner=owner)
+    assert registry.claim_endpoint(call_id, "default")
+    assert registry.observe_leg(call_id, "browser:default", role="ha_softphone",
+        state="in_call", endpoint_id="default")
+    return runtime
+
+
+def _owned_browser_media_runtime(hass, view, session):
+    """Publish both permanent legs before attaching a browser consumer."""
+    runtime = _claimed_browser_runtime(hass, session.call_id)
+    registry = runtime.sip
     assert registry.observe_leg(session.call_id, session.call_id, role="caller",
         state="in_call", sip_call_id=session.call_id)
-    runtime = attach_runtime(hass, registry)
+    session.call_token = registry.get_session(session.call_id).token
     view.require_runtime_data = lambda _hass: runtime
     # These sessions are accepted SDP contracts, with independently negotiated
     # event formats in each direction, just like _active_softphone_media_session.
@@ -181,7 +196,9 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         session.local_rtp_port=0
         self.assertEqual(view._browser_audio_message_limit(session),4096)
         session.local_rtp_port=40000
-        session.conference_room="conference"
+        frame_port = _load_intercom_module("frame_audio_port")
+        pcm_format = audio_format.AudioFormat(16000, audio_format.PcmFormat.S16LE, 1, 20)
+        session.frame_audio = frame_port.FrameAudioPort(input_format=pcm_format, output_format=pcm_format)
         self.assertEqual(view._browser_audio_message_limit(session),4096)
 
     async def test_browser_playout_plc_fades_out_and_recovers_without_a_step(self) -> None:
@@ -1333,8 +1350,20 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         )
         hass = types.SimpleNamespace(
             data={const.DOMAIN: {const.CONF_DEBUG_MODE: False}},
-            store={"call_id": lease.call_id, "state": "in_call"},
+            store={"call_id": lease.call_id, "state": "in_call",
+                "caller": "Stale caller", "callee": "Stale callee"},
         )
+        registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime(allow_dark_sessions=True)
+        endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
+        endpoints.register(_load_intercom_module("phone_endpoint").PhoneEndpoint(
+            endpoint_id=lease.endpoint_id, name="Kitchen", kind="browser", availability="available"))
+        registry.bind_endpoint_registry(endpoints)
+        registry.upsert(lease.call_id, state="in_call", caller="Kitchen current", callee="Office current")
+        registry.claim_endpoint(lease.call_id, lease.endpoint_id, role="source")
+        registry.observe_leg(lease.call_id, "browser:" + lease.endpoint_id,
+            role="ha_softphone", endpoint_id=lease.endpoint_id, state="in_call")
+        runtime = attach_runtime(hass, registry)
+        self.enterContext(patch.object(audio_ws_view, "require_runtime_data", return_value=runtime))
         bridge = Bridge()
         ws = WebSocket()
 
@@ -1345,6 +1374,7 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual([item["digit"] for item in events], ["5"])
         self.assertEqual(events[0]["side"], "left")
+        self.assertEqual((events[0]["caller"], events[0]["callee"]), ("Kitchen current", "Office current"))
         self.assertEqual(hass.store["dtmf_rx_events"], 1)
         self.assertEqual(bridge.sent, [browser_pcm])
         self.assertEqual(
@@ -2075,71 +2105,78 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
 
         class Bus:
             def __init__(self) -> None:
-                self.listener = None
-                self.removed = False
+                self.listeners = []
 
             def async_listen(self, _event_type, callback):
-                self.listener = callback
+                self.listeners.append(callback)
+                return lambda: self.listeners.remove(callback)
 
-                def remove() -> None:
-                    self.removed = True
-
-                return remove
+            def fire(self, data) -> None:
+                for listener in tuple(self.listeners):
+                    listener(types.SimpleNamespace(data=data))
 
         bus = Bus()
         hass = types.SimpleNamespace(
             bus=bus,
             store={"call_id": "conference:Ops", "state": "in_call"},
         )
+        runtime = _claimed_browser_runtime(hass, "conference:Ops", owner="conference")
+        registry = runtime.sip
+        call = registry.get_session("conference:Ops")
+        participant = call.browser_participant("default")
+        listeners = set(registry._state_listeners)
         ended, remove = audio_ws_view._listen_for_call_end(
-            hass, "conference:Ops", "default"
-        )
-        self.assertFalse(ended.is_set())
+            hass, call.call_id, "default", token=call.token)
+        try:
+            self.assertFalse(ended.is_set())
+            self.assertEqual(len(registry._state_listeners), len(listeners) + 1)
+            # Rendered state and public bus events are observations, not the
+            # authority which owns this exact conference participation.
+            bus.fire({"call_id": "other", "state": "idle"})
+            self.assertFalse(ended.is_set())
+            hass.store["state"] = "idle"
+            bus.fire({"call_id": call.call_id, "state": "idle"})
+            self.assertFalse(ended.is_set())
+            registry.upsert("other", state="in_call", owner="conference")
+            await registry.terminate_call_wait("other",
+                reason=_load_intercom_module("fsm").TerminalReason.LOCAL_HANGUP)
+            self.assertFalse(ended.is_set())
+            self.assertIs(call.browser_participant("default"), participant)
 
-        bus.listener(types.SimpleNamespace(data={"call_id": "other", "state": "idle"}))
-        self.assertFalse(ended.is_set())
-        bus.listener(
-            types.SimpleNamespace(
-                data={"call_id": "conference:Ops", "state": "idle"}
-            )
-        )
+            self.assertTrue(registry.release_endpoint_claim(call.call_id, "default"))
+            await asyncio.wait_for(ended.wait(), timeout=1)
+            self.assertTrue(call.live, "Leaving one participant does not end the room")
+            self.assertNotIn("default", call.endpoint_claims)
+            self.assertEqual(participant.state, "cancelled")
+        finally:
+            remove()
+            self.assertEqual(registry._state_listeners, listeners)
+            self.assertEqual(bus.listeners, [])
+            await registry.shutdown()
 
-        await asyncio.wait_for(ended.wait(), timeout=1)
-        remove()
-        self.assertTrue(bus.removed)
-
-    async def test_conference_audio_drops_oversized_pcm_before_mixer(self) -> None:
-        audio_ws_view = _load_audio_ws_runtime_module()
+    async def test_frame_audio_drops_oversized_pcm_before_consumer(self) -> None:
+        view = _load_audio_ws_runtime_module()
         audio_ws = _load_intercom_module("audio_ws")
-        const = _load_intercom_module("const")
-        audio_ws_view.conference_component = lambda hass: hass.data.get(
-            const.DOMAIN, {}
-        ).get("conference_manager")
+        frame_port = _load_intercom_module("frame_audio_port")
+        websocket_owner = _load_intercom_module("websocket_owner")
         from aiohttp import WSMsgType
 
         class Bus:
             def async_listen(self, _event_type, _callback):
                 return lambda: None
 
-        class Manager:
-            def __init__(self) -> None:
-                self.frames: list[tuple[str, bytes]] = []
-
-            def push_ha_audio(self, room: str, pcm: bytes) -> None:
-                self.frames.append((room, bytes(pcm)))
-
         class WebSocket:
-            def __init__(self, messages) -> None:
+            def __init__(self, messages):
                 self.messages = list(messages)
-                self.json: list[dict] = []
+                self.json = []
 
-            async def send_json(self, payload: dict) -> None:
+            async def send_json(self, payload):
                 self.json.append(dict(payload))
 
-            async def send_bytes(self, _payload: bytes) -> None:
+            async def send_bytes(self, _payload):
                 return None
 
-            def force_close(self) -> None:
+            def force_close(self):
                 return None
 
             def __aiter__(self):
@@ -2150,40 +2187,40 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                     raise StopAsyncIteration
                 return self.messages.pop(0)
 
-        frame = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-        expected = int(frame.audio_format.nominal_frame_bytes)
+        fmt = audio_format.AudioFormat(16000, audio_format.PcmFormat.S16LE, 1, 20)
+        port = frame_port.FrameAudioPort(input_format=fmt, output_format=fmt)
+        frames = []
+        attachment = port.prepare_consumer("mixer", on_pcm=lambda pcm, _fmt: frames.append(pcm)).commit()
+        expected = fmt.nominal_frame_bytes
         invalid = audio_ws.encode_audio_frame(bytes(expected + 1))
         valid = audio_ws.encode_audio_frame(bytes(expected))
-        ws = WebSocket(
-            [
-                types.SimpleNamespace(type=WSMsgType.BINARY, data=invalid),
-                types.SimpleNamespace(type=WSMsgType.BINARY, data=valid),
-            ]
-        )
-        manager = Manager()
-        hass = types.SimpleNamespace(
-            data={const.DOMAIN: {"conference_manager": manager}},
-            store={"call_id": "conference:Ops", "state": "in_call"},
-            bus=Bus(),
-        )
-        session = audio_ws_view._SoftphoneMediaSession(
-            call_id="conference:Ops",
-            local_rtp_port=0,
-            remote_rtp_host="",
-            remote_rtp_port=0,
-            send_format=frame,
-            recv_format=frame,
-            conference_room="Ops",
-            conference_queue=asyncio.Queue(),
-        )
-
-        await audio_ws_view._run_conference_audio_session(
-            hass, ws, session, endpoint_id="default"
-        )
-
-        self.assertEqual(manager.frames, [("conference:Ops", bytes(expected))])
+        ws = WebSocket([
+            types.SimpleNamespace(type=WSMsgType.BINARY, data=invalid),
+            types.SimpleNamespace(type=WSMsgType.BINARY, data=valid),
+        ])
+        hass = types.SimpleNamespace(store={"call_id": "conference:Ops", "state": "in_call"}, bus=Bus())
+        runtime = _claimed_browser_runtime(hass, "conference:Ops", owner="conference")
+        registry = runtime.sip
+        call = registry.get_session("conference:Ops")
+        participant = call.browser_participant("default")
+        participant.frame_transport = port
+        session = view._SoftphoneMediaSession(call_id=call.call_id, call_token=call.token,
+            local_rtp_port=0, remote_rtp_host="", remote_rtp_port=0,
+            send_format=fmt, recv_format=fmt, frame_audio=port)
+        with patch.object(view, "require_runtime_data", return_value=runtime):
+            await view._run_frame_audio_session(hass, ws, session, endpoint_id="default",
+                document_owner=websocket_owner.MediaWebSocketOwner(client_id="document"))
+        self.assertEqual(frames, [bytes(expected)])
         self.assertEqual(hass.store["tx_error"], 1)
-        self.assertLessEqual(audio_ws_view._MAX_BROWSER_AUDIO_MESSAGE_BYTES, 4096)
+        self.assertEqual(hass.store["ws_rx"], 1)
+        self.assertTrue(call.live)
+        self.assertTrue(attachment.current)
+        self.assertIsNone(port.document)
+        self.assertIs(participant.frame_transport, port)
+        self.assertEqual(ws.json[0]["selected_tx_rtp_format"], "")
+        self.assertLessEqual(view._MAX_BROWSER_AUDIO_MESSAGE_BYTES, 4096)
+        await registry.shutdown()
+        self.assertTrue(port.closed)
 
     async def test_audio_websocket_starts_rtp_before_browser_pcm(self) -> None:
         audio_ws_view = _load_audio_ws_runtime_module()
@@ -2288,6 +2325,10 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         )
         try:
             await wait_until(lambda: bool(ws.json))
+            self.assertFalse(runtime.done())
+            self.assertEqual(ws.json[0]["state"], "in_call")
+            self.assertTrue(session.audio_leg.attachment.current)
+            self.assertIs(session.audio_leg.attachment.owner, session)
             self.assertFalse(ws.binary, "Keep initial RTP until the browser output is ready")
             await ws.messages.put(types.SimpleNamespace(
                 type=WSMsgType.TEXT, data='{"type":"audio_ready"}',
@@ -2509,6 +2550,10 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         )
         try:
             await wait_until(lambda: bool(ws.json))
+            self.assertFalse(runtime.done())
+            self.assertEqual(ws.json[0]["state"], "in_call")
+            self.assertTrue(session.audio_leg.attachment.current)
+            self.assertIs(session.audio_leg.attachment.owner, session)
             native = []
             session.observe_audio(lambda side, pcm, fmt: native.append((side, pcm, fmt)))
             first_pcm = bytes(
@@ -2767,6 +2812,10 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
             while not ws.json and loop.time() < deadline:
                 await asyncio.sleep(0.01)
             self.assertTrue(ws.json)
+            self.assertFalse(runtime.done())
+            self.assertEqual(ws.json[0]["state"], "in_call")
+            self.assertTrue(session.audio_leg.attachment.current)
+            self.assertIs(session.audio_leg.attachment.owner, session)
             for sequence, end in ((1, False), (2, True), (3, True)):
                 packet = rtp.build_packet(
                     rtp.RtpPacket(

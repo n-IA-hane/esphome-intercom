@@ -10,6 +10,7 @@ import logging
 import math
 
 from .endpoint_session import CallToken, EndpointCallSession
+from .fsm import TerminalReason, canonical_terminal_reason
 from .session_cleanup import async_wait_for_cleanup
 
 
@@ -37,20 +38,20 @@ class DialDisposition(StrEnum):
 
 
 _TERMINAL_REASON = {
-    DialDisposition.BUSY: "busy",
-    DialDisposition.DND: "dnd",
-    DialDisposition.DECLINED: "declined",
-    DialDisposition.TIMEOUT: "timeout",
-    DialDisposition.MEDIA_INCOMPATIBLE: "media_incompatible",
-    DialDisposition.AUTH_FAILED: "auth_required_unsupported",
-    DialDisposition.CANCELLED: "cancelled",
-    DialDisposition.SOURCE_CANCELLED: "cancelled",
-    DialDisposition.PROTOCOL_ERROR: "protocol_error",
-    DialDisposition.UNAVAILABLE: "transport_unreachable",
+    DialDisposition.BUSY: TerminalReason.BUSY,
+    DialDisposition.DND: TerminalReason.DND,
+    DialDisposition.DECLINED: TerminalReason.DECLINED,
+    DialDisposition.TIMEOUT: TerminalReason.TIMEOUT,
+    DialDisposition.MEDIA_INCOMPATIBLE: TerminalReason.MEDIA_INCOMPATIBLE,
+    DialDisposition.AUTH_FAILED: TerminalReason.AUTH_REQUIRED_UNSUPPORTED,
+    DialDisposition.CANCELLED: TerminalReason.CANCELLED,
+    DialDisposition.SOURCE_CANCELLED: TerminalReason.CANCELLED,
+    DialDisposition.PROTOCOL_ERROR: TerminalReason.PROTOCOL_ERROR,
+    DialDisposition.UNAVAILABLE: TerminalReason.TRANSPORT_UNREACHABLE,
 }
 
 
-def terminal_reason(disposition: DialDisposition, fallback: str) -> str:
+def terminal_reason(disposition: DialDisposition, fallback: TerminalReason) -> TerminalReason:
     """Translate one fork disposition into its stable public reason."""
 
     return _TERMINAL_REASON.get(disposition, fallback)
@@ -76,6 +77,20 @@ class DialOutcome:
     def answered(self) -> bool:
         return self.disposition is DialDisposition.ANSWERED
 
+    @property
+    def terminal_reason(self) -> TerminalReason | None:
+        """Closed public cause; the original wire result remains diagnostic."""
+        if self.disposition in {DialDisposition.ANSWERED, DialDisposition.REROUTE}:
+            return None
+        return TerminalReason(canonical_terminal_reason(
+            self.reason or _TERMINAL_REASON.get(self.disposition, "protocol_error"),
+            sip_status=self.status))
+
+    @property
+    def detail(self) -> str:
+        cause = self.terminal_reason
+        return self.reason if cause is not None and self.reason != cause.value else ""
+
 
 def dial_outcome(result: str, *, sip_status: int = 0, response_reason: str = "") -> DialOutcome:
     """Normalize a completed transport attempt without discarding its wire result."""
@@ -93,6 +108,7 @@ def dial_outcome(result: str, *, sip_status: int = 0, response_reason: str = "")
         "cancelled": DialDisposition.CANCELLED,
         "reroute": DialDisposition.REROUTE,
         "protocol_error": DialDisposition.PROTOCOL_ERROR,
+        "error": DialDisposition.PROTOCOL_ERROR,
     }.get(result, DialDisposition.UNAVAILABLE)
     return DialOutcome(disposition, status=sip_status if 300 <= sip_status <= 699 else 0,
                        reason=result,

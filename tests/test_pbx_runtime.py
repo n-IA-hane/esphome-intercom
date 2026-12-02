@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import importlib.util
 from pathlib import Path
@@ -48,6 +51,36 @@ def _registry_runtime():
 
 
 class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_observed_participant_has_complete_authority_at_its_first_notification(self):
+        routing = _load_module("routing_selection")
+        terminal = _load_module("fsm").TerminalReason
+        for state, phase, cause in (
+            ("ringing", endpoint_session.LegPhase.RINGING, None),
+            ("declined", endpoint_session.LegPhase.CLOSED, terminal.DECLINED),
+        ):
+            with self.subTest(state=state):
+                registry = SipEndpointRuntime()
+                registry.activate()
+                session = registry.upsert("observed", state="ringing", owner="router")
+                selection = routing.DestinationSelection.collected("221")
+                observed = []
+
+                def changed(snapshot):
+                    leg = session.legs.get("browser:desk")
+                    if leg is not None:
+                        observed.append((leg.state, leg.phase, leg.selection,
+                            tuple(activity.cause for activity in snapshot.activities)))
+
+                unsubscribe = registry.subscribe_state(changed)
+                try:
+                    registry.observe_leg(session.call_id, "browser:desk", role="ha_softphone",
+                        endpoint_id="desk", state=state, selection=selection, cause=cause)
+                    self.assertEqual(observed, [(state, phase, selection,
+                        () if cause is None else (cause,))])
+                finally:
+                    unsubscribe()
+                    await registry.shutdown()
+
     async def test_claim_is_owned_before_notification_and_busy_refusal_rolls_back(self):
         endpoints_module = _load_module("endpoint_registry")
         phones_module = _load_module("phone_endpoint")
@@ -90,9 +123,9 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observed, [("new", False, True)])
         with self.assertRaises(ValueError):
             runtime.transfer_endpoint_claim("old", "new", "desk")
-        await runtime.terminate_call_wait("old", reason="forwarded")
+        await runtime.terminate_call_wait("old", intent=legacy_intent_for(runtime.terminate_call_wait, "forwarded"))
         self.assertEqual(endpoints.get("desk").active_call_id, "new")
-        await runtime.terminate_call_wait("new", reason="remote_hangup")
+        await runtime.terminate_call_wait("new", intent=legacy_intent_for(runtime.terminate_call_wait, "remote_hangup"))
         self.assertEqual(endpoints.get("desk").active_call_id, "")
         self.assertFalse(runtime.endpoint_claims_snapshot())
         await runtime.shutdown()
@@ -118,13 +151,13 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
                 runtime.upsert("unrelated", state="connecting", owner="router")
                 with self.assertRaises(endpoints_module.EndpointBusyError):
                     runtime.claim_endpoint("unrelated", "desk", role="destination")
-                await runtime.terminate_call_wait(first_closed, reason="remote_hangup")
+                await runtime.terminate_call_wait(first_closed, intent=legacy_intent_for(runtime.terminate_call_wait, "remote_hangup"))
                 remaining = "consultation" if first_closed == "original" else "original"
                 self.assertEqual(endpoints.get("desk").active_call_id, remaining)
                 self.assertEqual(set(runtime.get_session(remaining).endpoint_claims), {"desk"})
                 self.assertFalse(endpoints.release_call("desk", first_closed))
                 self.assertEqual(endpoints.get("desk").active_call_id, remaining)
-                await runtime.terminate_call_wait(remaining, reason="remote_hangup")
+                await runtime.terminate_call_wait(remaining, intent=legacy_intent_for(runtime.terminate_call_wait, "remote_hangup"))
                 self.assertEqual(endpoints.get("desk").active_call_id, "")
                 await runtime.shutdown()
                 self.assertFalse(runtime.endpoint_claims_snapshot())
@@ -201,7 +234,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registry.bridge_links_snapshot(), {})
         self.assertEqual(registry.sip_clients_snapshot(), {})
         self.assertNotIn("destination", registry.leg_index)
-        await registry.terminate_call_wait("source", reason="cancelled")
+        await registry.terminate_call_wait("source", intent=legacy_intent_for(registry.terminate_call_wait, "cancelled"))
         await runtime.shutdown()
 
     async def test_runtime_owns_generations_and_retires_derived_indexes(self) -> None:
@@ -216,7 +249,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         token = first.token
 
         self.assertIs(runtime.get_session("call-1", generation=token.generation), first)
-        await first.terminate(endpoint_session.TerminationIntent("cancelled"))
+        await first.terminate(endpoint_session.TerminationIntent.from_external("cancelled"))
         self.assertIsNone(runtime.get_session("call-1"))
         self.assertNotIn("leg-1", runtime.leg_index)
         self.assertIsNone(runtime.event_context("leg-1"))
@@ -236,7 +269,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         runtime.event_fields("call-1", "in_call")
         runtime.record_route("call-1", action="forward", destination="Casa")
 
-        await session.terminate(endpoint_session.TerminationIntent("remote_hangup"))
+        await session.terminate(endpoint_session.TerminationIntent.from_external("remote_hangup"))
 
         context = runtime.event_context("call-1")
         assert context is not None
@@ -307,11 +340,11 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         runtime = SipEndpointRuntime()
         runtime.activate()
         first = runtime.create_session("same")
-        await first.terminate(endpoint_session.TerminationIntent("done"))
+        await first.terminate(endpoint_session.TerminationIntent.from_external("done"))
         second = runtime.create_session("same")
 
         runtime._on_terminated(
-            first, await first.terminate(endpoint_session.TerminationIntent("late"))
+            first, await first.terminate(endpoint_session.TerminationIntent.from_external("late"))
         )
 
         self.assertIs(runtime.get_session("same"), second)
@@ -406,7 +439,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             endpoint_session.LegKind.ESPHOME,
         )
 
-        await registry.terminate_call_wait("call-1", reason="cancelled")
+        await registry.terminate_call_wait("call-1", intent=legacy_intent_for(registry.terminate_call_wait, "cancelled"))
         await authoritative.terminated.wait()
 
         self.assertNotIn("call-1", registry.sessions)
@@ -429,20 +462,20 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             registry.begin_termination(
                 "call-1",
-                pbx_runtime.TerminationIntent("remote_hangup"),
+                pbx_runtime.TerminationIntent.from_external("remote_hangup"),
             )
         )
         self.assertFalse(
             registry.begin_termination(
                 "call-1",
-                pbx_runtime.TerminationIntent("duplicate"),
+                pbx_runtime.TerminationIntent.from_external("duplicate"),
             )
         )
         self.assertIs(authoritative.phase, SessionPhase.TERMINATING)
         self.assertIs(projected, authoritative)
         self.assertEqual(events, [])
 
-        await registry.terminate_call_wait("call-1", reason="remote_hangup")
+        await registry.terminate_call_wait("call-1", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup"))
         await authoritative.terminated.wait()
 
         self.assertEqual(events, ["relay:remote_hangup"])
@@ -456,7 +489,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         session = runtime.get_session("call-1")
         self.assertIsNotNone(session)
         result = await session.terminate(
-            endpoint_session.TerminationIntent("remote_hangup")
+            endpoint_session.TerminationIntent.from_external("remote_hangup")
         )
 
         self.assertIsNotNone(result)
@@ -471,7 +504,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         first = registry.upsert("call-1", state="ringing", owner="router")
         await registry.terminate_call_wait(
             "call-1",
-            reason="local_group_selected",
+            intent=legacy_intent_for(registry.terminate_call_wait, "local_group_selected"),
         )
         second = registry.upsert(
             "call-1",
@@ -483,7 +516,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(registry.is_terminated("call-1"))
         self.assertTrue(registry.is_terminated("call-1", generation=first.generation))
         self.assertTrue(registry.is_generation_current("call-1", second.generation))
-        await registry.terminate_call_wait("call-1", reason="test_complete")
+        await registry.terminate_call_wait("call-1", intent=legacy_intent_for(registry.terminate_call_wait, "test_complete"))
 
     async def test_projected_phase_cannot_override_authoritative_phase(self) -> None:
         registry, runtime = _registry_runtime()
@@ -597,7 +630,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             ["relay:source", "softphone_media:source"],
         )
 
-        await registry.terminate_call_wait("source", reason="cancelled")
+        await registry.terminate_call_wait("source", intent=legacy_intent_for(registry.terminate_call_wait, "cancelled"))
         await authoritative.terminated.wait()
         await asyncio.sleep(0)
 
@@ -658,7 +691,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             {"call-1": authoritative.endpoint_claims},
         )
 
-        await registry.terminate_call_wait("call-1", reason="remote_hangup")
+        await registry.terminate_call_wait("call-1", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup"))
         await authoritative.terminated.wait()
 
         self.assertEqual(endpoints.active, {})
@@ -671,7 +704,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
         completed = asyncio.Event()
 
         async def watcher_body() -> None:
-            await registry.terminate_call_wait("call-1", reason="remote_hangup")
+            await registry.terminate_call_wait("call-1", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup"))
             await asyncio.sleep(0)
             completed.set()
 
@@ -693,7 +726,7 @@ class SipEndpointRuntimeTest(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             closed.append(reason)
         session.add_resource('recording', object(), close)
-        waiter = asyncio.create_task(registry.terminate_call_wait(session.call_id, reason='remote_hangup'))
+        waiter = asyncio.create_task(registry.terminate_call_wait(session.call_id, intent=legacy_intent_for(registry.terminate_call_wait, 'remote_hangup')))
         try:
             await asyncio.wait_for(entered.wait(), 1)
             waiter.cancel()

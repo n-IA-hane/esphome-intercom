@@ -23,6 +23,7 @@ from .config import debug_mode, transport_config
 from .const import CONF_VIDEO_TRANSCODING
 from .media_debug import merge_media_debug
 from .media_call_lifetime import active_media_call, listen_for_media_call_end
+from .endpoint_session import CallToken
 from .media_leg import MediaAttachment, MediaStream
 from .media_ports import acquire_media_stream, attach_leg_media
 from .media_ws_session import (
@@ -141,6 +142,7 @@ class _VideoMediaSession:
     update_event: asyncio.Event = field(default_factory=asyncio.Event)
     endpoint_id: str = ""
     generation_updates: Any = None
+    call_token: CallToken | None = None
 
     @property
     def requires_receive_transcoding(self) -> bool:
@@ -332,7 +334,6 @@ def _active_video_session(
     active = active_media_call(hass, endpoint_id)
     if active is None:
         return None
-    store = active.store
     call_id = active.call_id
     registry = active.registry
     config = transport_config(hass)
@@ -343,6 +344,8 @@ def _active_video_session(
     from .browser_media_descriptor import browser_media_descriptor
     from .media_camera_authorization import camera_send_authorized
     call = registry.get_session(registry.resolve_session_id(call_id))
+    if call is None or not call.live:
+        return None
     item = browser_media_descriptor(registry, call_id, endpoint_id)
     if item is not None:
         invite = item.get("invite")
@@ -359,6 +362,7 @@ def _active_video_session(
                 item["video_rtp_source"] = rtp_source
             return _VideoMediaSession(
                 call_id=call_id,
+                call_token=call.token,
                 endpoint_id=endpoint_id,
                 local_rtp_port=local_port,
                 remote_rtp_host=str(invite.remote_video_rtp_host),
@@ -375,7 +379,7 @@ def _active_video_session(
                 local_video_format=getattr(invite, "recv_video_format", video_format),
                 local_direction=str(
                     item.get("video_direction")
-                    or store.get("video_direction")
+                    or getattr(invite, "local_video_direction", "")
                     or "inactive"
                 ),
                 signaling_host=str(invite.source_host),
@@ -415,6 +419,7 @@ def _active_video_session(
         client.video_rtp_source = rtp_source
     return _VideoMediaSession(
         call_id=call_id,
+        call_token=call.token,
         endpoint_id=endpoint_id,
         local_rtp_port=int(dialog.local_video_rtp_port),
         remote_rtp_host=str(dialog.remote_video_rtp_host),
@@ -449,6 +454,10 @@ def _bind_video_stream(hass: HomeAssistant, session: _VideoMediaSession) -> None
     registry = call_projection(hass)
     if registry is None:
         raise RuntimeError("The video signaling leg is unavailable")
+    call = registry.get_session(registry.resolve_session_id(session.call_id))
+    if (call is None or not call.live
+            or session.call_token is not None and not call.owns(session.call_token)):
+        raise RuntimeError("The video call generation changed before attachment")
     from .browser_media_descriptor import browser_media_descriptor
     item = browser_media_descriptor(registry, session.call_id, session.endpoint_id)
     # A preanswered resource may exist without owning this video's contract;
@@ -719,7 +728,7 @@ async def _run_local_video_session(
         )
         if current_call_id == lease.call_id:
             store.update(counters)
-            store["last_sip_event"] = "local_video_detached"
+            store["last_media_event"] = "local_video_detached"
             _publish_ha_softphone_state(hass, endpoint_id=lease.endpoint_id)
         _LOGGER.info(
             "HA local softphone video websocket detached call_id=%s endpoint=%s "
@@ -1138,7 +1147,7 @@ async def _run_video_session(
     feedback.transport = rtcp_transport
 
     call_ended, remove_call_listener = listen_for_media_call_end(
-        hass, session.call_id, endpoint_id
+        hass, session.call_id, endpoint_id, token=session.call_token
     )
 
 

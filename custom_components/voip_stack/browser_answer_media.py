@@ -16,7 +16,6 @@ from .core.sdp import (
     build_answer_directional,
     constrained_video_direction,
 )
-from .core.media.bridge import plan_browser_audio
 from .core.video_rtp import RtpSenderState
 from .endpoint_session import SessionHandoff
 from .local_call_media import LocalAudioContract
@@ -57,37 +56,6 @@ class PreparedBrowserAnswerMedia:
     protected_owners: tuple
     committed: bool = False
     discarded: bool = False
-
-    @property
-    def media_projection(self):
-        """Describe the accepted browser contract without exposing RTP ownership."""
-        contract = self.media["invite"]
-        audio = plan_browser_audio(contract.send_format, contract.recv_format)
-        video_port = int(self.media.get("local_video_rtp_port") or 0)
-        direction = str(self.media.get("video_direction") or "inactive")
-        failure = str(self.media.get("video_failure_reason") or "")
-        requested = self.source.invite.video_format is not None
-        negotiated = bool(contract.video_format and video_port)
-        active = negotiated and direction != "inactive"
-        return {
-            "selected_tx_format": audio.microphone.wire_token(),
-            "selected_rx_format": audio.speaker.wire_token(),
-            "selected_tx_rtp_format": contract.send_format.wire_token(),
-            "selected_rx_rtp_format": contract.recv_format.wire_token(),
-            "audio_mode": "full_duplex",
-            "audio_direction": contract.local_audio_direction,
-            "audio_connection_held": contract.remote_audio_connection_held,
-            "video_active": active,
-            "video_requested": requested,
-            "video_negotiated": negotiated,
-            "video_status": "degraded" if failure else "active" if active
-                else "rejected" if requested else "inactive",
-            "video_failure_reason": failure,
-            "video_format": contract.video_format.wire_token() if contract.video_format else "",
-            "video_send_format": contract.send_video_format.wire_token() if contract.send_video_format else "",
-            "video_receive_format": contract.recv_video_format.wire_token() if contract.recv_video_format else "",
-            "video_direction": direction if negotiated else "inactive",
-        }
 
     def validate(self):
         if (self.committed or self.discarded
@@ -236,6 +204,7 @@ async def prepare_browser_answer_media(hass, session, invite, *, local_ip,
             "video_rtcp_socket": stream.rtcp_socket if stream is not None else None,
             "video_rtp_source": sender,
             "endpoint_id": endpoint_id, "media_client_id": media_client_id,
+            "video_requested": source.invite.video_format is not None,
             "video_failure_reason": video_failure}
         if stream is not None:
             media.update(video_stream=stream, video_leg_id=source.owner_leg_id)

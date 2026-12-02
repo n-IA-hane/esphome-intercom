@@ -1,5 +1,8 @@
 """The dashboard transfer action with independent SIP phones and RTP."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import math
 import struct
@@ -149,7 +152,7 @@ async def test_card_transfers_retained_sip_peer_to_mailbox_when_peer_rejects_ref
         remove_saved()
         for session in tuple(lab.calls.sessions.values()):
             if session.live:
-                await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+                await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         await caller.close()
 
 
@@ -562,7 +565,7 @@ async def test_local_pair_transfer_to_sip_keeps_the_retained_phone(
         detach()
         if session.live:
             await runtime.calls.terminate_call_wait(
-                session.call_id, reason="test_complete"
+                session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_complete")
             )
 
 
@@ -662,7 +665,7 @@ async def test_cancel_local_transfer_resumes_the_original_conversation(
         await asyncio.gather(task, return_exceptions=True)
         if session.live:
             await runtime.calls.terminate_call_wait(
-                session.call_id, reason="test_complete"
+                session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_complete")
             )
     assert not runtime.calls.sessions
 
@@ -752,5 +755,5 @@ async def test_local_pair_transfer_to_trunk_preserves_participant_access(
     finally:
         if session.live:
             await runtime.calls.terminate_call_wait(
-                session.call_id, reason="test_complete"
+                session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_complete")
             )

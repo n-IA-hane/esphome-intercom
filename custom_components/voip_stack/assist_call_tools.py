@@ -1,4 +1,6 @@
 """Assist tools bound to an existing call generation and trusted HA context."""
+from .fsm import TerminalReason
+
 
 import asyncio
 
@@ -53,19 +55,21 @@ class CurrentCallTool(Tool):
         if session is None:
             return {"error": "call_context_expired"}
         registry = call_registry(hass)
+        application = registry.resource_for(self.call_id, "assist_application")
         if self.action == "status":
             return {"state": session.state, "transfer_result": session.metadata.get("assist_transfer_result", ""),
                     "destination": session.metadata.get("assist_transfer_destination", "")}
         if self.action == "hangup":
             from .endpoint_session import TerminationIntent
-            registry.request_termination(self.call_id, TerminationIntent("assist_hangup"), generation=self.generation)
+            registry.request_termination(self.call_id, TerminationIntent(TerminalReason.LOCAL_HANGUP, detail='assist_hangup'), generation=self.generation)
             return {"status": "ending"}
         task = call_runtime_artifacts(hass).task_for(self.call_id, "forward")
         if self.action == "resume":
             if task is not None and not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
-            return {"status": "resumed" if session.live and session.owner == "assist" else "unavailable"}
+            return {"status": "resumed" if session.live and application is not None
+                    and session.control.application is application else "unavailable"}
         if task is not None and not task.done():
             return {"error": "transfer_in_progress"}
         destination = str(tool_input.tool_args.get("destination") or "").strip()
@@ -89,7 +93,8 @@ class CurrentCallTool(Tool):
             result = await asyncio.shield(task)
             status = result.status
         except asyncio.CancelledError:
-            if not (task.cancelled() and session.live and session.owner == "assist"
+            if not (task.cancelled() and session.live and application is not None
+                    and session.control.application is application
                     and not asyncio.current_task().cancelling()):
                 raise
             status = "failed_resumed"

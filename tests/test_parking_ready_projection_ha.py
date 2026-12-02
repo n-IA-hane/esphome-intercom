@@ -123,7 +123,7 @@ async def test_public_park_commits_installed_application_before_phone_monitor_de
         connection.subscriptions.pop(20)()
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
-                await runtime.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+                await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         if pickup_watcher is not None:
             pickup_watcher.cancel()
             await asyncio.gather(pickup_watcher, return_exceptions=True)

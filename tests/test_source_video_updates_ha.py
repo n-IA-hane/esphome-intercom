@@ -446,8 +446,15 @@ async def test_destination_resume_negotiates_retained_uac_source_on_wire(monkeyp
 
 
 async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_lookup(owned_bridge, monkeypatch):
-    from custom_components.voip_stack import outbound_bridge_commit as module, sip_local_media
-    from tests.test_outbound_bridge_commit import SignalingBoundary, _dialog as bridge_dialog
+    from custom_components.voip_stack import runtime_data
+    from custom_components.voip_stack.core import sdp
+    from custom_components.voip_stack.core.media.local_offer import LocalOfferOutcome, LocalOfferStatus
+    from custom_components.voip_stack.core.sip_dialog import PreparedDialogIdentity
+    from custom_components.voip_stack.media_leg import MediaConnection
+    from tests.test_outbound_bridge_commit import (
+        SignalingBoundary, _dialog as bridge_dialog, _wire_exchange, _video_exchange,
+    )
+
     h = owned_bridge
     source = SignalingBoundary(bridge_dialog("retained-wire-call", h.peers[0],
         h.ports.ports[0], h.invite.send_format), h.ports)
@@ -456,34 +463,68 @@ async def test_preanswered_bridge_activates_explicit_uac_source_without_uas_look
         source, role="caller", state="in_call")
     h.source_client = source
     video = h.enable_video()
-    candidate = replace(source.dialog)
-    prepared = SimpleNamespace(candidate=candidate)
-    prepare = AsyncMock(return_value=prepared)
-    monkeypatch.setattr(module, "prepare_source_video_update", prepare)
-    monkeypatch.setattr(module, "sip_endpoint_manager",
-        lambda _: pytest.fail("A retained UAC source must use its explicit SIP owner"))
+    source._closing = False
+    previous = source.dialog = replace(source.dialog, local_video_direction="inactive",
+        local_sdp_body=sdp.build_offer_directional("127.0.0.1", "127.0.0.1",
+            source.dialog.local_rtp_port, [source.dialog.send_format.audio_format],
+            [source.dialog.recv_format.audio_format], video_port=video.left_port,
+            video_format=source.dialog.video_format, video_direction="inactive"))
+    candidate = replace(previous, local_video_direction="sendrecv",
+        local_sdp_body=previous.local_sdp_body.replace("a=inactive", "a=sendrecv"))
+    pending = []
 
-    async def settle(endpoint, operation):
-        assert endpoint is source
-        assert await operation() is candidate
-        assert h.registry.get_leg_media(h.invite.call_id, source.dialog_ids.call_id).audio is source.audio_media
+    async def accept_offer(*, expected_dialog, **options):
+        assert expected_dialog is previous and source.dialog is previous
+        assert options["local_video_rtp_port"] == video.left_port
+        assert options["video_direction"] == "sendrecv"
+        relay = h.registry.resource_for(h.invite.call_id, "relay")
+        assert relay.connected and relay.left_media is source.audio_media
+        # The optional video offer starts after the common audio connection.
+        # Its accepted answer comes from this explicit UAC boundary; all media
+        # preparation, application and two-way UDP PCM remain production code.
+        await _wire_exchange(h, relay)
+        pending.append(PreparedDialogIdentity(source, previous, candidate))
+        return LocalOfferOutcome(LocalOfferStatus.ACCEPTED, previous, candidate, 200, "OK", True)
+
+    source.async_prepare_local_offer = AsyncMock(side_effect=accept_offer)
+    source.prepared_reinvite_identity = lambda value: next((identity for identity in pending
+        if identity.candidate is value and identity.previous is source.dialog), None)
+
+    def commit_offer(old, new):
+        if source.dialog is not old or source.prepared_reinvite_identity(new) is None:
+            return False
+        source.dialog = new
+        pending.clear()
         return True
 
-    settlement = AsyncMock(side_effect=settle)
-    monkeypatch.setattr(sip_local_media, "apply_endpoint_local_offer", settlement)
+    source.commit_prepared_reinvite = commit_offer
+    monkeypatch.setattr(runtime_data, "sip_endpoint_manager",
+        lambda _: pytest.fail("A retained UAC source must use its explicit SIP owner"))
+    commits = []
+    native_commit = MediaConnection.commit
+
+    def commit_connection(connection, **options):
+        result = native_commit(connection, **options)
+        commits.append(connection)
+        return result
+
+    monkeypatch.setattr(MediaConnection, "commit", commit_connection)
     result = await h.commit(response_already_sent=True)
     assert result is not None and result.relay.connected
-    prepare.assert_awaited_once_with(h.hass, h.invite.call_id, source_client=source,
-        local_video_rtp_port=video.left_port,
-        video_formats=tuple(dict.fromkeys((video.left.recv_format, video.left.send_format))),
-        video_direction="sendrecv")
-    settlement.assert_awaited_once()
+    source.async_prepare_local_offer.assert_awaited_once()
+    assert source.dialog is candidate and not pending
     audio = result.relay.left_media
     assert audio.signaling.client is source
     assert audio.signaling.current()[1] is audio.attachment
     assert audio.signaling.current()[2] is audio.attachment.signaling
     assert result.relay.left_media is source.audio_media
+    audio_tokens = result.relay._connection.attachments
+    assert audio_tokens and any(all(token in connection.attachments for token in audio_tokens)
+        for connection in commits)
+    assert h.registry.get_leg_media(h.invite.call_id, source.dialog_ids.call_id).audio is audio
     assert result.video_state.projection["video_active"]
+    assert result.relay.video_relay.left_stream is video.left_stream
+    await _video_exchange(h, result.relay.video_relay)
     await h.terminate()
     h.assert_released()
     assert source.closed == source.terminated == 1

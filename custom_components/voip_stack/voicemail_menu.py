@@ -1,6 +1,8 @@
 """The same telephone mailbox menu for SIP, ESP and HA softphone calls."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 import logging
@@ -8,8 +10,8 @@ from dataclasses import dataclass, field
 from typing import ClassVar
 from contextlib import aclosing
 
+from .call_activity import CallActivityKind
 from .call_ivr import CallIVR
-from .call_projection import publish_bridge_projection
 from .core.audio_format import AudioFormat
 from .core.media_archive import ArchiveError
 from .duration_policy import resolve_service_timeout
@@ -43,7 +45,7 @@ class VoicemailMenu(LocalCallApplication):
                 self.early_digits.append(digit)
         elif not self.ivr.feed(digit):
             call_registry(self.hass).request_termination(
-                self.session.call_id, TerminationIntent("invalid_dtmf"), generation=self.session.generation)
+                self.session.call_id, TerminationIntent(TerminalReason.INVALID_INPUT, detail='invalid_dtmf'), generation=self.session.generation)
 
     async def say(self, key, **values):
         if not self.ivr.digits.empty():
@@ -112,7 +114,7 @@ class VoicemailMenu(LocalCallApplication):
 
     async def run(self):
         registry = call_registry(self.hass)
-        reason = "voicemail_menu_complete"
+        intent = TerminationIntent(TerminalReason.COMPLETED, detail="voicemail_menu_complete", public_state="idle")
         try:
             async with asyncio.timeout(resolve_service_timeout(self.hass, "voicemail_menu_setup_timeout")):
                 await self.answer()
@@ -130,8 +132,7 @@ class VoicemailMenu(LocalCallApplication):
             # turns this session's selected number into a different message.
             messages = self.message_ids = tuple(entry["id"] for entry in archive.list(self.mailbox_id))
             self.ready.set()
-            publish_bridge_projection(self.hass, self.session, event_type="voicemail_menu_ready",
-                                      route_kind="voicemail")
+            self.session.record_activity(CallActivityKind.VOICEMAIL_MENU_READY)
             if not messages:
                 await self.say("empty")
                 return
@@ -176,18 +177,18 @@ class VoicemailMenu(LocalCallApplication):
                 else:
                     await self.say("invalid")
         except TimeoutError:
-            reason = "voicemail_menu_timeout"
+            intent = TerminationIntent(TerminalReason.TIMEOUT, detail="voicemail_menu_timeout", public_state="idle")
         except asyncio.CancelledError:
             raise
         except Exception:
-            reason = "voicemail_menu_failed"
+            intent = TerminationIntent(TerminalReason.APPLICATION_FAILED, detail="voicemail_menu_failed", public_state="idle")
             _LOGGER.exception("Voicemail menu failed call_id=%s", self.session.call_id)
         finally:
             self.ready.set()
             if self.ivr is not None:
                 await self.ivr.close()
             if self.session.live:
-                registry.request_termination(self.session.call_id, TerminationIntent(reason, public_state="idle"),
+                registry.request_termination(self.session.call_id, intent,
                                              generation=self.session.generation)
 
     async def close(self, _reason):

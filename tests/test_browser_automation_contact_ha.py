@@ -178,6 +178,6 @@ async def test_account_calls_automation_contact_then_accepts_an_independent_inco
         for unsubscribe in unsubs:
             unsubscribe()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         await bindings.async_close()
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)

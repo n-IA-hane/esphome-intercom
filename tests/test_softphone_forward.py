@@ -12,6 +12,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from .support.module_loader import load_voip_stack_module
+
+DestinationSelection = load_voip_stack_module("routing_selection").DestinationSelection
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "custom_components" / "voip_stack" / "softphone_forward.py"
@@ -133,8 +137,9 @@ def test_pending_route_is_decided_without_starting_second_forward(
     assert "forward_handoff" not in route
 
 
-def test_ring_group_handoff_finishes_before_canonical_forward(
-    forwarding,
+@pytest.mark.parametrize("selection", [None, DestinationSelection.collected("WS3")])
+def test_ring_group_handoff_is_delegated_to_canonical_forward(
+    forwarding, selection,
 ) -> None:
     hass, registry, route, callback = _runtime(ring_group=True)
     forwarding.call_registry = Mock(return_value=registry)
@@ -142,13 +147,10 @@ def test_ring_group_handoff_finishes_before_canonical_forward(
     forwarding.service_browser_endpoint = Mock(return_value=("casa", SimpleNamespace()))
     forwarding.async_require_phone_service_control = AsyncMock()
 
-    def release_group(_hass, _decision):
-        route["forward_handoff"].set_result(None)
-
-    forwarding.set_pending_route_decision = Mock(side_effect=release_group)
+    forwarding.set_pending_route_decision = Mock()
     call = _call(hass, call_id="call-1", destination="WS3", on_failure="busy")
 
-    asyncio.run(forwarding.async_forward_browser_call(call))
+    asyncio.run(forwarding.async_forward_browser_call(call, selection=selection))
 
     callback.assert_awaited_once_with(
         call_id="call-1",
@@ -156,7 +158,10 @@ def test_ring_group_handoff_finishes_before_canonical_forward(
         on_failure="busy",
         expected_state="",
         expected_sequence=0,
+        selection=selection,
     )
+    forwarding.set_pending_route_decision.assert_not_called()
+    assert "forward_handoff" not in route
 
 
 def test_foreign_call_is_rejected_before_route_mutation(forwarding) -> None:

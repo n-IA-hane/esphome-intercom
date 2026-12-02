@@ -91,7 +91,7 @@ async def test_prepared_paging_dials_current_contact_after_registration_moves(la
         endpoint = lab.runtime.endpoints.by_username("bedroom0")
         assert endpoint.active_call_id == token["call_id"]
     finally:
-        await lab.calls.terminate_call_wait(token["call_id"], intent=TerminationIntent("test_done"))
+        await lab.calls.terminate_call_wait(token["call_id"], intent=TerminationIntent.from_external("test_done"))
     assert_call_resources_released(lab)
 
 

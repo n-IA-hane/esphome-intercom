@@ -74,7 +74,7 @@ async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_
     reached = asyncio.Event()
     if fault == "new_generation":
         from custom_components.voip_stack import parking, call_pickup
-        module, name = (parking, "pickup_browser_call") if mode == "parking" else (call_pickup, "pickup_browser")
+        module, name = (parking, "pickup_phone_call") if mode == "parking" else (call_pickup, "pickup_browser")
         pickup = getattr(module, name)
 
         async def replace_preliminary(*args):
@@ -82,7 +82,7 @@ async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_
                 if current.call_id not in {original.call_id, parallel.call_id})
             previous = preliminary.token
             recovered = await pickup(*args)
-            await lab.calls.request_termination(previous.call_id, TerminationIntent("test_route_replaced"),
+            await lab.calls.request_termination(previous.call_id, TerminationIntent.from_external("test_route_replaced"),
                 generation=previous.generation)
             successor = lab.calls.upsert(previous.call_id, state="connecting", owner="router")
             assert successor.generation != previous.generation
@@ -159,5 +159,5 @@ async def test_native_pickup_retires_preliminary_session_and_preserves_parallel_
         unsubscribe()
         filters.pop(key)
         for current in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(current.call_id, TerminationIntent("test_done"), generation=current.generation)
+            await lab.calls.request_termination(current.call_id, TerminationIntent.from_external("test_done"), generation=current.generation)
         async_shutdown_local_softphone_bridge(lab.hass)

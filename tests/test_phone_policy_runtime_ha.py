@@ -46,7 +46,7 @@ async def ringing(hass):
     yield SimpleNamespace(calls=calls, session=session, endpoints=endpoints, payload=payload, ended=ended)
     for current in tuple(calls.sessions.values()):
         if current.live:
-            await calls.request_termination(current.call_id, TerminationIntent("test_done"))
+            await calls.request_termination(current.call_id, TerminationIntent.from_external("test_done"))
 
 
 async def test_real_timer_ends_only_its_own_call(hass, ringing):

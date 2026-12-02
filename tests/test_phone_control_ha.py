@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.fsm import TerminalReason
+
+
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -21,6 +24,7 @@ from custom_components.voip_stack.phone_endpoint import (
     EndpointKind,
     PhoneEndpoint,
 )
+from custom_components.voip_stack.softphone_originate import BrowserOriginationResult
 
 
 from .test_managed_phones_ha import (
@@ -97,9 +101,8 @@ async def test_sip_account_originate_uses_ephemeral_ha_view(monkeypatch) -> None
     hass = MagicMock()
     call = _call(hass, device_id=endpoint.device_id, destination="P4")
 
-    originate = AsyncMock()
+    originate = AsyncMock(return_value=BrowserOriginationResult("account-call", "calling"))
     monkeypatch.setattr(phone_control, "async_originate_browser_call", originate)
-    monkeypatch.setattr(phone_control, "_ha_softphone_state", lambda *_: {"call_id": "account-call", "state": "calling"})
     result = await PhoneAdapterRegistry(hass, endpoints).originate(call, OriginateRequest(destination="P4"))
     assert result.call_id == "account-call"
     view = originate.await_args.kwargs["browser_endpoint"]
@@ -120,13 +123,8 @@ async def test_browser_originate_uses_the_same_result_type(
     )
     endpoints = EndpointRegistry()
     endpoints.register(endpoint)
-    originate = AsyncMock()
+    originate = AsyncMock(return_value=BrowserOriginationResult("call-1", "calling"))
     monkeypatch.setattr(phone_control, "async_originate_browser_call", originate)
-    monkeypatch.setattr(
-        phone_control,
-        "_ha_softphone_state",
-        lambda *_args: {"call_id": "call-1", "state": "calling"},
-    )
     hass = MagicMock()
     call = _call(hass, destination="P4")
 
@@ -164,13 +162,8 @@ async def test_implicit_source_uses_the_only_browser_phone(
     )
     endpoints.register(endpoint)
     call = _call(MagicMock(), destination="P4")
-    originate = AsyncMock()
+    originate = AsyncMock(return_value=BrowserOriginationResult("call-1", "calling"))
     monkeypatch.setattr(phone_control, "async_originate_browser_call", originate)
-    monkeypatch.setattr(
-        phone_control,
-        "_ha_softphone_state",
-        lambda *_args: {"call_id": "call-1", "state": "calling"},
-    )
 
     result = await PhoneAdapterRegistry(call.hass, endpoints).originate(
         call,
@@ -359,7 +352,7 @@ async def test_esphome_hangup_terminates_owned_pbx_session(
 
     assert result.call_id == "p4-call"
     termination.terminate.assert_awaited_once_with(
-        session.call_id, TerminationIntent.bye("local_hangup"))
+        session.call_id, TerminationIntent.bye(TerminalReason.LOCAL_HANGUP))
     invoke.assert_not_awaited()
 
 

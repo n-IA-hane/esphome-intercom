@@ -11,10 +11,14 @@ import pytest
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter as PcmFrameConverter
 from custom_components.voip_stack.audio_ws_frames import BrowserAudioReceiver
+from custom_components.voip_stack.audio_media_leg import AudioMediaLeg
 from custom_components.voip_stack.conference import ConferenceRoom, _ConferenceLeg, CONFERENCE_FORMAT, conference_manager
 from custom_components.voip_stack.conference_ringing import ConferenceRingRuntime, async_ring_conference_members
-from custom_components.voip_stack.endpoint_session import TerminationIntent
+from custom_components.voip_stack.endpoint_session import EndpointCallSession, SessionHandoff, TerminationIntent
+from custom_components.voip_stack.fsm import TerminalReason
 from custom_components.voip_stack.local_call_media import LocalAudioContract, LocalCallMedia, source_dtmf_formats
+from custom_components.voip_stack.local_application import LocalCallApplication
+from custom_components.voip_stack.media_leg import MediaConnection
 from custom_components.voip_stack.media_ports import RtpPortReservation
 from custom_components.voip_stack.outbound_attempts import OutboundLeg
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
@@ -116,17 +120,17 @@ async def test_conference_receiver_changes_source_without_joining_old_partial_pc
     room = ConferenceRoom(SimpleNamespace(), name="Room", local_ip="192.0.2.1")
     audio = make_memory_audio_leg(LocalAudioContract("member", "192.0.2.2", 40000, FORMAT, FORMAT))
     leg = _ConferenceLeg(call_id="member", caller="Member", role="manual",
-        media=audio)
+        media=audio, control=EndpointCallSession("member", generation=1).control)
     room.legs["member"] = leg
     leg.attachment = audio.connect_pcm(leg, lambda pcm, _fmt: room._receive_pcm(leg, pcm),
         pcm_format=CONFERENCE_FORMAT, on_discontinuity=lambda: room._clear_input(leg))
     try:
-        room.handle_rtp("member", packet(0), ("192.0.2.2", 40000))
-        room.handle_rtp("member", packet(0), ("192.0.2.2", 40000))
-        room.handle_rtp("member", packet(10, ssrc=8), ("192.0.2.2", 41000))
+        audio.stream.receive(packet(0), ("192.0.2.2", 40000))
+        audio.stream.receive(packet(0), ("192.0.2.2", 40000))
+        audio.stream.receive(packet(10, ssrc=8), ("192.0.2.2", 41000))
         assert audio.receiver.source_ssrc == 7
-        room.handle_rtp("member", packet(11, ssrc=8, value=500), ("192.0.2.2", 41000))
-        assert audio.receiver.source_ssrc == 8 and leg.remote_port == 41000
+        audio.stream.receive(packet(11, ssrc=8, value=500), ("192.0.2.2", 41000))
+        assert audio.receiver.source_ssrc == 8 and leg.media.remote_port == 41000
         assert leg.rx_packets == 2 and len(leg.in_fifo) == 1
         assert set(struct.unpack("<320h", leg.in_fifo[0])) == {500}
     finally:
@@ -170,17 +174,25 @@ class IndependentSipPeer(asyncio.DatagramProtocol):
         self.transport.sendto(sip.build_response(status, "Response", headers, body), address)
 
 
+def conference_browser_member(lab, manager, room, call_id):
+    endpoint_id = f"browser:{call_id}"
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=endpoint_id,
+        name=call_id, kind=EndpointKind.BROWSER, device_id=endpoint_id))
+    session = lab.calls.upsert(call_id, state="in_call", owner="bridge", caller=call_id, callee=room.name)
+    room.add_browser_leg(call_id=call_id, endpoint_id=endpoint_id)
+    assert manager._own_membership(room.name, call_id, ha_softphone=False, control=session.control)
+    return session
+
+
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_caller_hangup_cancels_pending_conference_invite_and_cleans_late_2xx(trunks):
+@pytest.mark.parametrize("hangup_target", ["owner", "member"])
+async def test_caller_hangup_cancels_pending_conference_invite_and_cleans_late_2xx(trunks, hangup_target):
     lab = trunks
     manager = conference_manager(lab.hass, local_ip="127.0.0.1")
     room = ConferenceRoom(lab.hass, name="Pending room", local_ip="127.0.0.1")
     manager.rooms[room.name] = room
     for call_id in ("conference-owner", "conference-resident"):
-        lab.calls.upsert(call_id, state="in_call", owner="bridge", caller=call_id, callee=room.name)
-        room.legs[call_id] = _ConferenceLeg(call_id=call_id, caller=call_id, role="manual",
-            local_out=asyncio.Queue())
-        assert manager._own_membership(room.name, call_id, ha_softphone=False)
+        conference_browser_member(lab, manager, room, call_id)
     owner = lab.calls.get_session("conference-owner")
     owner.metadata["source_endpoint_id"] = "bedroom0"
     resident = lab.calls.get_session("conference-resident")
@@ -213,7 +225,8 @@ async def test_caller_hangup_cancels_pending_conference_invite_and_cleans_late_2
     try:
         invite, address = await peer.receive("INVITE")
         peer.answer(invite, address, 180)
-        termination = asyncio.create_task(owner.terminate(TerminationIntent("remote_hangup")))
+        departing = owner if hangup_target == "owner" else lab.calls.get_session(client.dialog_ids.call_id)
+        termination = asyncio.create_task(departing.terminate(TerminationIntent(TerminalReason.REMOTE_HANGUP)))
         cancel, address = await peer.receive("CANCEL")
         peer.answer(cancel, address, 200)
         answer = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Member\r\nc=IN IP4 127.0.0.1\r\n"
@@ -224,9 +237,13 @@ async def test_caller_hangup_cancels_pending_conference_invite_and_cleans_late_2
         bye, address = await peer.receive("BYE")
         peer.answer(bye, address, 200)
         await asyncio.wait_for(termination, 5)
+        if hangup_target == "member":
+            await asyncio.wait_for(task, 5)
         assert ack.header("Call-ID") == bye.header("Call-ID") == invite.header("Call-ID")
         assert task.done() and not owner.tasks
-        assert resident.live and not room._closed and set(room.legs) == {resident.call_id}
+        expected = {resident.call_id} | ({owner.call_id} if hangup_target == "member" else set())
+        assert resident.live and not room._closed and set(room.legs) == expected
+        assert owner.live is (hangup_target == "member")
         assert lab.calls.get_session(client.dialog_ids.call_id) is None or not lab.calls.get_session(client.dialog_ids.call_id).live
         assert ports.released
     finally:
@@ -239,20 +256,26 @@ async def test_caller_hangup_cancels_pending_conference_invite_and_cleans_late_2
         await register_peer(lab, peer, username="member", call_id="conference-member-registration", cseq=3, expires=0)
         ports.release()
         transport.close()
-        await manager.close(reason="test_done")
+        await manager.close(reason=TerminalReason.COMPLETED)
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_answered_conference_member_moves_to_its_own_session_lifetime(trunks):
+@pytest.mark.parametrize("member_retirement", [None, "terminated", "replaced", "handoff"])
+async def test_answered_conference_member_moves_to_its_own_session_lifetime(trunks, monkeypatch, member_retirement):
     lab = trunks
     manager = conference_manager(lab.hass, local_ip="127.0.0.1")
     room = ConferenceRoom(lab.hass, name="Answered room", local_ip="127.0.0.1")
     manager.rooms[room.name] = room
-    owner = lab.calls.upsert("joined-owner", state="in_call", owner="bridge", caller="Owner", callee=room.name)
+    owner = conference_browser_member(lab, manager, room, "joined-owner")
     owner.metadata["source_endpoint_id"] = "bedroom0"
-    room.legs[owner.call_id] = _ConferenceLeg(call_id=owner.call_id, caller="Owner", role="owner",
-        local_out=asyncio.Queue())
-    assert manager._own_membership(room.name, owner.call_id, ha_softphone=False)
+    media_started, resume = asyncio.Event(), asyncio.Event()
+    if member_retirement is not None:
+        start = AudioMediaLeg.start
+        async def pause_before_commit(media, **kwargs):
+            await start(media, **kwargs)
+            media_started.set()
+            await resume.wait()
+        monkeypatch.setattr(AudioMediaLeg, "start", pause_before_commit)
     transport, peer = await asyncio.get_running_loop().create_datagram_endpoint(
         IndependentSipPeer, local_addr=("127.0.0.1", 0))
     ports = RtpPortReservation.allocate(lab.hass)
@@ -286,29 +309,78 @@ async def test_answered_conference_member_moves_to_its_own_session_lifetime(trun
                   "a=ptime:20\r\na=maxptime:20\r\na=sendrecv\r\n").encode()
         peer.answer(invite, address, 200, body=answer)
         await peer.receive("ACK")
+        if member_retirement is not None:
+            await asyncio.wait_for(media_started.wait(), 2)
+            old_member = lab.calls.get_session(client.dialog_ids.call_id)
+            if member_retirement == "handoff":
+                media = client.audio_media
+                identity = (media, media.sender, media.receiver, media.encoder,
+                    media.stream.rtp_socket.fileno(), media.stream.rtcp_socket.fileno(), media.stream.lease)
+                application = LocalCallApplication(lab.hass, old_member, None,
+                    RosterEntry("New application"), "127.0.0.1", source_client=client)
+                with SessionHandoff(lab.calls, old_member):
+                    old_member.add_resource("test_application", application, lambda _reason: None)
+                    old_member.control.bind_application(application)
+                    connection = media.prepare_application_consumer(application,
+                        hass=lab.hass, call_id=old_member.call_id,
+                        on_pcm=lambda _pcm, _fmt: None, pcm_format=CONFERENCE_FORMAT)
+                    MediaConnection(connection).commit()
+                resume.set()
+                await asyncio.wait_for(ringing, 2)
+                assert old_member.live and old_member.control.application is application
+                assert client.dialog is not None and media.attachment is connection.attachment
+                assert connection.attachment.current and old_member.call_id not in room.legs
+                assert (media, media.sender, media.receiver, media.encoder,
+                    media.stream.rtp_socket.fileno(), media.stream.rtcp_socket.fileno(), media.stream.lease) == identity
+                assert owner.live and not room._closed and set(room.legs) == {owner.call_id}
+                terminate = asyncio.create_task(old_member.terminate(TerminationIntent(TerminalReason.LOCAL_HANGUP)))
+                bye, address = await peer.receive("BYE")
+                peer.answer(bye, address, 200)
+                await asyncio.wait_for(terminate, 5)
+                assert media.closed and media.stream.lease.released and ports.released
+                cleanup = asyncio.create_task(manager.close(reason=TerminalReason.COMPLETED))
+                await cleanup
+                return
+            terminate = asyncio.create_task(old_member.terminate(TerminationIntent(TerminalReason.LOCAL_HANGUP)))
+            bye, address = await peer.receive("BYE")
+            peer.answer(bye, address, 200)
+            await asyncio.wait_for(terminate, 5)
+            assert lab.calls.get_session(old_member.call_id) is None
+            successor = (lab.calls.upsert(old_member.call_id, state="ringing", owner="router")
+                if member_retirement == "replaced" else None)
+            resume.set()
+            await asyncio.wait_for(ringing, 2)
+            assert lab.calls.get_session(old_member.call_id) is successor
+            assert successor is None or (successor.live and successor.generation != old_member.generation)
+            assert owner.live and not room._closed and set(room.legs) == {owner.call_id}
+            assert client.audio_media.closed and client.audio_media.stream.lease.released and ports.released
+            cleanup = asyncio.create_task(manager.close(reason=TerminalReason.COMPLETED))
+            await cleanup
+            return
         await asyncio.wait_for(ringing, 2)
         member = lab.calls.get_session(client.dialog_ids.call_id)
         assert member is not None and member.live and "conference_dialog" in member.named_tasks
         audio = lab.calls.get_leg_media(member.call_id, client.dialog_ids.call_id).audio
         identity = (audio, audio.sender, audio.receiver, audio.encoder, audio.stream.rtp_socket.fileno(),
             audio.stream.rtcp_socket.fileno(), audio.stream.lease)
-        await owner.terminate(TerminationIntent("remote_hangup"))
+        await owner.terminate(TerminationIntent(TerminalReason.REMOTE_HANGUP))
         assert member.live and client.dialog is not None
         assert not room._closed and set(room.legs) == {member.call_id}
         assert ports.released and not audio.stream.lease.released
         assert (audio, audio.sender, audio.receiver, audio.encoder, audio.stream.rtp_socket.fileno(),
             audio.stream.rtcp_socket.fileno(), audio.stream.lease) == identity
-        cleanup = asyncio.create_task(manager.close(reason="local_hangup"))
+        cleanup = asyncio.create_task(manager.close(reason=TerminalReason.LOCAL_HANGUP))
         bye, address = await peer.receive("BYE")
         peer.answer(bye, address, 200)
         await asyncio.wait_for(cleanup, 5)
         assert ports.released
         assert audio.closed and audio.stream.lease.released
     finally:
+        resume.set()
         if not ringing.done():
             ringing.cancel()
         if cleanup is None:
-            cleanup = asyncio.create_task(manager.close(reason="test_done"))
+            cleanup = asyncio.create_task(manager.close(reason=TerminalReason.COMPLETED))
             try:
                 bye, address = await peer.receive("BYE")
                 peer.answer(bye, address, 200)

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import dataclass
 
@@ -100,11 +103,11 @@ def test_generated_lifecycle_sequences_preserve_registry_invariants(
             registry.remove_leg(call_id, f"{call_id}:leg:{index % 3}")
         elif operation.action == "begin_termination":
             registry.begin_termination(
-                call_id, pbx_runtime.TerminationIntent("terminated")
+                call_id, pbx_runtime.TerminationIntent.from_external("terminated")
             )
         elif operation.action == "finish":
             asyncio.run(
-                registry.terminate_call_wait(call_id, reason="generated_terminal")
+                registry.terminate_call_wait(call_id, intent=legacy_intent_for(registry.terminate_call_wait, "generated_terminal"))
             )
         elif operation.action == "late_bridge" and call_id in generations:
             generation = generations[call_id]
@@ -148,13 +151,13 @@ def test_terminal_faults_cannot_resurrect_or_duplicate_calls(fault: str) -> None
     generation = session.generation
 
     assert registry.begin_termination(
-        "physical:esp", pbx_runtime.TerminationIntent("terminated")
+        "physical:esp", pbx_runtime.TerminationIntent.from_external("terminated")
     )
-    asyncio.run(registry.terminate_call_wait("physical:esp", reason="remote_hangup"))
+    asyncio.run(registry.terminate_call_wait("physical:esp", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup")))
 
     if fault == "duplicate_terminal":
         assert not registry.begin_termination(
-            "physical:esp", pbx_runtime.TerminationIntent("terminated")
+            "physical:esp", pbx_runtime.TerminationIntent.from_external("terminated")
         )
     elif fault == "late_transition":
         assert registry.transition("physical:esp", state="in_call") is None

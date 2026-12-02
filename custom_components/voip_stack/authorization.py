@@ -391,11 +391,17 @@ async def async_require_media_controller(
             _require_entity_permission(hass, user, POLICY_CONTROL)
             for policy in (POLICY_READ, POLICY_CONTROL):
                 require_user_endpoint_permission(hass, user, endpoint, policy)
-        session_id = registry.resolve_session_id(str(call_id or "").strip())
-        session = registry.sessions.get(session_id)
-        if session is None:
+        session = registry.control_session(str(call_id or "").strip())
+        if session is None or not session.live:
             raise Unauthorized(user_id=user_id)
+        session_id = session.call_id
         requested_endpoint_id = str(endpoint_id or "").strip()
+        participants = tuple(identity for identity in session.endpoint_claims
+            if session.browser_participant(identity) is not None)
+        if not requested_endpoint_id and len(participants) == 1:
+            requested_endpoint_id = participants[0]
+        if requested_endpoint_id not in participants:
+            raise Unauthorized(user_id=user_id)
         scoped = bool(
             requested_endpoint_id and (
                 session.metadata.get("local_bridge")

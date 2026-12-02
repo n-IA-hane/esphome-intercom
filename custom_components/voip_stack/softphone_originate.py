@@ -12,9 +12,7 @@ from .directory_runtime import routing_snapshot
 
 from .trunk_policy import external_call_denied, is_any_trunk_uri, trunk_available
 from .peer_media_profile import resolve_peer_media_profile
-from .call_projection import publish_phone_projection
 from .codec_settings import effective_codec_policy
-from .counterpart_display import connected_display_name, counterpart_display
 from .authorization import async_require_service_admin
 from .config import (
     transport_config as _get_transport_config,
@@ -43,7 +41,6 @@ from .esphome_actions import async_resolve_target_device as _resolve_target_devi
 from .fsm import (
     CallState,
     TerminalReason,
-    sip_public_state as _sip_public_state,
 )
 from .media_ports import (
     allocate_sip_rtp_port as _allocate_sip_rtp_port,
@@ -51,7 +48,6 @@ from .media_ports import (
     bind_sip_rtp_socket,
 )
 from .outbound_lifecycle import (
-    observe_outbound_call_result,
     attach_outbound_connected_identity_state,
     async_prepare_ha_outbound_call as _async_prepare_ha_outbound_call,
     async_track_outbound_sip_client as _track_outbound_sip_client,
@@ -146,9 +142,8 @@ async def _async_resolve_browser_destination(
         return route, target, None
     endpoint_id = str((route.entry.metadata or {}).get("endpoint_id") or "").strip()
     endpoint = endpoint_directory(hass).get(endpoint_id) if endpoint_id else None
-    if endpoint is not None and not endpoint.kind.is_softphone:
-        from .phone_endpoint import ha_client_endpoint
-        endpoint = ha_client_endpoint(endpoint)
+    from .phone_endpoint import ha_client_endpoint
+    endpoint = ha_client_endpoint(endpoint)
     if endpoint is None:
         return route, target, None
     if endpoint.endpoint_id == source_endpoint_id:
@@ -182,6 +177,21 @@ def _logical_endpoint_for_route(hass: HomeAssistant, route):
         ((getattr(entry, "metadata", None) or {}).get("endpoint_id")) or ""
     ).strip()
     return endpoint_directory(hass).get(endpoint_id) if endpoint_id else None
+
+
+@dataclass(frozen=True, slots=True)
+class BrowserOriginationResult:
+    """The accepted operation's identity and participant state, independent of UI delivery."""
+
+    call_id: str
+    state: str
+
+    @classmethod
+    def from_session(cls, session: EndpointCallSession, endpoint_id: str):
+        participant = session.browser_participant(endpoint_id) if session.live else None
+        state = (participant.state if participant is not None
+            and endpoint_id in session.endpoint_claims else CallState.IDLE.value)
+        return cls(session.call_id, state)
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,9 +339,7 @@ async def _async_resolve_browser_call_route(
             target = selected.username or selected.sip_uri_user
             explicit_route = True
         route = replace(resolve_route(target, contacts), ringing_timeout=override.ringing_timeout)
-        from .collected_forward_policy import validate_collected_route
-
-        validate_collected_route(hass, route, local_only=override.collected_local_only)
+        route = override.selection.admit(hass, route)
         routing_call_id = session.call_id
     from .inbound_routing.targets import resolve_phone_target
 
@@ -377,7 +385,7 @@ async def _async_resolve_browser_call_route(
 async def _async_dispatch_browser_call_route(
     call: ServiceCall, resolved: _BrowserCallResolution, *, endpoint_id: str,
     browser_endpoint, force_ha_bridge: bool,
-) -> _BrowserSipTarget | None:
+) -> _BrowserSipTarget | BrowserOriginationResult:
     """Start local destinations, or return the exact selected SIP route."""
     from .core.sip import SipUri
 
@@ -406,6 +414,7 @@ async def _async_dispatch_browser_call_route(
                 ),
                 caller_owner_id=str(call.data.get("media_client_id") or ""),
                 context=getattr(call, "context", None),
+                selection=route.selection,
                 **({"call_id": routing_call_id} if routing_call_id else {}),
                 **({"policy_endpoint_ids": policy_endpoint_ids} if policy_endpoint_ids else {}),
                 **({"outbound_trunk_id": trunk_selection.identity} if trunk_selection.identity else {}),
@@ -422,9 +431,9 @@ async def _async_dispatch_browser_call_route(
             browser_destination.endpoint_id,
             snapshot.video_enabled,
         )
-        return
+        return BrowserOriginationResult(snapshot.call_id, snapshot.state_for(endpoint_id).value)
     target_endpoint = _logical_endpoint_for_route(hass, route)
-    if target_endpoint is not None and not target_endpoint.kind.is_softphone:
+    if target_endpoint is not None:
         if target_endpoint.dnd or target_endpoint.active_call_id:
             raise _service_error(
                 f"{target_endpoint.name} is busy",
@@ -455,23 +464,23 @@ async def _async_dispatch_browser_call_route(
         await async_require_service_admin(hass, call)
     if route.action is RouteAction.PARKING and route.entry.metadata.get("parking_mode") in {"directed_pickup", "pickup"}:
         from .call_pickup import pickup_browser
-        from .parking import pickup_browser_call
+        from .parking import pickup_phone_call
 
         registry = _call_registry(hass)
         preliminary = registry.get_session(routing_call_id or "")
         token = preliminary.token if preliminary is not None else None
         await _async_prepare_ha_outbound_call(hass, endpoint_id)
-        pickup = pickup_browser if route.entry.metadata["parking_mode"] == "directed_pickup" else pickup_browser_call
+        pickup = pickup_browser if route.entry.metadata["parking_mode"] == "directed_pickup" else pickup_phone_call
         recovered = await pickup(call, browser_endpoint, route.entry.metadata["parking_slot"])
         # Pickup adopts the retained caller's session. Its preliminary native
         # route window must not survive as an empty, separately owned call.
         if token is not None and recovered.call_id != token.call_id:
             barrier = registry.request_termination(token.call_id,
-                TerminationIntent(TerminalReason.FORWARDED.value, initiator=TerminationInitiator.ROUTING),
+                TerminationIntent(TerminalReason.FORWARDED, initiator=TerminationInitiator.ROUTING),
                 generation=token.generation)
             if barrier is not None:
                 await async_wait_for_cleanup(barrier)
-        return
+        return BrowserOriginationResult.from_session(recovered, endpoint_id)
     if (
         force_ha_bridge or bool(call.data.get("ha_bridge", False))
     ) and route.action not in {
@@ -500,9 +509,10 @@ async def _async_dispatch_browser_call_route(
                     destination=target,
                 )
             await _async_prepare_ha_outbound_call(hass, endpoint_id)
-            await start_ring_group(
+            session = await start_ring_group(
                 route.entry,
                 ringing_timeout=route.ringing_timeout,
+                selection=route.selection,
                 **({"policy_endpoint_ids": policy_endpoint_ids} if policy_endpoint_ids else {}),
                 **({"outbound_trunk_id": trunk_selection.identity} if trunk_selection.identity else {}),
                 context=getattr(call, "context", None),
@@ -516,7 +526,7 @@ async def _async_dispatch_browser_call_route(
                 ),
             )
             _LOGGER.info("HA softphone started ring group=%s", route.entry.display_name)
-            return
+            return BrowserOriginationResult.from_session(session, endpoint_id)
         if group_type == "conference":
             room_name = route.entry.name or route.entry.id or target
             from .conference import conference_manager
@@ -534,45 +544,18 @@ async def _async_dispatch_browser_call_route(
                     "conference_full",
                     conference=room_name,
                 )
-            call_id, queue = joined
+            call_id, frame_audio = joined
             registry = _call_registry(hass)
             conference_media = {
                 "conference_room": room_name,
-                "conference_queue": queue,
+                "frame_audio": frame_audio,
                 "endpoint_id": endpoint_id,
                 "media_client_id": str(call.data.get("media_client_id") or ""),
             }
-            session = registry.upsert(
-                call_id,
-                state=CallState.IN_CALL.value,
-                owner="ha_softphone",
-                caller=local_name,
-                callee=room_name,
-                route_kind="conference",
-                endpoint_id=endpoint_id,
-                source_endpoint_id=endpoint_id,
-                policy_endpoint_ids=policy_endpoint_ids,
-                outbound_trunk_id=trunk_selection.identity,
-                session_device_id=source_device_id,
-                media_client_id=str(call.data.get("media_client_id") or ""),
-            )
+            session = registry.upsert(call_id, state=CallState.IN_CALL.value, owner='ha_softphone', caller=local_name, callee=room_name, route_kind='conference', endpoint_id=endpoint_id, source_endpoint_id=endpoint_id, policy_endpoint_ids=policy_endpoint_ids, outbound_trunk_id=trunk_selection.identity, session_device_id=source_device_id, media_client_id=str(call.data.get('media_client_id') or ''))
             registry.attach_media(call_id, conference_media)
             _bind_service_call_controller(registry, call_id, call)
-            registry.add_leg(
-                call_id, call_id, role="ha_softphone", state=CallState.IN_CALL.value
-            )
-            publish_phone_projection(
-                hass,
-                session,
-                endpoint_id, peer_name=room_name, direction="outgoing",
-                    route_kind="conference", sip_status_code=200,
-                    last_sip_event="LOCAL_CONFERENCE_JOIN",
-                    selected_tx_format="16000:s16le:1:20",
-                    selected_rx_format="16000:s16le:1:20",
-                    selected_tx_rtp_format="pt=96:L16/16000/1/20ms",
-                    selected_rx_rtp_format="pt=96:L16/16000/1/20ms",
-                    scope="conference", room=room_name, target=target,
-            )
+            session.browser_participant(endpoint_id).media_client_id = str(call.data.get("media_client_id") or "")
             ring_members = call_runtime_artifacts(
                 hass
             ).ring_conference_members_from_ha
@@ -582,7 +565,7 @@ async def _async_dispatch_browser_call_route(
                     ring_members(route.entry, owner_call_id=call_id),
                 )
             _LOGGER.info("HA softphone joined conference room=%s", room_name)
-            return
+            return BrowserOriginationResult.from_session(session, endpoint_id)
     route_uri = route.sip_uri
     if route.action is RouteAction.GROUP:
         route_uri = ha_uri_for(route.target or target, contacts)
@@ -786,6 +769,9 @@ async def _async_prepare_browser_sip_call(
         direction="outgoing",
         endpoint_id=endpoint_id,
         source_endpoint_id=endpoint_id,
+        target_device_id=target_device_id,
+        video_requested=video_enabled,
+        video_failure_reason=video_failure_reason,
         policy_endpoint_ids=policy_endpoint_ids,
         dialed_target=dialed_target,
         session_device_id=source_device_id,
@@ -815,10 +801,6 @@ async def _async_prepare_browser_sip_call(
             endpoint_id=endpoint_id, provisional=True)
         async def commit():
             await prepared_media.commit()
-            publish_phone_projection(hass, current, endpoint_id,
-                direction="outgoing", early_media=True,
-                audio_direction=candidate.local_audio_direction,
-                sip_status_code=client.last_sip_status_code, last_sip_event="SIP_RESPONSE")
         return replace(prepared_media, commit=commit)
 
     client.on_provisional_media = prepare_browser_provisional_media
@@ -840,10 +822,10 @@ async def _async_prepare_browser_sip_call(
             endpoint_id,
             role="source",
         )
-        if (
-            target_endpoint is not None
-            and not target_endpoint.kind.is_softphone
-        ):
+        registry.observe_leg(session.call_id, f"browser:{endpoint_id}",
+            role="ha_softphone", endpoint_id=endpoint_id, state=CallState.CALLING.value,
+            generation=session.generation)
+        if target_endpoint is not None:
             registry.claim_endpoint(
                 client.dialog_ids.call_id,
                 target_endpoint.endpoint_id,
@@ -852,7 +834,7 @@ async def _async_prepare_browser_sip_call(
     except EndpointBusyError as err:
         await EndpointTerminationHandler(hass).terminate_reason(
             client.dialog_ids.call_id,
-            TerminalReason.BUSY.value,
+            TerminalReason.BUSY,
             TerminationInitiator.RUNTIME,
         )
         await client.close()
@@ -862,18 +844,6 @@ async def _async_prepare_browser_sip_call(
             phone=str(getattr(target_endpoint, "name", "") or dialed_target),
         ) from err
     _bind_service_call_controller(registry, client.dialog_ids.call_id, call)
-    publish_phone_projection(
-        hass,
-        session,
-        endpoint_id, peer_name=dialed_target, direction="outgoing",
-            target_device_id=target_device_id,
-            sip_transport=_sip_uri_transport(uri).lower(), last_sip_event="INVITE",
-            sip_uri=route_uri, video_requested=video_enabled,
-            video_negotiated=False,
-            video_status="degraded" if video_failure_reason else "requested"
-            if video_enabled else "inactive",
-            video_failure_reason=video_failure_reason,
-    )
     from .endpoint_routing import is_local_listener_uri
     # A self-call has two signaling endpoints with the same SIP Call-ID.
     # Give the UAC its own CallLeg before the listener can allocate the UAS
@@ -885,9 +855,11 @@ async def _async_prepare_browser_sip_call(
         client.dialog_ids.call_id,
         leg_id,
         client,
-        role="ha_softphone",
+        role="callee",
         state=CallState.CALLING.value,
+        endpoint_id=target_endpoint.endpoint_id if target_endpoint is not None else "",
         trunk_id=trunk_selection.identity if use_trunk else "",
+        selection=route.selection,
     )
     if local_video_rtp_port:
         from .media_ports import acquire_media_stream, attach_leg_media
@@ -904,7 +876,7 @@ async def _async_run_browser_sip_call(
     call: ServiceCall, prepared: _PreparedBrowserSipCall, *, endpoint_id: str,
 ) -> None:
     """Start signaling, publish its first result and then attach the final-response watcher."""
-    from .core.sip import sip_default_port
+    from .outbound_dial import async_start_outbound_dial
     from .sip_client import SIP_TIMER_B
 
     hass = call.hass
@@ -912,9 +884,10 @@ async def _async_run_browser_sip_call(
     resolved = destination.resolution
     route, route_uri = destination.route, destination.route_uri
     target, dialed_target = resolved.target, resolved.dialed_target
-    target_endpoint, use_trunk = destination.endpoint, destination.use_trunk
+    use_trunk = destination.use_trunk
     local_name, source_device_id = resolved.local_name, resolved.source_device_id
     client, session, uri = prepared.client, prepared.session, prepared.uri
+    control = session.control
     local_rtp_port, target_device_id = prepared.local_rtp_port, prepared.target_device_id
     video_enabled, video_failure_reason = prepared.video_enabled, prepared.video_failure_reason
     registry = prepared.registry
@@ -922,18 +895,14 @@ async def _async_run_browser_sip_call(
         client.audio_rtp_socket = bind_sip_rtp_socket(local_rtp_port)
         if client.audio_rtcp_min_interval > 0:
             client.audio_rtcp_socket = bind_sip_rtp_socket(local_rtp_port + 1)
-        result = await client.invite(
-            target=uri.user,
-            target_display_name=dialed_target,
-            remote_host=uri.host,
-            remote_sip_port=sip_default_port(uri),
-            request_uri=str(uri),
-            timeout=SIP_TIMER_B if use_trunk else 8.0,
-        )
+        dial = await async_start_outbound_dial(
+            client=client, uri=uri, member=dialed_target,
+            invite_timeout=SIP_TIMER_B if use_trunk else 8.0)
+        result = dial.initial_result
     except Exception as err:  # noqa: BLE001 - isolate one outbound SIP leg.
         await EndpointTerminationHandler(hass).terminate_reason(
             client.dialog_ids.call_id,
-            TerminalReason.TRANSPORT_UNREACHABLE.value,
+            TerminalReason.TRANSPORT_UNREACHABLE,
             TerminationInitiator.RUNTIME,
         )
         raise _service_error(
@@ -944,7 +913,7 @@ async def _async_run_browser_sip_call(
     if registry.sip_client_for(client.dialog_ids.call_id) is not client:
         await EndpointTerminationHandler(hass).terminate_reason(
             client.dialog_ids.call_id,
-            TerminalReason.LOCAL_HANGUP.value,
+            TerminalReason.LOCAL_HANGUP,
             TerminationInitiator.LOCAL_USER,
         )
         return
@@ -954,92 +923,10 @@ async def _async_run_browser_sip_call(
         and route.entry.metadata.get("registered")
     ):
         await _mark_sip_account_unreachable(hass, route.entry.id)
-    public_result = CallState.REMOTE_RINGING.value if result == "ringing" else _sip_public_state(result)
-    if public_result in {CallState.REMOTE_RINGING.value, CallState.IN_CALL.value}:
-        session = observe_outbound_call_result(
-            registry, client.dialog_ids.call_id,
-            state=public_result,
-            caller=local_name,
-            callee=dialed_target,
-            route_kind="direct",
-        )
-    # Publish the first result before starting the detached final-response
-    # watcher. A fast peer can place 180 and 200 on the socket back-to-back:
-    # if the watcher runs first it publishes IN_CALL, then this coroutine used
-    # to regress the same call to REMOTE_RINGING from the earlier 180 result.
-    # Keeping the signaling order here makes the backend snapshot monotonic;
-    # the card remains a plain mirror of that authoritative state.
-    if public_result == CallState.REMOTE_RINGING.value or result == "ringing":
-        publish_phone_projection(
-            hass,
-            session,
-            endpoint_id, peer_name=dialed_target, direction="outgoing",
-                target_device_id=target_device_id, sip_status_code=180,
-                last_sip_event="SIP_RESPONSE", sip_uri=route_uri,
-                sip_transport=client.signaling_transport.lower(),
-        )
-    elif public_result == CallState.IN_CALL.value and client.dialog is not None:
-        connected_party = counterpart_display(client.connected_party, fallback=dialed_target,
-                                              endpoint=target_endpoint, entry=route.entry,
-                                              display_name=connected_display_name(client))
-        video_active = bool(
-            client.dialog.video_format is not None
-            and client.dialog.local_video_direction != "inactive"
-        )
-        video_status = (
-            "degraded"
-            if video_failure_reason
-            else "active"
-            if video_active
-            else "rejected"
-            if video_enabled
-            else "inactive"
-        )
-        final_video_failure_reason = video_failure_reason or (
-            "remote_video_rejected" if video_enabled and not video_active else ""
-        )
-        publish_phone_projection(
-            hass,
-            session,
-            endpoint_id, peer_name=connected_party,
-            connected_party=connected_party, direction="outgoing",
-            target_device_id=target_device_id,
-            selected_tx_format=client.dialog.send_format.audio_format.wire_token(),
-            selected_rx_format=client.dialog.recv_format.audio_format.wire_token(),
-            selected_tx_rtp_format=client.dialog.send_format.wire_token(),
-            selected_rx_rtp_format=client.dialog.recv_format.wire_token(),
-            audio_direction=client.dialog.local_audio_direction,
-            audio_connection_held=client.dialog.remote_audio_connection_held,
-            video_active=video_active,
-            video_requested=video_enabled,
-            video_negotiated=video_active,
-            video_status=video_status,
-            video_failure_reason=final_video_failure_reason,
-            video_format=(
-                client.dialog.video_format.wire_token()
-                if client.dialog.video_format
-                else ""
-            ),
-            video_send_format=(
-                client.dialog.send_video_format.wire_token()
-                if client.dialog.send_video_format is not None
-                else ""
-            ),
-            video_receive_format=(
-                client.dialog.recv_video_format.wire_token()
-                if client.dialog.recv_video_format is not None
-                else ""
-            ),
-            video_direction=client.dialog.local_video_direction,
-            sip_status_code=200,
-            last_sip_event="SIP_RESPONSE",
-            sip_uri=route_uri,
-            sip_transport=client.signaling_transport.lower(),
-        )
     await _track_outbound_sip_client(
         hass,
-        client=client,
-        result=result,
+        control=control,
+        dial=dial,
         target=dialed_target,
         sip_uri=route_uri,
         endpoint_id=endpoint_id,
@@ -1055,17 +942,18 @@ async def _async_run_browser_sip_call(
 async def _async_originate_browser_call(
     call: ServiceCall, *, endpoint_id: str, browser_endpoint,
     force_ha_bridge: bool = False, routing_scope: dict,
-) -> None:
+) -> BrowserOriginationResult:
     """Originate one browser call through the existing routing and session owners."""
     resolved = await _async_resolve_browser_call_route(call, endpoint_id=endpoint_id,
         browser_endpoint=browser_endpoint, routing_scope=routing_scope)
     destination = await _async_dispatch_browser_call_route(call, resolved,
         endpoint_id=endpoint_id, browser_endpoint=browser_endpoint, force_ha_bridge=force_ha_bridge)
-    if destination is None:
-        return
+    if isinstance(destination, BrowserOriginationResult):
+        return destination
     prepared = await _async_prepare_browser_sip_call(call, destination,
         endpoint_id=endpoint_id, browser_endpoint=browser_endpoint)
     await _async_run_browser_sip_call(call, prepared, endpoint_id=endpoint_id)
+    return BrowserOriginationResult.from_session(prepared.session, endpoint_id)
 
 
 async def async_originate_browser_call(call, *, endpoint_id, browser_endpoint, force_ha_bridge=False):
@@ -1078,5 +966,5 @@ async def async_originate_browser_call(call, *, endpoint_id, browser_endpoint, f
         session = routing_scope.get("session")
         if session is not None and session.live:
             await EndpointTerminationHandler(call.hass).terminate_reason(
-                session.call_id, TerminalReason.CANCELLED.value, TerminationInitiator.ROUTING)
+                session.call_id, TerminalReason.CANCELLED, TerminationInitiator.ROUTING)
         raise

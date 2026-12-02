@@ -50,8 +50,17 @@ def _owned_sip_client_registry(client):
     """Attach the real client to its production session and generation owner."""
     registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime()
     registry.activate()
+    endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
+    endpoint = _load_intercom_module("phone_endpoint").PhoneEndpoint(
+        endpoint_id="default", name="Browser", kind="browser")
+    endpoints.register(endpoint)
+    registry.bind_endpoint_registry(endpoints)
     call_id = client.dialog.call_id
-    registry.upsert(call_id, state="in_call", owner="ha_softphone")
+    registry.upsert(call_id, state="in_call", owner="ha_softphone",
+        endpoint_id="default", source_endpoint_id="default")
+    registry.claim_endpoint(call_id, "default", role="source")
+    registry.observe_leg(call_id, "browser:default", role="ha_softphone",
+        endpoint_id="default", state="in_call")
     registry.attach_sip_client(call_id, call_id, client, state="in_call")
     return registry
 
@@ -234,7 +243,7 @@ async def test_browser_runtime_preserves_negotiated_fractional_playout_clock(mon
     monkeypatch.setattr(view, "_ha_softphone_store", lambda *_args: hass.store)
     monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(view, "publish_media_route", lambda *_args: None)
-    monkeypatch.setattr(view, "_listen_for_call_end", lambda *_args: (asyncio.Event(), lambda: None))
+    monkeypatch.setattr(view, "_listen_for_call_end", lambda *_args, **_kwargs: (asyncio.Event(), lambda: None))
     registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime()
     registry.activate()
     registry.upsert("generic-quantum", state="in_call", owner="ha_softphone")
@@ -382,15 +391,10 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
         registry = _owned_sip_client_registry(client)
         runtime_state = attach_runtime(hass, registry)
         sessions = runtime_state.media.sessions_for("audio")
-        monkeypatch.setattr(view, "active_media_call", lambda *_args: SimpleNamespace(
-            call_id=client.dialog.call_id, registry=registry,
-        ))
+        assert view.active_media_call(hass, "default") is not None
         # Use the actual dialog-to-browser adapter, so this test also catches
         # negotiated receive payloads lost between signaling and the media view.
         session = view._active_softphone_media_session(hass, "default")
-        dialog_updates = _load_intercom_module("browser_dialog_updates")
-        monkeypatch.setattr(dialog_updates, "_ha_softphone_store", lambda *_args: hass.store)
-        monkeypatch.setattr(dialog_updates, "_fire_call_event", lambda *_args, **_kwargs: None)
         signaling = _load_intercom_module("media_signaling")
         signaling.initial_browser_signaling(hass, client, "default", "test-browser")
         playback = None

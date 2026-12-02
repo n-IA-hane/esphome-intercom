@@ -84,6 +84,8 @@ class DirectBrowserConnection:
         self._previous_browser_attachment = None
         self._prepared_browser_attachment = None
         self._audio_update = None
+        self._video_upgrade_task = None
+        self._stop_task = None
         self.on_media_route_changed = self.on_media_processing_changed = None
 
     @property
@@ -175,14 +177,29 @@ class DirectBrowserConnection:
         for component in self.video_components:
             component.validate()
 
+    @property
+    def prepared_attachments(self):
+        return self._connection.prepared if self._connection is not None else ()
+
+    def activate(self):
+        """Publish the browser binding after the common connection cutover."""
+        if self._connection is None or self._stopped:
+            raise RuntimeError("The browser connection is not prepared")
+        attachments = tuple(item.attachment for item in self._connection.prepared)
+        if not attachments or any(not item.current for item in attachments):
+            raise RuntimeError("The browser connection was not committed")
+        self._connection.attachments = attachments
+        if self.active_session is not None:
+            self.active_session.activate_attachment()
+        for component in self.video_components:
+            component.activate()
+        self._committed = True
+
     def commit(self, *, commit_owner=None):
         self.validate()
         try:
             self._connection.commit(flush=False)
-            if self.active_session is not None:
-                self.active_session.activate_attachment()
-            for component in self.video_components:
-                component.activate()
+            self.activate()
             if commit_owner is not None:
                 commit_owner(self)
             self._connection.flush()
@@ -197,14 +214,20 @@ class DirectBrowserConnection:
         if self._connection is None:
             return False
         restored = self._connection.rollback()
+        # A containing MediaConnection can already have restored these exact
+        # predecessor tokens. Restore the browser's view of that binding too;
+        # never overwrite a later attachment chosen by another operation.
+        restored = restored or (bool(self._connection.attachments) and all(
+            item.stream.attachment is item.previous for item in self._connection.prepared))
         previous = self._previous_browser_attachment
         if restored:
             self._committed = False
             try:
                 if (self.active_session is not None and previous is not None
                         and previous.attachment.current):
-                    self.active_session.prepared_attachment = previous
-                    self.active_session.activate_attachment()
+                    if self.active_session.prepared_attachment is self._prepared_browser_attachment:
+                        self.active_session.prepared_attachment = previous
+                    self.active_session.activate_attachment(prepared=previous)
             finally:
                 for component in self.video_components:
                     restore = getattr(component, "rollback_activation", None)
@@ -242,17 +265,40 @@ class DirectBrowserConnection:
         self._connection.attachments = (*(attachment for _, attachment in retained), prepared.attachment)
         self._committed = True
 
+    def own_video_upgrade(self, session, coroutine):
+        """Keep optional adapter preparation under this committed connection."""
+        if self._stopped or self._video_upgrade_task is not None:
+            coroutine.close()
+            raise RuntimeError("The connection cannot acquire another video improvement")
+        self._video_upgrade_task = session.create_task(coroutine,
+            name=f"connection-video:{id(self):x}")
+
+    async def wait_for_video_upgrade(self):
+        task = self._video_upgrade_task
+        if task is not None and task is not asyncio.current_task():
+            await async_wait_for_cleanup(task)
+
     async def stop(self):
-        if self._stopped:
-            return
-        self._stopped = True
-        if (not self._committed and self.active_session is not None
-                and self.active_session.prepared_attachment is self._prepared_browser_attachment):
-            self.active_session.prepared_attachment = self._previous_browser_attachment
-        if self._connection is not None:
-            self._connection.detach()
-        if self._audio_update is not None:
-            self._audio_update.discard()
+        if self._stop_task is None:
+            self._stopped = True
+            if (not self._committed and self.active_session is not None
+                    and self.active_session.prepared_attachment is self._prepared_browser_attachment):
+                self.active_session.prepared_attachment = self._previous_browser_attachment
+            if self._connection is not None:
+                self._connection.detach()
+            if self._audio_update is not None:
+                self._audio_update.discard()
+            self._stop_task = asyncio.create_task(self._finish_stop(), name="voip-browser-connection-stop")
+        await async_wait_for_cleanup(self._stop_task)
+
+    async def _finish_stop(self):
+        task = self._video_upgrade_task
+        if task is not None and task is not asyncio.current_task():
+            # This task prepares only local consumers of an already accepted
+            # contract. Unlike a sent SIP offer, it has no signaling result to
+            # settle before retirement and must not hold up the successor.
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         for component in self.video_components:
             await component.stop()
 
@@ -422,6 +468,9 @@ class PreparedApplicationConnection:
             self.rollback_activation()
             await async_wait_for_cleanup(asyncio.create_task(self.media.stop(),
                 name="voip-discard-application-connection"))
+            for component in self.components:
+                if component is not self.media:
+                    await component.stop()
         finally:
             self.release_guard()
 
@@ -826,7 +875,7 @@ class PreparedMediaConnection:
                     preserve_handoff(handoff)
                 if self.owned_source is not None:
                     handoff.preserve(self.owned_source, "adopted", "successor", "previous_watcher",
-                        "previous_connection", "retired_descriptor", "retired_preanswered")
+                        "previous_connection", "retired_descriptor", "retired_preanswered", "retired_media_owners")
                 self.connection.commit(flush=False)
                 if self.source_update is not None:
                     self.source_update.commit_contract()
@@ -1038,6 +1087,9 @@ class PreparedBrowserConnection:
     video_answer: object | None = None
     source_video_answer: object | None = None
     offered_video: object | None = None
+    deferred_video: bool = False
+    signaling_guard: object | None = None
+    video_control: object | None = None
     committed: bool = False
     retired: bool = False
 
@@ -1056,13 +1108,18 @@ class PreparedBrowserConnection:
         client_leg = source.registry.client_leg_for(client, call_id=source.token.call_id)
         if client_leg is None:
             raise RuntimeError("The selected outbound signaling leg has ended")
+        from .connection_negotiation import retained_signaling_guard
+        guard = retained_signaling_guard(source.hass, client_leg.leg_id, client=client)
         prepared = await cls.prepare(source, destination,
-            destination_leg_id=client_leg.leg_id)
+            destination_leg_id=client_leg.leg_id,
+            deferred_video=bool(source.invite.video_format is not None and destination.video_format is not None),
+            signaling_guard=guard)
         prepared.offered_video = winner.video_relay
         return prepared
 
     @classmethod
-    async def prepare(cls, source, remote_invite, *, destination_leg_id=None):
+    async def prepare(cls, source, remote_invite, *, destination_leg_id=None,
+                      deferred_video=False, signaling_guard=None):
         from .config import transport_config
         from .const import CONF_VIDEO_TRANSCODING
         from .sip_bridge import async_prepare_invite_pair_video
@@ -1087,7 +1144,7 @@ class PreparedBrowserConnection:
                 session_call_id=session_id, endpoint_id=endpoint_id,
                 active_session=runtime.media.sessions_for("audio").get((session_id, endpoint_id)))
             source_video_answer = video_answer = None
-            if source.invite.video_format is not None and remote_invite.video_format is not None:
+            if not deferred_video and source.invite.video_format is not None and remote_invite.video_format is not None:
                 video, source_video_answer, video_answer = await async_prepare_invite_pair_video(
                     hass, source.invite, remote_invite, call_id=session_id,
                     left_leg_id=f"local:{endpoint_id}", right_leg_id=target_id,
@@ -1096,7 +1153,7 @@ class PreparedBrowserConnection:
                 relay.video_relay = video
             descriptor = source.prepare_bridge_media(relay, source_video_answer)
             active_video = runtime.media.sessions_for("video").get((session_id, endpoint_id))
-            if active_video is not None:
+            if active_video is not None and not deferred_video:
                 relay.video_attachment = VideoBrowserConnection(active_video,
                     descriptor.get("video_stream"), descriptor.get("invite"),
                     direction=descriptor.get("video_direction", "inactive"),
@@ -1106,7 +1163,8 @@ class PreparedBrowserConnection:
             source.prepare_handoff(video_prepared=True)
             result = cls(source, remote_invite, relay, owner, created, target_id,
                 session_id, descriptor, previous_connection=previous, video_relay=video,
-                video_answer=video_answer, source_video_answer=source_video_answer)
+                video_answer=video_answer, source_video_answer=source_video_answer,
+                deferred_video=deferred_video, signaling_guard=signaling_guard)
             result.validate()
             return result
         except BaseException:
@@ -1127,6 +1185,8 @@ class PreparedBrowserConnection:
     def validate(self):
         if self.committed or self.retired:
             raise RuntimeError("The browser connection has already settled")
+        if self.signaling_guard is not None:
+            self.signaling_guard()
         source = self.media
         if source.committed:
             source.validate_application_source()
@@ -1167,7 +1227,117 @@ class PreparedBrowserConnection:
             raise
         self.committed = True
         source.finalize_handoff()
+        if self.deferred_video:
+            self.video_control = session.control
+            self.relay.own_video_upgrade(session, self._complete_video())
         return result
+
+    async def _complete_video(self):
+        """Attach optional accepted video after the browser's audio cutover.
+
+        The UAC already accepted the full SDP. This operation only prepares
+        its local video consumers; it neither renegotiates nor rolls back that
+        contract when a decoder, document or connection has meanwhile changed.
+        """
+        from .config import transport_config
+        from .const import CONF_VIDEO_TRANSCODING
+        from .sip_bridge import async_prepare_invite_pair_video
+        from .video_browser_connection import VideoBrowserConnection
+
+        source, relay = self.media, self.relay
+        runtime = require_runtime_data(source.hass)
+        registry = runtime.sip
+        session = registry.get_session(self.session_call_id, generation=source.token.generation)
+        if session is None:
+            return
+        participant = session.browser_participant(source.call.caller_endpoint_id)
+        descriptor = self.source_media_descriptor
+        video = attachment = connection = None
+        published = False
+
+        def current():
+            if (registry.get_session(session.call_id, generation=session.generation) is not session
+                    or not session.live or session.control is not self.video_control
+                    or registry.resource_for(session.call_id, "relay") is not relay
+                    or registry.resource_for(session.call_id, "softphone_media") is not descriptor
+                    or session.browser_participant(source.call.caller_endpoint_id) is not participant
+                    or source.call.caller_endpoint_id not in session.endpoint_claims
+                    or not relay.connected
+                    or registry.get_leg_media(session.call_id, self.destination_leg_id) is not self.destination_owner):
+                return False
+            if self.signaling_guard is not None:
+                self.signaling_guard()
+            return True
+
+        try:
+            async with session.video_intent_lock:
+                if not current():
+                    return
+                video, source_answer, _target_answer = await async_prepare_invite_pair_video(
+                    source.hass, source.invite, self.destination, call_id=session.call_id,
+                    left_leg_id=f"local:{source.call.caller_endpoint_id}", right_leg_id=self.destination_leg_id,
+                    left_peer=source.video_offer_peer(),
+                    enable_transcoding=bool(transport_config(source.hass).get(CONF_VIDEO_TRANSCODING, False)))
+                if video is None or not current():
+                    return
+                candidate = source.prepare_bridge_media(relay, source_answer, video_relay=video)
+                active = runtime.media.sessions_for("video").get((session.call_id, source.call.caller_endpoint_id))
+                if active is not None:
+                    attachment = VideoBrowserConnection(active, candidate.get("video_stream"), candidate.get("invite"),
+                        direction=candidate.get("video_direction", "inactive"),
+                        camera_send=candidate.get("camera_send_authorized", False))
+                components = tuple(item for item in (video, attachment) if item is not None)
+                for component in components:
+                    await component.prepare()
+                    if not current():
+                        return
+                connection = MediaConnection(*(prepared for component in components
+                    for prepared in component.prepared_attachments))
+                connection.validate()
+                previous = dict(descriptor)
+                previous_connection = relay._connection
+                with registry.state_operation():
+                    try:
+                        connection.commit(flush=False)
+                        for component in components:
+                            component.activate()
+                        relay.publish_video_connection(video_relay=video, video_attachment=attachment)
+                        descriptor.clear()
+                        descriptor.update(candidate)
+                        connection.flush()
+                        session.state_changed()
+                    except BaseException:
+                        connection.rollback()
+                        for component in reversed(components):
+                            component.rollback_activation()
+                        if relay.video_relay is video:
+                            relay.video_relay = relay.video_attachment = None
+                            relay._connection = previous_connection
+                        if registry.resource_for(session.call_id, "softphone_media") is descriptor:
+                            descriptor.clear()
+                            descriptor.update(previous)
+                        session.state_changed()
+                        raise
+                published = True
+                if attachment is not None:
+                    await attachment.finalize()
+        except asyncio.CancelledError:
+            raise
+        except (ValueError, RuntimeError, OSError):
+            _LOGGER.debug("Optional browser video did not complete call_id=%s", session.call_id, exc_info=True)
+        finally:
+            if not published:
+                if connection is not None:
+                    connection.rollback()
+                async def discard():
+                    try:
+                        if attachment is not None:
+                            await attachment.stop()
+                    finally:
+                        if video is not None:
+                            await video.stop()
+                await async_wait_for_cleanup(asyncio.create_task(discard(),
+                    name="voip-discard-browser-video"))
 
     def answer_sdp(self, local_ip):
         return _connection_answer_sdp(self.destination, local_ip, self.destination_owner.audio.local_port,
@@ -1227,10 +1397,10 @@ def local_pickup_source(hass, session, incoming, local_ip):
 
     runtime = require_runtime_data(hass)
     snapshot = (local_softphone_bridge(hass).get_call(session.call_id)
-        if session.owner == "local_bridge" else None)
+        if runtime.sip.resource_for(session.call_id, "browser_connection") is not None else None)
     return PendingLocalSource(hass, snapshot, local_ip,
         int(runtime.transport_config["sip_port"]), call_id=session.call_id,
-        video_peer_format=incoming.send_video_format)
+        video_peer_format=incoming.send_video_format if incoming is not None else None)
 
 
 @dataclass(slots=True)
@@ -1667,6 +1837,7 @@ async def prepare_local_application(source, on_complete):
     media = None
     created = []
     connection = None
+    browser_connection = None
     try:
         validate_source = (source.validate_application_source if source.committed else source.validate)
         validate_source()
@@ -1691,6 +1862,16 @@ async def prepare_local_application(source, on_complete):
         components = [media]
         if media.video_hold is not None:
             components.append(media.video_hold)
+        browser_audio = source.media["audio_leg"]
+        active = require_runtime_data(source.hass).media.sessions_for("audio").get(
+            (session_id, source.call.caller_endpoint_id))
+        if (active is not None and callable(active.prepare_attachment)
+                and active.audio_leg is not browser_audio):
+            browser_connection = DirectBrowserConnection(source.hass, browser_audio,
+                session_call_id=session_id, endpoint_id=source.call.caller_endpoint_id,
+                active_session=active)
+            await browser_connection.prepare()
+            components.append(browser_connection)
         connection = MediaConnection(*(attachment for item in components
             for attachment in item.prepared_attachments))
         owner = registry.get_leg_media(session_id, endpoint.owner_leg_id)
@@ -1709,6 +1890,8 @@ async def prepare_local_application(source, on_complete):
             try:
                 if media is not None:
                     await media.stop()
+                if browser_connection is not None:
+                    await browser_connection.rollback()
             finally:
                 await _discard_unused_local_streams(registry, session_id, created,
                     protected_owners=protected_owners)

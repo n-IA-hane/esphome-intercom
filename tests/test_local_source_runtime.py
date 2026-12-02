@@ -51,11 +51,149 @@ async def local_source_lab(hass, socket_enabled):
     finally:
         for session in tuple(calls.sessions.values()):
             if session.live:
-                await calls.request_termination(session.call_id, TerminationIntent("test_done"))
+                await calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         local.async_shutdown_local_softphone_bridge(hass)
         assert not runtime.rtp_port_pool.get("used")
         assert not runtime.rtp_port_pool.get("leases")
         assert not runtime.rtp_port_pool.get("streams")
+
+
+@pytest.mark.parametrize("failure", ["before_flush", "after_flush", "revoked"])
+async def test_failed_assist_cutover_restores_the_admitted_control_and_media(
+    local_source_lab, monkeypatch, failure,
+):
+    from custom_components.voip_stack import media_connections
+    from custom_components.voip_stack.call_control import CallControl
+    from custom_components.voip_stack.assist_endpoint import AssistEndpoint
+    from custom_components.voip_stack.assist_runtime import AssistConversation
+    from custom_components.voip_stack.forward_operation import ForwardOperation
+    from custom_components.voip_stack.forward_plan import ForwardPlan, ForwardRuntime, ForwardSource
+    from custom_components.voip_stack.fsm import TerminalReason
+    from custom_components.voip_stack.local_call_media import LocalCallMedia
+    from custom_components.voip_stack.media_connections import acquire_local_endpoint
+    from custom_components.voip_stack.media_leg import MediaConnection
+    from custom_components.voip_stack.route_abort import RouteAbortContext
+    from custom_components.voip_stack.router import RouteAction, RouteDecision
+    from custom_components.voip_stack.roster import RosterEntry
+
+    lab = local_source_lab
+    snapshot = local.start_local_softphone_call(lab.hass, "caller", "callee",
+        caller_owner_id="caller-document")
+    caller = lab.bridge.acquire_media(snapshot.call_id, "caller", "caller-document")
+    callee = lab.bridge.answer(snapshot.call_id, "callee", "callee-document").media_lease
+    session = lab.calls.get_session(snapshot.call_id)
+    original = lab.bridge.connection_for(session.call_id)
+    original_control, original_route = session.control, session.route_kind
+    source = local.PendingLocalSource(lab.hass, lab.bridge.get_call(session.call_id),
+        "127.0.0.1", 15060, retained_endpoint_id="caller")
+    await acquire_local_endpoint(source)
+    owners = tuple(lab.calls.get_leg_media(session.call_id, f"{kind}:caller")
+        for kind in ("browser", "local"))
+    transports = tuple((owner.audio, owner.audio.stream, owner.audio.stream.rtp_socket,
+        owner.audio.stream.rtcp_socket, owner.audio.stream.lease) for owner in owners)
+    claims = dict(session.endpoint_claims)
+    descriptor, relay = (lab.calls.resource_for(session.call_id, name)
+        for name in ("softphone_media", "relay"))
+    lab.runtime.assist_config.update(name="Assistant", assist_pipeline="preferred")
+    target = RosterEntry("Assistant", extension="403", metadata={"virtual_endpoint": "assist_pipeline"})
+
+    async def consume(_conversation):
+        await asyncio.Event().wait()
+
+    async def terminate(_hass, call_id, *, terminal_reason, terminal_detail, expected_generation):
+        await lab.calls.request_termination(call_id,
+            TerminationIntent(terminal_reason, detail=terminal_detail), generation=expected_generation)
+
+    monkeypatch.setattr(AssistConversation, "_pipeline_loop", consume)
+    runtime = ForwardRuntime(lab.hass, {}, "127.0.0.1", None, None, None, None, None,
+        AssistEndpoint(lab.hass, terminate).start)
+    plan = ForwardPlan("Assistant", RouteDecision(RouteAction.ASSIST, entry=target),
+        (), (target,), None, None, False, False, 1, "resume")
+
+    async def attempt():
+        lab.calls.own_resource(session.call_id, f"browser_source:{session.call_id}", source, None)
+        lab.calls.set_pending_invite(session.call_id, source.invite)
+        lab.calls.transition(session.call_id, owner="router", state="connecting", callee="Assistant")
+        operation = ForwardOperation(runtime, lab.calls,
+            ForwardSource(session.call_id, source.invite, None, source, None, False,
+                session=session, control=original_control, frame_connection=original),
+            plan, session.artifacts,
+            RouteAbortContext(lab.hass, lab.calls, session.call_id, transition_resume=True,
+                resume_control=original_control, route_control=session.control,
+                resume_owner="local_bridge", resume_state="in_call", resume_callee="callee",
+                resume_route_kind=original_route, publish_resume=source.resume,
+                retained_frame_connection=original))
+        return await operation.run()
+
+    original_flush = MediaConnection.flush
+    observed = []
+
+    def fail_flush(connection):
+        if not any(isinstance(item.owner, LocalCallMedia) for item in connection.attachments):
+            return original_flush(connection)
+        observed.append(True)
+        if failure == "after_flush":
+            original_flush(connection)
+        raise RuntimeError("rejected Assist media flush")
+
+    queued = b"\x3c\x00" * 480
+    lab.bridge.send_audio(session.call_id, "caller", caller.token, queued)
+    with monkeypatch.context() as fault:
+        if failure == "revoked":
+            prepared, resume = asyncio.Event(), asyncio.Event()
+            prepare = media_connections.prepare_local_application
+
+            async def gated_prepare(*args, **kwargs):
+                result = await prepare(*args, **kwargs)
+                prepared.set()
+                await resume.wait()
+                return result
+
+            fault.setattr(media_connections, "prepare_local_application", gated_prepare)
+            task = asyncio.create_task(attempt())
+            try:
+                await asyncio.wait_for(prepared.wait(), 1)
+                successor = CallControl(session, session.control.name)
+                lab.calls.transition(session.call_id, control=successor, state="in_call", callee="callee")
+                resume.set()
+                result = await task
+            finally:
+                resume.set()
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        else:
+            fault.setattr(MediaConnection, "flush", fail_flush)
+            result = await attempt()
+    assert result.status == ("ended" if failure == "revoked" else "failed_resumed"), result
+    assert result.reason is TerminalReason.PROTOCOL_ERROR
+    assert result.detail == ("The call control changed before the operation completed"
+        if failure == "revoked" else "rejected Assist media flush")
+    assert observed == ([] if failure == "revoked" else [True])
+    assert session.live and session.control is (successor if failure == "revoked" else original_control)
+    assert session.control.application is None
+    assert lab.bridge.connection_for(session.call_id) is original and not original.closed.is_set()
+    assert session.endpoint_claims == claims
+    assert lab.calls.resource_for(session.call_id, "softphone_media") is descriptor
+    assert lab.calls.resource_for(session.call_id, "relay") is relay
+    assert lab.calls.resource_for(session.call_id, "assist_application") is None
+    assert tuple((owner.audio, owner.audio.stream, owner.audio.stream.rtp_socket,
+        owner.audio.stream.rtcp_socket, owner.audio.stream.lease) for owner in owners) == transports
+    assert all(rtp.fileno() >= 0 and rtcp.fileno() >= 0 and not lease.released
+        for _, _, rtp, rtcp, lease in transports)
+    assert lab.bridge.receive_audio_nowait(session.call_id, "callee", callee.token) == queued
+    response = b"\x65\x00" * 480
+    lab.bridge.send_audio(session.call_id, "callee", callee.token, response)
+    assert lab.bridge.receive_audio_nowait(session.call_id, "caller", caller.token) == response
+    assert not session.video_intent_lock.locked()
+    if failure == "revoked":
+        assert not source.committed and not result.committed
+        return
+    result = await attempt()
+    assert result.status == "connected" and result.committed_for(session)
+    assert session.control.application is lab.calls.resource_for(session.call_id, "assist_application")
+    assert session.control is not original_control and original.closed.is_set()
+    assert not session.video_intent_lock.locked()
 
 
 @pytest.mark.parametrize("send,receive,direction", [

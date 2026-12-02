@@ -98,7 +98,7 @@ async def test_initial_delayed_offer_is_bound_before_sdp_without_decoders(trunks
             assert first.fileno() < 0 and not decoders
             assert not lab.runtime.rtp_port_pool.get("used")
     finally:
-        barrier = lab.calls.request_termination(call_id, TerminationIntent("test_done"))
+        barrier = lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
         if barrier is not None:
             await barrier
         signal.close()
@@ -300,14 +300,17 @@ async def test_browser_receiver_adopts_reserved_fd_and_first_packet(trunks, monk
         username="reservation-browser", device_id="reservation-browser-device",
         kind="browser", availability="available", capabilities=frozenset({"audio", "dtmf"}))
     lab.runtime.endpoints.register(endpoint)
-    lab.calls.upsert(invite.call_id, state="in_call", owner="ha_softphone", endpoint_id=endpoint.endpoint_id)
-    lab.calls.claim_endpoint(invite.call_id, endpoint.endpoint_id, role="destination")
-    lab.calls.attach_media(invite.call_id, {"invite": invite, "endpoint_id": endpoint.endpoint_id,
-        "local_rtp_port": owner.ports[0], "rtp_reservation": owner})
-    lab.runtime.softphones[endpoint.endpoint_id] = {
-        "endpoint_id": endpoint.endpoint_id, "call_id": invite.call_id,
-        "state": "in_call", "direction": "incoming",
-    }
+    with lab.calls.state_operation():
+        call = lab.calls.upsert(invite.call_id, state="in_call", owner="ha_softphone",
+            endpoint_id=endpoint.endpoint_id)
+        lab.calls.claim_endpoint(invite.call_id, endpoint.endpoint_id, role="destination")
+        lab.calls.observe_leg(call.call_id, call.call_id, role="caller", state="in_call",
+            sip_call_id=invite.call_id, generation=call.generation)
+        lab.calls.observe_leg(call.call_id, f"browser:{endpoint.endpoint_id}",
+            role="ha_softphone", endpoint_id=endpoint.endpoint_id, state="in_call",
+            generation=call.generation)
+        lab.calls.attach_media(call.call_id, {"invite": invite, "endpoint_id": endpoint.endpoint_id,
+            "local_rtp_port": owner.ports[0], "rtp_reservation": owner})
     raw = rtp.build_packet(rtp.RtpPacket(96, 718, 640, 99, struct.pack("!320h", *([3456] * 320))))
     peer.sendto(raw, ("127.0.0.1", owner.ports[0]))
     assert source.recv(4096, socket.MSG_PEEK) == raw
@@ -341,7 +344,7 @@ async def test_browser_receiver_adopts_reserved_fd_and_first_packet(trunks, monk
         await asyncio.gather(*tasks, return_exceptions=True)
         owner.release()
         peer.close()
-        barrier = lab.calls.request_termination(invite.call_id, TerminationIntent("test_done"))
+        barrier = lab.calls.request_termination(invite.call_id, TerminationIntent.from_external("test_done"))
         if barrier is not None:
             await barrier
         await asyncio.sleep(0)
@@ -490,7 +493,7 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
             if barrier is not None:
                 await barrier
         media.close()

@@ -226,8 +226,8 @@ async def test_pcma_preanswer_witness_detects_confirmed_only_gate(
         lab, monkeypatch, aiohttp_client, hass_admin_user):
     """The exact PCM witness must reject the original answered-only media gate."""
     from custom_components.voip_stack import media_call_lifetime
-    monkeypatch.setattr(media_call_lifetime, '_media_state_active',
-        lambda store: str(store.get('state') or '') in {'connecting', 'in_call'})
+    monkeypatch.setattr(media_call_lifetime, '_media_participant_active',
+        lambda _registry, _session, participant: participant.state in {'connecting', 'in_call'})
     with pytest.raises(WSServerHandshakeError) as failure:
         await test_pcma_rtp_is_decoded_on_audio_ws_before_any_200(
             lab, monkeypatch, aiohttp_client, hass_admin_user, False)

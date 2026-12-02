@@ -407,9 +407,6 @@ async def prepare_accepted_leg_update(hass, call_id, previous, candidate, *,
                 or not session.owns(token) or registry.get_leg_media(session_id, leg_id) is not owner):
             return
         session.state_changed()
-        if session.owner == "sip_bridge":
-            from .call_projection import publish_bridge_projection
-            publish_bridge_projection(hass, session, event_type="state_changed")
 
     return PreparedDialogMediaUpdate(commit, rollback=rollback,
         on_committed=published, validate=validate, media_contract=candidate)

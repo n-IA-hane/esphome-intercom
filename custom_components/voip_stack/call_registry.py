@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .fsm import TerminalReason
+
 import asyncio
 import logging
 import time
@@ -636,7 +638,7 @@ class CallRuntimeApi:
 
     def _commit_browser_state(self, session: EndpointCallSession, state: str) -> None:
         """Commit the selected browser leg, retaining an already answered caller."""
-        if not session.live or not state or session.owner == "local_bridge":
+        if not session.live or not state:
             return
         directory = self._endpoint_registry
         endpoint_id = ""
@@ -678,16 +680,15 @@ class CallRuntimeApi:
                 # participant whose actual frame consumer is still the local
                 # bridge. Its answer/observe_leg boundary owns that state.
                 return
-        if session.owner != "ha_softphone":
-            # An application may take over the same browser conversation.
-            # Its existing participant survives that owner change, while a
-            # released or closed destination must never be recreated here.
-            if (leg is None or endpoint_id not in session.endpoint_claims
-                    or leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}):
-                return
-            if (leg.phase in {LegPhase.ANSWERED, LegPhase.HELD}
-                    and state in {"new", "calling", "connecting", "ringing", "remote_ringing"}):
-                return
+        # A session observation updates an existing participant. Only the
+        # endpoint driver that admitted a browser offer may create that leg.
+        # Releasing its claim or closing it must never be undone by projection.
+        if (leg is None or endpoint_id not in session.endpoint_claims
+                or leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}):
+            return
+        if (leg.phase in {LegPhase.ANSWERED, LegPhase.HELD}
+                and state in {"new", "calling", "connecting", "ringing", "remote_ringing"}):
+            return
         if leg is not None and leg.state == state:
             return
         self.observe_leg(session.call_id, leg_id, role="ha_softphone",
@@ -708,6 +709,8 @@ class CallRuntimeApi:
         expected_revision: int | None = None,
         expected_generation: int | None = None,
         expected_owner: CallOwner | None = None,
+        expected_control: object | None = None,
+        control: object | None = None,
         **metadata: Any,
     ) -> EndpointCallSession | None:
         """Apply one guarded control mutation and advance its revision once."""
@@ -725,12 +728,16 @@ class CallRuntimeApi:
             return None
         if expected_owner is not None and session.owner != expected_owner:
             return None
-        if session.owner == "terminal" or session.state in TERMINAL_STATES:
+        if expected_control is not None and session.control is not expected_control:
+            return None
+        if session.state in TERMINAL_STATES:
             return None
         if state:
             self._set_state(session, state)
         if owner is not None:
             session.owner = owner
+        if control is not None:
+            session.restore_control(control)
         if outcome is not None:
             session.outcome = outcome
         if caller:
@@ -754,6 +761,7 @@ class CallRuntimeApi:
         revision: int,
         generation: int | None = None,
         owner: CallOwner | None = None,
+        control: object | None = None,
     ) -> bool:
         """Return whether an asynchronous callback still owns this revision."""
         session = self.sessions.get(self.resolve_session_id(str(call_id or "").strip()))
@@ -762,6 +770,7 @@ class CallRuntimeApi:
             and session.revision == int(revision)
             and (generation is None or session.generation == int(generation))
             and (owner is None or session.owner == owner)
+            and (control is None or session.control is control)
         )
 
     def current_generation(self, call_id: str) -> int | None:
@@ -779,7 +788,7 @@ class CallRuntimeApi:
         return bool(
             session is not None
             and session.generation == int(generation)
-            and session.owner != "terminal"
+            and session.live
             and session.state not in TERMINAL_STATES
             and not self.is_terminated(call_id, generation=generation)
         )
@@ -793,6 +802,7 @@ class CallRuntimeApi:
         role: LegRole,
         state: str = "",
         sip_call_id: str = "",
+        selection=None,
         **metadata: Any,
     ) -> CallLeg:
         session = self.sessions.get(call_id)
@@ -819,6 +829,8 @@ class CallRuntimeApi:
         )
         leg = session.legs[leg_id]
         leg.role = role
+        if selection is not None:
+            leg.selection = selection
         self.leg_index[leg_id] = call_id
         session.revision += 1
         return leg
@@ -855,13 +867,22 @@ class CallRuntimeApi:
         if session is None or not session.live:
             return False
         current_leg = session.legs.get(leg_id)
+        if current_leg is None:
+            return False
+        token, control = session.token, session.control
         watcher = (session.named_tasks.get(f"client_watcher:{current_leg.sip_call_id or leg_id}")
-                   if current_leg is not None and current_leg.dialog is not None else None)
+                   if current_leg.dialog is not None else None)
         if watcher is not None:
             session.release_task(watcher)
             if watcher is not asyncio.current_task() and not watcher.done():
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
+        # Draining a cancelled watcher is an asynchronous ownership boundary.
+        # A successor may retain this participant or reuse its wire identity.
+        if (self.get_session(token.call_id, generation=token.generation) is not session
+                or not session.live or session.control is not control
+                or session.legs.get(leg_id) is not current_leg):
+            return False
         leg = self.remove_leg(session_id, leg_id)
         if leg is None:
             return False
@@ -877,7 +898,9 @@ class CallRuntimeApi:
         *,
         role: LegRole = "callee",
         state: str = "",
+        endpoint_id: str = "",
         trunk_id: str | None = None,
+        selection=None,
     ) -> None:
         session_id = self.resolve_session_id(str(source_call_id or "").strip())
         session = self.sessions.get(session_id)
@@ -924,6 +947,7 @@ class CallRuntimeApi:
             leg_id,
             role=role,
             state=state,
+            endpoint_id=endpoint_id,
             sip_call_id=wire_id,
             dialog=client,
             closer=_close_client,
@@ -932,6 +956,8 @@ class CallRuntimeApi:
         self.leg_index[leg_id] = session_id
         if trunk_id is not None:
             session.legs[leg_id].trunk_id = trunk_id
+        if selection is not None:
+            session.legs[leg_id].selection = selection
         if self.media_signaling_factory is not None and hasattr(client, "on_media_update"):
             self.media_signaling_factory(client)
         elif (binding := getattr(client, "_media_signaling", None)) is not None:
@@ -1257,17 +1283,20 @@ class CallRuntimeApi:
         self,
         call_id: str,
         *,
-        reason: str = "",
+        reason: TerminalReason | None = None,
         intent: TerminationIntent | None = None,
+        detail: str = "",
+        generation: int | None = None,
     ) -> EndpointCallSession | None:
         """Request cleanup, awaiting its barrier unless this task participates in it."""
 
         session_id = self.resolve_session_id(str(call_id or "").strip())
-        session = self.sessions.get(session_id)
+        session = self.get_session(session_id, generation=generation)
         barrier = None
         if session is not None:
-            terminal_intent = intent or TerminationIntent(
-                reason or session.terminal_reason or session.outcome or "removed",
+            terminal_intent = intent or session.termination_intent or TerminationIntent(
+                reason if reason is not None else TerminalReason.CANCELLED,
+                detail=detail if reason is not None else "removed",
             )
             barrier = self.request_termination(
                 session_id,

@@ -441,7 +441,15 @@ async def test_conference_retains_initiator_access_for_outbound_members(monkeypa
         manager = conference_manager(hass, local_ip=dialer.local_ip)
         room = ConferenceRoom(hass, name="Room", local_ip=dialer.local_ip)
         # Supply the existing membership without starting audio for a permission test.
-        membership = _ConferenceLeg(call_id=session.call_id, caller="Restricted", role="owner")
+        from .permanent_media_support import make_memory_audio_leg
+        from custom_components.voip_stack.local_call_media import LocalAudioContract
+        from custom_components.voip_stack.core.sdp import RtpPcmFormat
+        fmt = RtpPcmFormat(0, "PCMU", 8000, 1, 20)
+        media = make_memory_audio_leg(LocalAudioContract(session.call_id, "192.0.2.30", 40000, fmt, fmt))
+        registry.add_leg(session.call_id, session.call_id, role="caller", state="in_call")
+        registry.attach_leg_media(session.call_id, session.call_id, "audio", media)
+        membership = _ConferenceLeg(call_id=session.call_id, caller="Restricted", role="owner",
+            media=media, control=session.control)
         room.legs[session.call_id] = membership
         manager.rooms[room.name] = room
         allocate = Mock(side_effect=AssertionError("conference must not allocate forbidden member"))

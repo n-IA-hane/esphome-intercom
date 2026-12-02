@@ -134,7 +134,7 @@ async def test_real_baresip_queue_excludes_its_caller_and_obeys_no_agent_wait(
     finally:
         if session is not None and session.live:
             from custom_components.voip_stack.endpoint_session import TerminationIntent
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         for peer in registered_phones:
             if peer.proc.poll() is None:
                 await asyncio.to_thread(peer.close)
@@ -410,7 +410,7 @@ async def test_baresip_queue_boundary_and_immediate_endpoint_reuse(
         result["tone_proofs"] = tones
     finally:
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         for peer in peers:
             if peer.proc.poll() is None:
                 await asyncio.to_thread(peer.close)

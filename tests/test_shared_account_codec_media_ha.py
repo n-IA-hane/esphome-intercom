@@ -421,7 +421,7 @@ async def test_shared_account_codec_winner_media_and_reuse(
         (tmp_path / "result.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for session in tuple(lab.calls.sessions.values()):
             barrier = lab.calls.request_termination(
-                session.call_id, TerminationIntent("test_done")
+                session.call_id, TerminationIntent.from_external("test_done")
             )
             if barrier is not None:
                 await barrier

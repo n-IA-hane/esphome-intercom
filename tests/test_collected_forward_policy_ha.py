@@ -11,6 +11,7 @@ from homeassistant.helpers.trigger import TriggerConfig
 
 from custom_components.voip_stack import automation_call, trigger
 from custom_components.voip_stack.const import DOMAIN
+from custom_components.voip_stack.routing_selection import DestinationSelection, DestinationScope
 from custom_components.voip_stack.endpoint_session import TerminationIntent
 from custom_components.voip_stack.sip_client import SipDatagramQueueProtocol
 
@@ -113,7 +114,7 @@ async def test_collected_digits_require_permission_and_preserve_phone_restrictio
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
             if barrier is not None:
                 await barrier
         await caller.close()
@@ -154,9 +155,9 @@ async def test_collected_pending_route_rejects_before_mutating_call(trunks, targ
                 {"use_collected_digits": True}, blocking=True)
         else:
             # These internal owners can bypass the service's early pending
-            # branch. Verify their real canonical dispatcher keeps the marker.
+            # branch. Verify their real canonical dispatcher retains the original selection.
             action = lab.calls.forward_call(call_id=session.call_id,
-                destination=choices[target], _collected_local_only=True)
+                destination=choices[target], selection=DestinationSelection.collected(choices[target]))
         with pytest.raises(ServiceValidationError) as caught:
             await action
         assert caught.value.translation_key == "collected_external_destination_denied"
@@ -197,7 +198,7 @@ async def test_local_collected_pending_decision_keeps_restriction_for_its_consum
             {"use_collected_digits": True}, blocking=True)
         decision = AutomationRoute.from_payload(future.result())
         assert decision.action == "forward" and decision.destination == "111"
-        assert decision.collected_local_only
+        assert decision.selection.scope is DestinationScope.LOCAL_DESTINATIONS
         assert not any(phone.invites for phone in lab.phones)
     finally:
         current_execution.reset(token)

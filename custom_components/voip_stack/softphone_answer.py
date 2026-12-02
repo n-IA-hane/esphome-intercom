@@ -8,11 +8,10 @@ import logging
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
-from .call_projection import publish_phone_projection
 from .call_scope import application_owns_browser_answer, endpoint_call_ids, pending_routes
 from .config import transport_config
 from .const import CONF_VIDEO_CAMERA_SEND
-from .fsm import CallState, TerminalReason
+from .fsm import CallState
 from .endpoint_session import TerminationIntent
 from .endpoint_termination import EndpointTerminationHandler
 from .inbound_answer import AnswerTransaction
@@ -144,10 +143,10 @@ async def async_answer_browser_call(
                 call_id,
             )
             return
-        _joined_call_id, queue = joined
+        _joined_call_id, frame_audio = joined
         conference_media = {
             "conference_room": room_name,
-            "conference_queue": queue,
+            "frame_audio": frame_audio,
             "endpoint_id": endpoint_id,
             "media_client_id": str(call.data.get("media_client_id") or ""),
         }
@@ -162,17 +161,8 @@ async def async_answer_browser_call(
             session_device_id=endpoint_device_id,
         )
         registry.attach_media(call_id, conference_media)
+        session.browser_participant(endpoint_id).media_client_id = str(call.data.get("media_client_id") or "")
         bind_service_call_controller(registry, call_id, call)
-        publish_phone_projection(
-            hass,
-            session,
-            endpoint_id, peer_name=room_name, direction="incoming",
-                sip_status_code=200, last_sip_event="SIP_RESPONSE",
-                selected_tx_format="16000:s16le:1:20",
-                selected_rx_format="16000:s16le:1:20",
-                selected_tx_rtp_format="pt=96:L16/16000/1/20ms",
-                selected_rx_rtp_format="pt=96:L16/16000/1/20ms",
-        )
         return
 
     pending = dict(registry.artifact_items("pending_invite"))
@@ -277,11 +267,11 @@ async def async_answer_browser_call(
         raise
     if not answer_result.committed:
         await prepared.rollback()
-        failure_reason = answer_result.reason or TerminalReason.PROTOCOL_ERROR.value
+        failure_reason = answer_result.terminal_reason
         await EndpointTerminationHandler(hass).terminate(
             call_id,
-            TerminationIntent.bye(failure_reason) if response_already_sent
-            else TerminationIntent(failure_reason),
+            TerminationIntent.bye(failure_reason, detail=answer_result.reason) if response_already_sent
+            else TerminationIntent(failure_reason, detail=answer_result.reason),
         )
         raise _service_error(
             f"SIP answer transaction failed for call_id {call_id}: "
@@ -339,13 +329,3 @@ async def async_answer_browser_call(
                 desired_video_direction,
             )
     _LOGGER.info("SIP answered call_id=%s", call_id)
-    publish_phone_projection(
-        hass,
-        authoritative_session,
-        endpoint_id,
-            peer_name=invite.caller, connected_party=invite.caller,
-            answered_by=invite.caller, direction="incoming",
-            dialed_target=invite.target, sip_status_code=200,
-            last_sip_event="SIP_RESPONSE",
-            **prepared.media_projection,
-    )

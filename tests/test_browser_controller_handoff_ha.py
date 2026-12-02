@@ -1,5 +1,8 @@
 """A participant keeps its HA user identity when its media transport changes."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import json
 import struct
@@ -66,7 +69,7 @@ async def test_answered_consultation_preserves_HA_user_on_browser_adoption(lab, 
     here starts at an already-authorized answered browser descriptor; this case
     qualifies its user handoff, not a browser READY or REFER wire exchange.
     """
-    from custom_components.voip_stack.browser_transfer import RetainedBrowserSource
+    from custom_components.voip_stack.browser_source_control import RetainedBrowserSource
     from custom_components.voip_stack.browser_transfer_handoff import adopt_consultation
     from custom_components.voip_stack.local_softphone_bridge import LocalMediaLease, _MediaLeaseState
     from .test_browser_retained_refer_ha import browser_call, wait_for
@@ -245,7 +248,7 @@ async def test_answered_consultation_preserves_HA_user_on_browser_adoption(lab, 
         if committed:
             await wait_for(lambda: not lab.calls.get_session(consultation.call_id))
         for session in list(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         for task in state.tasks:
             if not task.done():
                 task.cancel()

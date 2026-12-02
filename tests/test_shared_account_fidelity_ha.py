@@ -138,7 +138,7 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
             await asyncio.gather(action, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
             barrier = lab.calls.request_termination(
-                session.call_id, TerminationIntent("test_done")
+                session.call_id, TerminationIntent.from_external("test_done")
             )
             if barrier is not None:
                 await barrier
@@ -243,7 +243,7 @@ async def test_unknown_l24_public_card_call_has_independent_duplex_media(
         )
         for session in tuple(lab.calls.sessions.values()):
             barrier = lab.calls.request_termination(
-                session.call_id, TerminationIntent("test_done")
+                session.call_id, TerminationIntent.from_external("test_done")
             )
             if barrier is not None:
                 await barrier

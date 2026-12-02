@@ -1,5 +1,8 @@
 """Slots share the call session's cleanup and arbitrate pickup atomically."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from custom_components.voip_stack.media_leg import MediaStream as MediaStream
 
 import asyncio
@@ -48,7 +51,7 @@ def prepared_video_candidate(peer, call_id, *, source_client=None):
 async def av_transaction_owner(hass, monkeypatch, socket_enabled):
     from unittest.mock import AsyncMock
     from pytest_homeassistant.common import MockConfigEntry
-    from custom_components.voip_stack import parking, call_transfer, bridge_media_updates
+    from custom_components.voip_stack import parking, bridge_media_updates
     from custom_components.voip_stack.audio_media_leg import AudioMediaLeg
     from custom_components.voip_stack.endpoint_registry import EndpointRegistry
     from custom_components.voip_stack.media_ports import acquire_media_stream, attach_leg_media
@@ -100,7 +103,6 @@ async def av_transaction_owner(hass, monkeypatch, socket_enabled):
     lot = ParkingLot(('701',))
     monkeypatch.setattr(parking, 'get_parking_lot', lambda _: lot)
     monkeypatch.setattr(parking, 'parking_settings', lambda _: {})
-    monkeypatch.setattr(call_transfer, '_inbound_server', lambda *_: (None, None))
     monkeypatch.setattr(parking, 'call_registry', lambda _: owner)
     monkeypatch.setattr(bridge_media_updates, 'call_registry', lambda _: owner)
     try:
@@ -108,7 +110,7 @@ async def av_transaction_owner(hass, monkeypatch, socket_enabled):
             relay=relay, video=video, lot=lot)
     finally:
         for session in tuple(owner.sessions.values()):
-            await session.terminate(TerminationIntent('fixture_cleanup'))
+            await session.terminate(TerminationIntent.from_external('fixture_cleanup'))
 
 
 def application_source(state, side='left'):
@@ -147,7 +149,7 @@ async def test_parking_goal_and_slot_are_released_when_cleanup_raises(av_transac
         return FailedCandidate()
     monkeypatch.setattr(media_connections, 'prepare_source_application', prepare)
     with pytest.raises(RuntimeError, match='cleanup observer failed'):
-        await parking.park_established_sip_call(state.hass, state.original.call_id, origin)
+        await parking.park_call(state.hass, state.original.call_id, origin)
     assert staged and staged[0].retired
     assert faults == ['cutover', 'cleanup']
     assert set(state.owner.sessions) == {state.original.call_id}
@@ -730,7 +732,7 @@ async def test_local_browser_video_snapshot_supports_shared_video_parking(trunks
         assert snapshot["parking"]["video_supported"] is True
         assert runtime.calls.get_session(call.call_id).owner == "local_bridge"
     finally:
-        await runtime.calls.terminate_call_wait(call.call_id, reason="fixture_cleanup")
+        await runtime.calls.terminate_call_wait(call.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "fixture_cleanup"))
         async_shutdown_local_softphone_bridge(runtime.hass)
 
 
@@ -817,7 +819,7 @@ async def test_parking_waits_for_remote_video_commit(
     registered_phones, trunks, monkeypatch, park_origin, outcome
 ):
     from dataclasses import replace
-    from custom_components.voip_stack.parking import get_parking_lot, park_established_sip_call
+    from custom_components.voip_stack.parking import get_parking_lot, park_call
     from custom_components.voip_stack.store import config_entry
 
     runtime = trunks
@@ -872,7 +874,7 @@ async def test_parking_waits_for_remote_video_commit(
         stages = dict(video._staged_peers)
         assert stages and client.dialog.remote_audio_direction == "sendrecv"
         ports = set(runtime.runtime.rtp_port_pool["used"])
-        pending = asyncio.create_task(park_established_sip_call(
+        pending = asyncio.create_task(park_call(
             runtime.hass, session.call_id, "transfer_a" if park_origin == "caller" else "transfer_b"))
         waiting_task = asyncio.create_task(waiting.wait())
         done, _ = await asyncio.wait({pending, waiting_task}, timeout=2, return_when=asyncio.FIRST_COMPLETED)
@@ -886,7 +888,7 @@ async def test_parking_waits_for_remote_video_commit(
                 await pending
             assert not settled.is_set() and video._staged_peers == stages
         elif outcome == "terminated":
-            runtime.calls.request_termination(session.call_id, TerminationIntent("waiting_owner_ended"),
+            runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("waiting_owner_ended"),
                                               generation=session.generation)
             assert not session.live
         release.set()

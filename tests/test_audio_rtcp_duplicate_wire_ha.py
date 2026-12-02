@@ -1,4 +1,7 @@
 """Real UDP receive counts include duplicates while existing PCM stays unique."""
+
+from tests.terminal_test_inputs import legacy_intent_for
+
 import asyncio
 from contextlib import suppress
 import socket
@@ -85,7 +88,7 @@ async def test_udp_duplicate_rr_and_unique_pcm_for_local_and_relay(lab, owner_ki
     finally:
         await media.stop()
         if owner_kind == "local":
-            await lab.calls.terminate_call_wait(contract.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         else:
             await close_relay(media)
         reservation.release()

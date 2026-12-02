@@ -124,6 +124,7 @@ permanent media transports and atomic publication boundaries.
 | Audio and video negotiation | `core/media/leg.py`, `core/media/negotiator.py`, `core/sdp_video.py` | One engine returns media contracts; the SIP dialog commits the selected contract. Neutral audio facts live below the engine in `core/sdp_audio_facts.py`. |
 | SDP serialization | `core/sdp_composer.py` | Offers and answers use the negotiated contracts and the existing payload order. |
 | Initial outgoing INVITE | `sip_client.py`, `sip_invite_exchange.py` | `SipCallClient` owns the socket, transaction and dialog. `InviteExchange` contains temporary request and next-hop data. |
+| Outgoing application attempt | `outbound_dial.py` | One `OutboundDial` exposes first progress and one final `DialOutcome`. Browser origination and inbound bridges can publish immediately, then join the same result asynchronously; fork candidates use the same driver through `async_dial_outbound_leg`. Policy resolves the budget; the driver enforces its absolute deadline and cancellation. Media commit requires an already accepted destination. |
 | Forwarding | `call_forwarder.py`, `forward_plan.py`, `forward_operation.py`, `forward_group.py` | The existing call session owns one forward task, staged media, rollback and cleanup. |
 | Call events | `call_events.py`, `const.py` | Call owners publish through the native HA event bus with the existing call context. |
 | Directory delivery | `phonebook_coordinator.py` | The coordinator observes the entry-owned directory and sends updates. The sensor exposes its projection. |

@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from .media_ports import RtpPortReservation
+from .routing_selection import DestinationSelection
 from .session_cleanup import async_cleanup_sip_runtime, async_wait_for_cleanup
 from .sip_client import SipCallClient
 from .sip_video_relay import SipVideoRtpRelay
+
+if TYPE_CHECKING:
+    from .outbound_dial import OutboundDial
 
 
 @dataclass(slots=True)
@@ -31,6 +35,8 @@ class OutboundLeg:
     pickup: bool = False
     redirect_path: tuple[str, ...] = ()
     redirect_pending: bool = False
+    dial_attempt: OutboundDial | None = None
+    selection: DestinationSelection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +48,7 @@ class BrowserLeg:
     name: str
     device_id: str
     pickup: bool = False
+    selection: DestinationSelection | None = None
 
 
 async def async_apply_outbound_video_answer(

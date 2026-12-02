@@ -1,5 +1,8 @@
 """Paging authority comes from verified ingress, never a phonebook name."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from types import SimpleNamespace
 import asyncio
 
@@ -175,7 +178,7 @@ async def test_forwarded_live_paging_cannot_promote_nominal_source(queue_lab):
         start_paging_application(lab.hass, session,
             SimpleNamespace(identified_source_endpoint_id="", received_via_trunk=False),
             None, "127.0.0.1")
-    await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+    await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
     assert not any(phone.invites for phone in lab.phones)
 
 

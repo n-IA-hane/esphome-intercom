@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import importlib.util
 import sys
@@ -228,6 +231,17 @@ def _test_runtime(hass):
     return hass.runtime
 
 
+def _admit_browser_participants(hass, registry, call_id, *endpoint_ids):
+    phone_type = _load_module("phone_endpoint").PhoneEndpoint
+    with registry.state_operation():
+        for endpoint_id in endpoint_ids:
+            hass.runtime.endpoints.register(phone_type(
+                endpoint_id=endpoint_id, name=endpoint_id.title(), kind="browser"))
+            registry.claim_endpoint(call_id, endpoint_id, role="callee")
+            registry.observe_leg(call_id, f"browser:{endpoint_id}", role="ha_softphone",
+                endpoint_id=endpoint_id, state="ringing")
+
+
 runtime_data_module.require_runtime_data = _test_runtime
 runtime_data_module.runtime_data = _test_runtime
 endpoint_lifecycle_module.require_runtime_data = _test_runtime
@@ -268,17 +282,15 @@ class GroupCallMatrixTest(unittest.TestCase):
             },
         )
 
-        with (
-            patch.object(route_decisions, "preferred_browser_phone", return_value=None),
-            patch.object(route_decisions, "publish_phone_projection") as publish,
-        ):
+        with patch.object(route_decisions, "preferred_browser_phone", return_value=None):
             route_decisions.set_pending_route_decision(
                 hass,
                 {"call_id": "default-route", "action": "default"},
             )
 
-        self.assertEqual(future.result()["action"], "default")
-        publish.assert_not_called()
+        self.assertEqual(future.result().action, "default")
+        self.assertFalse(registry.get_session("default-route").endpoint_claims)
+        self.assertFalse(hass.runtime.softphones)
 
     def test_debug_snapshot_exposes_cleanup_ownership_only_when_enabled(self) -> None:
         hass = _FakeHass()
@@ -480,7 +492,7 @@ class GroupCallMatrixTest(unittest.TestCase):
         registry.transition("group-call", owner="bridge")
         from voip_stack_group_matrix_test.endpoint_session import TerminationIntent
         async def finish():
-            await registry.request_termination("group-call", TerminationIntent("remote_hangup"))
+            await registry.request_termination("group-call", TerminationIntent.from_external("remote_hangup"))
         asyncio.run(finish())
         websocket_api._fire_call_event(
             hass,
@@ -545,19 +557,20 @@ class GroupCallMatrixTest(unittest.TestCase):
                 callee="All rooms",
                 route_kind="ring",
             )
+            _admit_browser_participants(hass, registry, "group-call", "kitchen", "hall")
             future = asyncio.get_running_loop().create_future()
             registry.set_pending_route("group-call", {
                 "future": future,
                 "invite": types.SimpleNamespace(
                     caller="Door",
                     target="All rooms",
-                    send_format=conference.CONFERENCE_RTP_FORMAT,
-                    recv_format=conference.CONFERENCE_RTP_FORMAT,
+                    send_format=endpoint_routing.sdp.RtpPcmFormat(96, "L16", 16000, 1, 20),
+                    recv_format=endpoint_routing.sdp.RtpPcmFormat(96, "L16", 16000, 1, 20),
                 ),
                 "ring_group_endpoint_ids": ("kitchen", "hall"),
                 "declined_endpoint_ids": set(),
             })
-
+            hass.bus.events.clear()
             route_decisions.set_pending_route_decision(
                 hass,
                 {
@@ -577,6 +590,11 @@ class GroupCallMatrixTest(unittest.TestCase):
                 ],
                 "declined",
             )
+            self.assertEqual([
+                event["terminal_reason"] for event_type, event in hass.bus.events
+                if event_type == const.CALL_EVENT and event.get("endpoint_id") == "kitchen"
+                and event.get("terminal_reason")
+            ], ["declined"])
             with self.assertRaises(
                 sys.modules["homeassistant.exceptions"].ServiceValidationError
             ):
@@ -600,9 +618,9 @@ class GroupCallMatrixTest(unittest.TestCase):
                 },
             )
             decision = await future
-            self.assertEqual(decision["endpoint_id"], "hall")
-            self.assertEqual(decision["media_client_id"], "hall-card")
-            self.assertTrue(decision["send_video"])
+            self.assertEqual(decision.endpoint_id, "hall")
+            self.assertEqual(decision.media_client_id, "hall-card")
+            self.assertTrue(decision.send_video)
 
         asyncio.run(scenario())
 
@@ -617,6 +635,7 @@ class GroupCallMatrixTest(unittest.TestCase):
             callee="RG Casa",
             route_kind="ring",
         )
+        _admit_browser_participants(hass, registry, "group-call", "test")
         future = asyncio.new_event_loop().create_future()
         registry.set_pending_route(
             "group-call",
@@ -625,8 +644,8 @@ class GroupCallMatrixTest(unittest.TestCase):
                 "invite": types.SimpleNamespace(
                     caller="Casa",
                     target="RG Casa",
-                    send_format=conference.CONFERENCE_RTP_FORMAT,
-                    recv_format=conference.CONFERENCE_RTP_FORMAT,
+                    send_format=endpoint_routing.sdp.RtpPcmFormat(96, "L16", 16000, 1, 20),
+                    recv_format=endpoint_routing.sdp.RtpPcmFormat(96, "L16", 16000, 1, 20),
                 ),
                 "ring_group_endpoint_ids": ("test",),
                 "declined_endpoint_ids": set(),
@@ -634,27 +653,48 @@ class GroupCallMatrixTest(unittest.TestCase):
             },
         )
 
-        with patch.object(route_decisions, "publish_phone_projection") as publish:
-            route_decisions.set_pending_route_decision(
-                hass,
-                {
-                    "call_id": "group-call",
-                    "action": "answer_ha",
-                    "endpoint_id": "test",
-                    "media_client_id": "test-card",
-                },
-            )
+        hass.bus.events.clear()
+        route_decisions.set_pending_route_decision(
+            hass,
+            {
+                "call_id": "group-call",
+                "action": "answer_ha",
+                "endpoint_id": "test",
+                "media_client_id": "test-card",
+            },
+        )
 
         self.assertEqual(registry.get_session("group-call").state, "ringing")
-        self.assertEqual(future.result()["endpoint_id"], "test")
-        publish.assert_not_called()
+        self.assertEqual(future.result().endpoint_id, "test")
+        self.assertEqual(hass.runtime.softphones["test"]["state"], "ringing")
+        self.assertFalse(any(event.get("state") == "in_call" for _, event in hass.bus.events))
+
+    def test_losing_group_participant_publishes_only_its_committed_outcome(self) -> None:
+        hass = _FakeHass()
+        registry = websocket_api.call_registry(hass)
+        registry.upsert("settle-call", owner="router", state="ringing", caller="Door", callee="Rooms")
+        _admit_browser_participants(hass, registry, "settle-call", "kitchen", "hall")
+        hass.bus.events.clear()
+        _load_module("ring_group").settle_browser_candidates(
+            hass, registry, [types.SimpleNamespace(endpoint_id=name) for name in ("kitchen", "hall")],
+            call_id="settle-call", caller="Door", callee="Rooms", state="cancelled",
+            reason=fsm.TerminalReason.CANCELLED, route_kind="ring", keep_endpoint_id="hall")
+        self.assertEqual(hass.runtime.softphones["kitchen"]["terminal_reason"], "cancelled")
+        self.assertEqual(hass.runtime.softphones["hall"]["state"], "ringing")
+        self.assertEqual(set(registry.get_session("settle-call").endpoint_claims), {"hall"})
+        self.assertEqual([
+            event["terminal_reason"] for event_type, event in hass.bus.events
+            if event_type == const.CALL_EVENT and event.get("endpoint_id") == "kitchen"
+            and event.get("terminal_reason")
+        ], ["cancelled"])
 
     def test_call_and_softphone_events_preserve_the_initiating_ha_context(self) -> None:
         hass = _FakeHass()
         registry = websocket_api.call_registry(hass)
         context = types.SimpleNamespace(user_id="user-a", id="context-a")
-        registry.upsert("call-1", state="calling", owner="ha_softphone")
-        registry.bind_controller("call-1", context=context)
+        with registry.state_operation():
+            registry.upsert("call-1", state="calling", owner="ha_softphone")
+            registry.bind_controller("call-1", context=context)
 
         websocket_api._fire_call_event(
             hass,
@@ -755,7 +795,7 @@ class GroupCallMatrixTest(unittest.TestCase):
 
     def test_conference_websocket_audio_uses_canonical_room_format(self) -> None:
         self.assertEqual(conference.CONFERENCE_FORMAT.wire_token(), "16000:s16le:1:20")
-        self.assertEqual(conference.CONFERENCE_RTP_FORMAT.audio_format.wire_token(), "16000:s16le:1:20")
+        self.assertEqual(conference.CONFERENCE_FRAME_BYTES, 640)
 
     def _peers(self, *, ha_ring_group: str = "RG Casa", ha_conference_ring: bool = True):
         return [
@@ -1051,7 +1091,7 @@ class GroupCallMatrixTest(unittest.TestCase):
         asyncio.run(
             registry.terminate_call_wait(
                 "finished-call",
-                reason="remote_hangup",
+                intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup"),
             )
         )
         websocket_api._set_ha_softphone_call_state(

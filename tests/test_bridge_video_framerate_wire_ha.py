@@ -443,7 +443,7 @@ async def test_receive_only_bridge_negotiates_camera_geometry_before_resizing(
             await asyncio.gather(video_receiver, return_exceptions=True)
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         remote_video.close()
         caller_video.close()
@@ -659,7 +659,7 @@ async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, 
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         for media_socket in sockets:
             media_socket.close()

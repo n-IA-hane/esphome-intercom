@@ -8,6 +8,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 import pytest
@@ -90,18 +91,58 @@ INBOUND_TARGETS = (
     ROOT / "custom_components" / "voip_stack" / "inbound_routing" / "targets.py"
 )
 ROUTING_AUTOMATION = ROOT / "custom_components" / "voip_stack" / "routing_automation.py"
+CALL_PRESENTATION = ROOT / "custom_components" / "voip_stack" / "call_presentation.py"
+ENDPOINT_ADMISSION = ROOT / "custom_components" / "voip_stack" / "endpoint_admission.py"
 
 
 def _owner_source(path: Path, name: str) -> str:
     """Read the actual function or immutable field table from its owner."""
     source = path.read_text()
     for node in ast.parse(source).body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
             return ast.get_source_segment(source, node)
         if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == name
                                                for target in node.targets):
             return ast.get_source_segment(source, node)
     raise AssertionError(f"{name} is not defined in {path.name}")
+
+
+def _projection_case(*, state="ringing", caller="Door", callee="Desk", **metadata):
+    """Use the production session/participant graph for pure renderer contracts."""
+    from tests.voip_phase1_support import _load_intercom_module
+
+    presentation = _load_intercom_module("call_presentation")
+    registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime(allow_dark_sessions=True)
+    endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
+    phone_type = _load_intercom_module("phone_endpoint").PhoneEndpoint
+    endpoints.register(phone_type(endpoint_id="receiver", name="Desk", kind="browser",
+        availability="available", capabilities={"audio", "video"}))
+    registry.bind_endpoint_registry(endpoints)
+    session = registry.upsert("route-contract", state=state, owner="router",
+        caller=caller, callee=callee, **metadata)
+    registry.claim_endpoint(session.call_id, "receiver", role="destination")
+    registry.observe_leg(session.call_id, "browser:receiver", role="ha_softphone",
+        endpoint_id="receiver", state=state)
+    runtime = SimpleNamespace(sip=registry, endpoints=endpoints, directory=None)
+    return presentation, runtime, session
+
+
+def _pending_video_offer(session):
+    from tests.voip_phase1_support import _load_intercom_module
+
+    sdp = _load_intercom_module("core.sdp")
+    sip = _load_intercom_module("core.sip")
+    invite_type = _load_intercom_module("sip_listener").SipInvite
+    audio = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
+    video = sdp.RtpVideoFormat(payload_type=103, direction="sendrecv")
+    return invite_type(source_host="192.0.2.10", source_port=5060,
+        request_uri=sip.parse_sip_uri("sip:601@192.0.2.20"),
+        caller_uri=sip.parse_sip_uri("sip:door@192.0.2.10"),
+        target="601", caller=session.caller, call_id=session.call_id, cseq="1 INVITE",
+        remote_sdp=b"", send_format=audio, recv_format=audio,
+        remote_rtp_host="192.0.2.10", remote_rtp_port=41000,
+        video_format=video, local_video_format=video, video_answer_format=video,
+        remote_video_rtp_host="192.0.2.10", remote_video_rtp_port=41002)
 
 
 class VoipBackendRouteContractTest(unittest.TestCase):
@@ -139,6 +180,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         cls.inbound_automation = INBOUND_AUTOMATION.read_text()
         cls.inbound_targets = INBOUND_TARGETS.read_text()
         cls.routing_window = _owner_source(ROUTING_AUTOMATION, "request_route_window")
+        cls.presentation = CALL_PRESENTATION.read_text()
         cls.assist_endpoint = ASSIST_ENDPOINT.read_text()
         cls.endpoint_termination = ENDPOINT_TERMINATION.read_text()
         spec = importlib.util.spec_from_file_location(
@@ -192,7 +234,9 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         )
         publish = _owner_source(INBOUND_SOFTPHONE, "publish_pending_ringing")
         defer = _owner_source(INBOUND_SOFTPHONE, "defer_invite")
-        self.assertIn("observe_phone_leg_projection(", publish)
+        self.assertIn("registry.observe_leg(", publish)
+        self.assertIn("generation=session.generation", publish)
+        self.assertIn("state=CallState.RINGING.value", publish)
         self.assertNotIn("CallProjectionEvent.phone(", publish)
         self.assertLess(
             defer.index("session = registry.upsert("),
@@ -247,19 +291,19 @@ class VoipBackendRouteContractTest(unittest.TestCase):
     def test_forwarded_browser_ringing_preserves_offer_and_target_capability(
         self,
     ) -> None:
-        publish = _owner_source(INBOUND_SOFTPHONE, "publish_pending_ringing")
-        for field in (
-            'endpoint.supports("video")',
-            "dialed_target=invite.target",
-            "video_offered=video_enabled",
-            "invite.video_format.wire_token()",
-            "invite.send_video_format.wire_token()",
-            "invite.recv_video_format.wire_token()",
-        ):
-            self.assertIn(field, publish)
-        self.assertIn('leg_id=f"browser:{endpoint_id}"', publish)
-        self.assertIn("CallState.RINGING.value", publish)
-        self.assertIn("sip_status_code=180", publish)
+        for enabled in (False, True):
+            with self.subTest(target_video=enabled):
+                presentation, runtime, session = _projection_case(dialed_target="601")
+                runtime.endpoints.update("receiver", capabilities={"audio", "video"} if enabled else {"audio"})
+                invite = session.artifacts.pending_invite = _pending_video_offer(session)
+                details = presentation.projection_details(runtime, session, "receiver")
+                self.assertEqual(details["dialed_target"], "601")
+                self.assertEqual(details["sip_status_code"], 180)
+                self.assertEqual(details["video_offered"], enabled)
+                self.assertFalse(details["video_negotiated"], "A pending offer is not an accepted answer")
+                self.assertEqual(details["video_format"], invite.video_format.wire_token() if enabled else "")
+                self.assertEqual(details["video_send_format"], invite.send_video_format.wire_token() if enabled else "")
+                self.assertEqual(details["video_receive_format"], invite.recv_video_format.wire_token() if enabled else "")
 
     def test_browser_to_browser_call_uses_local_bridge_before_network_discovery(
         self,
@@ -433,8 +477,17 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             answer_ha_branch,
         )
         target_guard = self.inbound_targets
-        self.assertIn("endpoint.active_call_id", target_guard)
-        self.assertIn("endpoint.active_call_id != invite.call_id", target_guard)
+        self.assertIn("inbound_phone_rejection(endpoint, invite.call_id)", target_guard)
+        from tests.voip_phase1_support import _load_intercom_module
+        model = _load_intercom_module("phone_endpoint")
+        admission = _load_intercom_module("endpoint_admission")
+        for kind in ("browser", "sip_account", "esphome"):
+            with self.subTest(kind=kind):
+                endpoint = model.PhoneEndpoint("receiver", "Desk", kind,
+                    availability="available", active_call_id="existing-call")
+                rejected = admission.inbound_phone_rejection(endpoint, "new-call")
+                self.assertEqual((rejected.status, rejected.decline_reason), (486, "busy"))
+                self.assertIsNone(admission.inbound_phone_rejection(endpoint, "existing-call"))
         sip_route_start = self.inbound_bridge.index("logical_source_endpoint =")
         sip_route = self.inbound_bridge[
             sip_route_start : self.inbound_bridge.index(
@@ -453,14 +506,15 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         )
 
     def test_ha_softphone_dnd_declines_with_dnd_reason(self) -> None:
-        start = self.inbound_targets.index("if endpoint.dnd:")
-        dnd_branch = self.inbound_targets[
-            start : self.inbound_targets.index("if endpoint.active_call_id", start)
-        ]
-        self.assertIn('decline_reason="dnd"', dnd_branch)
-        self.assertIn("486,", dnd_branch)
-        self.assertIn('"Busy Here"', dnd_branch)
-        self.assertNotIn("TerminalReason.BUSY.value", dnd_branch)
+        from tests.voip_phase1_support import _load_intercom_module
+        model = _load_intercom_module("phone_endpoint")
+        admission = _load_intercom_module("endpoint_admission")
+        endpoint = model.PhoneEndpoint("receiver", "Desk", "browser", dnd=True)
+        rejection = admission.inbound_phone_rejection(endpoint, "offered-call")
+        self.assertEqual((rejection.status, rejection.reason), (486, "Busy Here"))
+        self.assertEqual(rejection.decline_reason, "dnd")
+        self.assertNotEqual(rejection.decline_reason, "busy")
+        self.assertIn("return inbound_phone_rejection(endpoint, invite.call_id)", self.inbound_targets)
 
     def test_retransmitted_invite_is_not_rejected_as_busy(self) -> None:
         source = self.invite_router
@@ -519,8 +573,9 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             route_requested_branch.index("session = registry.upsert("),
             route_requested_branch.index("await request_route_window("),
         )
-        self.assertIn("publish_bridge_projection(", self.routing_window)
-        self.assertIn("route_request=True", self.routing_window)
+        self.assertIn("session.record_activity(CallActivityKind.ROUTE_REQUESTED", self.routing_window)
+        self.assertNotIn("publish_bridge_projection(", self.routing_window)
+        self.assertIn("route_request=True", self.presentation)
         self.assertIn(
             "payload = await asyncio.wait_for(asyncio.shield(future), max(0, deadline - time.time()))",
             self.routing_window,
@@ -550,21 +605,38 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         )
 
     def test_route_requested_exposes_fallback_and_deadline(self) -> None:
-        # Native routing witnesses verify the published values. Only the
-        # shared window owns the deadline and publishes the route request.
-        for source in (self.inbound_automation,):
-            self.assertIn("await request_route_window(", source)
-            self.assertIn("fallback_destination=", source)
-            self.assertNotIn("route_request=True", source)
-        requests = [node for node in ast.walk(ast.parse(self.routing_window)) if isinstance(node, ast.Call)
-                    and any(keyword.arg == "route_request" and isinstance(keyword.value, ast.Constant)
-                            and keyword.value.value is True for keyword in node.keywords)]
+        # Native HA witnesses assert the actual bus envelope and the one shared
+        # 1500 ms deadline. This boundary prevents a feature from selecting either.
+        self.assertIn("await request_route_window(", self.inbound_automation)
+        self.assertNotIn("route_request=True", self.inbound_automation)
+        requests = [node for node in ast.walk(ast.parse(self.routing_window))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "record_activity" and node.args
+            and ast.unparse(node.args[0]) == "CallActivityKind.ROUTE_REQUESTED"]
         self.assertEqual(len(requests), 1)
-        self.assertIn('"fallback_destination": presentation.get("fallback_destination", session.callee)',
-                      self.routing_window)
-        self.assertIn("decision_deadline=deadline", self.routing_window)
-        self.assertIn("expires_at=deadline", self.routing_window)
-        self.assertIn("**presentation", self.routing_window)
+        fields = {keyword.arg: ast.unparse(keyword.value) for keyword in requests[0].keywords}
+        self.assertEqual(fields["deadline"], "deadline")
+        self.assertEqual(fields["timeout_ms"], "int(float(timeout) * 1000)")
+        self.assertEqual(fields["fallback_destination"], "default_destination")
+        self.assertEqual(fields["default_destination"], "default_destination")
+        self.assertIn('"fallback_destination": default_destination', self.routing_window)
+        self.assertNotIn("**presentation", self.routing_window)
+        self.assertNotIn("publish_bridge_projection", self.routing_window)
+        from tests.voip_phase1_support import _load_intercom_module
+        domain = _load_intercom_module("call_activity")
+        presentation = _load_intercom_module("call_presentation")
+        occurrence = domain.CallActivity(1, domain.CallActivityKind.ROUTE_REQUESTED,
+            deadline=101.5, timeout_ms=1500, target_route="601", dialed_target="601",
+            called_extension="601", default_destination="Casa", fallback_destination="Casa")
+        details = presentation.activity_details(occurrence)
+        self.assertEqual(details["expires_at"], 101.5)
+        self.assertEqual(details["decision_deadline"], 101.5)
+        self.assertEqual(details["decision_timeout_ms"], 1500)
+        self.assertEqual(details["fallback_destination"], "Casa")
+        self.assertEqual(details["default_destination"], "Casa")
+        self.assertEqual(details["dialed_target"], "601")
+        self.assertEqual(details["called_extension"], "601")
+        self.assertNotIn("state", details, "An occurrence cannot replace the session phase")
 
     def test_inbound_config_describes_one_priority_order(self) -> None:
         strings = json.loads(STRINGS_JSON.read_text())
@@ -750,8 +822,8 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             self.conference_ringing,
         )
         outbound_dial = _owner_source(CONFERENCE_RINGING.with_name("outbound_dial.py"),
-                                      "async_dial_outbound_leg")
-        self.assertIn("client, uri = attempt.client, attempt.uri", outbound_dial)
+                                      "async_start_outbound_dial")
+        self.assertIn("client: SipCallClient", outbound_dial)
         self.assertIn("result = await client.invite(", outbound_dial)
         self.assertIn("remote_sip_port=sip_default_port(uri)", outbound_dial)
         self.assertNotIn("await client.invite(", self.conference_ringing)
@@ -768,7 +840,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
 
     def test_bridge_invite_does_not_register_after_caller_cancel(self) -> None:
         generic_bridge = self.inbound_bridge.index(
-            "result = await client.invite(",
+            "dial = await async_start_outbound_dial(",
         )
         bridge_path = self.inbound_bridge[
             generic_bridge : self.inbound_bridge.index(
@@ -935,7 +1007,9 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         self.assertIn("endpoint_id=endpoint_id", call_service)
         self.assertIn(".ring_conference_members_from_ha", call_service)
         self.assertIn("ring_members(route.entry, owner_call_id=call_id)", call_service)
-        self.assertIn('last_sip_event="LOCAL_CONFERENCE_JOIN"', call_service)
+        self.assertIn('"frame_audio": frame_audio', call_service)
+        self.assertIn("registry.attach_media(call_id, conference_media)", call_service)
+        self.assertNotIn("publish_phone_projection(", call_service)
         self.assertIn(
             "RouteAction.GROUP",
             call_service[call_service.index("if not use_trunk and") :],
@@ -959,7 +1033,12 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             "pbx_runtime.start_ring_group_from_ha = routing.groups.start_ring_group_from_ha",
             self.source,
         )
-        self.assertIn('last_sip_event="LOCAL_RING_GROUP"', runtime)
+        self.assertIn('registry.claim_endpoint(call_id, endpoint_id, role="source")', runtime)
+        self.assertIn("registry.observe_leg(", runtime)
+        self.assertIn("state=CallState.REMOTE_RINGING.value", runtime)
+        start = runtime.index("async def start_ring_group_from_ha(")
+        self.assertLess(runtime.index("registry.observe_leg(", start), runtime.index("await self.member_roster()", start))
+        self.assertNotIn("publish_phone_projection(", runtime)
         self.assertIn("fmt.nominal_frame_bytes <= 1200", runtime)
         self.assertIn("browser_endpoint = browser_phone(self.hass, endpoint_id)", runtime)
         self.assertIn("origin_endpoint_id=endpoint_id", runtime)
@@ -1013,11 +1092,16 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         self.assertIn("call_id=call_id", answer)
         self.assertIn("manager.start_ha_softphone(", originate)
         self.assertIn("endpoint_id=endpoint_id", originate)
-        self.assertIn('"conference_queue": queue', answer)
-        self.assertIn('last_sip_event="LOCAL_CONFERENCE_JOIN"', originate)
-        self.assertIn('conference_queue=item["conference_queue"]', audio_ws)
-        self.assertIn("_run_conference_audio_session", audio_ws)
-        self.assertIn("manager.push_ha_audio(session.call_id, pcm)", audio_ws)
+        self.assertIn('"frame_audio": frame_audio', answer)
+        self.assertIn('"frame_audio": frame_audio', originate)
+        self.assertIn("registry.attach_media(call_id, conference_media)", originate)
+        presentation, runtime, session = _projection_case(state="in_call", conference_room="Room")
+        self.assertEqual(presentation.projection_details(runtime, session, "receiver")["scope"], "conference")
+        self.assertIn('frame_audio=frame_audio', audio_ws)
+        self.assertIn("_run_frame_audio_session", audio_ws)
+        self.assertIn("lease.send(pcm)", audio_ws)
+        self.assertNotIn("conference_queue", audio_ws)
+        self.assertNotIn("push_ha_audio", self.conference)
         self.assertIn('f"conference_membership:{call_id}"', self.conference)
         self.assertIn("registry.own_resource(", self.conference)
         self.assertNotIn("conference_component", termination)
@@ -1026,7 +1110,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         card = CARD_JS.read_text()
         self.assertNotIn("conference_manager", card)
         self.assertNotIn("_ringConference", card)
-        self.assertNotIn("_run_conference_audio_session", card)
+        self.assertNotIn("_run_frame_audio_session", card)
 
     def test_conference_tracks_leg_roles_and_participant_lifetime(self) -> None:
         conference = (
@@ -1165,7 +1249,10 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         for argument in ("member", "peers", "roster_entries"):
             self.assertIn(argument, browser_lookup)
         self.assertIn('role="group_candidate"', ring_group)
-        self.assertIn("observe_phone_leg_projection(", ring_group)
+        self.assertIn("registry.observe_leg(", ring_group)
+        browser_candidates = _owner_source(GROUP_CANDIDATES.with_name("ring_group.py"), "publish_browser_candidates_ringing")
+        self.assertIn("state=CallState.RINGING.value", browser_candidates)
+        self.assertIn("generation=session.generation", browser_candidates)
         self.assertIn("async def _wait_browser()", ring_group)
         self.assertIn(
             'control_candidate_id = "browser:route-control"',
@@ -1253,12 +1340,16 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             ) : ring_group.index("if not isinstance(winner, OutboundLeg):")
         ]
         self.assertIn("connected_party = winner.name", ha_winner)
-        self.assertIn("publish_bridge_projection(", ha_winner)
-        self.assertIn("session,", ha_winner)
-        self.assertIn("peer_name=connected_party", ha_winner)
-        self.assertIn("dialed_target=entry.display_name", ha_winner)
-        self.assertIn("connected_party=connected_party", ha_winner)
-        self.assertIn("answered_by=connected_party", ha_winner)
+        self.assertIn("dest_endpoint_id=winner.endpoint_id", ha_winner)
+        self.assertIn("registry.observe_leg(", ha_winner)
+        self.assertNotIn("publish_bridge_projection(", ha_winner)
+        presentation, runtime, session = _projection_case(state="in_call", callee="RG Casa",
+            route_kind="ring", dialed_target="RG Casa", dest_endpoint_id="receiver")
+        details = presentation.projection_details(runtime, session)
+        self.assertEqual(details["peer_name"], "Desk")
+        self.assertEqual(details["dialed_target"], "RG Casa")
+        self.assertEqual(details["connected_party"], "Desk")
+        self.assertEqual(details["answered_by"], "Desk")
 
     def test_ring_group_external_winner_publishes_connected_party(self) -> None:
         ring_group = self.ring_group
@@ -1277,19 +1368,28 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         self.assertIn("endpoint=endpoint_directory(hass).get(winner.endpoint_id)", external_winner)
         self.assertIn("display_name=connected_display_name(winner.client)", external_winner)
         self.assertNotIn('connected_party = str(winner.member or "").strip()', external_winner)
-        self.assertIn("publish_bridge_projection(", external_winner)
-        self.assertIn("peer_name=connected_party", external_winner)
-        self.assertIn("dialed_target=dialed_target", external_winner)
+        self.assertIn("async_commit_outbound_bridge(", external_winner)
+        self.assertIn("callee=dialed_target", external_winner)
         self.assertIn("connected_party=connected_party", external_winner)
-        self.assertIn("answered_by=connected_party", external_winner)
+        self.assertIn("session.update_metadata(connected_party=connected_party", external_winner)
+        self.assertNotIn("publish_bridge_projection(", external_winner)
         self.assertIn("if ha_origin:", external_winner)
         self.assertIn("local_endpoint_id=origin_endpoint_id", external_winner)
         self.assertIn('"endpoint_id": data.local_endpoint_id', self.outbound_bridge_commit)
         self.assertIn("endpoint_id=origin_endpoint_id", external_winner)
-        self.assertIn("observe_phone_leg_projection(", external_winner)
+        self.assertIn("registry.observe_leg(", external_winner)
         self.assertIn("origin_endpoint_id", external_winner)
         self.assertNotIn("session_device_id=origin_device_id", external_winner)
         self.assertIn("if ha_origin:", external_winner)
+
+        presentation, runtime, session = _projection_case(state="in_call", callee="RG Casa",
+            route_kind="ring", dialed_target="RG Casa", connected_party="Remote display name",
+            connected_display_name="Remote display name")
+        details = presentation.projection_details(runtime, session)
+        self.assertEqual(details["dialed_target"], "RG Casa")
+        self.assertEqual(details["connected_party"], "Remote display name")
+        self.assertEqual(details["answered_by"], "Remote display name")
+        self.assertEqual(details["peer_name"], "Remote display name")
 
         state = "\n".join((_owner_source(BROWSER_PHONE_PROJECTION, "_ha_softphone_state"),
                             _owner_source(BROWSER_PHONE_RUNTIME, "_publish_ha_softphone_state")))
@@ -1356,7 +1456,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         self.assertNotIn("_fire_call_event", dnd_service)
         self.assertNotIn("_fire_call_event", settings_service)
 
-    def test_softphone_state_has_a_dedicated_authoritative_stream(self) -> None:
+    def test_softphone_state_has_a_dedicated_derived_stream(self) -> None:
         websocket = WEBSOCKET_API.read_text()
         self.assertIn(
             'HA_SOFTPHONE_STATE_EVENT = "voip_stack.ha_softphone_state"',
@@ -1387,10 +1487,23 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             ),
         )
 
-        release = _owner_source(BROWSER_PHONE_RUNTIME, "_release_ha_softphone_claim")
+        release = _owner_source(BROWSER_PHONE_RUNTIME.with_name("participant_control.py"), "release_browser_participant")
         self.assertIn("registry.release_endpoint_claim(", release)
-        self.assertIn("observe_phone_leg_projection(", release)
-        self.assertIn("TerminalReason.FORWARDED.value", release)
+        self.assertIn("registry.observe_leg(", release)
+        self.assertIn("with registry.state_operation():", release)
+        self.assertIn("session.browser_participant(endpoint_id)", release)
+        self.assertIn("CallActivityKind.PARTICIPANT_RELEASED", release)
+        self.assertIn("cause=cause, destination=destination", release)
+        self.assertNotIn("_ha_softphone_store", release)
+        self.assertNotIn("def _release_ha_softphone_claim", BROWSER_PHONE_RUNTIME.read_text())
+        from tests.voip_phase1_support import _load_intercom_module
+        activity = _load_intercom_module("call_activity")
+        cause = _load_intercom_module("fsm").TerminalReason.FORWARDED
+        presentation = _load_intercom_module("call_presentation")
+        details = presentation.activity_details(activity.CallActivity(1,
+            activity.CallActivityKind.PARTICIPANT_RELEASED, cause=cause, destination="Desk"))
+        self.assertEqual(details["reason"], cause)
+        self.assertEqual(details["destination"], "Desk")
 
     def test_explicit_browser_selector_returns_registry_canonical_id(self) -> None:
         selector = _owner_source(BROWSER_PHONE_DATA, "_endpoint_id_from_selector")
@@ -1412,15 +1525,18 @@ class VoipBackendRouteContractTest(unittest.TestCase):
 
     def test_route_requests_expose_pbx_ingress_provenance(self) -> None:
         snapshot = _owner_source(AUTOMATION_ROUTING, "route_window_snapshot")
-        self.assertIn(
-            '"ingress": "trunk" if trunk_invite else "extension"',
-            snapshot,
-        )
-        self.assertIn(
-            "presentation = route_window_snapshot(invite, decision, trunk_invite=trunk_invite)",
-            self.inbound_automation,
-        )
-        self.assertIn('origin=presentation["ingress"]', self.inbound_automation)
+        self.assertIn('"ingress": "trunk" if trunk_invite else "extension"', snapshot)
+        self.assertIn('trunk_invite=session.metadata.get("ingress") == "trunk"', self.routing_window)
+        from tests.voip_phase1_support import _load_intercom_module
+        module = _load_intercom_module("automation_routing")
+        for origin in ("trunk", "extension"):
+            with self.subTest(origin=origin):
+                _presentation, runtime, session = _projection_case(ingress=origin)
+                original = session.token
+                session.update_metadata(connected_party="Forwarded destination")
+                self.assertEqual(runtime.sip.event_fields(session.call_id, session.state)["ingress"], origin)
+                self.assertEqual(module.canonical_call_origin(origin, "conference"), origin)
+                self.assertEqual(session.token, original)
 
 
     def test_automation_group_destination_reenters_canonical_dispatch(self) -> None:
@@ -1448,12 +1564,22 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         )
 
     def test_offline_browser_remains_a_logical_ringing_destination(self) -> None:
-        target_checks = self.inbound_targets
-        self.assertNotIn(
-            "endpoint.offline_policy is OfflinePolicy.UNAVAILABLE",
-            target_checks,
-        )
-        self.assertIn("not endpoint.kind.is_softphone", target_checks)
+        from tests.voip_phase1_support import _load_intercom_module
+        model = _load_intercom_module("phone_endpoint")
+        admission = _load_intercom_module("endpoint_admission")
+        for kind in ("browser", "sip_account", "esphome"):
+            with self.subTest(kind=kind):
+                endpoint = model.PhoneEndpoint("receiver", "Desk", kind, availability="offline")
+                rejection = admission.inbound_phone_rejection(endpoint, "offered-call")
+                if kind == "browser":
+                    self.assertIsNone(rejection, "Absent card presence must not prevent logical ringing")
+                else:
+                    self.assertEqual(rejection.status, 480)
+                    self.assertEqual(rejection.decline_reason, "target_unreachable")
+                disabled = model.PhoneEndpoint("receiver", "Desk", kind, availability="unavailable")
+                self.assertEqual(admission.inbound_phone_rejection(disabled, "offered-call").decline_reason,
+                    "target_disabled")
+        self.assertNotIn("endpoint.kind", self.inbound_targets)
 
 
 
@@ -1506,7 +1632,23 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         )
         self.assertIn("resume_callee=original_callee", forward)
         self.assertIn("async_abort_route(", forward)
-        self.assertIn('last_sip_event="ROUTE_RESUME"', forward)
+        self.assertIn("resume_browser_offer(self.runtime, source.invite", forward)
+        resume = _owner_source(CALL_FORWARDER.with_name("browser_source_control.py"), "resume_browser_offer")
+        self.assertIn('last_sip_event="ROUTE_RESUME"', resume)
+        self.assertIn("runtime.defer_invite_to_softphone(invite", resume)
+        rollback = _owner_source(CALL_FORWARDER.with_name("route_abort.py"), "async_abort_route")
+        # Admission checks are shared across the initial operation and every
+        # suspension boundary. Keep checking the actual owner predicate, not
+        # the previous inline spelling; test_route_abort exercises successor
+        # generation, control, route admission and consumed-route races.
+        self.assertIn("if not context.current(active_control):", rollback)
+        admission = _owner_source(CALL_FORWARDER.with_name("route_abort.py"), "RouteAbortContext")
+        self.assertIn("session.control is (control if control is not None else self.route_control)", admission)
+        self.assertIn("generation=session.generation) is session", admission)
+        self.assertIn("session.artifacts.route_token is self.route_token", admission)
+        self.assertIn("control=context.resume_control", rollback)
+        self.assertIn("callee=context.resume_callee", rollback)
+        self.assertIn("result = context.publish_resume()", rollback)
 
     def test_in_dialog_dtmf_uses_the_canonical_call_envelope(self) -> None:
         bridge = self.dtmf_events
@@ -1521,17 +1663,16 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             self.assertIn(field, bridge)
 
     def test_route_request_publishes_a_canonical_connecting_state(self) -> None:
-        route_branch = self.inbound_automation
-        self.assertIn(
-            "registry = call_registry(hass)", route_branch
-        )
-        self.assertIn("session = registry.upsert(", route_branch)
-        self.assertIn("await request_route_window(", route_branch)
-        self.assertIn("publish_bridge_projection(", self.routing_window)
-        self.assertNotIn("CallProjectionEvent.bridge(", route_branch)
-        self.assertIn("route_request=True", self.routing_window)
-        self.assertIn('phase="route_decision"', self.routing_window)
-        self.assertNotIn('"route_requested",\n                caller=', route_branch)
+        self.assertIn("registry = call_registry(hass)", self.inbound_automation)
+        self.assertIn("session = registry.upsert(", self.inbound_automation)
+        self.assertIn("state=CallState.CONNECTING.value", self.inbound_automation)
+        self.assertIn("await request_route_window(", self.inbound_automation)
+        self.assertNotIn("publish_bridge_projection(", self.routing_window)
+        self.assertNotIn("CallProjectionEvent.bridge(", self.inbound_automation)
+        self.assertIn("CallActivityKind.ROUTE_REQUESTED", self.routing_window)
+        self.assertIn("route_request=True", self.presentation)
+        self.assertIn('phase="route_decision"', self.presentation)
+        self.assertNotIn('"route_requested",\n                caller=', self.inbound_automation)
 
     def test_connecting_route_request_maps_to_native_event_type(self) -> None:
         self.assertEqual(
@@ -1555,29 +1696,41 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         )
 
     def test_inbound_bridge_publishes_remote_ringing_with_direction(self) -> None:
-        bridge = self.inbound_bridge[
-            self.inbound_bridge.rindex('if result == "ringing":') :
-        ]
+        bridge = self.inbound_bridge[self.inbound_bridge.rindex('if result == "ringing":') :]
         self.assertIn("CallState.REMOTE_RINGING.value", bridge)
-        self.assertIn('direction="incoming"', bridge)
+        self.assertIn("registry.transition(", bridge)
+        from tests.voip_phase1_support import _load_intercom_module
+        phone = _load_intercom_module("phone_endpoint").PhoneEndpoint
+        presentation, runtime, session = _projection_case(state="remote_ringing", source_endpoint_id="native-source")
+        runtime.endpoints.register(phone("native-source", "SIP source", "sip_account", availability="available"))
+        runtime.sip.claim_endpoint(session.call_id, "native-source", role="source")
+        runtime.sip.observe_leg(session.call_id, "native-wire", role="caller",
+            endpoint_id="native-source", state="in_call")
+        details = presentation.projection_details(runtime, session)
+        self.assertEqual(details["direction"], "incoming")
+        self.assertEqual(details["sip_status_code"], 180)
 
     def test_assist_bridge_preserves_source_direction(self) -> None:
-        projection = next(
-            node for node in ast.walk(ast.parse(self.assist_endpoint))
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "publish_bridge_projection"
-        )
-        direction = next(arg.value for arg in projection.keywords if arg.arg == "direction")
-        expression = compile(ast.Expression(direction), "assist projection", "eval")
-        for source, expected in (
-            ("browser", "outgoing"),
-            ("trunk", "incoming"),
-            ("sip", "incoming"),
-            ("esp", "incoming"),
-        ):
-            with self.subTest(source=source):
-                self.assertEqual(eval(expression, {"__builtins__": {}}, {"source": source}), expected)
+        from tests.voip_phase1_support import _load_intercom_module
+        phone = _load_intercom_module("phone_endpoint").PhoneEndpoint
+        for kind, expected in (("browser", "outgoing"), ("trunk", "incoming"),
+                               ("sip_account", "incoming"), ("esphome", "incoming")):
+            with self.subTest(source=kind):
+                origin = "trunk" if kind == "trunk" else "extension"
+                presentation, runtime, session = _projection_case(state="in_call", callee="Assist",
+                    source_endpoint_id="source" if kind != "trunk" else "", ingress=origin)
+                if kind != "trunk":
+                    runtime.endpoints.register(phone("source", "Source", kind, availability="available"))
+                    runtime.sip.claim_endpoint(session.call_id, "source", role="source")
+                runtime.sip.observe_leg(session.call_id, "browser:source" if kind == "browser" else "source-wire",
+                    role="ha_softphone" if kind == "browser" else "trunk" if kind == "trunk" else "caller",
+                    endpoint_id="source" if kind != "trunk" else "", state="in_call")
+                runtime.sip.add_leg(session.call_id, "assist-leg", role="assist", state="in_call")
+                self.assertEqual(presentation.projection_details(runtime, session)["direction"], expected)
+                self.assertEqual(runtime.sip.event_fields(session.call_id, session.state)["ingress"], origin)
+                if kind != "trunk":
+                    self.assertEqual(presentation.projection_details(runtime, session, "source")["direction"], "outgoing")
+        self.assertNotIn("publish_bridge_projection", self.assist_endpoint)
 
     def test_direct_ha_alias_resolves_through_phonebook_name(self) -> None:
         router = ast.unparse(ast.parse(_owner_source(BACKEND.with_name("endpoint_call_routing.py"), "inbound_route_decision")))
@@ -1598,7 +1751,12 @@ class VoipBackendRouteContractTest(unittest.TestCase):
     def test_route_override_publishes_resolved_callee(self) -> None:
         route = self.invite_router[self.invite_router.index("resolved_callee = str(") :]
         self.assertIn("callee=resolved_callee", route)
-        self.assertIn("peer_name=resolved_callee", self.inbound_bridge)
+        self.assertIn("callee=resolved_callee", self.inbound_bridge)
+        presentation, runtime, session = _projection_case(callee="Resolved desk", dialed_target="601")
+        details = presentation.projection_details(runtime, session)
+        self.assertEqual(session.callee, "Resolved desk")
+        self.assertEqual(details["peer_name"], "Resolved desk")
+        self.assertEqual(details["dialed_target"], "601")
 
     def test_softphone_snapshot_exposes_video_rtp_diagnostics(self) -> None:
         counters = "\n".join(_owner_source(BROWSER_PHONE_DATA, name) for name in (

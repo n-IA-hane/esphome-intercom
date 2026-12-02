@@ -50,9 +50,11 @@ async def prepare_incoming_media_update(hass, local_ip, previous, candidate, met
     strategy = attachment.signaling
     if strategy is None or not attachment.current:
         return SipInviteResult(488, "Not Acceptable Here")
-    token = session.token
+    token, control = session.token, session.control
 
     def validate():
+        if session.control is not control:
+            raise StaleMediaConnection("The incoming SIP media owner changed during preparation")
         if (registry.get_session(token.call_id, generation=token.generation) is not session
                 or not session.live or not session.owns(token)
                 or registry.get_leg_media(session.call_id, candidate.call_id) is not owner
@@ -67,7 +69,8 @@ async def prepare_incoming_media_update(hass, local_ip, previous, candidate, met
             commit=prepared.commit, rollback=prepared.rollback,
             validate=prepared.validate, on_committed=prepared.on_committed)
     elif strategy.prepare_incoming is not None:
-        result = await strategy.prepare_incoming(hass, local_ip, previous, candidate, method)
+        result = await strategy.prepare_incoming(hass, local_ip, previous, candidate, method,
+            validate_owner=validate)
     else:
         return SipInviteResult(488, "Not Acceptable Here")
     if not 200 <= result.status < 300:
@@ -80,12 +83,22 @@ async def prepare_incoming_media_update(hass, local_ip, previous, candidate, met
             old_validate()
 
     def published(actual):
+        if (not session.owns(token) or session.control is not control
+                or not attachment.current or attachment.signaling is not strategy):
+            return
         if notification is not None:
             notification(actual)
         if method == "LOCAL_OFFER" and strategy.on_accepted is not None and attachment.current:
             strategy.on_accepted(actual)
 
-    return replace(result, validate=preflight, on_committed=published)
+    original_commit = result.commit
+
+    async def commit():
+        preflight()
+        if original_commit is not None:
+            await original_commit()
+
+    return replace(result, commit=commit, validate=preflight, on_committed=published)
 
 
 class LegMediaSignaling:
@@ -126,9 +139,11 @@ class LegMediaSignaling:
         session, attachment, strategy = self.current()
         if session is None or self.client.dialog is not previous:
             return None
-        token = session.token
+        token, control = session.token, session.control
 
         def validate():
+            if session.control is not control:
+                raise StaleMediaConnection("The SIP media owner changed during preparation")
             current, active, selected = self.current()
             if (current is not session or not session.owns(token) or active is not attachment
                     or selected is not strategy
@@ -155,6 +170,8 @@ class LegMediaSignaling:
         notification = getattr(prepared, "on_committed", None)
 
         def published(actual):
+            if not session.owns(token) or session.control is not control:
+                return
             if notification is not None:
                 notification(actual)
             if method == "LOCAL_OFFER" and strategy is not None and strategy.on_accepted is not None:
@@ -162,7 +179,13 @@ class LegMediaSignaling:
                 if current is session and active is attachment and selected is strategy:
                     strategy.on_accepted(actual)
 
-        return replace(prepared, validate=preflight, on_committed=published)
+        original_commit = prepared.commit
+
+        async def commit():
+            preflight()
+            await original_commit()
+
+        return replace(prepared, commit=commit, validate=preflight, on_committed=published)
 
     def info_dtmf(self, digit, duration_ms):
         _session, _attachment, strategy = self.current()
@@ -288,9 +311,8 @@ def initial_browser_signaling(hass, client, endpoint_id, device_id):
 def publish_browser_accepted(hass, binding, endpoint_id, device_id, accepted):
     from .browser_media_descriptor import browser_media_descriptor
     from .local_call_media import ApplicationCallSource
-    from .media_session_updates import commit_audio_session_update, committed_video_format_state
+    from .media_session_updates import commit_audio_session_update
     from .runtime_data import require_runtime_data
-    from .call_projection import publish_phone_projection
 
     session, _attachment, _strategy = binding.current()
     if session is None:
@@ -308,12 +330,9 @@ def publish_browser_accepted(hass, binding, endpoint_id, device_id, accepted):
     if active is not None and active.audio_leg.signaling is binding:
         commit_audio_session_update(active, accepted,
             dtmf_payload_type=accepted.dtmf_payload_type, dtmf_events=accepted.dtmf_events)
-    publish_phone_projection(hass, session, endpoint_id,
-        audio_direction=accepted.local_audio_direction,
-        audio_connection_held=accepted.remote_audio_connection_held,
-        video_direction=accepted.local_video_direction,
-        video_active=accepted.video_format is not None and accepted.local_video_direction != "inactive",
-        **committed_video_format_state(accepted), last_sip_event="LOCAL_OFFER")
+    # The accepted contract and the currently owned descriptor form one
+    # observable revision even when the call remains answered throughout.
+    session.state_changed()
 
 
 def prepare_browser_audio_strategy(hass, call_id, endpoint_id, prepared):

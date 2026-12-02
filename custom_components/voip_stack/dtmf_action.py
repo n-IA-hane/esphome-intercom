@@ -37,8 +37,10 @@ async def async_send_dtmf(call: ServiceCall) -> dict:
         from .automation_context import current_execution
 
         execution = current_execution.get()
-        selected = registry.get_session(registry.resolve_session_id(call_id))
-        if (registry.resource_for(call_id, "automation") is not None
+        selected = registry.control_session(call_id)
+        if selected is None or not selected.live:
+            raise ServiceValidationError("The selected call has ended or was absorbed")
+        if (registry.resource_for(selected.call_id, "automation") is not None
                 or (execution is not None and selected is not None
                     and selected.state in {"ringing", "remote_ringing"})):
             return await _send_application_digits(call)
@@ -49,7 +51,7 @@ async def async_send_dtmf(call: ServiceCall) -> dict:
     phone = await runtime.phones.resolve_source(call)
     endpoint_id = phone.endpoint_id
     if call_id:
-        session = registry.get_session(registry.resolve_session_id(call_id))
+        session = registry.control_session(call_id)
     else:
         matches = [item for item in registry.sessions.values()
                    if item.live and endpoint_id in item.endpoint_claims]

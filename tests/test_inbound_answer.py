@@ -66,7 +66,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.committed)
         self.assertEqual(events, ["claim", "response:200:OK:answer"])
         self.assertEqual([resource.name for resource in session.resources], ["ports"])
-        await session.terminate(endpoint_session.TerminationIntent("remote_hangup"))
+        await session.terminate(endpoint_session.TerminationIntent.from_external("remote_hangup"))
         self.assertEqual(events[-1], "ports:remote_hangup")
 
     async def test_stale_session_rolls_back_without_sending_response(self) -> None:
@@ -81,7 +81,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
             object(),
             lambda reason: events.append(f"ports:{reason}"),
         )
-        await session.terminate(endpoint_session.TerminationIntent("cancelled"))
+        await session.terminate(endpoint_session.TerminationIntent.from_external("cancelled"))
 
         result = await transaction.commit("answer", claim=lambda: True)
 
@@ -185,7 +185,7 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.response_sent)
         self.assertEqual(sent, [])
         self.assertEqual([r.name for r in session.resources], ["new-media"])
-        await session.terminate(endpoint_session.TerminationIntent("test_done"))
+        await session.terminate(endpoint_session.TerminationIntent.from_external("test_done"))
 
     async def test_rollback_survives_repeated_waiter_cancellation(self) -> None:
         entered = asyncio.Event()
@@ -252,7 +252,7 @@ class AnswerStateRollbackTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(seen, [])
                 self.assertIs(runtime.artifact_for(session.call_id, 'pending_invite'), invite)
                 self.assertEqual(len(closed), 1)
-                await session.terminate(endpoint_session.TerminationIntent('test_done'))
+                await session.terminate(endpoint_session.TerminationIntent.from_external('test_done'))
 
 
     async def test_failed_final_response_publishes_no_confirmed_caller(self):
@@ -293,4 +293,4 @@ class AnswerStateRollbackTest(unittest.IsolatedAsyncioTestCase):
         source.sip_call_id, source.endpoint_id = session.call_id, 'another-endpoint'
         inbound_answer.confirm_existing_caller_leg(runtime, session, session.call_id)
         self.assertEqual(source.state, 'connecting')
-        await session.terminate(endpoint_session.TerminationIntent('test_done'))
+        await session.terminate(endpoint_session.TerminationIntent.from_external('test_done'))

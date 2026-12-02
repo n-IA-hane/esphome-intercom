@@ -1,5 +1,8 @@
 """Incoming DID wire reaches independent destinations through native HA routing."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import logging
 import re
@@ -208,5 +211,5 @@ async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex
         source.close()
         media.close()
         for call_id in tuple(registry.sessions):
-            await registry.terminate_call_wait(call_id, reason="local_hangup")
+            await registry.terminate_call_wait(call_id, intent=legacy_intent_for(registry.terminate_call_wait, "local_hangup"))
         await asyncio.gather(*tasks, return_exceptions=True)

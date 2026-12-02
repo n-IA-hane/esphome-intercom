@@ -156,19 +156,19 @@ def terminal_response_status(result: str) -> int:
     return 0
 
 
-def canonical_terminal_reason(result: str, *, sip_status: int = 0) -> str:
+def canonical_terminal_reason(result: str, *, sip_status: int = 0) -> TerminalReason:
     """Return a public cause independently of the less detailed UI state."""
     value = str(result or "").strip().lower()
     try:
-        return TerminalReason(value).value
+        return TerminalReason(value)
     except ValueError:
         pass
     if reason := _TERMINAL_ALIASES.get(value):
-        return reason.value
+        return reason
     status = terminal_response_status(value) or sip_status
     if 300 <= status <= 699:
-        return _SIP_TERMINAL_REASONS.get(status, TerminalReason.REMOTE_FAILURE).value
-    return TerminalReason.PROTOCOL_ERROR.value
+        return _SIP_TERMINAL_REASONS.get(status, TerminalReason.REMOTE_FAILURE)
+    return TerminalReason.PROTOCOL_ERROR
 
 
 def terminal_reason_fields(result: str, *, detail: str = "", sip_status: int = 0) -> dict:
@@ -178,7 +178,7 @@ def terminal_reason_fields(result: str, *, detail: str = "", sip_status: int = 0
         status = int(sip_status or 0) or terminal_response_status(raw)
     except (TypeError, ValueError):
         status = terminal_response_status(raw)
-    reason = canonical_terminal_reason(raw, sip_status=status)
+    reason = canonical_terminal_reason(raw, sip_status=status).value
     diagnostic = str(detail or (raw if raw != reason else "")).strip()
     return {"reason": reason, "terminal_reason": reason,
             "terminal_detail": diagnostic,
@@ -271,7 +271,7 @@ def sip_public_state(state: str) -> str:
     return CallState.TRANSPORT_UNREACHABLE.value if value else CallState.IDLE.value
 
 
-def sip_terminal_reason(result: str, public_state: str | None = None) -> str:
+def sip_terminal_reason(result: str, public_state: str | None = None) -> TerminalReason:
     """Keep the old adapter signature; UI state is not evidence of a cause."""
     del public_state
     return canonical_terminal_reason(result)

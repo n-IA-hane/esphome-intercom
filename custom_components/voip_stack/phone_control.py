@@ -25,7 +25,6 @@ from .softphone_commands import (
     async_resolve_browser_call_command,
 )
 from .softphone_termination import async_hangup_browser_call
-from .browser_phone_projection import _ha_softphone_state
 
 
 class PhoneOperation(StrEnum):
@@ -118,6 +117,8 @@ class PhoneAdapter(Protocol):
         call: ServiceCall,
     ) -> PhoneActionResult: ...
 
+    async def forward(self, phone: PhoneHandle, *, call: ServiceCall, selection=None) -> None: ...
+
     async def control(
         self,
         phone: PhoneHandle,
@@ -131,6 +132,10 @@ class PhoneAdapter(Protocol):
 class BrowserPhoneAdapter:
     """Control a logical Home Assistant browser phone."""
 
+    async def forward(self, phone, *, call, selection=None):
+        from .softphone_forward import async_forward_browser_call
+        await async_forward_browser_call(call, selection=selection)
+
     async def originate(
         self,
         phone: PhoneHandle,
@@ -138,19 +143,18 @@ class BrowserPhoneAdapter:
         *,
         call: ServiceCall,
     ) -> PhoneActionResult:
-        await async_originate_browser_call(
+        outcome = await async_originate_browser_call(
             call,
             endpoint_id=phone.endpoint_id,
             browser_endpoint=phone.transport_data,
             force_ha_bridge=request.force_ha_bridge,
         )
-        snapshot = _ha_softphone_state(call.hass, phone.endpoint_id)
         return PhoneActionResult(
             operation=PhoneOperation.ORIGINATE,
             phone=phone,
             destination=request.destination,
-            call_id=str(snapshot.get("call_id") or ""),
-            state=str(snapshot.get("state") or "accepted"),
+            call_id=outcome.call_id,
+            state=outcome.state,
         )
 
     async def control(
@@ -194,6 +198,9 @@ class SipAccountPhoneAdapter:
 
     async def originate(self, phone, request, *, call):
         raise _unsupported(phone, PhoneOperation.ORIGINATE)
+
+    async def forward(self, phone, *, call, selection=None):
+        await _forward_native_phone(phone, call, selection=selection)
 
     async def control(self, phone, operation, request, *, call):
         from .dial_fork import ForkAnswerGate
@@ -240,14 +247,17 @@ class SipAccountPhoneAdapter:
             if registry.get_session(session.call_id, generation=token.generation) is session and session.live:
                 registry.release_endpoint_claim(session.call_id, phone.endpoint_id)
         else:
-            intent = TerminationIntent(reason, initiator=TerminationInitiator.LOCAL_USER)
+            intent = TerminationIntent.from_external(reason, initiator=TerminationInitiator.LOCAL_USER)
             if operation is PhoneOperation.DECLINE and not session.answer_committed:
-                intent = TerminationIntent.final_response(reason, status, TerminationInitiator.LOCAL_USER)
+                intent = TerminationIntent.final_response(intent.reason, status, TerminationInitiator.LOCAL_USER, detail=intent.detail)
             await EndpointTerminationHandler(call.hass).terminate(session.call_id, intent)
         return PhoneActionResult(operation=operation, phone=phone, call_id=session.call_id, state="idle")
 
 class EspHomePhoneAdapter:
     """Control a physical ESPHome phone through native API actions."""
+
+    async def forward(self, phone, *, call, selection=None):
+        await _forward_native_phone(phone, call, selection=selection)
 
     async def originate(
         self,
@@ -273,7 +283,7 @@ class EspHomePhoneAdapter:
         device = phone.transport_data
         if operation is PhoneOperation.HANGUP and request.call_id:
             from .endpoint_lifecycle import call_registry
-            from .endpoint_session import TerminationIntent
+            from .endpoint_session import TerminationIntent, TerminationInitiator, SipTerminationDisposition
             from .endpoint_termination import EndpointTerminationHandler
 
             registry = call_registry(call.hass)
@@ -283,7 +293,8 @@ class EspHomePhoneAdapter:
             if session is not None and session.live:
                 await EndpointTerminationHandler(call.hass).terminate(
                     session.call_id,
-                    TerminationIntent.bye(request.reason or "local_hangup"),
+                    TerminationIntent.from_external(request.reason or "local_hangup",
+                        initiator=TerminationInitiator.LOCAL_USER, sip_disposition=SipTerminationDisposition.BYE),
                 )
                 return PhoneActionResult(
                     operation=operation,
@@ -310,6 +321,15 @@ class EspHomePhoneAdapter:
             phone=phone,
             call_id=request.call_id,
         )
+
+
+async def _forward_native_phone(phone, call, *, selection=None):
+    from .runtime_data import endpoint_directory
+    from .softphone_forward import async_forward_phone_call
+    endpoint = endpoint_directory(call.hass).get(phone.endpoint_id)
+    if endpoint is None:
+        raise ServiceValidationError("The selected phone is no longer available")
+    await async_forward_phone_call(call, phone.endpoint_id, endpoint, selection=selection)
 
 
 def _unsupported(
@@ -381,6 +401,11 @@ class PhoneAdapterRegistry:
             request,
             call=call,
         )
+
+    async def forward(self, call: ServiceCall, *, phone: PhoneHandle | None = None, selection=None) -> None:
+        """Use the selected phone adapter only to translate its owned command."""
+        phone = phone or await self.resolve_source(call)
+        await self._adapters[phone.kind].forward(phone, call=call, selection=selection)
 
     async def resolve_source(
         self,

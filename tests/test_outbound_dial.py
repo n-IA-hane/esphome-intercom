@@ -35,6 +35,7 @@ class Client:
         self.waiting = asyncio.Event()
         self.cancelled = 0
         self.invite_args = None
+        self.final_waits = 0
 
     async def invite(self, **kwargs):
         self.invite_args = kwargs
@@ -45,6 +46,7 @@ class Client:
         return self.first
 
     async def wait_for_final(self, timeout=None):
+        self.final_waits += 1
         self.waiting.set()
         if self.gate is not None:
             await self.gate.wait()
@@ -96,11 +98,12 @@ async def test_ringing_deadline_requests_cancel_and_reports_no_answer():
 
 
 @pytest.mark.asyncio
-async def test_unlimited_ringing_waits_until_answer_and_keeps_answer_mode():
+@pytest.mark.parametrize("ringing_timeout", [None, 0])
+async def test_unlimited_ringing_waits_until_answer_and_keeps_answer_mode(ringing_timeout):
     gate = asyncio.Event()
     client = Client(gate=gate)
     task = asyncio.create_task(driver.async_dial_outbound_leg(attempt(client),
-        ringing_timeout=None, answer_mode="Auto", audio_direction="recvonly"))
+        ringing_timeout=ringing_timeout, answer_mode="Auto", audio_direction="recvonly"))
     await client.waiting.wait()
     assert not task.done() and not client.cancelled
     gate.set()
@@ -126,8 +129,162 @@ async def test_parent_termination_releases_pending_candidate_without_accepting_l
     task = asyncio.create_task(DialForkController(session, (candidate,)).run(
         lambda *_: accepted.append(True) or True))
     await client.waiting.wait()
-    session.claim_termination(TerminationIntent("cancelled"))
+    session.claim_termination(TerminationIntent.from_external("cancelled"))
     outcome = await asyncio.wait_for(task, 1)
     client.gate.set()
     assert not outcome.outcome.answered and outcome.winner is None
     assert closed and not accepted and client.dialog is None
+
+
+@pytest.mark.asyncio
+async def test_staged_attempt_publishes_progress_before_final_observation():
+    """The browser/inbound owner can publish while the final answer is withheld."""
+    gate, events = asyncio.Event(), []
+    client = Client(gate=gate)
+    leg = attempt(client)
+    dial = await driver.async_start_outbound_dial(client=client, uri=leg.uri,
+        member=leg.member, on_state=events.append)
+    assert dial.initial_result == "ringing"
+    assert not client.waiting.is_set() and client.dialog is None
+    events.append("media_descriptor")
+    waiter = asyncio.create_task(dial.wait())
+    await client.waiting.wait()
+    assert not waiter.done()
+    events.append("browser_ready")
+    gate.set()
+    assert (await waiter).answered
+    assert events == ["calling", "remote_ringing", "media_descriptor", "browser_ready", "in_call"]
+
+
+@pytest.mark.asyncio
+async def test_back_to_back_180_and_200_still_publish_progress_first():
+    events = []
+    class FastPeer(Client):
+        async def invite(self, **kwargs):
+            await super().invite(**kwargs)
+            self.dialog = object()
+            return "ringing"
+    client = FastPeer()
+    leg = attempt(client)
+    dial = await driver.async_start_outbound_dial(client=client, uri=leg.uri,
+        member=leg.member, on_state=events.append)
+    events.append("published")
+    assert (await dial.wait()).answered
+    assert events == ["calling", "remote_ringing", "published", "in_call"]
+    assert client.final_waits == 0
+
+
+@pytest.mark.asyncio
+async def test_final_response_has_one_observer_and_one_diagnostic_snapshot():
+    gate, client = asyncio.Event(), Client(final="sip_503", status=503)
+    client.gate = gate
+    dial = driver.OutboundDial(client, "ringing")
+    first, second = asyncio.create_task(dial.wait()), asyncio.create_task(dial.wait())
+    await client.waiting.wait()
+    gate.set()
+    a, b = await asyncio.gather(first, second)
+    assert a is b and client.final_waits == 1
+    assert a.status == 503 and a.response_reason == "Remote answer"
+    assert a.terminal_reason.value == "unavailable" and a.detail == "sip_503"
+    client.last_sip_status_code, client.last_sip_reason = 200, "Unrelated transaction"
+    assert await dial.wait() is a
+    assert a.status == 503 and a.response_reason == "Remote answer"
+
+
+@pytest.mark.asyncio
+async def test_immediate_failure_captures_wire_diagnostics_before_publication():
+    client = Client(first="sip_503", status=503)
+    leg = attempt(client)
+    dial = await driver.async_start_outbound_dial(client=client, uri=leg.uri, member=leg.member)
+    client.last_sip_status_code, client.last_sip_reason = 200, "Unrelated transaction"
+    outcome = await dial.wait()
+    assert (outcome.status, outcome.response_reason) == (503, "Remote answer")
+    assert client.final_waits == 0
+
+
+@pytest.mark.asyncio
+async def test_paging_budget_is_spent_from_invite_not_first_progress():
+    class SlowProgress(Client):
+        async def invite(self, **kwargs):
+            value = await super().invite(**kwargs)
+            self.invite_sent_at -= 1
+            return value
+    client = SlowProgress(gate=asyncio.Event())
+    outcome = await driver.async_dial_outbound_leg(attempt(client),
+        ringing_timeout=.01, deadline_from_invite=True)
+    assert outcome.reason == "no_answer" and client.cancelled == 1
+
+
+@pytest.mark.asyncio
+async def test_answer_already_accepted_wins_expired_application_deadline():
+    client = Client()
+    dial = driver.OutboundDial(client, "ringing",
+        ringing_deadline=asyncio.get_running_loop().time() - 1)
+    client.dialog = object()
+    assert (await dial.wait()).answered
+    assert client.cancelled == client.final_waits == 0
+
+
+@pytest.mark.asyncio
+async def test_answer_committed_during_timeout_cancellation_wins():
+    class RacingPeer(Client):
+        async def wait_for_final(self, timeout=None):
+            self.waiting.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.dialog = object()
+                raise
+    client = RacingPeer()
+    result = await driver.async_dial_outbound_leg(attempt(client), ringing_timeout=.001)
+    assert result.answered and client.cancelled == 0
+
+
+@pytest.mark.asyncio
+async def test_cancelling_staged_wait_cancels_the_physical_attempt():
+    client = Client(gate=asyncio.Event())
+    dial = driver.OutboundDial(client, "ringing")
+    task = asyncio.create_task(dial.wait())
+    await client.waiting.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    client.gate.set()
+    assert client.cancelled == 1 and client.dialog is None
+    assert dial._task.done()
+
+
+@pytest.mark.asyncio
+async def test_progress_callback_failure_does_not_leave_an_unowned_attempt():
+    client = Client(gate=asyncio.Event())
+    def fail_publication(state):
+        if state == "remote_ringing":
+            raise RuntimeError("publication revoked")
+    with pytest.raises(RuntimeError, match="publication revoked"):
+        await driver.async_dial_outbound_leg(attempt(client), on_state=fail_publication)
+    assert client.cancelled == 1 and not client.waiting.is_set()
+
+
+@pytest.mark.asyncio
+async def test_unsent_transport_failure_has_no_invite_based_deadline():
+    class Unreachable(Client):
+        async def invite(self, **kwargs):
+            self.invite_sent_at = None
+            return "transport_unreachable"
+    client = Unreachable(status=0)
+    outcome = await driver.async_dial_outbound_leg(attempt(client),
+        ringing_timeout=1, deadline_from_invite=True)
+    assert outcome.terminal_reason.value == "transport_unreachable"
+    assert client.final_waits == 0
+
+
+@pytest.mark.asyncio
+async def test_final_protocol_error_is_normalized_and_requests_cleanup():
+    class BrokenPeer(Client):
+        async def wait_for_final(self, timeout=None):
+            raise OSError("read failure")
+    client = BrokenPeer(status=0)
+    outcome = await driver.OutboundDial(client, "ringing").wait()
+    assert outcome.terminal_reason.value == "protocol_error"
+    assert outcome.disposition is DialDisposition.PROTOCOL_ERROR
+    assert outcome.detail == "error" and client.cancelled == 1

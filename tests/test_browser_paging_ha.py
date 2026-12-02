@@ -1,5 +1,8 @@
 """Browser paging shares call ownership and waits for receive-only playback."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from types import SimpleNamespace
 
@@ -115,7 +118,7 @@ async def test_browser_waits_for_answer_and_ready_then_receives_exact_pcm_withou
         assert b"".join(browser.frames) == payload
         assert application.media.counters["drop_direction"] == 1
         assert application.media.counters["tx_error"] == 0
-        await lab.calls.terminate_call_wait(session.call_id, reason="paging_complete")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "paging_complete"))
         await asyncio.wait_for(worker, 2)
         assert not lab.calls.sessions
         assert not lab.runtime.endpoints.get(phone.endpoint_id).active_call_id
@@ -123,7 +126,7 @@ async def test_browser_waits_for_answer_and_ready_then_receives_exact_pcm_withou
         assert not lab.runtime.media.owners_for("audio")
     finally:
         if session.live:
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         task.cancel()
         if worker is not None:
             worker.cancel()
@@ -155,7 +158,7 @@ async def test_browser_admission_never_leaks_call_before_token(browser_lab, fini
     if finish == "cancel":
         task.cancel()
     elif finish == "hangup":
-        await lab.calls.terminate_call_wait(session.call_id, reason="local_hangup")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
     with pytest.raises(asyncio.CancelledError if finish == "cancel" else ServiceValidationError):
         await task
     assert not lab.calls.sessions
@@ -182,7 +185,7 @@ async def test_browser_pcm_queue_backpressure_and_disconnect_wake_producer(brows
             await asyncio.sleep(0)
     await asyncio.sleep(0)
     assert not sender.done() and consumed <= 9
-    await lab.calls.terminate_call_wait(session.call_id, reason="browser_disconnected")
+    await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "browser_disconnected"))
     with pytest.raises(ConnectionError):
         await asyncio.wait_for(sender, 2)
     assert not lab.calls.sessions and not application.media.tx_queue.qsize()
@@ -290,14 +293,14 @@ async def test_paging_uses_existing_websocket_claim_and_rejects_other_media_clie
                 endpoint_id=phone.endpoint_id, playback=application.playback, handoff_requested=owner.handoff_requested))
             browser.ready()
             await task
-            await lab.calls.terminate_call_wait(session.call_id, reason="local_hangup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
             await asyncio.wait_for(worker, 2)
         assert not lab.runtime.media.owners_for("audio")
         assert not lab.runtime.media.identity_locks
         assert owner.released.is_set() and not lab.calls.sessions
     finally:
         if session.live:
-            await lab.calls.terminate_call_wait(session.call_id, reason="local_hangup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
         task.cancel()
         if worker is not None:
             worker.cancel()
@@ -325,7 +328,7 @@ async def test_failed_browser_contract_send_immediately_closes_pending_media(bro
         assert not lab.runtime.endpoints.get(phone.endpoint_id).active_call_id
     finally:
         if session.live:
-            await lab.calls.terminate_call_wait(session.call_id, reason="local_hangup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 

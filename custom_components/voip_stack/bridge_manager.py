@@ -9,6 +9,8 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .endpoint_session import TerminationIntent
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -37,7 +39,7 @@ async def async_watch_owned_sip_dialog(registry, call_id, client, generation):
     await _settle_referred_termination(client)
     if (registry.is_generation_current(call_id, generation)
             and registry.sip_client_for(wire_id) is client):
-        await registry.terminate_call_wait(call_id, reason=reason)
+        await registry.terminate_call_wait(call_id, intent=TerminationIntent.from_external(reason))
 
 
 async def async_watch_sip_bridge_destination(
@@ -78,7 +80,8 @@ async def async_watch_sip_bridge_destination(
     ) = await terminate_sip_bridge(
         hass,
         wire_id,
-        terminal_reason=terminal,
+        terminal_reason=(intent := TerminationIntent.from_external(terminal)).reason,
+        terminal_detail=intent.detail,
     )
     if bridge_handled:
         _LOGGER.info(

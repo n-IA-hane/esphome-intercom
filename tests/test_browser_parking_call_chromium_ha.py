@@ -1,5 +1,8 @@
 """Real browser controls retrieve a parked SIP peer without a media-start bypass."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import json
 from pathlib import Path
@@ -223,5 +226,5 @@ async def test_real_browser_call_to_parked_sip_peer_activates_audio_before_servi
                 evidence["driver_error"] = str(error)
         (tmp_path / "BROWSER_PARKING_CALL.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for session in list(runtime.calls.sessions.values()):
-            await runtime.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_done"))
         await card.close()

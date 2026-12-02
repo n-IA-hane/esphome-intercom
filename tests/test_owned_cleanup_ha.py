@@ -1,5 +1,8 @@
 """Task admission and indirect terminal dependencies use real PBX owners."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 
 import pytest
@@ -25,7 +28,7 @@ async def test_runtime_and_session_own_synchronous_failure_before_it_executes(la
     with pytest.raises(RuntimeError, match="synchronous preparation failure"):
         await task
     assert observed == [(True, True, True)]
-    await lab.calls.terminate_call_wait(session.call_id, reason="local_hangup")
+    await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
 
 
 async def test_helper_child_can_request_termination_but_external_waits_full_cleanup(lab):
@@ -36,7 +39,7 @@ async def test_helper_child_can_request_termination_but_external_waits_full_clea
         await release.wait()
     session.add_resource("gate", release, close)
     async def helper():
-        await lab.calls.terminate_call_wait(session.call_id, reason="local_hangup")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
         helper_done.set()
     async def work():
         await async_wait_for_cleanup(asyncio.create_task(helper()))
@@ -44,7 +47,7 @@ async def test_helper_child_can_request_termination_but_external_waits_full_clea
     try:
         await asyncio.wait_for(entered.wait(), 1)
         assert helper_done.is_set()
-        external = asyncio.create_task(lab.calls.terminate_call_wait(session.call_id, reason="local_hangup"))
+        external = asyncio.create_task(lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup")))
         await asyncio.sleep(0)
         assert not external.done() and not session.terminated.is_set()
         release.set()

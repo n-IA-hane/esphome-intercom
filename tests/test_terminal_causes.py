@@ -17,7 +17,7 @@ session_module = importlib.import_module(f"{PACKAGE}.endpoint_session")
 
 
 def test_unknown_diagnostic_is_protocol_error_and_keeps_original_detail():
-    intent = session_module.TerminationIntent("decoder callback lost its owner")
+    intent = session_module.TerminationIntent.from_external("decoder callback lost its owner")
     assert intent.reason == "protocol_error"
     assert intent.detail == "decoder callback lost its owner"
     assert intent.public_state == "transport_unreachable"  # Existing UI state vocabulary.
@@ -34,7 +34,7 @@ def test_unknown_diagnostic_is_protocol_error_and_keeps_original_detail():
     ("local_hangup", "idle"), ("remote_hangup", "idle"), ("forwarded", "idle"),
 ])
 def test_known_terminal_semantics_remain_distinct(reason, state):
-    intent = session_module.TerminationIntent(reason)
+    intent = session_module.TerminationIntent.from_external(reason)
     assert intent.reason == reason and intent.public_state == state
     assert intent.detail == ""
     assert fsm.sip_terminal_reason(reason) == reason
@@ -49,7 +49,7 @@ def test_known_terminal_semantics_remain_distinct(reason, state):
     (600, "busy"), (603, "declined"), (606, "media_incompatible"),
 ])
 def test_wire_response_survives_canonical_reason(wire, cause):
-    intent = session_module.TerminationIntent(f"sip_{wire}", response_reason="Original remote phrase")
+    intent = session_module.TerminationIntent.from_external(f"sip_{wire}", response_reason="Original remote phrase")
     assert intent.reason == cause
     assert intent.detail == f"sip_{wire}"
     assert intent.response_status == wire and intent.response_reason == "Original remote phrase"
@@ -70,7 +70,7 @@ def test_wire_response_survives_canonical_reason(wire, cause):
     ("ambiguous_extension", "ambiguous_destination"), ("invalid_dtmf", "invalid_input"),
 ])
 def test_feature_diagnostic_does_not_expand_public_cause_namespace(detail, cause):
-    intent = session_module.TerminationIntent(detail)
+    intent = session_module.TerminationIntent.from_external(detail)
     assert intent.reason == cause
     assert intent.detail == (detail if cause != detail else "")
     assert intent.reason in set(fsm.TerminalReason)
@@ -84,7 +84,7 @@ def test_feature_diagnostic_does_not_expand_public_cause_namespace(detail, cause
 ])
 @pytest.mark.parametrize("status,phrase", [(0, ""), (180, "Ringing")])
 def test_known_application_outcome_keeps_diagnostic_without_inventing_sip_final(detail, cause, status, phrase):
-    intent = session_module.TerminationIntent(detail, response_status=status, response_reason=phrase)
+    intent = session_module.TerminationIntent.from_external(detail, response_status=status, response_reason=phrase)
     assert intent.reason == cause and intent.detail == detail
     assert intent.response_status == status and intent.response_reason == phrase
     fields = fsm.terminal_reason_fields(detail, sip_status=status)
@@ -98,7 +98,7 @@ def test_known_application_outcome_keeps_diagnostic_without_inventing_sip_final(
 
 @pytest.mark.parametrize("detail", ["unregistered_menu_complete", "unregistered_menu_timeout", "unregistered_menu_failed"])
 def test_unknown_application_suffix_does_not_create_an_implicit_cause_mapping(detail):
-    intent = session_module.TerminationIntent(detail)
+    intent = session_module.TerminationIntent.from_external(detail)
     assert intent.reason == "protocol_error" and intent.detail == detail
     assert intent.response_status == 0
 
@@ -108,9 +108,9 @@ async def test_claimed_termination_keeps_cause_detail_and_original_response_duri
     seen = []
     session = session_module.EndpointCallSession("cause-call", 1,
         termination_observer=lambda _session, intent: seen.append(intent))
-    original = session_module.TerminationIntent("sip_503", response_reason="Server restarting")
+    original = session_module.TerminationIntent.from_external("sip_503", response_reason="Server restarting")
     session.claim_termination(original)
-    await session.terminate(session_module.TerminationIntent("sip_503"))
+    await session.terminate(session_module.TerminationIntent.from_external("sip_503"))
     assert session.terminal_reason == "unavailable"
     assert seen[0].reason == "unavailable" and seen[0].detail == "sip_503"
     assert seen[0].response_status == 503 and seen[0].response_reason == "Server restarting"

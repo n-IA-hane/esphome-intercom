@@ -1,5 +1,8 @@
 """Two browser video owners resolve and reattach only their own RTP sockets."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import socket
 from types import SimpleNamespace
@@ -56,7 +59,9 @@ async def test_two_browser_video_descriptors_keep_sockets_identity_and_consent(l
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=endpoint, name=endpoint,
             kind=EndpointKind.BROWSER, device_id=f"device-{endpoint}", availability="available"))
         lab.calls.claim_endpoint(call_id, endpoint, role="source" if endpoint == "source" else "destination")
-        lab.runtime.softphones[endpoint] = {"call_id": call_id, "state": "in_call"}
+        lab.calls.observe_leg(call_id, f"browser:{endpoint}", role="ha_softphone",
+            endpoint_id=endpoint, state="in_call", generation=call.generation)
+        assert call.browser_participant(endpoint) is call.legs[f"browser:{endpoint}"]
         peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         peer.bind(("127.0.0.1", 0))
         peer.setblocking(False)
@@ -136,7 +141,7 @@ async def test_two_browser_video_descriptors_keep_sockets_identity_and_consent(l
         for browser in browsers.values():
             browser.force_close()
         await asyncio.gather(*workers.values())
-        await lab.calls.terminate_call_wait(call_id, reason="local_hangup")
+        await lab.calls.terminate_call_wait(call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
         assert not lab.calls.sessions and not lab.runtime.media.sessions_for("video")
         assert not lab.runtime.rtp_port_pool.get("used")
     finally:
@@ -146,6 +151,6 @@ async def test_two_browser_video_descriptors_keep_sockets_identity_and_consent(l
             worker.cancel()
         await asyncio.gather(*workers.values(), return_exceptions=True)
         if call.live:
-            await lab.calls.terminate_call_wait(call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         for peer in peers.values():
             peer.close()

@@ -2,7 +2,7 @@
 
 import asyncio
 
-from .call_projection import publish_phone_projection
+from .call_activity import CallActivityKind
 from .core.sdp import build_answer_directional, browser_video_send_supported, constrained_video_direction
 from .core.video_rtp import RtpSenderState
 from .const import CONF_VIDEO_CAMERA_SEND
@@ -168,23 +168,7 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
             name="voip-browser-replacement-retire-connections"))
         await async_wait_for_cleanup(asyncio.create_task(connection.finalize(),
             name="voip-browser-replacement-finalize"))
-        from .core.media.bridge import plan_browser_audio
-        browser_audio = plan_browser_audio(invite.send_format, invite.recv_format)
-        publish_phone_projection(hass, goal, endpoint_id, peer_name=invite.caller, direction="incoming",
-            event_type="transferred", last_sip_event="REPLACES",
-            audio_direction=invite.local_audio_direction,
-            audio_connection_held=invite.remote_audio_connection_held,
-            selected_tx_format=browser_audio.microphone.wire_token(),
-            selected_rx_format=browser_audio.speaker.wire_token(),
-            selected_tx_rtp_format=invite.send_format.wire_token(),
-            selected_rx_rtp_format=invite.recv_format.wire_token(),
-            video_requested=invite.video_format is not None,
-            video_negotiated=bool(video_port),
-            video_active=bool(video_port and video_direction != "inactive"),
-            video_format=invite.video_format.wire_token() if video_port else "",
-            video_send_format=invite.send_video_format.wire_token() if video_port and invite.send_video_format else "",
-            video_receive_format=invite.recv_video_format.wire_token() if video_port and invite.recv_video_format else "",
-            video_direction=video_direction)
+        goal.record_activity(CallActivityKind.TRANSFERRED, source='REPLACES')
 
     return SipInviteResult(200, "OK", answer_sdp=answer, commit=commit, rollback=rollback, validate=validate,
                            media_contract=invite)

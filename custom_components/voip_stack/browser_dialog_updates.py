@@ -6,15 +6,12 @@ from .media_offer_answer import validate_direct_video_reoffer
 from .media_session_updates import (
     commit_audio_session_update,
     commit_video_session_update as commit_video_session_update,
-    committed_video_format_state,
 )
 from .runtime_data import require_runtime_data
 from .sip_client import PreparedDialogMediaUpdate, SipMediaUpdatePending
 from .sip_bridge import acquire_leg_video
 from .local_call_media import ApplicationCallSource
-from .browser_phone_data import _ha_softphone_store
-from .browser_media_descriptor import browser_media_descriptor
-from .call_events import fire_call_event as _fire_call_event
+from .browser_media_descriptor import browser_media_descriptor, record_browser_media_observation
 
 
 def browser_media_strategy(hass, client, endpoint_id, source_device_id, *, source_call_id=""):
@@ -48,7 +45,7 @@ def browser_media_strategy(hass, client, endpoint_id, source_device_id, *, sourc
             pass
         try:
             call_generation = session.generation
-            owner, descriptor = session.owner, browser_media_descriptor(registry, call_id, endpoint_id)
+            control, descriptor = session.control, browser_media_descriptor(registry, call_id, endpoint_id)
             owned_source = registry.resource_for(call_id, "owned_sip_source")
             if (remote_offer and owned_source is not None and owned_source.endpoint_id == endpoint_id
                     and (owned_source.adopted or owned_source.successor is not None)):
@@ -57,7 +54,7 @@ def browser_media_strategy(hass, client, endpoint_id, source_device_id, *, sourc
             def owns(*, accepted=False):
                 return (session.live and registry.get_session(call_id) is session
                     and registry.is_generation_current(call_id, call_generation)
-                    and session.owner == owner and (client.dialog is previous or accepted and client.dialog is updated)
+                    and session.control is control and (client.dialog is previous or accepted and client.dialog is updated)
                     and (registry.sip_client_for(call_id) is client or registry.source_sip_client_for(call_id) is client)
                     and registry.client_leg_for(client, call_id=call_id) is client_leg
                     and browser_media_descriptor(registry, call_id, endpoint_id) is descriptor
@@ -115,7 +112,7 @@ def browser_media_strategy(hass, client, endpoint_id, source_device_id, *, sourc
                 max_forwards=source.max_forwards, outbound_trunk_id=source.outbound_trunk_id)
                 if isinstance(source, ApplicationCallSource) else None)
 
-            payload = None
+            applied = False
             def validate():
                 if not owns(accepted=True):
                     raise RuntimeError("The prepared browser dialog generation changed")
@@ -124,7 +121,7 @@ def browser_media_strategy(hass, client, endpoint_id, source_device_id, *, sourc
                     video_update.validate()
 
             async def _commit() -> None:
-                nonlocal payload, installed
+                nonlocal applied, installed
                 if not registry.is_generation_current(call_id, call_generation):
                     raise RuntimeError(
                         "SIP softphone media update belongs to a terminated call"
@@ -162,44 +159,14 @@ def browser_media_strategy(hass, client, endpoint_id, source_device_id, *, sourc
                         video_leg(media_owner.video).accept(dialog_video_rtp_peer(updated)
                             if updated_video is not None else None)
                 audio_update.finish()
-                store = _ha_softphone_store(hass, endpoint_id)
-                if str(store.get("call_id") or "") == call_id:
-                    store.update(
-                        {
-                            "audio_direction": updated.local_audio_direction,
-                            "audio_connection_held": updated.remote_audio_connection_held,
-                            "video_active": bool(
-                                updated_video is not None
-                                and updated.local_video_direction != "inactive"
-                            ),
-                            "video_requested": bool(updated_video is not None),
-                            "video_negotiated": bool(updated_video is not None),
-                            "video_status": (
-                                "active"
-                                if updated_video is not None
-                                and updated.local_video_direction != "inactive"
-                                else "inactive"
-                            ),
-                            "video_failure_reason": "",
-                            **committed_video_format_state(updated),
-                            "video_direction": updated.local_video_direction,
-                            "video_connection_held": updated.remote_video_connection_held,
-                            "last_sip_event": method,
-                            "media_renegotiations": int(
-                                store.get("media_renegotiations") or 0
-                            )
-                            + 1,
-                        }
-                    )
-                    payload = dict(store, endpoint_id=endpoint_id, device_id=source_device_id,
-                                   event_type="state_changed")
                 if video_update is not None:
                     await video_update.finalize()
+                applied = True
 
             def published(actual):
                 try:
                     from .call_scope import call_belongs_to_endpoint
-                    if (payload is not None and registry.is_generation_current(call_id, call_generation)
+                    if (applied and registry.is_generation_current(call_id, call_generation)
                             and media_strategy_is_current(client, _prepare_softphone_media_update) and client.dialog is actual
                             and call_belongs_to_endpoint(registry, call_id, endpoint_id)):
                         if remote_offer:
@@ -207,7 +174,8 @@ def browser_media_strategy(hass, client, endpoint_id, source_device_id, *, sourc
                             client.video_format = actual.video_format
                             client.video_formats = tuple(dict.fromkeys(item for item in
                                 (actual.send_video_format, actual.recv_video_format) if item is not None))
-                        _fire_call_event(hass, payload, "session")
+                        record_browser_media_observation(registry, session, endpoint_id,
+                            method=method, video_requested=actual.video_format is not None, accepted=True)
                 finally:
                     release_intent()
 

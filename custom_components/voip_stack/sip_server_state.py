@@ -261,6 +261,18 @@ class SipInviteResult:
     validate: Callable[[], None] | None = None
     answer_media_endpoints: Mapping[str, MediaEndpoint] | None = None
 
+    @property
+    def terminal_reason(self):
+        """Normalize the SIP handler response at its protocol result boundary."""
+        from .fsm import TerminalReason, canonical_terminal_reason
+
+        return canonical_terminal_reason(self.decline_reason or TerminalReason.TRANSPORT_UNREACHABLE,
+                                         sip_status=self.status)
+
+    @property
+    def terminal_detail(self):
+        return self.decline_reason if self.decline_reason and self.decline_reason != self.terminal_reason else ""
+
     def __post_init__(self):
         if self.media_contract is not None and self.answer_sdp:
             object.__setattr__(self, "media_contract",

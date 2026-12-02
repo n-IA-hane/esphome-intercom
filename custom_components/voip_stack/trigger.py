@@ -1,6 +1,8 @@
 """Native Home Assistant call triggers backed by canonical PBX events."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from copy import deepcopy
@@ -147,7 +149,7 @@ class VoipCallTrigger(Trigger):
             application = registry.resource_for(execution.token.call_id, "automation")
             if application is None or application.controller != execution.controller:
                 return
-            if application.session.owner != "automation":
+            if application.session.control.application is not application:
                 return
             if result is None:
                 await application.expire()
@@ -155,9 +157,9 @@ class VoipCallTrigger(Trigger):
                 registry.request_termination(
                     execution.token.call_id,
                     (
-                        TerminationIntent.bye("local_hangup")
+                        TerminationIntent.bye(TerminalReason.LOCAL_HANGUP)
                         if application.answered
-                        else TerminationIntent.final_response("timeout", 480)
+                        else TerminationIntent.final_response(TerminalReason.TIMEOUT, 480)
                     ),
                     generation=execution.token.generation,
                 )

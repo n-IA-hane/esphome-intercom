@@ -75,6 +75,6 @@ async def test_mixed_account_browser_winner_retains_source_media_and_control(sha
         await assert_no_active_calls(handsets)
     finally:
         for session in tuple(runtime.calls.sessions.values()):
-            barrier = runtime.calls.request_termination(session.call_id, TerminationIntent('test_cleanup'))
+            barrier = runtime.calls.request_termination(session.call_id, TerminationIntent.from_external('test_cleanup'))
             if barrier is not None:
                 await barrier

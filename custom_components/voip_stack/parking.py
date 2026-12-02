@@ -1,22 +1,24 @@
 """Parking applications share the normal SIP, media and forwarding owners."""
+from .call_activity import CallActivityKind
+from .fsm import TerminalReason
+
 
 import asyncio
 from contextlib import aclosing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import logging
 from typing import ClassVar
 
 from .session_cleanup import async_wait_for_cleanup
 from .call_deadlines import CallDeadline
-from .call_projection import publish_bridge_projection
 from .endpoint_lifecycle import call_registry
-from .endpoint_session import CleanupStage, SessionHandoff, TerminationIntent
+from .endpoint_session import SessionHandoff, TerminationIntent
 from .local_application import LocalCallApplication, attach_local_application
-from .media_connections import PreparedMediaConnection, publish_application_connection
 from .parking_lot import ParkingError, ParkingLot
 from .parking_config import DEFAULT_SLOTS, parking_settings, parse_parking_address
 from .roster import RosterEntry
 from .router import RouteAction, RouteDecision
+from .routing_selection import DestinationSelection
 from .runtime_data import require_runtime_data
 from .sip_listener import SipInviteResult
 
@@ -65,6 +67,20 @@ class ParkingCall(LocalCallApplication):
     parked: object | None = None
     settings: dict | None = None
     music_task: asyncio.Task | None = None
+    pickup_selection: DestinationSelection | None = None
+
+    async def before_route(self):
+        await self.stop_music()
+
+    def authorizes_browser_answer(self, session, endpoint_id):
+        claim = self.parked.claim
+        return claim is not None and claim.authorizes_browser_answer(session, endpoint_id)
+
+    async def retire_for_route(self, *, pending_browser=False):
+        claim = self.parked.claim
+        if pending_browser and claim is not None and claim.current:
+            return
+        await super().retire_for_route(pending_browser=pending_browser)
 
     def cancel_deadline(self):
         if self.parked is not None:
@@ -106,7 +122,7 @@ class ParkingCall(LocalCallApplication):
     async def run(self):
         registry, token = call_registry(self.hass), self.session.token
         def current():
-            return (self.session.owns(token) and self.session.owner == self.owner
+            return (self.session.owns(token) and self.session.control.application is self
                 and registry.get_session(token.call_id, generation=token.generation) is self.session
                 and registry.resource_for(token.call_id, "parking") is self)
         try:
@@ -118,8 +134,7 @@ class ParkingCall(LocalCallApplication):
             if self.settings.get("hold_media"):
                 self.music_task = self.session.create_task(self._music(), name="parking-hold-audio")
             self.lot.arm_return(self.parked, float(self.settings["timeout"]), self._return)
-            publish_bridge_projection(self.hass, self.session, event_type="parked", route_kind="parking",
-                                      parking_slot=self.parked.slot)
+            self.session.record_activity(CallActivityKind.PARKED, slot=self.parked.slot)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -127,7 +142,7 @@ class ParkingCall(LocalCallApplication):
                 return
             _LOGGER.exception("Parking setup failed call_id=%s", self.session.call_id)
             registry.request_termination(token.call_id,
-                TerminationIntent("parking_failed", response_status=503), generation=token.generation)
+                TerminationIntent(TerminalReason.ROUTE_FAILED, response_status=503, detail='parking_failed'), generation=token.generation)
 
     async def resume(self):
         self.require_current()
@@ -136,11 +151,35 @@ class ParkingCall(LocalCallApplication):
         if self.settings.get("hold_media") and (self.music_task is None or self.music_task.done()):
             self.music_task = self.session.create_task(self._music(), name="parking-hold-audio")
 
+    async def restore_failed_pickup(self, claim, picker, control):
+        """Restore only this reservation's retained media after failed routing."""
+        from .participant_control import release_browser_participant
+        registry, session, media = call_registry(self.hass), self.session, self.media
+        if (not claim.current or not session.live
+                or registry.get_session(session.call_id, generation=session.generation) is not session
+                or session.control is not control or control.application is not self
+                or registry.resource_for(session.call_id, "parking") is not self
+                or media is None or media.closed.is_set()
+                or registry.resource_for(session.call_id, "relay") is not media):
+            return
+        # The common route rollback must already have restored this authority.
+        # Retaining its slot/media does not authorize an old pickup to reinstall
+        # it over a successor that took control while routing was awaited.
+        with registry.state_operation():
+            release_browser_participant(self.hass, session, cause=TerminalReason.CANCELLED,
+                destination=self.contact.display_name, endpoint_id=picker)
+            registry.transition(session.call_id, state="in_call", route_kind="parking",
+                callee=self.contact.display_name, expected_generation=session.generation,
+                expected_control=control)
+            session.update_metadata(endpoint_id=str(session.metadata.get("source_endpoint_id") or ""),
+                dest_endpoint_id="", target_endpoint_id="", ring_endpoint_ids=())
+        await self.resume()
+
     async def _return(self, claim):
         registry = call_registry(self.hass)
         destination = self.parked.return_destination
         if not destination:
-            await registry.terminate_call_wait(self.session.call_id, reason="parking_timeout")
+            await registry.terminate_call_wait(self.session.call_id, reason=TerminalReason.TIMEOUT, detail='parking_timeout')
             return
         target = require_runtime_data(self.hass).endpoints.get(destination)
         if target is not None:
@@ -173,14 +212,14 @@ class ParkingCall(LocalCallApplication):
                 return
             from .call_scope import has_ringing_destination
             if has_ringing_destination(self.session) or self.session.state in {"calling", "connecting"}:
-                registry.request_termination(token.call_id, TerminationIntent("parking_return_timeout"),
+                registry.request_termination(token.call_id, TerminationIntent(TerminalReason.TIMEOUT, detail='parking_return_timeout'),
                                              generation=token.generation)
         if timeout is not None:
             deadline = CallDeadline(registry, self.session, f"parking_return:{self.session.call_id}", expired)
             deadline.arm(self.hass.loop, timeout)
 
 
-async def start_parking_application(hass, session, invite, local_ip, *, slot="", parker="", previous=None, media=None, source_client=None, local_source=None):
+async def start_parking_application(hass, session, invite, local_ip, *, slot="", parker="", previous=None, media=None, source_client=None, local_source=None, selection=None):
     lot = get_parking_lot(hass)
     settings = parking_settings(hass)
     parked = lot.reserve(session, slot=slot, parker=parker,
@@ -190,7 +229,7 @@ async def start_parking_application(hass, session, invite, local_ip, *, slot="",
         with SessionHandoff(registry, session):
             return _attach_parking_application(hass, session, invite, local_ip,
                 lot=lot, parked=parked, settings=settings, previous=previous,
-                media=media, source_client=source_client, local_source=local_source)
+                media=media, source_client=source_client, local_source=local_source, selection=selection)
     except BaseException:
         lot.release(parked)
         raise
@@ -198,24 +237,29 @@ async def start_parking_application(hass, session, invite, local_ip, *, slot="",
 
 def _attach_parking_application(hass, session, invite, local_ip, *, lot, parked,
                                 settings, previous=None, media=None,
-                                source_client=None, local_source=None):
+                                source_client=None, local_source=None, binding=None, selection=None):
     """Publish parking policy inside the caller's synchronous owner transaction."""
     registry = call_registry(hass)
     # Publish the new owner after its contact and media bindings are installed.
     with registry.state_operation():
         current = registry.transition(session.call_id, owner="parking", route_kind="parking",
-            state="in_call" if media is not None else session.state,
-            expected_generation=session.generation, expected_owner=session.owner, expected_revision=session.revision)
+            state="in_call" if media is not None or binding is not None else session.state,
+            expected_generation=session.generation, expected_control=session.control, expected_revision=session.revision)
         if current is None:
             lot.release(parked)
             raise ParkingError("The call changed before it could be parked")
-        application = attach_local_application(ParkingCall, hass, session, invite,
-            _parking_contact(parked.slot), local_ip,
-            previous=previous, local_source=local_source, lot=lot, parked=parked, settings=settings,
-            **({"source_client": source_client} if source_client is not None else {}))
-        if media is not None:
-            application.media, application.answered = media, True
-            media.bind_application(application)
+        if binding is not None:
+            application = binding.attach(ParkingCall, _parking_contact(parked.slot),
+                previous=previous, lot=lot, parked=parked, settings=settings, pickup_selection=selection)
+        else:
+            application = attach_local_application(ParkingCall, hass, session, invite,
+                _parking_contact(parked.slot), local_ip,
+                previous=previous, local_source=local_source, lot=lot, parked=parked, settings=settings,
+                pickup_selection=selection,
+                **({"source_client": source_client} if source_client is not None else {}))
+            if media is not None:
+                application.media, application.answered = media, True
+                media.bind_application(application)
         if previous is not None:
             previous.cancel_deadline()
             registry.release_resource(session.call_id, f"{previous.owner}:{session.call_id}", value=previous)
@@ -223,226 +267,60 @@ def _attach_parking_application(hass, session, invite, local_ip, *, lot, parked,
         return application
 
 
-async def park_local_browser_call(hass, session, endpoint_id, *, slot=""):
-    """Move the remaining local phone into the shared application media path."""
-    from .local_softphone_runtime import PendingLocalSource, local_softphone_bridge
-
-    runtime = require_runtime_data(hass)
-    registry = runtime.sip
-    bridge = local_softphone_bridge(hass)
-    snapshot = bridge.get_call(session.call_id) if bridge else None
-    if snapshot is None or endpoint_id not in {snapshot.caller_endpoint_id, snapshot.callee_endpoint_id}:
-        raise ParkingError("The selected phone does not own this local call")
-    retained = snapshot.callee_endpoint_id if endpoint_id == snapshot.caller_endpoint_id else snapshot.caller_endpoint_id
-    source = PendingLocalSource(hass, snapshot, "127.0.0.1", int(runtime.transport_config["sip_port"]),
-        retained_endpoint_id=retained)
-    lot = get_parking_lot(hass)
-    settings = parking_settings(hass)
-    from .media_connections import prepare_local_application
-    prepared = application = parked = None
-    try:
-        async def complete(reason):
-            registry.request_termination(session.call_id, TerminationIntent(reason), generation=session.generation)
-        prepared = await prepare_local_application(source, complete)
-        current = bridge.get_call(session.call_id)
-        if current is None or not session.live or current != replace(
-            snapshot, caller_media=current.caller_media, callee_media=current.callee_media
-        ) or get_parking_lot(hass) is not lot:
-            raise ParkingError("The local call changed before parking")
-        settings = parking_settings(hass)
-        def publish_policy(media):
-            nonlocal application, parked
-            parked = lot.reserve(session, slot=slot, parker=endpoint_id,
-                return_destination=str(settings.get("return_destination") or endpoint_id))
-            registry.own_resource(session.call_id, f"browser_source:{session.call_id}", source, None)
-            publish_application_connection(hass, session, media)
-            session.caller = source.invite.caller
-            application = _attach_parking_application(hass, session, source.invite, "127.0.0.1",
-                lot=lot, parked=parked, settings=settings, media=media, local_source=source)
-        with SessionHandoff(registry, session) as handoff:
-            handoff.preserve(source, "paused", "committed")
-            prepared.commit(publish=publish_policy)
-    except BaseException:
-        if parked is not None:
-            lot.release(parked)
-        if prepared is not None:
-            await prepared.rollback()
-        raise
-    source.connected(application.contact.display_name, "parking")
-    return application
-
-
-async def park_browser_sip_call(hass, call_id, endpoint_id, *, slot=""):
-    """Retain a card's real SIP source through the common acquisition capability."""
-    from .owned_sip_source import OwnedSipSource
-
-    runtime = require_runtime_data(hass)
-    registry = runtime.sip
-    session = registry.get_session(registry.resolve_session_id(call_id))
-    if (session is None or not session.live or session.state != "in_call"
-            or endpoint_id not in session.endpoint_claims):
-        raise ParkingError("Select an established call owned by this phone")
-    try:
-        source = OwnedSipSource.capture(hass, session, endpoint_id)
-    except RuntimeError as error:
-        raise ParkingError(str(error)) from error
-    if source is None:
-        raise ParkingError("The remote SIP dialog is no longer available")
-    caller = session.caller
-    peer = runtime.endpoints.get(source.peer_endpoint_id) if source.peer_endpoint_id else None
-    if peer is not None:
-        caller = peer.name
-    local_ip = str(source.client.local_ip if source.client is not None else source.server.local_ip)
-    lot = get_parking_lot(hass)
-    settings = parking_settings(hass)
-    parked = application = None
-    try:
-        async def complete(reason):
-            registry.request_termination(session.call_id, TerminationIntent(reason), generation=session.generation)
-        def publish_policy(media):
-            nonlocal parked, application
-            parked = lot.reserve(session, slot=slot, parker=endpoint_id,
-                return_destination=str(settings.get("return_destination") or endpoint_id))
-            session.update_metadata(source_endpoint_id=source.peer_endpoint_id, endpoint_id=source.peer_endpoint_id,
-                dest_endpoint_id="", target_endpoint_id="", ring_endpoint_ids=(), media_client_id="")
-            session.caller = caller
-            publish_application_connection(hass, session, media)
-            application = _attach_parking_application(hass, session, source.invite, local_ip,
-                lot=lot, parked=parked, settings=settings, media=media, source_client=source.client)
-        def withdraw_policy():
-            if parked is not None:
-                lot.release(parked)
-        media = await source.adopt_application(complete,
-            defer_release=True, publish=publish_policy, on_publish_failure=withdraw_policy)
-        source.release_to_session(media, connected_party=application.contact.display_name)
-        return application
-    except BaseException:
-        if parked is not None:
-            lot.release(parked)
-        if source.adopted:
-            registry.request_termination(session.call_id, TerminationIntent("parking_failed"), generation=session.generation)
-        raise
-
-
-async def park_established_sip_call(hass, call_id, parker, *, slot="", referrer=None, refer_transaction=None):
-    """Retain the public call and one existing participant in parking."""
-    from .bridge_manager import async_watch_owned_sip_dialog
-    from .call_transfer import _inbound_server
-    from .media_connections import prepare_leg_application
-    from .sip_leg_control import prepare_leg_retirement
-
-    runtime = require_runtime_data(hass)
-    registry = runtime.sip
+async def park_call(hass, call_id, parker, *, slot="", referrer=None, refer_transaction=None):
+    """Move one retained participant into a slot through the current control."""
+    registry = call_registry(hass)
+    from .participant_control import ParticipantUnavailable
     session = registry.get_session(registry.resolve_session_id(call_id))
     if session is None or not session.live or session.state != "in_call":
-        raise ParkingError("Select an established call to park")
-    destination_id = registry.bridge_link_for(session.call_id)
-    destination_client = registry.sip_client_for(destination_id)
-    destination_leg = (registry.client_leg_for(destination_client, call_id=session.call_id)
-                       if destination_client is not None else session.legs.get(destination_id))
-    if destination_leg is None:
-        raise ParkingError("The selected call has no receiving leg")
-    from_callee = (destination_leg.dialog is referrer if referrer is not None else
-                   call_id == destination_id or bool(parker and parker == session.metadata.get("dest_endpoint_id")))
-    if not from_callee and referrer is None and parker != session.metadata.get("source_endpoint_id"):
-        raise ParkingError("The selected phone does not own this call")
-    relay = registry.resource_for(session.call_id, "relay")
-    if relay is None:
-        raise ParkingError("This call has no current connection to park")
-    generation = session.generation
-    legs = tuple((leg_id, leg, leg.dialog) for leg_id, leg in session.legs.items())
-    caller_leg = next((leg for leg in session.legs.values()
-        if leg.role == "caller" and leg is not destination_leg), None)
-    retained_leg = caller_leg if from_callee else destination_leg
-    retiring_leg = destination_leg if from_callee else caller_leg
-    if retiring_leg is None:
-        raise ParkingError("The parking participant has no signaling leg")
-    retirement = prepare_leg_retirement(hass, session, retiring_leg, transaction=refer_transaction)
-    retained_endpoint = str(session.metadata.get("source_endpoint_id" if from_callee else "dest_endpoint_id") or "")
-    source_client = retained_leg.dialog if retained_leg is not None else None
-    wire_id = (retained_leg.sip_call_id or retained_leg.leg_id) if retained_leg is not None else session.call_id
-    media_leg_id = retained_leg.leg_id if retained_leg is not None else wire_id
-    server, _uri = _inbound_server(runtime, wire_id)
-    native_invite = server.invite_for_call(wire_id) if server is not None else None
-    local_source = registry.resource_for(session.call_id, "browser_source") if from_callee else None
-    if source_client is None and native_invite is None and local_source is None:
-        raise ParkingError("The retained caller dialog is no longer available")
-    local_ip = str(local_source.invite.source_host if local_source is not None
-                   else source_client.local_ip if source_client is not None else server.local_ip)
-    caller = session.caller if from_callee else session.callee
+        raise ParkingError("Select an established conversation to park")
+    control = session.control
     lot, settings = get_parking_lot(hass), parking_settings(hass)
-    parked = prepared = application = None
-    retired_name = f"retired_relay:{id(relay):x}"
-
-    def validate_source():
-        if (not session.live or session.state != "in_call"
-                or not registry.is_generation_current(session.call_id, generation)
-                or registry.resource_for(session.call_id, "relay") is not relay
-                or registry.bridge_link_for(session.call_id) != destination_id
-                or any(session.legs.get(leg_id) is not leg or leg.dialog is not client
-                       for leg_id, leg, client in legs)
-                or get_parking_lot(hass) is not lot):
-            raise ParkingError("The call changed before parking committed")
-        retirement.validate()
-
+    prepared = parked = None
     try:
-        async def complete(reason):
-            registry.request_termination(session.call_id, TerminationIntent(reason), generation=session.generation)
-        prepared = await prepare_leg_application(hass, session, media_leg_id, complete,
-            local_source=local_source, validate_source=validate_source)
-        media = prepared.media
-        media.update_source(replace(media.invite, caller=caller, call_id=session.call_id))
-        source = media.invite
-        validate_source()
+        async def complete(intent: TerminationIntent):
+            registry.request_termination(session.call_id, intent,
+                generation=session.generation)
+        prepared = await control.prepare_application_handoff(hass, parker, complete,
+            wire_id=call_id, referrer=referrer, transaction=refer_transaction)
+        if get_parking_lot(hass) is not lot:
+            raise ParkingError("The parking configuration changed before commit")
+        # Preparation can yield while the configured policy changes. Commit
+        # the policy accepted now, including an explicit unlimited timeout.
+        settings = parking_settings(hass)
 
-        def publish_policy(media):
-            nonlocal application, parked
-            policy_endpoints = tuple(sorted(set((*session.endpoint_claims,
-                *session.metadata.get("policy_endpoint_ids", ())))))
-            session.caller = caller
-            parked = lot.reserve(session, slot=slot, parker=parker,
-                return_destination=str(settings.get("return_destination") or parker))
-            retirement.commit()
-            registry.forget_bridge_link(session.call_id)
-            session.release_resource(f"relay:{session.call_id}", value=relay)
-            session.add_resource(retired_name, relay, lambda _reason: relay.stop(), stage=CleanupStage.MEDIA)
-            if retained_leg is not None:
-                retained_leg.role = "caller"
-                retained_leg.endpoint_id = retained_endpoint
-            if parker:
-                registry.release_endpoint_claim(session.call_id, parker)
-            session.update_metadata(event_only=False, source_endpoint_id=retained_endpoint,
-                inbound_trunk_id=retained_leg.trunk_id if retained_leg is not None else "",
-                policy_endpoint_ids=policy_endpoints,
-                connected_party=_parking_contact(parked.slot).display_name)
-            publish_application_connection(hass, session, media)
-            application = _attach_parking_application(hass, session, source, local_ip,
-                lot=lot, parked=parked, settings=settings, media=media,
-                source_client=source_client, local_source=local_source)
+        def install(binding):
+            nonlocal parked
+            operator = prepared.operator_endpoint_id
+            parked = lot.reserve(session, slot=slot, parker=operator,
+                return_destination=str(settings.get("return_destination") or operator))
+            return _attach_parking_application(hass, session, None, "",
+                lot=lot, parked=parked, settings=settings, binding=binding,
+                selection=prepared.departing_selection)
 
-        with SessionHandoff(registry, session) as handoff:
-            retirement.preserve_handoff(handoff)
-            prepared.commit(publish=publish_policy)
-    except BaseException:
-        if parked is not None:
-            lot.release(parked)
-        if prepared is not None:
-            await prepared.rollback()
+        application = prepared.commit(install)
+        await prepared.finish(application.contact.display_name)
+        return application
+    except BaseException as error:
+        if prepared is not None and prepared.committed:
+            # Retirement may outlive pickup/forward in the same generation.
+            # Neither its reservation nor its call belongs to this operation
+            # after another control has adopted them.
+            with registry.state_operation():
+                if prepared.owns_committed_application():
+                    if parked is not None:
+                        lot.release(parked)
+                    registry.request_termination(session.call_id,
+                        TerminationIntent(TerminalReason.ROUTE_FAILED, detail='parking_failed'),
+                        generation=session.generation)
+        else:
+            if parked is not None:
+                lot.release(parked)
+            if prepared is not None:
+                await prepared.rollback()
+        if isinstance(error, ParticipantUnavailable):
+            raise ParkingError(str(error)) from error
         raise
-
-    retirement.after_refer()
-    old_watcher = None
-    if not from_callee and source_client is not None:
-        old_watcher = registry.cancel_task(session.call_id, f"client_watcher:{wire_id}")
-        session.create_task(async_watch_owned_sip_dialog(
-            registry, session.call_id, source_client, session.generation),
-            name=f"client_watcher:{wire_id}")
-    await relay.stop()
-    if session.live:
-        registry.release_resource(session.call_id, retired_name, value=relay)
-    if old_watcher is not None:
-        await asyncio.gather(old_watcher, return_exceptions=True)
-    return application
 
 
 async def route_parking_call(runtime, invite, decision, registry, source_endpoint):
@@ -456,16 +334,16 @@ async def route_parking_call(runtime, invite, decision, registry, source_endpoin
             # A completed initial route window owns no dialog or media yet.
             # Retire only that exact generation before joining the retained call.
             if (preliminary.phase is not SessionPhase.CONNECTING
-                    or preliminary.owner not in {"", "router"}
+                    or preliminary.control.application is not None
                     or preliminary.answer_committed or preliminary.endpoint_claims
                     or preliminary.legs or preliminary.resources
                     or any(not task.done() for task in preliminary.tasks)
                     or preliminary.artifacts.pending_route is not None
                     or preliminary.artifacts.pending_invite is not None
-                    or ("initial", invite.call_id) not in preliminary.metadata.get("routing_decisions", {})):
+                    or ("initial", invite.call_id) not in preliminary.artifacts.routing_decisions):
                 return SipInviteResult(486, "Busy Here")
             barrier = registry.request_termination(invite.call_id,
-                TerminationIntent("forwarded", initiator=TerminationInitiator.ROUTING,
+                TerminationIntent(TerminalReason.FORWARDED, initiator=TerminationInitiator.ROUTING,
                     sip_disposition=SipTerminationDisposition.NONE), generation=preliminary.generation)
             if barrier is not None:
                 await async_wait_for_cleanup(barrier)
@@ -484,194 +362,53 @@ async def route_parking_call(runtime, invite, decision, registry, source_endpoin
     registry.set_pending_invite(invite.call_id, invite)
     try:
         await start_parking_application(runtime.hass, session, invite, runtime.local_ip,
-                                       slot=decision.entry.metadata["parking_slot"])
+                                       slot=decision.entry.metadata["parking_slot"], selection=decision.selection)
     except ParkingError:
-        registry.request_termination(session.call_id, TerminationIntent("parking_unavailable", response_status=486))
+        registry.request_termination(session.call_id, TerminationIntent(TerminalReason.UNAVAILABLE, response_status=486, detail='parking_unavailable'))
         return SipInviteResult(486, "Busy Here")
     return SipInviteResult(180, "Ringing", defer_final=True)
 
 
 async def prepare_parking_pickup(hass, invite, slot, local_ip):
-    from .endpoint_registry import EndpointBusyError
-    from .runtime_data import sip_endpoint_manager
-
-    caller = invite.identified_source_endpoint_id
-    if not caller:
+    """Reserve a slot and submit its retained call to the common pickup."""
+    if not invite.identified_source_endpoint_id:
         return SipInviteResult(403, "Forbidden")
-    lot = get_parking_lot(hass)
     try:
-        claim = lot.claim(slot, invite.call_id)
+        claim = get_parking_lot(hass).claim(slot, invite.call_id)
     except ParkingError:
         return SipInviteResult(480, "Temporarily Unavailable")
-    registry = call_registry(hass)
-    session = claim.parked.session
-    application = registry.resource_for(session.call_id, "parking")
-    if (application is None or application.media is None or not application.answered
-            or caller in session.endpoint_claims or registry.get_session(invite.call_id) is not None):
-        reason = ("app_missing" if application is None else
-                  "media_missing" if application.media is None else
-                  "not_answered" if not application.answered else
-                  "source_already_participant" if caller in session.endpoint_claims else
-                  "incoming_session_exists")
-        _LOGGER.debug(
-            "Parking pickup rejected reason=%s caller=%s incoming_call_id=%s parked_call_id=%s slot=%s",
-            reason, caller, invite.call_id, session.call_id, slot,
-        )
-        claim.rollback()
-        return SipInviteResult(486, "Busy Here")
-    prepared = None
-    acquired = False
-    committed = False
-    attached = False
-    prepared_name = f"parking_pickup:{invite.call_id}"
-    async def rollback():
-        if committed:
-            return
-        if prepared is not None:
-            await prepared.rollback()
-            registry.release_resource(session.call_id, prepared_name, value=prepared)
-        if attached:
-            registry.remove_leg(session.call_id, invite.call_id)
-        if acquired:
-            registry.release_endpoint_claim(session.call_id, caller)
-        claim.rollback()
     try:
-        registry.claim_endpoint(session.call_id, caller, role="source", adopt_transport=True)
-        acquired = True
-        prepared = await session.create_task(
-            PreparedMediaConnection.prepare(application.media, invite), name="parking-pickup-media")
-        session.add_resource(prepared_name, prepared, lambda _reason: prepared.rollback(), stage=CleanupStage.MEDIA)
-        if not claim.current:
-            raise ParkingError("The parked call ended")
-        answer = prepared.answer_sdp(local_ip)
-    except (ParkingError, EndpointBusyError, ValueError, RuntimeError, OSError):
-        await rollback()
-        return SipInviteResult(480, "Temporarily Unavailable")
+        return await claim.parked.session.control.prepare_incoming_pickup(hass, invite,
+            local_ip, reservation=claim, route_kind="parking_pickup")
     except BaseException:
-        await rollback()
+        claim.rollback()
         raise
-
-    async def commit():
-        nonlocal committed, attached
-        if not claim.current or registry.resource_for(session.call_id, "parking") is not application:
-            raise ParkingError("Parking ownership changed before answer")
-        prepared.validate()
-        manager = sip_endpoint_manager(hass)
-        old_media = application.media
-        retired_name = f"retired_local_media:{id(old_media):x}"
-
-        def publish_connection(relay):
-            nonlocal attached
-            registry.attach_inbound_dialog(session.call_id, invite.call_id, manager,
-                endpoint_id=caller, expected_generation=session.generation)
-            attached = True
-            session.add_resource(retired_name, old_media, lambda _reason: old_media.stop(), stage=CleanupStage.MEDIA)
-            registry.release_resource(session.call_id, f"relay:{session.call_id}", value=old_media)
-            registry.attach_relay(session.call_id, relay)
-            registry.take_media(session.call_id, provisional=True)
-            registry.set_bridge_link(session.call_id, invite.call_id)
-            session.update_metadata(dest_endpoint_id=caller, target_endpoint_id=caller, connected_party=invite.caller)
-            if registry.transition(session.call_id, owner="bridge", state="in_call", callee=invite.caller,
-                    route_kind="parking_pickup", expected_generation=session.generation) is None:
-                raise ParkingError("The pickup policy owner changed before publication")
-            claim.commit()
-
-        with SessionHandoff(registry, session):
-            _relay = prepared.commit(commit_owner=publish_connection)
-        committed = True
-        registry.release_resource(session.call_id, prepared_name, value=prepared)
-        registry.release_resource(session.call_id, f"parking:{session.call_id}", value=application)
-        publish_bridge_projection(hass, session, event_type="answered", route_kind="parking_pickup")
-        await application.close("picked_up")
-        application.media = None
-        await old_media.stop()
-        registry.release_resource(session.call_id, retired_name, value=old_media)
-    return SipInviteResult(200, "OK", answer_sdp=answer, commit=commit, rollback=rollback, media_contract=invite)
 
 
 async def pickup_phone_call(call, endpoint, slot):
-    """Recover a slot through ordinary routing, answering browser legs locally."""
-    from .browser_phone_runtime import _release_ha_softphone_claim
-    from .forward_plan import await_forward_result
-    from .phone_endpoint import ha_client_endpoint
+    """Translate a slot reservation into the common receiving-phone pickup."""
+    from .pickup_destination import pickup_destination
+    from .call_pickup import run_pickup
+    from homeassistant.exceptions import ServiceValidationError
 
-    hass = call.hass
-    if str(call.data.get("media_client_id") or "").strip():
-        endpoint = ha_client_endpoint(endpoint)
-        if endpoint is None:
-            raise ParkingError("The selected account cannot receive this call in Home Assistant")
-    registry = call_registry(hass)
-    lot = get_parking_lot(hass)
-    claim = lot.claim(slot, f"browser:{call.context.id}:{endpoint.endpoint_id}",
-        browser_endpoint_id=endpoint.endpoint_id if endpoint.kind.is_softphone else "")
-    session = claim.parked.session
-    pickup_token = session.token
-    application = registry.resource_for(session.call_id, "parking")
-    if application is None or endpoint.endpoint_id in session.endpoint_claims:
-        claim.rollback()
-        raise ParkingError("This phone cannot pick up its own parked call")
+    destination = pickup_destination(call, endpoint)
+    claim = destination.claim_parking(get_parking_lot(call.hass), slot)
+    session, control = claim.parked.session, claim.parked.session.control
+    application = control.application
     try:
-        if registry.forward_call is None:
-            raise ParkingError("Call forwarding is unavailable")
-        resolved = {}
-        if endpoint.kind.is_softphone:
-            resolved["_resolved_decision"] = RouteDecision(RouteAction.ANSWER_HA,
-                target=endpoint.username, entry=RosterEntry(endpoint.username,
-                    metadata={"local_ha": True, "endpoint_id": endpoint.endpoint_id,
-                        "accepted_browser_answer": {"action": "answer_ha",
-                            "endpoint_id": endpoint.endpoint_id,
-                            "media_client_id": str(call.data.get("media_client_id") or ""),
-                            **{key: call.data[key] for key in ("send_video", "accept_video") if key in call.data}}}))
-        task = await registry.forward_call(call_id=session.call_id, destination=endpoint.username,
-            on_failure="resume", ringing_timeout=call.data.get("answer_timeout"), **resolved)
-        outcome = None
-        if task is not None:
-            try:
-                outcome = await await_forward_result(task)
-            except BaseException:
-                if not task.done():
-                    task.cancel()
-                await async_wait_for_cleanup(asyncio.gather(task, return_exceptions=True))
-                raise
-        if not endpoint.kind.is_softphone:
-            if outcome is None or not outcome.committed_for(session):
-                raise ParkingError("The selected phone did not answer the pickup")
-            if claim.current:
-                claim.commit()
-            publish_bridge_projection(hass, session, event_type="picked_up", route_kind="parking_pickup")
-            return session
-        if outcome is not None and outcome.committed_for(session):
-            if claim.current:
-                claim.commit()
-            publish_bridge_projection(hass, session, event_type="picked_up", route_kind="parking_pickup")
-            return session
-        raise ParkingError("The selected browser could not accept the parked call")
-    except BaseException:
+        if application is None or getattr(application, "parked", None) is not claim.parked:
+            raise ParkingError("The parking application changed before pickup")
         try:
-            # A failed handoff can leave an answered session in any route
-            # state. The exact slot and retained media, not that transient
-            # state, establish whether this attempt may restore parking.
-            media = application.media
-            if (claim.current and session.owns(pickup_token)
-                    and registry.resource_for(session.call_id, "parking") is application
-                    and media is not None and not media.closed.is_set()
-                    and registry.resource_for(session.call_id, "relay") is media):
-                _release_ha_softphone_claim(hass, session.call_id, destination=application.contact.display_name,
-                                           endpoint_id=endpoint.endpoint_id)
-                registry.transition(session.call_id, owner="parking", state="in_call", route_kind="parking",
-                                    callee=application.contact.display_name, expected_generation=pickup_token.generation)
-                session.update_metadata(endpoint_id=str(session.metadata.get("source_endpoint_id") or ""),
-                                        dest_endpoint_id="", target_endpoint_id="", ring_endpoint_ids=())
-                await application.resume()
-        finally:
-            # Keep other pickers and the return deadline out until restore
-            # finishes; a caller that ended meanwhile is never resurrected.
-            claim.rollback()
-        raise
-
-
-async def pickup_browser_call(call, endpoint, slot):
-    return await pickup_phone_call(call, endpoint, slot)
+            return await run_pickup(call, destination, session,
+                reservation=claim)
+        except BaseException:
+            await application.restore_failed_pickup(claim, destination.endpoint.endpoint_id, control)
+            raise
+    except ServiceValidationError as error:
+        raise ParkingError(str(error)) from error
+    finally:
+        # The slot remains reserved until retained media and control are back.
+        claim.rollback()
 
 
 async def async_park_call(call):
@@ -690,12 +427,7 @@ async def async_park_call(call):
         raise ServiceValidationError("The selected call generation is no longer current")
     slot = str(call.data.get("slot") or "")
     try:
-        if session.owner == "local_bridge":
-            application = await park_local_browser_call(call.hass, session, phone.endpoint_id, slot=slot)
-        elif phone.kind.is_softphone:
-            application = await park_browser_sip_call(call.hass, session.call_id, phone.endpoint_id, slot=slot)
-        else:
-            application = await park_established_sip_call(call.hass, session.call_id, phone.endpoint_id, slot=slot)
+        application = await park_call(call.hass, session.call_id, phone.endpoint_id, slot=slot)
     except (ValueError, RuntimeError) as err:
         raise ServiceValidationError(str(err)) from err
     return {"call_id": application.session.call_id, "slot": application.parked.slot,

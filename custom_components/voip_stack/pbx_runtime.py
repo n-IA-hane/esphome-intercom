@@ -1,6 +1,8 @@
 """Authoritative PBX runtime built without binding a second SIP listener."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from collections import OrderedDict
@@ -279,6 +281,10 @@ class SipEndpointRuntime(CallRuntimeApi):
                 getattr(video, "direction", ""),
                 video is not None,
                 getattr(contract, "remote_video_connection_held", False),
+                getattr(contract, "send_format", None),
+                getattr(contract, "recv_format", None),
+                getattr(contract, "send_video_format", None),
+                getattr(contract, "recv_video_format", None),
             ))))
         return CallStateSnapshot.capture(session, media)
 
@@ -306,7 +312,8 @@ class SipEndpointRuntime(CallRuntimeApi):
         context = session.event_context
         if context.state != session.state:
             self._advance_event_context(context, session.state)
-        elif session.committed_state is not None:
+        elif (previous is not None
+                and snapshot.without_media_observations() != previous.without_media_observations()):
             context.sequence += 1
         session.committed_state = replace(snapshot, sequence=context.sequence)
         return session.committed_state
@@ -910,6 +917,7 @@ class SipEndpointRuntime(CallRuntimeApi):
             session, name = pending
             session.release_resource(name, value=self.media_legs.get(identity))
 
+    @committed_operation
     def observe_leg(
         self,
         call_id: str,
@@ -923,6 +931,8 @@ class SipEndpointRuntime(CallRuntimeApi):
         media: Any | None = None,
         closer: Callable[[str], Awaitable[None] | None] | None = None,
         generation: int | None = None,
+        cause=None,
+        selection=None,
     ) -> bool:
         """Create/update one projected leg under the authoritative session."""
 
@@ -958,6 +968,8 @@ class SipEndpointRuntime(CallRuntimeApi):
             leg.endpoint_id = str(endpoint_id).strip()
         if sip_call_id:
             leg.sip_call_id = str(sip_call_id).strip()
+        if selection is not None:
+            leg.selection = selection
         if dialog is not None:
             leg.dialog = dialog
         if media is not None:
@@ -974,6 +986,10 @@ class SipEndpointRuntime(CallRuntimeApi):
         if closer is not None:
             leg.closer = closer
         session.revision += 1
+        if cause is not None:
+            from .call_activity import CallActivityKind
+            session.record_activity(CallActivityKind.PARTICIPANT_RELEASED,
+                                    endpoint_id=leg.endpoint_id, cause=cause)
         session.state_changed()
         return True
 
@@ -1001,7 +1017,10 @@ class SipEndpointRuntime(CallRuntimeApi):
         if session is None or not session.live or session.legs.get(leg.leg_id) is not leg:
             return False
         if previous is None:
-            leg.state, leg.phase = "idle", LegPhase.CLOSED
+            # A newly published offer is cancelled before its leg is removed.
+            # The account becomes idle after departure; that is not the
+            # terminal outcome of the failed participant's attempt.
+            leg.state, leg.phase = "cancelled", LegPhase.CLOSED
         else:
             leg.state, leg.phase, leg.role, leg.endpoint_id = previous
         session.revision += 1
@@ -1203,7 +1222,7 @@ class SipEndpointRuntime(CallRuntimeApi):
                 *(
                     session.terminate(
                         TerminationIntent(
-                            "runtime_shutdown",
+                            TerminalReason.RUNTIME_SHUTDOWN,
                             initiator=TerminationInitiator.RUNTIME,
                             response_status=503,
                         )

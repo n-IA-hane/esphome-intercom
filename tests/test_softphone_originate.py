@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from enum import Enum
 import importlib.util
 from pathlib import Path
 import sys
@@ -18,6 +17,14 @@ from .support.module_loader import load_voip_stack_module
 legacy_pcm_compatibility = load_voip_stack_module("peer_media_profile").legacy_pcm_compatibility
 PhonePolicy = load_voip_stack_module("phone_policy").PhonePolicy
 initialize_duration_config = load_voip_stack_module("duration_config").initialize_duration_config
+phone_contract = load_voip_stack_module("phone_endpoint")
+PhoneEndpoint = phone_contract.PhoneEndpoint
+_Availability = phone_contract.EndpointAvailability
+_EndpointKind = phone_contract.EndpointKind
+_RouteAction = load_voip_stack_module("router").RouteAction
+RosterEntry = load_voip_stack_module("roster").RosterEntry
+CallState = load_voip_stack_module("fsm").CallState
+local_bridge_contract = load_voip_stack_module("local_softphone_bridge")
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,45 +37,6 @@ class _ServiceValidationError(Exception):
         self.translation_domain = kwargs.get("translation_domain")
         self.translation_key = kwargs.get("translation_key")
         self.translation_placeholders = kwargs.get("translation_placeholders")
-
-
-class _RouteAction(Enum):
-    ANSWER_HA = "answer_ha"
-    TRUNK = "trunk"
-    REJECT = "reject"
-    GROUP = "group"
-    ASSIST = "assist"
-    AUTOMATION = "automation"
-    VOICEMAIL = "voicemail"
-    PARKING = "parking"
-    DIRECT = "direct"
-    FORWARD = "forward"
-    BRIDGE = "bridge"
-
-    @property
-    def is_local_application(self):
-        return self in {self.ASSIST, self.AUTOMATION, self.VOICEMAIL, self.PARKING}
-
-
-class _Availability(Enum):
-    AVAILABLE = "available"
-    UNAVAILABLE = "unavailable"
-    OFFLINE = "offline"
-
-
-class _EndpointKind(Enum):
-    BROWSER = "browser"
-    ESPHOME = "esphome"
-
-    @property
-    def is_softphone(self):
-        return self is self.BROWSER
-
-
-
-class _OfflinePolicy(Enum):
-    WAIT = "wait"
-    FORWARD = "forward"
 
 
 @pytest.fixture
@@ -168,7 +136,7 @@ def softphone_originate(monkeypatch):
                 IDLE=SimpleNamespace(value="idle"),
                 IN_CALL=SimpleNamespace(value="in_call"),
             ),
-            "TerminalReason": SimpleNamespace(),
+            "TerminalReason": load_voip_stack_module("fsm").TerminalReason,
             "sip_public_state": Mock(),
             "sip_terminal_reason": Mock(),
         },
@@ -185,12 +153,6 @@ def softphone_originate(monkeypatch):
                 "async_track_outbound_sip_client": AsyncMock(),
             },
         "peer_snapshot": {"async_advertise_host": AsyncMock(return_value="127.0.0.1")},
-        "phone_endpoint": {
-            "DEFAULT_ENDPOINT_ID": "default",
-            "EndpointAvailability": _Availability,
-            "EndpointKind": _EndpointKind,
-            "OfflinePolicy": _OfflinePolicy,
-        },
         "router": {
             "RouteAction": _RouteAction,
             "RouteReason": SimpleNamespace(DIRECT_URI="direct_uri", TRUNK_UNAVAILABLE="trunk_unavailable"),
@@ -240,6 +202,9 @@ def softphone_originate(monkeypatch):
         for key, value in values.items():
             setattr(dependency, key, value)
         monkeypatch.setitem(sys.modules, dependency.__name__, dependency)
+    # Routing and HA-client adaptation consume the complete immutable endpoint
+    # contract, including its identity, capabilities and transport properties.
+    monkeypatch.setitem(sys.modules, f"{package_name}.phone_endpoint", phone_contract)
 
     def production_module(name, filename):
         fullname = f'{package_name}.{name}'
@@ -314,16 +279,20 @@ def test_browser_to_browser_uses_local_bridge_before_network(
         config=SimpleNamespace(location_name="Casa"),
         states=SimpleNamespace(get=Mock(return_value=None)),
     )
-    source_endpoint = SimpleNamespace(
+    source_endpoint = PhoneEndpoint(
         endpoint_id="casa",
+        kind=_EndpointKind.BROWSER,
         device_id="device-casa",
         name="Casa",
         availability=_Availability.AVAILABLE,
-        supports=Mock(return_value=True),
+        capabilities={"audio", "dtmf", "video"},
     )
-    destination_endpoint = SimpleNamespace(endpoint_id="test", name="Test")
+    destination_endpoint = PhoneEndpoint("test", "Test", _EndpointKind.BROWSER)
     route = sys.modules[f"{softphone_originate.__package__}.router"].RouteDecision(
-        action=_RouteAction.ANSWER_HA, entry=object(), reason=None)
+        action=_RouteAction.ANSWER_HA,
+        entry=RosterEntry("test", name="Test", metadata={
+            "endpoint_id": "test", "endpoint_kind": "browser",
+        }), reason=None)
     softphone_originate._require_phone_service_control = AsyncMock()
     softphone_originate._get_transport_config = Mock(
         return_value=initialize_duration_config({"video_camera_send": True})
@@ -333,7 +302,15 @@ def test_browser_to_browser_uses_local_bridge_before_network(
         return_value=(route, "Test", destination_endpoint)
     )
     softphone_originate._async_prepare_ha_outbound_call = AsyncMock()
-    snapshot = SimpleNamespace(call_id="local-1", video_enabled=True)
+    snapshot = local_bridge_contract.LocalCallSnapshot(
+        call_id="local-1", caller_endpoint_id="casa", callee_endpoint_id="test",
+        caller_state=CallState.CALLING, callee_state=CallState.RINGING,
+        video_requested=True, video_enabled=True,
+        caller_video_send=camera, callee_video_send=False,
+        answer_owner_id="", caller_media_owner_id="browser-casa", callee_media_owner_id="",
+        caller_media=local_bridge_contract.LocalEndpointMediaSnapshot("casa", 0, 0, 0, 0),
+        callee_media=local_bridge_contract.LocalEndpointMediaSnapshot("test", 0, 0, 0, 0),
+    )
     local_runtime = sys.modules[
         f"{softphone_originate.__package__}.local_softphone_runtime"
     ]
@@ -346,7 +323,7 @@ def test_browser_to_browser_uses_local_bridge_before_network(
         receive_video=True,
     )
 
-    asyncio.run(
+    result = asyncio.run(
         softphone_originate.async_originate_browser_call(
             call,
             endpoint_id="casa",
@@ -362,14 +339,17 @@ def test_browser_to_browser_uses_local_bridge_before_network(
         enable_caller_video_send=camera,
         caller_owner_id="browser-casa",
         context=call.context,
+        selection=route.selection,
     )
+    assert result.call_id == snapshot.call_id
+    assert result.state == snapshot.state_for("casa").value
     softphone_originate._ha_advertise_host.assert_not_awaited()
 
 
 def test_offline_browser_phone_remains_a_local_ringing_destination(
     softphone_originate,
 ) -> None:
-    destination = SimpleNamespace(
+    destination = PhoneEndpoint(
         endpoint_id="casa",
         kind=_EndpointKind.BROWSER,
         name="Casa",
@@ -381,7 +361,9 @@ def test_offline_browser_phone_remains_a_local_ringing_destination(
     hass = SimpleNamespace(data={"voip_stack": {"endpoint_registry": endpoint_registry}})
     route = sys.modules[f"{softphone_originate.__package__}.router"].RouteDecision(
         action=_RouteAction.ANSWER_HA,
-        entry=SimpleNamespace(metadata={"endpoint_id": "casa"}),
+        entry=RosterEntry("casa", name="Casa", metadata={
+            "endpoint_id": "casa", "endpoint_kind": "browser",
+        }),
     )
 
     resolved = asyncio.run(
@@ -421,26 +403,27 @@ def test_outgoing_peer_video_offer_respects_camera_and_capabilities(
     kind, peer_video, camera_allowed, expected, video_codec,
 ):
     module = softphone_originate
-    endpoint = SimpleNamespace(
-        endpoint_id='caller', device_id='browser', sip_uri_user='browser',
+    endpoint = PhoneEndpoint(
+        endpoint_id='caller', name='Browser', kind=_EndpointKind.BROWSER,
+        device_id='browser', extension='browser',
         availability=_Availability.AVAILABLE,
-        supports=lambda capability: source_video if capability == 'video' else True,
+        capabilities={'audio', 'dtmf'} | ({'video'} if source_video else set()),
     )
     metadata = {'sip_profile': profile, 'sip_video_codec': video_codec if peer_video else '',
                 'registered': True, 'capabilities': ['audio', 'dtmf'] + (['video'] if peer_video else [])}
     if kind:
         metadata['endpoint_kind'] = kind
         metadata['endpoint_id'] = 'destination'
-    target = SimpleNamespace(
-        kind=SimpleNamespace(is_softphone=False), dnd=False, active_call_id='',
+    target = PhoneEndpoint(
+        endpoint_id='destination', name='Door', kind=kind or _EndpointKind.SIP_ACCOUNT,
         availability=_Availability.AVAILABLE, device_id='peer',
-        supports=lambda capability: peer_video if capability == 'video' else True,
+        capabilities={'audio', 'dtmf'} | ({'video'} if peer_video else set()),
     )
     hass = SimpleNamespace(
         data={'voip_stack': {'endpoint_registry': SimpleNamespace(get=lambda _: target if kind else None)}},
         states=SimpleNamespace(get=lambda _: None),
     )
-    entry = SimpleNamespace(metadata=metadata, sip_uri='sip:door@192.0.2.10', display_name='Door')
+    entry = RosterEntry('door', name='Door', metadata=metadata, sip_uri='sip:door@192.0.2.10')
     route = sys.modules[f"{module.__package__}.router"].RouteDecision(
         action=_RouteAction.DIRECT, reason=None, entry=entry, sip_uri=entry.sip_uri)
     module.ha_router_decision = Mock(return_value=route)

@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import importlib.util
 import sys
@@ -181,6 +184,76 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def test_delayed_leg_close_preserves_replacement_generation_leg_and_control(self) -> None:
+        async def exercise(replacement):
+            from custom_components.voip_stack.endpoint_session import SessionHandoff
+
+            registry = _registry()
+            registry.activate()
+            session = registry.upsert("source", state="in_call", owner="bridge")
+            client = types.SimpleNamespace(dialog_ids=types.SimpleNamespace(call_id="destination"),
+                dialog=object(), terminate=mock.AsyncMock(), close=mock.AsyncMock())
+            registry.attach_sip_client(session.call_id, "destination", client, state="in_call")
+            original_leg = registry.client_leg_for(client)
+            self.assertIsNotNone(original_leg)
+            started, draining, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+            async def watch():
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    draining.set()
+                    await release.wait()
+
+            watcher = asyncio.create_task(watch())
+            registry.attach_client_watcher(original_leg.leg_id, watcher)
+            await started.wait()
+            closing = asyncio.create_task(registry.close_leg(session.call_id,
+                original_leg.leg_id, reason="cancelled"))
+            try:
+                await asyncio.wait_for(draining.wait(), 1)
+                if replacement == "control":
+                    with SessionHandoff(registry, session):
+                        session.install_application_control(types.SimpleNamespace(session=session))
+                        session.state_changed()
+                    successor, successor_leg, successor_client = session, original_leg, client
+                else:
+                    if replacement == "generation":
+                        await registry.terminate_call_wait(session.call_id,
+                            intent=legacy_intent_for(registry.terminate_call_wait, "local_hangup"))
+                        successor = registry.upsert(session.call_id, state="in_call", owner="bridge")
+                        self.assertNotEqual(successor.generation, session.generation)
+                    else:
+                        successor = session
+                        self.assertIs(registry.remove_leg(session.call_id, original_leg.leg_id), original_leg)
+                    successor_client = types.SimpleNamespace(dialog_ids=types.SimpleNamespace(call_id="destination"),
+                        dialog=object(), terminate=mock.AsyncMock(), close=mock.AsyncMock())
+                    registry.attach_sip_client(successor.call_id, original_leg.leg_id,
+                        successor_client, state="in_call")
+                    successor_leg = registry.client_leg_for(successor_client)
+                authority = successor.control
+                release.set()
+                self.assertFalse(await asyncio.wait_for(closing, 1))
+                self.assertIs(registry.get_session(successor.call_id), successor)
+                self.assertIs(successor.control, authority)
+                self.assertIs(successor.legs[successor_leg.leg_id], successor_leg)
+                self.assertIs(registry.client_leg_for(successor_client), successor_leg)
+                self.assertFalse(successor_leg.closed)
+                successor_client.terminate.assert_not_awaited()
+                successor_client.close.assert_not_awaited()
+            finally:
+                release.set()
+                await asyncio.gather(closing, watcher, return_exceptions=True)
+                if not any(original_leg is leg for current in registry.sessions.values()
+                           for leg in current.legs.values()):
+                    await original_leg.close("test_cleanup")
+                await registry.shutdown()
+
+        for replacement in ("generation", "leg", "control"):
+            with self.subTest(replacement=replacement):
+                asyncio.run(exercise(replacement))
+
     def test_self_call_keeps_distinct_media_and_closes_only_the_selected_signaling_leg(self) -> None:
         async def exercise() -> None:
             registry = _registry()
@@ -276,7 +349,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
             session = await registry.terminate_call_wait(
                 "source",
-                reason="temporarily_unavailable",
+                intent=legacy_intent_for(registry.terminate_call_wait, "temporarily_unavailable"),
             )
 
             self.assertIsNotNone(session)
@@ -301,7 +374,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
                 except asyncio.CancelledError:
                     await registry.terminate_call_wait(
                         "source",
-                        reason="cancelled",
+                        intent=legacy_intent_for(registry.terminate_call_wait, "cancelled"),
                     )
                     cancellation_settled.set()
                     raise
@@ -311,7 +384,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
             await started.wait()
 
             await asyncio.wait_for(
-                registry.terminate_call_wait("source", reason="local_hangup"),
+                registry.terminate_call_wait("source", intent=legacy_intent_for(registry.terminate_call_wait, "local_hangup")),
                 timeout=1,
             )
 
@@ -405,18 +478,18 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
         self.assertTrue(
             registry.begin_termination(
-                "destination", pbx_runtime.TerminationIntent("terminated")
+                "destination", pbx_runtime.TerminationIntent.from_external("terminated")
             )
         )
         self.assertFalse(
             registry.begin_termination(
-                "source", pbx_runtime.TerminationIntent("terminated")
+                "source", pbx_runtime.TerminationIntent.from_external("terminated")
             )
         )
-        asyncio.run(registry.terminate_call_wait("source", reason="remote_hangup"))
+        asyncio.run(registry.terminate_call_wait("source", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup")))
         self.assertFalse(
             registry.begin_termination(
-                "destination", pbx_runtime.TerminationIntent("terminated")
+                "destination", pbx_runtime.TerminationIntent.from_external("terminated")
             )
         )
 
@@ -427,7 +500,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         self.assertTrue(registry.is_generation_current("call-1", session.generation))
         self.assertTrue(
             registry.begin_termination(
-                "call-1", pbx_runtime.TerminationIntent("terminated")
+                "call-1", pbx_runtime.TerminationIntent.from_external("terminated")
             )
         )
         self.assertEqual(registry.sessions["call-1"].phase.value, "terminating")
@@ -440,10 +513,10 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
         self.assertTrue(
             registry.begin_termination(
-                "source", pbx_runtime.TerminationIntent("terminated")
+                "source", pbx_runtime.TerminationIntent.from_external("terminated")
             )
         )
-        asyncio.run(registry.terminate_call_wait("source", reason="cancelled"))
+        asyncio.run(registry.terminate_call_wait("source", intent=legacy_intent_for(registry.terminate_call_wait, "cancelled")))
 
         attached = registry.register_bridge(
             source_call_id="source",
@@ -702,7 +775,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
 
         popped = registry._discard_dark_session(
             "destination",
-            pbx_runtime.TerminationIntent("test_complete"),
+            pbx_runtime.TerminationIntent.from_external("test_complete"),
         )
 
         self.assertIsNotNone(popped)
@@ -839,7 +912,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         after_remove = session.revision
         registry._discard_dark_session(
             "call-1",
-            pbx_runtime.TerminationIntent("remote_hangup"),
+            pbx_runtime.TerminationIntent.from_external("remote_hangup"),
         )
 
         self.assertGreater(after_add, initial)
@@ -863,7 +936,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         for index in range(call_registry.MAX_TERMINATED_CALL_IDS + 1):
             self.assertTrue(
                 registry.begin_termination(
-                    f"call-{index}", pbx_runtime.TerminationIntent("terminated")
+                    f"call-{index}", pbx_runtime.TerminationIntent.from_external("terminated")
                 )
             )
 
@@ -880,7 +953,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
             endpoint_id="kitchen", ring_endpoint_ids=["office"],
         )
         generation = original.generation
-        asyncio.run(registry.terminate_call_wait("retry-call", reason="local_hangup"))
+        asyncio.run(registry.terminate_call_wait("retry-call", intent=legacy_intent_for(registry.terminate_call_wait, "local_hangup")))
         self.assertTrue(registry.is_terminated_for_endpoint("retry-call", "kitchen"))
         self.assertTrue(registry.is_terminated_for_endpoint("retry-call", "office"))
         self.assertFalse(registry.is_terminated_for_endpoint("retry-call", "bedroom"))
@@ -912,7 +985,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
             )
         )
         generation = session.generation
-        asyncio.run(registry.terminate_call_wait("call-1", reason="remote_hangup"))
+        asyncio.run(registry.terminate_call_wait("call-1", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup")))
 
         self.assertTrue(registry.is_terminated("call-1", generation=generation))
         self.assertFalse(registry.is_current("call-1", revision=session.revision))
@@ -922,7 +995,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         session = registry.upsert("call-1", state="in_call", owner="bridge")
         self.assertTrue(
             registry.begin_termination(
-                "call-1", pbx_runtime.TerminationIntent("remote_hangup")
+                "call-1", pbx_runtime.TerminationIntent.from_external("remote_hangup")
             )
         )
         revision = session.revision
@@ -946,7 +1019,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         registry.set_pending_invite("call-1", object())
         registry.set_pending_route("call-1", {"future": object()})
 
-        asyncio.run(registry.terminate_call_wait("call-1", reason="remote_hangup"))
+        asyncio.run(registry.terminate_call_wait("call-1", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup")))
 
         self.assertIsNotNone(registry.event_context("call-1"))
         self.assertNotIn("call-1", registry.sessions)
@@ -982,7 +1055,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         asyncio.run(
             registry.terminate_call_wait(
                 "destination-leg",
-                reason="remote_hangup",
+                intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup"),
             )
         )
 
@@ -1033,7 +1106,7 @@ class CallRegistryEventContextTest(unittest.TestCase):
         )
 
         self.assertEqual(endpoints.active["kiosk"], "sip-call")
-        asyncio.run(registry.terminate_call_wait("sip-call", reason="remote_hangup"))
+        asyncio.run(registry.terminate_call_wait("sip-call", intent=legacy_intent_for(registry.terminate_call_wait, "remote_hangup")))
         self.assertEqual(endpoints.active, {})
 
     def test_controller_identity_is_sticky_and_preserves_first_ha_context(self) -> None:
@@ -1219,6 +1292,8 @@ class CanonicalCallStateTest(unittest.TestCase):
                     dest_endpoint_id='mailbox-phone',
                 )
                 calls.claim_endpoint(session.call_id, 'caller', role='source')
+                calls.observe_leg(session.call_id, 'browser:caller', role='ha_softphone',
+                    endpoint_id='caller', state='calling', generation=session.generation)
                 caller_leg = session.legs['browser:caller']
                 token = session.token
 
@@ -1249,6 +1324,8 @@ class CanonicalCallStateTest(unittest.TestCase):
                                owner='ha_softphone', endpoint_id='caller',
                                source_endpoint_id='caller')
         calls.claim_endpoint(session.call_id, 'caller', role='source')
+        calls.observe_leg(session.call_id, 'browser:caller', role='ha_softphone',
+            endpoint_id='caller', state='in_call', generation=session.generation)
         leg = session.legs['browser:caller']
         for state in ('connecting', 'calling', 'remote_ringing'):
             with self.subTest(state=state):
@@ -1267,6 +1344,8 @@ class CanonicalCallStateTest(unittest.TestCase):
                                        owner='ha_softphone', endpoint_id='caller',
                                        source_endpoint_id='caller')
                 calls.claim_endpoint(session.call_id, 'caller', role='source')
+                calls.observe_leg(session.call_id, 'browser:caller', role='ha_softphone',
+                    endpoint_id='caller', state='calling', generation=session.generation)
                 if released:
                     calls.release_endpoint_claim(session.call_id, 'caller')
                 else:
@@ -1300,16 +1379,27 @@ class CanonicalCallStateTest(unittest.TestCase):
 
     def test_answer_transition_confirms_selected_browser_leg_without_extra_write(self):
         calls = _registry()
+        calls.bind_endpoint_registry(_EndpointRegistryStub())
         session = calls.upsert('canonical', state='ringing', owner='ha_softphone',
                                endpoint_id='browser-b', dest_endpoint_id='browser-b')
         calls.observe_leg(session.call_id, 'browser:browser-b', role='ha_softphone',
                           endpoint_id='browser-b', state='ringing')
         calls.observe_leg(session.call_id, 'browser:unrelated', role='ha_softphone',
                           endpoint_id='unrelated', state='ringing')
+        calls.claim_endpoint(session.call_id, 'browser-b', role='destination')
         calls.transition(session.call_id, state='in_call', owner='ha_softphone',
                          expected_generation=session.generation)
         self.assertEqual(session.legs['browser:browser-b'].state, 'in_call')
         self.assertEqual(session.legs['browser:unrelated'].state, 'ringing')
+
+    def test_owner_label_never_creates_a_browser_participant(self):
+        calls = _registry()
+        calls.bind_endpoint_registry(_EndpointRegistryStub())
+        session = calls.upsert('unadmitted-browser', state='ringing', owner='ha_softphone',
+            endpoint_id='caller', source_endpoint_id='caller')
+        calls.claim_endpoint(session.call_id, 'caller', role='source')
+        calls.transition(session.call_id, state='in_call', owner='ha_softphone')
+        self.assertFalse(session.legs)
 
     def test_adoption_never_replaces_materialised_control_context(self):
         calls = _registry()

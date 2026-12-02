@@ -207,10 +207,10 @@ async def test_parking_arms_the_persisted_residence_and_missing_policy_disables_
     settings = normalize_parking_config(duration_entry.data["parking"])
     application = parking.ParkingCall(hass, session, None, parking._parking_contact(parked.slot),
         "127.0.0.1", settings=settings, lot=lot, parked=parked)
+    session.control.bind_application(application)
     owner.own_resource(session.call_id, f"parking:{session.call_id}", application, lambda _reason: None)
     monkeypatch.setattr(parking, "call_registry", lambda _hass: owner)
     monkeypatch.setattr(parking.ParkingCall, "answer", AsyncMock())
-    monkeypatch.setattr(parking, "publish_bridge_projection", lambda *_args, **_kwargs: None)
     start = asyncio.get_running_loop().time()
     try:
         await parking.ParkingCall.run(application)

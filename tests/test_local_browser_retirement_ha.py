@@ -1,8 +1,13 @@
 """An outgoing SIP receiver retires only after local browser publication."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 
 import pytest
+
+from custom_components.voip_stack.fsm import TerminalReason
 
 from .test_browser_phone_policy_ha import browser_lab as browser_lab, originate
 from .test_automation_originate_ha import lab as lab
@@ -73,7 +78,8 @@ async def test_outgoing_browser_redirect_fault_preserves_exact_sip_receiver_and_
                 fault.setattr(lab.calls, "_state_snapshot", fail_snapshot)
             result = await forward()
         assert result.status == "failed_resumed", result
-        assert result.reason == "injected local browser publication failure"
+        assert result.reason is TerminalReason.PROTOCOL_ERROR
+        assert result.detail == "injected local browser publication failure"
         assert observed == [failure]
         assert lab.calls.get_session(session.call_id) is session and session.live
         assert (session.owner, session.state, session.route_kind, session.caller,
@@ -111,7 +117,7 @@ async def test_outgoing_browser_redirect_fault_preserves_exact_sip_receiver_and_
             lab.bridge.send_audio(session.call_id, endpoint, lease.token, payload)
             assert lab.bridge.receive_audio_nowait(session.call_id, peer, peer_lease.token) == payload
     finally:
-        await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
     assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
 
 

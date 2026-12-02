@@ -1,5 +1,8 @@
 """BLF uses canonical call ownership and the existing SIP subscription owner."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
@@ -78,11 +81,11 @@ async def test_blf_tracks_ringing_answer_multiple_calls_and_final_idle(lab, blf)
     publish_bridge_projection(lab.hass, second)
     concurrent = ElementTree.fromstring((await asyncio.wait_for(notifications.get(), 1)).body)
     assert len(concurrent.findall("d:dialog", NS)) == 2
-    await lab.calls.terminate_call_wait(first.call_id, reason="remote_hangup")
+    await lab.calls.terminate_call_wait(first.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
     publish_bridge_projection(lab.hass, first, intent=first.termination_intent)
     remaining = ElementTree.fromstring((await asyncio.wait_for(notifications.get(), 1)).body)
     assert len(remaining.findall("d:dialog", NS)) == 1
-    await lab.calls.terminate_call_wait(second.call_id, reason="remote_hangup")
+    await lab.calls.terminate_call_wait(second.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
     publish_bridge_projection(lab.hass, second, intent=second.termination_intent)
     idle = ElementTree.fromstring((await asyncio.wait_for(notifications.get(), 1)).body)
     assert not idle.findall("d:dialog", NS)
@@ -258,7 +261,7 @@ async def test_parking_slot_blf_tracks_reservation_without_a_fake_phone(lab, blf
     result=await methods.handle(subscribe(target='701',tag=result.to_tag,cseq=2,expires=0),('127.0.0.3',5060),'UDP',send)
     assert result.status==200
     assert methods.parking_unsubscribe is None and methods.dialog_unsubscribe is None
-    await lab.calls.terminate_call_wait(session.call_id,reason='test_complete')
+    await lab.calls.terminate_call_wait(session.call_id,intent=legacy_intent_for(lab.calls.terminate_call_wait, 'test_complete'))
 
 
 async def test_activity_projection_tracks_dialogs_and_occupied_slots(lab, blf):
@@ -281,7 +284,7 @@ async def test_activity_projection_tracks_dialogs_and_occupied_slots(lab, blf):
     assert activity_snapshot(lab.runtime)["parked"] == ["701"]
     lot.release(parked)
     assert activity_snapshot(lab.runtime)["parked"] == []
-    await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+    await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
     assert activity_snapshot(lab.runtime) == {"parked": [], "phones": []}
 
 
@@ -308,7 +311,7 @@ async def test_activity_subscription_updates_and_unsubscribes(lab, blf, monkeypa
     activity = [event["data"] for event in events if event["event_type"] == "voip_stack.activity"][-1]
     assert activity["parked"] == ["701"] and activity["phones"][0]["state"] == "busy"
     lot.release(parked)
-    await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+    await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
     publish_bridge_projection(lab.hass, session, intent=session.termination_intent)
     await lab.hass.async_block_till_done()
     assert [event["data"] for event in events if event["event_type"] == "voip_stack.activity"][-1] == {"parked": [], "phones": []}

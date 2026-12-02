@@ -498,7 +498,7 @@ async def test_retained_live_RTP_audio_socket_returns_to_local_backend(
         for session in tuple(lab.calls.sessions.values()):
             if session.live:
                 await lab.calls.request_termination(
-                    session.call_id, TerminationIntent("test_cleanup")
+                    session.call_id, TerminationIntent.from_external("test_cleanup")
                 )
         detach()
         remove_events()
@@ -525,6 +525,11 @@ async def test_legacy_public_endpoint_keeps_canonical_media_lifetime(hass, phone
         "call_id": "canonical-media-call",
         "state": "in_call",
     }
+    session = phones.calls.upsert("canonical-media-call", state="in_call", owner="ha_softphone",
+        endpoint_id="office")
+    phones.calls.claim_endpoint(session.call_id, "office", role="destination")
+    phones.calls.observe_leg(session.call_id, "browser:office", role="ha_softphone",
+        state="in_call", endpoint_id="office")
     ended, remove = media_call_lifetime.listen_for_media_call_end(
         hass, "canonical-media-call", "office"
     )
@@ -543,10 +548,12 @@ async def test_legacy_public_endpoint_keeps_canonical_media_lifetime(hass, phone
             },
             Context(),
         )
-        await asyncio.wait_for(ended.wait(), 1)
         await hass.async_block_till_done()
+        assert not ended.is_set(), "A legacy public alias cannot terminate the actual leg"
         assert observed[-1]["endpoint_id"] == "browser:office"
         assert observed[-1]["account_username"] == "office"
+        phones.calls.release_endpoint_claim(session.call_id, "office")
+        await asyncio.wait_for(ended.wait(), 1)
     finally:
         remove()
         detach()

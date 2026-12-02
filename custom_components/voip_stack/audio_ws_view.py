@@ -56,7 +56,7 @@ from .media_call_lifetime import (
     listen_for_media_call_end as _listen_for_call_end,
 )
 from .queue_utils import drain_queue, put_drop_oldest
-from .runtime_data import conference_component, registration_data, require_runtime_data
+from .runtime_data import registration_data, require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
 from .core.rtp_payload import RtpPayloadEncoder as RtpPayloadEncoder
 from .rtp_audio_receiver import RtpAudioReceiver as RtpAudioReceiver
@@ -106,8 +106,7 @@ class _SoftphoneMediaSession:
     send_dtmf_info: Callable[..., Any] | None = None
     schedule_dtmf: Callable[..., asyncio.Task | None] | None = None
     on_dtmf: Callable[[str], None] | None = None
-    conference_room: str = ""
-    conference_queue: asyncio.Queue[bytes] | None = None
+    frame_audio: Any = None
     local_ssrc: int = 0
     rtp_source: rtp.AudioRtpSenderState | None = None
     media_generation: int = 0
@@ -130,7 +129,14 @@ class _SoftphoneMediaSession:
 
 def _browser_audio_message_limit(session: _SoftphoneMediaSession | None) -> int:
     """Bound the 48 kHz browser PCM edge across supported in-dialog packet quanta."""
-    if session is None or session.conference_room or not session.local_rtp_port:
+    if session is None:
+        return _MAX_BROWSER_AUDIO_MESSAGE_BYTES
+    if session.frame_audio is not None:
+        frame_bytes = session.frame_audio.input_format.nominal_frame_bytes
+        if not 0 < frame_bytes <= MAX_PCM_FRAME_BYTES:
+            raise ValueError("browser PCM port frame exceeds the local size bound")
+        return max(_MAX_BROWSER_AUDIO_MESSAGE_BYTES, frame_bytes + 1)
+    if not session.local_rtp_port:
         return _MAX_BROWSER_AUDIO_MESSAGE_BYTES
     plan = plan_browser_audio(session.send_format, session.recv_format)
     frame_bytes = int(plan.microphone.nominal_frame_bytes)
@@ -413,6 +419,7 @@ class VoipAudioWebSocketView(HomeAssistantView):
                             handoff_requested=owner.handoff_requested,
                             endpoint_id=endpoint_id,
                             playback=playback,
+                            document_owner=owner,
                         )
                     finally:
                         if playback is not None:
@@ -449,19 +456,22 @@ def _active_softphone_media_session(hass, endpoint_id):
         from .browser_paging import BROWSER_PAGING_PCM, BrowserPagingMedia
         application = registry.resource_for(call_id, "browser_paging")
         if (not isinstance(application_playback, BrowserPagingMedia) or application is None
-                or application.media is not application_playback or owner_session.owner != "paging"
+                or application.media is not application_playback or owner_session.control.application is not application
                 or owner_session.metadata.get("endpoint_id") != endpoint_id):
             return None
         fmt = RtpPcmFormat(96, "L16", BROWSER_PAGING_PCM.sample_rate, 1, BROWSER_PAGING_PCM.frame_ms)
         return _SoftphoneMediaSession(call_id=call_id, call_token=owner_session.token,
             local_rtp_port=0, remote_rtp_host="", remote_rtp_port=0, send_format=fmt,
             recv_format=fmt, local_audio_direction="recvonly", application_playback=application_playback)
-    if item.get("conference_room") and item.get("conference_queue") is not None:
-        from .conference import CONFERENCE_RTP_FORMAT
+    if (frame_audio := item.get("frame_audio")) is not None:
+        participant = owner_session.browser_participant(endpoint_id)
+        if (participant is None or participant.frame_transport is not frame_audio
+                or frame_audio.closed or frame_audio.quiesced):
+            return None
         return _SoftphoneMediaSession(call_id=call_id, call_token=owner_session.token,
             local_rtp_port=0, remote_rtp_host="", remote_rtp_port=0,
-            send_format=CONFERENCE_RTP_FORMAT, recv_format=CONFERENCE_RTP_FORMAT,
-            conference_room=item["conference_room"], conference_queue=item["conference_queue"])
+            send_format=frame_audio.input_format, recv_format=frame_audio.output_format,
+            frame_audio=frame_audio)
     media = item.get("audio_leg")
     source = item.get("invite")
     source_client = registry.source_sip_client_for(call_id) if isinstance(source, ApplicationCallSource) else None
@@ -601,15 +611,18 @@ async def _run_local_audio_session(
                     ):
                         continue
                     snapshot = bridge.require_call(lease.call_id)
-                    store = _ha_softphone_store(hass, lease.endpoint_id)
+                    session = require_runtime_data(hass).sip.control_session(lease.call_id)
+                    if (session is None or lease.endpoint_id not in session.endpoint_claims
+                            or session.browser_participant(lease.endpoint_id) is None):
+                        continue
                     from .dtmf_events import publish_dtmf_event
 
                     publish_dtmf_event(
                         hass,
                         call_id=lease.call_id,
                         dest_call_id=lease.call_id,
-                        caller=str(store.get("caller") or ""),
-                        callee=str(store.get("callee") or ""),
+                        caller=session.caller,
+                        callee=session.callee,
                         side=("left" if lease.endpoint_id.casefold() == snapshot.caller_endpoint_id.casefold() else "right"),
                         digit=parsed[0],
                         transport="websocket",
@@ -650,19 +663,19 @@ async def _run_local_audio_session(
         store = _ha_softphone_store(hass, lease.endpoint_id)
         if str(store.get("call_id") or store.get("last_terminal_call_id") or "") == lease.call_id:
             store.update(counters)
-            store["last_sip_event"] = "local_audio_detached"
+            store["last_media_event"] = "local_audio_detached"
             _publish_ha_softphone_state(hass, endpoint_id=lease.endpoint_id)
 
 
 async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
-                             handoff_requested=None, endpoint_id, playback=None):
+                             handoff_requested=None, endpoint_id, playback=None, document_owner=None):
     if session.application_playback is not None:
         await _run_application_audio_session(hass, ws, session,
             handoff_requested=handoff_requested, endpoint_id=endpoint_id, playback=playback)
         return
-    if session.conference_queue is not None:
-        await _run_conference_audio_session(hass, ws, session,
-            handoff_requested=handoff_requested, endpoint_id=endpoint_id)
+    if session.frame_audio is not None:
+        await _run_frame_audio_session(hass, ws, session,
+            endpoint_id=endpoint_id, document_owner=document_owner)
         return
     from .audio_media_leg import acquire_audio_leg
     from .local_call_media import LocalAudioContract
@@ -738,9 +751,12 @@ async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
         session.prepared_attachment = prepared
         return prepared
 
-    def activate_attachment():
+    def activate_attachment(*, prepared=None):
         nonlocal attachment, leg, browser_plan, applied_generation, remove_revision
-        prepared = session.prepared_attachment
+        # A rollback can restore the installed attachment while another
+        # transaction already owns the next prepared slot. Publishing that
+        # restored binding must not overwrite the successor's preparation.
+        prepared = prepared if prepared is not None else session.prepared_attachment
         if closed.is_set() or prepared is None or not prepared.attachment.current:
             raise RuntimeError("The browser connection was not committed")
         previous = attachment
@@ -775,7 +791,8 @@ async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
     session.activate_attachment = activate_attachment
     prepare_attachment()
     remove_revision = leg.observe_revision(session.update_event.set)
-    call_ended, remove_call_listener = _listen_for_call_end(hass, session.call_id, endpoint_id)
+    call_ended, remove_call_listener = _listen_for_call_end(
+        hass, session.call_id, endpoint_id, token=session.call_token)
     active_sessions = require_runtime_data(hass).media.sessions_for("audio")
     active_key = session.call_id, endpoint_id
     active_sessions[active_key] = session
@@ -799,9 +816,13 @@ async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
         return remove
     session.observe_audio = observe_audio
 
+    def participant_state():
+        participant = owner.browser_participant(endpoint_id)
+        return participant.state if participant is not None and owner.live else "idle"
+
     def negotiation_payload(message_type=""):
         contract = leg.contract
-        value = dict(state=str(_ha_softphone_store(hass, endpoint_id).get("state") or "connecting"),
+        value = dict(state=participant_state(),
             call_id=session.call_id, tx_format=browser_plan.microphone.wire_token(),
             rx_format=browser_plan.speaker.wire_token(), selected_tx_format=browser_plan.microphone.wire_token(),
             selected_rx_format=browser_plan.speaker.wire_token(), selected_tx_rtp_format=contract.send_format.wire_token(),
@@ -811,13 +832,13 @@ async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
             value["type"] = message_type
         return value
 
-    def control_projection_ready():
-        # A confirmed 200 may apply its media before the phone publishes
-        # in_call. Keep early media available, but wait for that authoritative
-        # lifecycle projection before describing the final media to the card.
+    def control_state_ready():
+        # A confirmed 200 may apply its media before the participant commits
+        # in_call. Keep provisional audio available until that same authority
+        # commits the answer; delayed HA rendering cannot decide this cutover.
         if applied_generation != leg.media_generation:
             return False
-        state = str(_ha_softphone_store(hass, endpoint_id).get("state") or "")
+        state = participant_state()
         if state not in {"calling", "ringing", "remote_ringing", "connecting"}:
             return True
         client = registry.sip_client_for(session.call_id)
@@ -825,7 +846,7 @@ async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
 
     async def notify_control():
         nonlocal notified_control
-        if not control_projection_ready():
+        if not control_state_ready():
             return
         control = (leg, applied_generation, negotiation_payload())
         if notified_control == control:
@@ -834,7 +855,7 @@ async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
         async with ws_send_lock:
             if (leg is not observed_leg or attachment is not observed_attachment
                     or attachment is not None and not attachment.current
-                    or not control_projection_ready()):
+                    or not control_state_ready()):
                 return
             payload = negotiation_payload()
             control = (leg, applied_generation, payload)
@@ -861,7 +882,7 @@ async def _run_audio_session(hass, ws, session, websocket_transport=None, *,
             rtp_tx_packets=counters["rtp_tx"], rtp_rx_packets=counters["rtp_rx"],
             rtp_tx_bytes=counters["rtp_tx_bytes"], rtp_rx_bytes=counters["rtp_rx_bytes"])
         if store.get("call_id"):
-            store["last_sip_event"] = "rtp_media"
+            store["last_media_event"] = "rtp_media"
         if debug_mode(hass):
             merge_media_debug(store, call_id=session.call_id, channel="audio", values={
                 "local_rtp_port": leg.local_port, "remote_rtp_host": leg.remote_host,
@@ -1097,7 +1118,8 @@ async def _run_application_audio_session(hass, ws, session, *, endpoint_id, play
             elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
                 return
 
-    call_ended, remove_listener = _listen_for_call_end(hass, session.call_id, endpoint_id)
+    call_ended, remove_listener = _listen_for_call_end(
+        hass, session.call_id, endpoint_id, token=session.call_token)
     tasks = set()
     try:
         await ws.send_json({"state": "in_call", "call_id": session.call_id,
@@ -1132,135 +1154,107 @@ async def _run_application_audio_session(hass, ws, session, *, endpoint_id, play
             await media.stop("browser_disconnected")
 
 
-async def _run_conference_audio_session(
+async def _run_frame_audio_session(
     hass: HomeAssistant,
     ws: web.WebSocketResponse,
     session: _SoftphoneMediaSession,
     *,
-    handoff_requested: asyncio.Event | None = None,
     endpoint_id: str,
+    document_owner,
 ) -> None:
-    conference_queue = session.conference_queue
-    if conference_queue is None:
-        _LOGGER.error("HA softphone conference session has no media queue call_id=%s", session.call_id)
-        await ws.close(code=1011, message=b"Conference media queue unavailable")
-        return
-    closed = asyncio.Event()
-    counters = {
-        "ws_rx": 0,
-        "ws_tx": 0,
-        "rtp_rx": 0,
-        "rtp_tx": 0,
-        "rtp_rx_bytes": 0,
-        "rtp_tx_bytes": 0,
-        "drop_addr": 0,
-        "drop_payload_type": 0,
-        "drop_error": 0,
-        "drop_tx_queue": 0,
-        "tx_error": 0,
-        "tx_silence_keepalive": 0,
-    }
-    await ws.send_json(
-        {
-            "state": "in_call",
-            "call_id": session.call_id,
-            "tx_format": session.send_format.audio_format.wire_token(),
-            "rx_format": session.recv_format.audio_format.wire_token(),
-            "selected_tx_format": session.send_format.audio_format.wire_token(),
-            "selected_rx_format": session.recv_format.audio_format.wire_token(),
-            "selected_tx_rtp_format": session.send_format.wire_token(),
-            "selected_rx_rtp_format": session.recv_format.wire_token(),
-        }
-    )
-    _LOGGER.info("HA softphone conference websocket attached call_id=%s room=%s", session.call_id, session.conference_room)
+    """Attach an authorized browser token to its permanent PCM participant."""
+    from .media_leg import StaleMediaConnection
+    registry = require_runtime_data(hass).sip
+    call = registry.get_session(registry.resolve_session_id(session.call_id))
+    participant = call.browser_participant(endpoint_id) if call is not None else None
+    frame_audio = session.frame_audio
 
-    async def room_to_ws() -> None:
-        while not closed.is_set():
-            pcm = await conference_queue.get()
+    def is_current():
+        return (call is not None and call.live
+            and (session.call_token is None or call.owns(session.call_token))
+            and registry.get_session(call.call_id) is call
+            and participant is not None and call.browser_participant(endpoint_id) is participant
+            and participant.frame_transport is frame_audio)
+
+    if document_owner is None or frame_audio is None or not is_current():
+        await ws.close(code=1011, message=b"Browser audio participation unavailable")
+        return
+    lease = frame_audio.acquire_document(document_owner, is_current=is_current)
+    counters = {"ws_rx": 0, "ws_tx": 0, "tx_error": 0, "drop_direction": 0}
+    tasks = []
+    remove_call_listener = None
+
+    async def frames_to_browser():
+        while lease.current:
+            try:
+                pcm = await lease.receive()
+            except StaleMediaConnection:
+                return
+            if not lease.current:
+                return
             await ws.send_bytes(encode_audio_frame(pcm))
             counters["ws_tx"] += 1
 
-    async def browser_to_room() -> None:
-        async for msg in ws:
-            if msg.type == WSMsgType.BINARY:
+    async def browser_to_frames():
+        async for message in ws:
+            if not lease.current:
+                return
+            if message.type == WSMsgType.BINARY:
                 try:
-                    pcm = decode_audio_frame(bytes(msg.data))
-                    expected = int(
-                        session.send_format.audio_format.nominal_frame_bytes
-                    )
-                    if len(pcm) != expected:
-                        raise ValueError(
-                            f"browser PCM frame has {len(pcm)} bytes, expected {expected}"
-                        )
-                    manager = conference_component(hass)
-                    if manager is not None:
-                        manager.push_ha_audio(session.call_id, pcm)
-                    counters["ws_rx"] += 1
-                except Exception as err:  # noqa: BLE001 - keep media path alive.
+                    pcm = decode_audio_frame(bytes(message.data))
+                    if lease.send(pcm):
+                        counters["ws_rx"] += 1
+                    else:
+                        counters["drop_direction"] += 1
+                except (TypeError, ValueError):
                     counters["tx_error"] += 1
-                    _LOGGER.debug("HA softphone conference audio TX drop: %s", err)
-            elif msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR):
-                break
+            elif message.type in {WSMsgType.CLOSE, WSMsgType.CLOSED, WSMsgType.ERROR}:
+                return
 
-    rx_task = asyncio.create_task(room_to_ws())
-    browser_task = asyncio.create_task(browser_to_room())
-    call_ended, remove_call_listener = _listen_for_call_end(
-        hass, session.call_id, endpoint_id
-    )
-    lifetime_task = asyncio.create_task(call_ended.wait())
     try:
-        done, _pending = await asyncio.wait(
-            {rx_task, browser_task, lifetime_task},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if rx_task in done and not rx_task.cancelled():
-            error = rx_task.exception()
-            if error is not None:
-                _LOGGER.warning(
-                    "HA softphone conference media sender failed call_id=%s error=%s",
-                    session.call_id,
-                    error,
-                )
+        await ws.send_json({
+            "state": "in_call", "call_id": session.call_id,
+            "tx_format": frame_audio.input_format.wire_token(),
+            "rx_format": frame_audio.output_format.wire_token(),
+            "selected_tx_format": frame_audio.input_format.wire_token(),
+            "selected_rx_format": frame_audio.output_format.wire_token(),
+            "selected_tx_rtp_format": "", "selected_rx_rtp_format": "",
+            "media_transport": "websocket",
+            "audio_direction": frame_audio.document_direction,
+            "remote_connection_held": False,
+        })
+        call_ended, remove_call_listener = _listen_for_call_end(
+            hass, session.call_id, endpoint_id, token=session.call_token)
+        sending = asyncio.create_task(frames_to_browser())
+        receiving = asyncio.create_task(browser_to_frames())
+        lifetime = asyncio.create_task(call_ended.wait())
+        revoked = asyncio.create_task(lease.released.wait())
+        handoff = asyncio.create_task(document_owner.handoff_requested.wait())
+        tasks = [sending, receiving, lifetime, revoked, handoff]
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if done - {receiving}:
             ws.force_close()
-        if lifetime_task in done:
-            ws.force_close()
-            browser_task.cancel()
-            await asyncio.gather(browser_task, return_exceptions=True)
-        if browser_task in done and not browser_task.cancelled():
-            browser_task.result()
+        for task in done:
+            if not task.cancelled():
+                task.result()
     finally:
-        closed.set()
-        remove_call_listener()
-        rx_task.cancel()
-        browser_task.cancel()
-        lifetime_task.cancel()
+        was_current = lease.current
+        lease.release()
+        if remove_call_listener is not None:
+            remove_call_listener()
+        for task in tasks:
+            task.cancel()
         caller_cancelled = False
         try:
-            await async_wait_for_cleanup(
-                asyncio.gather(
-                    rx_task,
-                    browser_task,
-                    lifetime_task,
-                    return_exceptions=True,
-                )
-            )
+            await async_wait_for_cleanup(asyncio.gather(*tasks, return_exceptions=True))
         except asyncio.CancelledError:
             caller_cancelled = True
-        # A browser media WebSocket is not the conference call controller.
-        # Reloading a dashboard (or handing ownership to a new card instance)
-        # must only detach this consumer; explicit hangup owns room teardown.
+        # A document release only detaches its token. The participant, mixer
+        # attachment and membership remain until explicit call termination.
         store = _ha_softphone_store(hass, endpoint_id)
-        if str(store.get("call_id") or "") == session.call_id:
-            store.update(
-                {
-                    "last_sip_event": (
-                        "conference_media_handoff"
-                        if handoff_requested is not None and handoff_requested.is_set()
-                        else "conference_media_detached"
-                    ),
-                    **counters,
-                }
-            )
+        if was_current and str(store.get("call_id") or "") == session.call_id:
+            store.update(counters)
+            store["last_media_event"] = "browser_audio_detached"
             _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
         if caller_cancelled:
             raise asyncio.CancelledError

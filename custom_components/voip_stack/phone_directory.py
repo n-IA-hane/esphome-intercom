@@ -4,11 +4,55 @@ from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 import logging
+import re
 
 from .roster import RosterEntry, RosterError, normalize_roster_key
 
 _LOGGER = logging.getLogger(__name__)
 _PRIVATE_FIELDS = {"password", "auth_password", "secret", "token", "pin", "pin_hash", "authorization"}
+_PHONE_KINDS = {"sip_account", "esphome", "browser", "ha_softphone"}
+
+
+def directory_account_username(entry):
+    """Decode the configured account identity, excluding application labels."""
+    if (entry is not None and entry.metadata.get("endpoint_kind") in _PHONE_KINDS
+            and not entry.metadata.get("virtual_endpoint")):
+        return entry.id
+    return ""
+
+
+def directory_account_id(entry):
+    """Decode the canonical endpoint reference carried by a directory row."""
+    return str(entry.metadata.get("endpoint_id") or "") if directory_account_username(entry) else ""
+
+
+def directory_account_matches(entries, target):
+    """Exact configured identities precede aliases and implicit SIP targets."""
+    key = target.casefold()
+    return [entry for entry in entries if entry.id.casefold() == key
+            and directory_account_username(entry)]
+
+
+def directory_sip_user(entry):
+    """Keep native account users exact and encode legacy address-only contacts."""
+    if entry.metadata.get("endpoint_kind") in {"esphome", "sip_account"}:
+        return entry.id
+    return re.sub(r"[^A-Za-z0-9_.!~*'()-]+", "_", entry.id.strip()).strip("_")
+
+
+def directory_from_user(entry, *, trunk=False):
+    """Encode a declared identity for an originating transport."""
+    return (entry.id if trunk and entry.metadata.get("endpoint_kind") == "sip_account"
+            else entry.extension or entry.id)
+
+
+def directory_transport_rejection(entry):
+    """A managed SIP identity without a Contact cannot create a native offer."""
+    if entry.metadata.get("endpoint_kind") != "sip_account" or entry.sip_uri:
+        return None
+    from .router import RouteAction, RouteDecision, RouteReason
+    return RouteDecision(RouteAction.REJECT, target=entry.id, status=480,
+        reason=RouteReason.TARGET_UNREACHABLE, source="phonebook", entry=entry)
 
 
 def service_directory_reference(entry):

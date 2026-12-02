@@ -1,5 +1,8 @@
 """Queue admission reaches the existing SIP ring-all bridge and teardown."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import logging
 from dataclasses import replace
@@ -236,7 +239,7 @@ async def test_public_browser_queue_call_uses_main_udp_for_provisional_and_compl
         assert wire.registrar.registered_contacts("outbound-phone")
     finally:
         if session is not None and session.live:
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -437,7 +440,7 @@ async def test_queue_busy_agent_waits_then_first_waiting_call_gets_the_freed_age
     assert not lab.phones[0].invites
     session = lab.calls.get_session(client.dialog_ids.call_id)
     assert session.owner == "queue" and len(lab.manager.waiting[lab.identity]) == 1
-    await lab.calls.terminate_call_wait("already-busy", reason="done")
+    await lab.calls.terminate_call_wait("already-busy", intent=legacy_intent_for(lab.calls.terminate_call_wait, "done"))
     lab.manager._changed()
     await wait_until(lambda: bool(lab.phones[0].invites))
     await wait_for_bridge(lab, client.dialog_ids.call_id)
@@ -464,7 +467,7 @@ async def test_two_real_waiting_callers_reach_the_same_agent_in_fifo_order(queue
         result = await second.wait_for_final(timeout=3)
     assert result == "in_call"
     assert [ticket.call_id for ticket in lab.manager.waiting[lab.identity]] == [first.dialog_ids.call_id, second.dialog_ids.call_id]
-    await lab.calls.terminate_call_wait("already-busy", reason="done")
+    await lab.calls.terminate_call_wait("already-busy", intent=legacy_intent_for(lab.calls.terminate_call_wait, "done"))
     lab.manager._changed()
     await wait_for_bridge(lab, first.dialog_ids.call_id)
     assert lab.calls.get_session(second.dialog_ids.call_id).owner == "queue"
@@ -966,7 +969,7 @@ async def test_dashboard_hangup_cancels_queue_sip_offers_and_releases_every_owne
         assert not lab.runtime.rtp_port_pool.get("used")
     finally:
         if session is not None and session.live:
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         if session is not None:
             await asyncio.wait_for(session.terminated.wait(), 2)
             print("Explicit owner cleanup:", {"sessions": len(lab.calls.sessions),
@@ -1034,7 +1037,7 @@ async def test_browser_queue_candidate_rejects_only_its_offer_and_sip_sibling_ca
         assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
     finally:
         if session is not None and session.live:
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -1097,7 +1100,7 @@ async def test_queue_admission_preflight_failure_ends_unanswered_source(queue_la
     finally:
         if session is not None and session.live:
             from custom_components.voip_stack.endpoint_session import TerminationIntent
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         if other is not None:
             lab.manager.finish(other)
 
@@ -1128,7 +1131,7 @@ async def test_forward_preflight_policy_retains_or_ends_confirmed_source(queue_l
         await client.terminate()
         if session.live:
             from custom_components.voip_stack.endpoint_session import TerminationIntent
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -1298,7 +1301,7 @@ async def test_browser_queue_winner_finishes_its_real_offer_only_after_media_com
     finally:
         await client.terminate()
         if session.live:
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         if worker is not None:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
@@ -1404,7 +1407,7 @@ async def test_caller_member_does_not_mask_no_agents_but_other_busy_members_do(q
         if other_ticket is not None:
             lab.manager.finish(other_ticket)
         if other_session is not None:
-            await lab.calls.terminate_call_wait(other_session.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(other_session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         assert not lab.calls.sessions
         assert not lab.manager.waiting and not lab.manager.reservations
         assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)

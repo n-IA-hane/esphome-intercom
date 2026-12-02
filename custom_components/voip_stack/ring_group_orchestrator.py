@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from .routing_selection import RouteChoice
+
 import asyncio
-import contextlib
 from dataclasses import dataclass
 from functools import partial
 import logging
@@ -11,12 +12,9 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from homeassistant.core import HomeAssistant
 
+from .call_activity import CallActivityKind
 from .account_dialing import account_call_plan
 from .counterpart_display import connected_display_name, counterpart_display
-from .call_projection import (
-    observe_phone_leg_projection,
-    publish_bridge_projection,
-)
 from .call_scope import (
     set_pending_route as _set_pending_route,
     take_pending_route as _take_pending_route,
@@ -50,7 +48,6 @@ from .outbound_bridge_commit import (
 from .pbx_routing import unique_group_members as _unique_group_members
 from .ring_group import (
     publish_browser_candidates_ringing as _publish_browser_candidates_ringing,
-    publish_ring_group_origin_state as _publish_ring_group_origin_state,
     settle_browser_candidates as _settle_ring_browser_candidates,
 )
 from .group_candidates import (
@@ -101,6 +98,7 @@ async def run_ring_group_call(
     enable_caller_video_send: bool = False,
     ringing_timeout: float | None = None,
     redirected_leg: OutboundLeg | None = None,
+    selection=None,
 ) -> None:
     hass = runtime.hass
     local_ip = runtime.local_ip
@@ -145,7 +143,7 @@ async def run_ring_group_call(
         )
         await EndpointTerminationHandler(hass).terminate(
             invite.call_id,
-            TerminationIntent.final_response(TerminalReason.PROTOCOL_ERROR.value, 500),
+            TerminationIntent.final_response(TerminalReason.PROTOCOL_ERROR, 500),
         )
         return
     candidates = GroupCandidates()
@@ -194,23 +192,6 @@ async def run_ring_group_call(
     def _settle_browser_candidates(state, reason, **kwargs) -> None:
         settle_group(state=state, reason=reason, **kwargs)
 
-    def _publish_group_failure(state, reason, event, status=0) -> None:
-        _settle_browser_candidates(state, reason)
-        with contextlib.suppress(Exception):
-            _publish_ring_group_origin_state(
-                hass,
-                enabled=ha_origin,
-                state=state,
-                endpoint_id=origin_endpoint_id,
-                peer_name=entry.display_name,
-                call_id=invite.call_id,
-                reason=reason,
-                origin="self",
-                route_kind=route_kind,
-                last_sip_event=event,
-                sip_status_code=status,
-            )
-
     abort_context = RouteAbortContext(
         hass,
         registry,
@@ -220,7 +201,7 @@ async def run_ring_group_call(
     )
 
     async def _rollback_route(
-        reason: str,
+        reason: TerminalReason,
         *,
         action: str = "terminate",
         sip_status: int = 0,
@@ -251,16 +232,17 @@ async def run_ring_group_call(
             ring_policy=ring_policy,
             source_endpoint_id=source_endpoint_id,
             local_name=invite.caller or _ha_peer_name(hass),
+            selection=selection,
         )
-        if not _call_is_current():
+        if not abort_context.current():
             await _rollback_route(
-                TerminalReason.CANCELLED.value,
+                TerminalReason.CANCELLED,
                 action="cleanup",
             )
             return
     except asyncio.CancelledError:
         await _rollback_route(
-            TerminalReason.CANCELLED.value,
+            TerminalReason.CANCELLED,
         )
         raise
     except Exception as err:
@@ -270,26 +252,23 @@ async def run_ring_group_call(
             err,
         )
         await _rollback_route(
-            TerminalReason.PROTOCOL_ERROR.value,
+            TerminalReason.PROTOCOL_ERROR,
             sip_status=500,
         )
         return
     route_future: asyncio.Future = asyncio.get_running_loop().create_future()
-    _set_pending_route(
-        hass,
-        invite.call_id,
-        {
-            "invite": invite,
-            "future": route_future,
-            "ring_group_endpoint_ids": tuple(leg.endpoint_id for leg in browser_legs),
-            "declined_endpoint_ids": set(),
-            # A browser-origin group winner is committed into the local
-            # bridge. Keep the answering card ringing until that bridge emits
-            # its authoritative LOCAL_INVITE/LOCAL_ANSWER sequence, otherwise
-            # the generic SIP connecting state starts the wrong media owner.
-            "defer_answer_projection": ha_origin,
-        },
-    )
+    route = {
+        "invite": invite,
+        "future": route_future,
+        "ring_group_endpoint_ids": tuple(leg.endpoint_id for leg in browser_legs),
+        "declined_endpoint_ids": set(),
+        # A browser-origin group winner is committed into the local bridge.
+        # Keep the answering card ringing until the bridge emits its
+        # authoritative LOCAL_INVITE/LOCAL_ANSWER sequence.
+        "defer_answer_projection": ha_origin,
+    }
+    abort_context.pending_route = route
+    _set_pending_route(hass, invite.call_id, route)
     try:
         _publish_browser_candidates_ringing(
             hass,
@@ -304,7 +283,7 @@ async def run_ring_group_call(
         )
     except asyncio.CancelledError:
         await _rollback_route(
-            TerminalReason.CANCELLED.value,
+            TerminalReason.CANCELLED,
         )
         raise
     except Exception as err:
@@ -314,32 +293,19 @@ async def run_ring_group_call(
             err,
         )
         await _rollback_route(
-            TerminalReason.PROTOCOL_ERROR.value,
+            TerminalReason.PROTOCOL_ERROR,
             sip_status=500,
         )
         return
     if not attempts and not browser_legs and not preflight_failures:
         _take_pending_route(hass, invite.call_id)
-        _publish_ring_group_origin_state(
-            hass,
-            enabled=ha_origin,
-            state=CallState.TRANSPORT_UNREACHABLE.value,
-            endpoint_id=origin_endpoint_id,
-            peer_name=entry.display_name,
-            call_id=invite.call_id,
-            reason=TerminalReason.TRANSPORT_UNREACHABLE.value,
-            origin="remote",
-            route_kind=route_kind,
-            last_sip_event="SIP_RESPONSE",
-            sip_status_code=480,
-        )
         await _rollback_route(
-            TerminalReason.TRANSPORT_UNREACHABLE.value,
+            TerminalReason.TRANSPORT_UNREACHABLE,
             sip_status=480,
         )
         return
 
-    leg_state = group_leg_observer(hass, registry, session)
+    leg_state = group_leg_observer(hass, registry, session, selection=selection)
     close_leg = group_leg_closer(registry, session)
     from .local_redirect import LocalAccountRedirect
 
@@ -358,6 +324,7 @@ async def run_ring_group_call(
             ring_endpoint_ids=tuple(leg.endpoint_id for leg in browser_legs)),
         on_leg_state=leg_state, on_leg_close=close_leg,
         overall_timeout=ring_policy.overall_timeout,
+        selection=selection,
     )
 
     (
@@ -381,7 +348,7 @@ async def run_ring_group_call(
         if _call_is_current():
             return False
         await _rollback_route(
-            TerminalReason.CANCELLED.value,
+            TerminalReason.CANCELLED,
         )
         return True
 
@@ -400,7 +367,7 @@ async def run_ring_group_call(
             else None
         )
         if authoritative_session is None:
-            await _rollback_route(TerminalReason.CANCELLED.value, settle=False)
+            await _rollback_route(TerminalReason.CANCELLED, settle=False)
             return
         fork_result, pickup_gate = await run_owned_ring_group_fork(
             authoritative_session, fork_candidates, candidate_payloads,
@@ -409,14 +376,17 @@ async def run_ring_group_call(
             strategy=ring_policy.strategy, tier_strategies=ring_policy.tier_strategies,
             overall_timeout=ring_policy.overall_timeout, step_timeout=ring_policy.step_timeout,
         )
+        browser_decision = (RouteChoice.from_payload(browser_decision.result())
+                            if browser_decision.done() and not browser_decision.cancelled()
+                            else RouteChoice())
         if fork_result.winner is not None:
             winner = candidate_payloads.get(fork_result.winner.candidate_id)
             if winner is pickup_gate and pickup_gate.current.payload is not None:
                 winner = pickup_gate.current.payload
             browser_winner = isinstance(winner, BrowserLeg)
         elif fork_result.outcome.disposition is DialDisposition.REROUTE:
-            reroute_decision = dict(browser_decision)
-        final_result = TerminalReason.NO_ANSWER.value if fork_result.outcome.disposition is DialDisposition.TIMEOUT else fork_terminal_reason(
+            reroute_decision = browser_decision
+        final_result = TerminalReason.NO_ANSWER if fork_result.outcome.disposition is DialDisposition.TIMEOUT else fork_terminal_reason(
             fork_result.outcome.disposition,
             final_result,
         )
@@ -447,11 +417,11 @@ async def run_ring_group_call(
                     # after the group's pending route has been retired.
                     registry.set_pending_invite(invite.call_id, invite)
                     authoritative_session.artifacts.caller_invite = invite
-                handoff.set_result(dict(reroute_decision))
+                handoff.set_result(reroute_decision)
             return
         if winner is not None:
             candidate_state = CallState.CANCELLED.value
-            candidate_reason = TerminalReason.CANCELLED.value
+            candidate_reason = TerminalReason.CANCELLED
         else:
             (
                 _candidate_status,
@@ -490,19 +460,6 @@ async def run_ring_group_call(
                     and fork_result.outcome.status not in {401, 407}):
                 status_code = fork_result.outcome.status
                 sip_reason = fork_result.outcome.response_reason or sip_reason
-            _publish_ring_group_origin_state(
-                hass,
-                enabled=ha_origin,
-                state=public_state,
-                endpoint_id=origin_endpoint_id,
-                peer_name=entry.display_name,
-                call_id=invite.call_id,
-                reason=terminal_reason,
-                origin="remote",
-                route_kind=route_kind,
-                last_sip_event="SIP_RESPONSE",
-                sip_status_code=status_code,
-            )
             await _rollback_route(
                 terminal_reason,
                 sip_status=status_code,
@@ -516,7 +473,7 @@ async def run_ring_group_call(
             _take_pending_route(hass, invite.call_id)
             connected_party = winner.name
             winner_media_client_id = str(
-                browser_decision.get("media_client_id") or ""
+                browser_decision.media_client_id or ""
             ).strip()
             if ha_origin:
                 from .local_softphone_runtime import start_local_softphone_call
@@ -537,7 +494,7 @@ async def run_ring_group_call(
                     registry.release_endpoint_claim(invite.call_id, winner.endpoint_id,
                         retain_browser_participant=True)
 
-                accept_video = bool(browser_decision.get("accept_video", True))
+                accept_video = bool(browser_decision.accept_video)
                 start_local_softphone_call(
                     hass,
                     origin_endpoint_id,
@@ -548,12 +505,13 @@ async def run_ring_group_call(
                     caller_owner_id=origin_media_client_id,
                     preserve_controller=True,
                     answered_owner_id=winner_media_client_id,
-                    enable_callee_video_send=bool(browser_decision.get("send_video", False)),
+                    enable_callee_video_send=bool(browser_decision.send_video),
                     callee_leg=winner_participant,
                     commit_owner=release_claims,
+                    selection=winner.selection,
                 )
                 if winner.pickup:
-                    publish_bridge_projection(hass, session, event_type="picked_up", route_kind="pickup")
+                    session.record_activity(CallActivityKind.PICKED_UP)
                 return
             from .browser_answer_media import prepare_browser_answer_media
             from .config import transport_config
@@ -561,10 +519,10 @@ async def run_ring_group_call(
             from .inbound_answer import AnswerTransaction, bind_final_response, confirm_existing_caller_leg
 
             endpoint = endpoint_registry.get(winner.endpoint_id)
-            accept_video = bool(browser_decision.get("accept_video", True)) and (
+            accept_video = bool(browser_decision.accept_video) and (
                 endpoint is None or endpoint.supports("video"))
             camera_send = bool(accept_video and transport_config(hass).get(CONF_VIDEO_CAMERA_SEND, False)
-                and browser_decision.get("send_video", False))
+                and browser_decision.send_video)
             prepared = await prepare_browser_answer_media(
                 hass, authoritative_session, invite, local_ip=local_ip,
                 endpoint_id=winner.endpoint_id, media_client_id=winner_media_client_id,
@@ -601,41 +559,16 @@ async def run_ring_group_call(
                 raise
             if not result.committed:
                 await prepared.rollback()
-                await _rollback_route(TerminalReason.PROTOCOL_ERROR.value, settle=False)
+                await _rollback_route(TerminalReason.PROTOCOL_ERROR, settle=False)
                 return
             await prepared.retire_previous()
             winner_leg_id = f"browser:{winner.endpoint_id}"
-            observe_phone_leg_projection(
-                hass,
-                registry,
-                session,
-                winner.endpoint_id,
-                CallState.IN_CALL.value,
-                leg_id=winner_leg_id,
-                peer_name=invite.caller,
-                direction="incoming",
-                **prepared.media_projection,
-                route_kind=route_kind,
-                sip_status_code=200,
-                last_sip_event="SIP_RESPONSE",
-            )
+            registry.observe_leg(session.call_id, winner_leg_id, role='ha_softphone', endpoint_id=winner.endpoint_id, state=CallState.IN_CALL.value, generation=session.generation)
             # Mirror the same established-call contract used when a SIP
             # endpoint wins: retain the group as dialed target and expose
             # the HA softphone as the party that actually answered.
-            publish_bridge_projection(
-                hass,
-                session,
-                peer_name=connected_party,
-                dialed_target=entry.display_name,
-                connected_party=connected_party,
-                answered_by=connected_party,
-                **prepared.media_projection,
-                sip_status_code=200,
-                last_sip_event="SIP_RESPONSE",
-                route_kind=route_kind,
-            )
             if winner.pickup:
-                publish_bridge_projection(hass, session, event_type="picked_up", route_kind="pickup")
+                session.record_activity(CallActivityKind.PICKED_UP)
             return
         _take_pending_route(hass, invite.call_id)
         if not isinstance(winner, OutboundLeg):
@@ -643,21 +576,8 @@ async def run_ring_group_call(
                 "SIP ring group selected an invalid winner for call_id=%s",
                 invite.call_id,
             )
-            _publish_ring_group_origin_state(
-                hass,
-                enabled=ha_origin,
-                state=CallState.TRANSPORT_UNREACHABLE.value,
-                endpoint_id=origin_endpoint_id,
-                peer_name=entry.display_name,
-                call_id=invite.call_id,
-                reason=TerminalReason.PROTOCOL_ERROR.value,
-                origin="self",
-                route_kind=route_kind,
-                last_sip_event="SIP_RESPONSE",
-                sip_status_code=500,
-            )
             await _rollback_route(
-                TerminalReason.PROTOCOL_ERROR.value,
+                TerminalReason.PROTOCOL_ERROR,
                 sip_status=500,
                 settle=False,
             )
@@ -701,50 +621,17 @@ async def run_ring_group_call(
             return
         session.update_metadata(connected_party=connected_party,
                                 connected_display_name=connected_display_name(winner.client))
-        publish_bridge_projection(
-            hass,
-            session,
-            peer_name=connected_party,
-            dialed_target=dialed_target,
-            connected_party=connected_party,
-            answered_by=connected_party,
-            **committed.media_projection,
-            sip_status_code=200,
-            last_sip_event="SIP_RESPONSE",
-            route_kind=route_kind,
-            sip_uri=str(winner.uri),
-        )
         if ha_origin:
             origin_leg = session.browser_participant(origin_endpoint_id)
             if origin_leg is None:
                 raise RuntimeError("The committed group caller has no browser participant")
-            observe_phone_leg_projection(
-                hass,
-                registry,
-                session,
-                origin_endpoint_id,
-                CallState.IN_CALL.value,
-                leg_id=origin_leg.leg_id,
-                peer_name=connected_party,
-                direction="outgoing",
-                dest_call_id=committed.dest_call_id,
-                dialed_target=dialed_target,
-                connected_party=connected_party,
-                answered_by=connected_party,
-                **committed.browser_media_projection,
-                audio_mode="full_duplex",
-                route_kind=route_kind,
-                sip_status_code=200,
-                last_sip_event="SIP_RESPONSE",
-                sip_uri=str(winner.uri),
-            )
+            registry.observe_leg(session.call_id, origin_leg.leg_id, role='ha_softphone', endpoint_id=origin_endpoint_id, state=CallState.IN_CALL.value, generation=session.generation)
     except asyncio.CancelledError:
-        _publish_group_failure(
+        _settle_browser_candidates(
             CallState.CANCELLED.value,
-            TerminalReason.CANCELLED.value,
-            "CANCEL",
+            TerminalReason.CANCELLED,
         )
-        await _rollback_route(TerminalReason.CANCELLED.value, settle=False)
+        await _rollback_route(TerminalReason.CANCELLED, settle=False)
         raise
     except Exception as err:
         _LOGGER.exception(
@@ -752,14 +639,12 @@ async def run_ring_group_call(
             invite.call_id,
             err,
         )
-        _publish_group_failure(
+        _settle_browser_candidates(
             CallState.TRANSPORT_UNREACHABLE.value,
-            TerminalReason.PROTOCOL_ERROR.value,
-            "SIP_RESPONSE",
-            500,
+            TerminalReason.PROTOCOL_ERROR,
         )
         await _rollback_route(
-            TerminalReason.PROTOCOL_ERROR.value,
+            TerminalReason.PROTOCOL_ERROR,
             sip_status=500,
             settle=False,
         )

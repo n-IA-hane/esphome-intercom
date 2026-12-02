@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from .core import rtp, sdp
 from .local_call_media import ApplicationCallSource, LocalAudioContract
 from .media_reservation import release_video_media_reservation
-from .media_session_updates import commit_audio_session_update, committed_video_format_state
+from .media_session_updates import commit_audio_session_update
 from .runtime_data import require_runtime_data
 
 
@@ -193,7 +193,6 @@ class BrowserGatewayVideo:
     def owns(self):
         registry = require_runtime_data(self.hass).sip
         return (self.session.live and registry.is_generation_current(self.session.call_id, self.generation)
-            and self.session.owner == "ha_softphone"
             and registry.get_session(self.session.call_id) is self.session
             and registry.resource_for(self.session.call_id, "softphone_media") is self.descriptor
             and registry.resource_for(self.session.call_id, "relay") is self.relay
@@ -643,15 +642,13 @@ class BrowserGatewayVideo:
             commit_audio_session_update(audio, contract,
                 dtmf_payload_type=contract.dtmf_payload_type, dtmf_events=contract.dtmf_events)
 
-    def publish(self, *, source_updated=False):
-        """Project the canonical browser leg, never the source's wire endpoint."""
-        from .browser_phone_data import _ha_softphone_store
-        from .call_events import fire_call_event
+    def publish(self, *, source_updated=False, method="MEDIA_ATTACHMENT"):
+        """Commit transport facts on the owned browser participant."""
+        from .browser_media_descriptor import record_browser_media_observation
 
         item = self.descriptor
         endpoint_id = item["endpoint_id"]
-        store = _ha_softphone_store(self.hass, endpoint_id)
-        if not self.owns() or str(store.get("call_id") or "") != self.session.call_id:
+        if not self.owns():
             return
         self.publish_audio()
         negotiated = self.source_video_negotiated()
@@ -662,11 +659,10 @@ class BrowserGatewayVideo:
             self.install(self.video.right)
         else:
             self.clear_video()
-        store.update(committed_video_format_state(item["invite"]))
-        store.update(video_negotiated=accepted, video_active=accepted and item["video_direction"] != "inactive",
-            video_direction=item["video_direction"], video_status="active" if item["video_direction"] != "inactive" else "inactive",
-            video_requested=bool(item["camera_send_authorized"]), video_failure_reason="")
-        fire_call_event(self.hass, dict(store, endpoint_id=endpoint_id), "session")
+        record_browser_media_observation(require_runtime_data(self.hass).sip,
+            self.session, endpoint_id, method=method,
+            video_requested=bool(item["camera_send_authorized"]),
+            accepted=source_updated)
 
     async def apply_camera(self, enabled, *, authorization=None):
         """Use the shared relay generation while retaining the browser lease."""
@@ -676,6 +672,17 @@ class BrowserGatewayVideo:
         if not self.owns():
             return False
         if enabled and not self.descriptor.get("video_policy_enabled", True):
+            return False
+        control = self.session.control
+        participant = self.session.browser_participant(self.descriptor["endpoint_id"])
+
+        def owns_operation():
+            return (self.session.control is control and self.owns()
+                and participant is not None
+                and self.session.browser_participant(self.descriptor["endpoint_id"]) is participant
+                and participant.state == "in_call")
+
+        if not owns_operation():
             return False
         if authorization is None:
             from .media_camera_authorization import request_camera_send
@@ -688,31 +695,37 @@ class BrowserGatewayVideo:
         try:
             if not enabled and (not self.descriptor.get("local_video_rtp_port") or not self.source_video_negotiated()):
                 authorization.apply()
-                self.publish()
+                self.publish(method="LOCAL_VIDEO_INTENT")
                 return True
             if allocated_here:
                 self.reserve_budget()
             lease = self.descriptor["video_stream"]
             def owns_update():
-                return (self.owns() and self.descriptor.get("media_client_id") == previous_media_owner
+                return (owns_operation() and self.descriptor.get("media_client_id") == previous_media_owner
                     and self.descriptor.get("video_stream") is lease)
             update = await self.prepare(enabled, owner_guard=owns_update, authorization=authorization)
-            if not self.owns():
-                return False
+            if not owns_update():
+                raise RuntimeError("The camera operation owner changed before publication")
             await update.commit()
-            self.publish(source_updated=True)
             committed = True
+            if not owns_update():
+                # The complete accepted AV revision belongs to its current
+                # owner now. Do not roll it back or publish an old operation
+                # after a cutover during asynchronous worker finalization.
+                update = None
+                return False
+            self.publish(source_updated=True, method="LOCAL_VIDEO_INTENT")
             self.prepared_owners.clear()
             if update.on_committed is not None:
                 update.on_committed(self.source_dialog())
             update = None
             return True
         finally:
-            if not committed:
+            if not committed and owns_operation():
                 authorization.apply(compensating=True)
             if update is not None:
                 await async_wait_for_cleanup(asyncio.create_task(update.rollback(), name="voip-gateway-video-rollback"))
-            if allocated_here and not committed:
+            if allocated_here and not committed and self.session.control is control:
                 release_video_media_reservation(self.descriptor)
                 self.descriptor["local_video_rtp_port"] = 0
                 await self.discard_prepared_owners()

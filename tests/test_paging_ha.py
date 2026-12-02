@@ -179,7 +179,7 @@ async def test_parent_session_termination_drains_paging_children_and_both_dialog
     pending = await paging.async_announce(announce(lab, wait=False))
     await asyncio.wait_for(stream.started.wait(), 3)
     job = owner.jobs[pending["announcement_id"]]
-    barrier = lab.calls.request_termination(job.session.call_id, TerminationIntent("test_parent_ended"))
+    barrier = lab.calls.request_termination(job.session.call_id, TerminationIntent.from_external("test_parent_ended"))
     try:
         await asyncio.wait_for(asyncio.shield(barrier), 2)
         assert stream.cancelled.is_set()

@@ -204,3 +204,21 @@ def directory_uri(hass, row):
     else:
         user = row.id
     return str(SipUri(user, host, int(runtime.transport_config["sip_port"]))) if user else ""
+
+
+def application_routing_snapshot(runtime, saved_peers, saved_entries):
+    """Resolve saved declarations against the current account/Contact projection."""
+    directory = runtime.directory
+    entries = (routing_snapshot(runtime, entries=saved_entries)
+               if directory is not None and not directory.closed else list(saved_entries))
+    phone_kinds = {"sip_account", "esphome", "browser", "ha_softphone"}
+    retired = {entry.id.casefold() for entry in saved_entries
+               if entry.metadata.get("endpoint_kind") in phone_kinds
+               and runtime.endpoints.get(entry.metadata.get("endpoint_id", "")) is None}
+    entries = [entry for entry in entries if entry.id.casefold() not in retired
+               and (entry.metadata.get("endpoint_kind") not in phone_kinds
+                    or runtime.endpoints.get(entry.metadata.get("endpoint_id", "")) is not None)]
+    # Physical peers are discovery inputs, not a Contact cache. Their current
+    # routes and capabilities now come from the registrar overlay above.
+    peers = [peer for peer in saved_peers if peer.endpoint_kind not in phone_kinds]
+    return peers, entries

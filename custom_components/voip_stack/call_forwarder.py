@@ -1,6 +1,8 @@
 """Admit a forward against the current PBX owners, then hand the session one task."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 import logging
@@ -9,9 +11,9 @@ from dataclasses import replace
 
 from homeassistant.exceptions import ServiceValidationError
 
-from .call_projection import stage_bridge_presentation
+from .call_activity import CallActivityKind
 from .call_state import CallPrecondition, validate_call_snapshot
-from .collected_forward_policy import validate_collected_route
+from .routing_selection import DestinationSelection
 from .endpoint_lifecycle import call_registry as _call_registry
 from .endpoint_lifecycle import create_runtime_task
 from .endpoint_routing import (
@@ -31,7 +33,6 @@ from .fsm import (
 from .groups import GROUP_TYPE_RING
 from .peer_snapshot import async_build_peer_snapshot as _async_build_peer_snapshot
 from .phonebook_runtime import registered_roster_entries as _registered_roster_entries
-from .ring_group import endpoint_preflight_disposition
 from .route_abort import (
     RouteAbortContext,
     RouteAbortIntent,
@@ -46,7 +47,7 @@ from .runtime_data import (
 )
 from .service_errors import service_error as _service_error
 from .trunk_policy import registry_external_call_denied
-from .browser_phone_runtime import _release_ha_softphone_claim
+from .participant_control import release_browser_participant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +58,9 @@ class _ForwardRouteFailure(Exception):
     def __init__(self, error, *, sip_status=0, terminal_reason=""):
         self.error = error
         self.sip_status = sip_status
+        from .service_errors import termination_for_service_error
+
+        self.intent = termination_for_service_error(error, reason=terminal_reason, status=sip_status)
         self.terminal_reason = terminal_reason
         super().__init__(str(error))
 
@@ -89,12 +93,13 @@ async def async_forward_existing_call(
     ringing_timeout: float | None = None,
     _ring_timeout: float | None = None,
     _queue_offer=None,
-    _collected_local_only: bool = False,
+    selection: DestinationSelection | None = None,
 ) -> asyncio.Task[TransferResult]:
     """Admit a forward and return the task owned by the existing call session."""
     request = ForwardRequest(
         call_id=str(call_id or "").strip(),
-        destination=str(destination or "").strip(),
+        selection=(selection.require_destination(destination) if selection is not None
+                   else DestinationSelection(destination)),
         on_failure=str(on_failure or "resume").strip().lower(),
         expected_state=str(expected_state or "").strip().lower(),
         expected_sequence=expected_sequence,
@@ -105,7 +110,6 @@ async def async_forward_existing_call(
         resolved_decision=_resolved_decision,
         ring_timeout=ringing_timeout if ringing_timeout is not None else _ring_timeout,
         queue_offer=_queue_offer,
-        collected_local_only=_collected_local_only,
     )
     if not request.call_id or not request.destination:
         raise _service_error(
@@ -143,9 +147,9 @@ async def async_forward_existing_call(
                     "expected_sequence": request.expected_sequence,
                     "on_failure": request.on_failure,
                     "trunk_id": request.trunk_id,
-                    "_collected_local_only": request.collected_local_only,
                     **({"ringing_timeout": request.ring_timeout} if request.ring_timeout is not None else {}),
                 },
+                selection=request.selection,
             ):
                 request = replace(
                     request,
@@ -167,12 +171,14 @@ async def async_forward_existing_call(
             getattr(failure.error, "translation_key", "") or "transport_unreachable"
         )
         sip_status = failure.sip_status
+        detail = failure.intent.detail
         if request.on_failure != "resume":
             await async_abort_route(
                 RouteAbortContext(
                     runtime.hass, registry, session_id, consume_source=True
                 ),
-                RouteAbortIntent(reason, request.on_failure, sip_status=sip_status),
+                RouteAbortIntent(failure.intent.reason, request.on_failure, sip_status=sip_status,
+                                 detail=failure.intent.detail),
             )
 
         async def completed():
@@ -181,6 +187,7 @@ async def async_forward_existing_call(
                 request.destination,
                 reason,
                 sip_status=sip_status,
+                detail=detail,
             )
 
         return create_runtime_task(runtime.hass, completed())
@@ -269,21 +276,8 @@ class _ForwardAdmission:
             )
 
     def current_application(self):
-        return next(
-            (
-                value
-                for kind in (
-                    "parking",
-                    "automation",
-                    "queue",
-                    "queue_admission",
-                    "assist_application",
-                )
-                if (value := self.registry.resource_for(self.request.call_id, kind))
-                is not None
-            ),
-            None,
-        )
+        session = self.registry.get_session(self.request.call_id)
+        return session.control.application if session is not None else None
 
     async def capture_source(self, context):
         registry = self.registry
@@ -347,7 +341,7 @@ class _ForwardAdmission:
                     hass, peers, _registered_roster_entries(hass)
                 )
                 decision = self.request.resolved_decision or route_resolver.route(destination, roster_entries)
-                validate_collected_route(hass, decision, local_only=self.request.collected_local_only)
+                decision = self.request.selection.admit(hass, decision)
                 self.check_external_route(decision)
                 target = self.runtime.route_resolver.logical_endpoint(
                     decision.target or destination,
@@ -370,7 +364,7 @@ class _ForwardAdmission:
 
                             await EndpointTerminationHandler(hass).terminate_reason(
                                 call_id,
-                                "busy",
+                                TerminalReason.BUSY,
                                 TerminationInitiator.ROUTING,
                             )
                         return None, self.submitted_result(
@@ -424,23 +418,11 @@ class _ForwardAdmission:
                 }
             ):
                 current = registry.get_session(call_id)
-                if (
-                    current is not None
-                    and current.owner == "ha_softphone"
-                    and current.metadata.get("source_endpoint_id")
-                ):
-                    from .local_softphone_runtime import PendingLocalSource
-
-                    local_source = PendingLocalSource(
-                        hass,
-                        None,
-                        self.runtime.local_ip,
-                        int(self.runtime.config["sip_port"]),
-                        call_id=call_id,
-                    )
-                    registry.own_resource(
-                        call_id, f"browser_source:{call_id}", local_source, None
-                    )
+                local_source = (current.control.pending_browser_source(hass,
+                    self.runtime.local_ip, int(self.runtime.config["sip_port"]))
+                    if current is not None else None)
+                if local_source is not None:
+                    registry.own_resource(call_id, f"browser_source:{call_id}", local_source, None)
                     invite = local_source.invite
                     registry.set_pending_invite(call_id, invite)
             if invite is None:
@@ -457,6 +439,7 @@ class _ForwardAdmission:
             native_destination=native_destination,
             native_caller=native_caller,
             owned_sip_source=owned_sip_source,
+            frame_connection=registry.resource_for(call_id, "browser_connection"),
         )
         return source, None
 
@@ -537,13 +520,9 @@ class _ForwardAdmission:
                 "call_changed_during_operation",
                 call_id=call_id,
             )
-        if self.request.collected_local_only:
-            validate_collected_route(
-                hass,
-                resolver.route(self.request.destination, _roster_from_peers(
-                    hass, peers, _registered_roster_entries(hass))),
-                local_only=True,
-            )
+        self.request.selection.check(hass, lambda:
+            resolver.route(self.request.destination, _roster_from_peers(
+                hass, peers, _registered_roster_entries(hass))))
         if previous is not None and not previous.done():
             previous.cancel()
             await asyncio.gather(previous, return_exceptions=True)
@@ -603,7 +582,7 @@ class _ForwardAdmission:
             raise _service_error(
                 f"call_id {call_id} is no longer active", "call_inactive", call_id=call_id,
             )
-        owner, revision, generation = session.owner, session.revision, session.generation
+        control, revision, generation = session.control, session.revision, session.generation
         forward = artifacts.task_for(call_id, "forward")
         mailbox_id = plan.decision.entry.metadata["mailbox_endpoint_id"]
 
@@ -619,7 +598,7 @@ class _ForwardAdmission:
         # it releases its endpoint claim; its CANCEL must not delay voicemail.
         await get_archive(hass)
         if (self.registry.get_session(call_id) is not session or not session.live
-                or session.owner != owner or session.revision != revision
+                or session.control is not control or session.revision != revision
                 or session.generation != generation
                 or artifacts.task_for(call_id, "forward") is not forward):
             raise _service_error(
@@ -644,9 +623,7 @@ class _ForwardAdmission:
         )
         selected_destination = _route_preflight(lambda: self.request.resolved_decision
             or route_resolver.route(destination, roster_entries))
-        validate_collected_route(
-            hass, selected_destination, local_only=self.request.collected_local_only,
-        )
+        selected_destination = self.request.selection.admit(hass, selected_destination)
 
         def resolve_destination(target, selected=None):
             from .inbound_routing.targets import resolve_phone_target, validate_target_endpoint
@@ -676,19 +653,14 @@ class _ForwardAdmission:
             self.validate_pickup()
         rejected_queues = set()
         while decision.action is RouteAction.QUEUE and decision.entry is not None:
-            from .call_queues import QueueExit, get_queue_manager
+            from .call_queues import get_queue_manager
 
             queues = get_queue_manager(hass)
             if queues is None:
                 break
             queue_id = decision.entry.metadata["queue_id"]
-            if (
-                application is not None
-                and application.owner == "queue"
-                and application.ticket.queue_id == queue_id
-            ):
-                break
-            rejection = queues.admission_rejection(queue_id)
+            rejection = (application.queue_admission(queues, queue_id)
+                if application is not None else queues.admission_rejection(queue_id))
             if rejection is None:
                 break
             if queue_id in rejected_queues or len(rejected_queues) >= 8 - (context.route_hops if context else 0):
@@ -711,15 +683,8 @@ class _ForwardAdmission:
             decision = _route_preflight(
                 lambda: resolve_destination(destination)
             )
-            if (
-                application is not None
-                and application.owner == "queue"
-                and application.ticket.exit is not None
-            ):
-                departure = application.ticket.exit
-                application.ticket.exit = QueueExit(
-                    departure.cause, departure.disposition, destination
-                )
+            if application is not None:
+                application.record_queue_continuation(destination)
         self.check_external_route(decision)
         from .account_dialing import account_call_plan, account_dial_decision
 
@@ -826,6 +791,7 @@ class _ForwardAdmission:
             ring_timeout=ring_timeout,
             ring_policy=group_policy,
             on_failure=self.request.on_failure,
+            selection=decision.selection or self.request.selection,
         )
 
     def resolve_receiver(self, plan, source, session):
@@ -910,70 +876,58 @@ class _ForwardAdmission:
                     call_id=call_id,
                 )
             session.metadata["automation_resume_ha"] = ha_claimed
-            route_already_claimed = bool(
-                session.state == CallState.CONNECTING.value
-                and session.owner == "router"
-                and session.callee == destination
-            )
-            if not route_already_claimed:
-                claimed = self.registry.transition(
-                    call_id,
-                    state=CallState.IN_CALL.value
-                    if source.application and source.application.answered
-                    else CallState.CONNECTING.value,
-                    owner="router",
-                    callee=destination,
-                    route_kind=plan.account.route_kind
-                    if plan.account
-                    else plan.decision.action.value,
-                    expected_revision=session.revision,
-                    expected_owner=session.owner,
-                    automation_resume_ha=ha_claimed,
-                    **(
-                        {"outbound_trunk_id": decision.trunk_id}
-                        if getattr(decision, "trunk_id", "")
-                        else {}
-                    ),
-                    **(
-                        {
-                            "dest_endpoint_id": account_plan.endpoint_id,
-                            "target_endpoint_id": account_plan.endpoint_id,
-                        }
-                        if account_plan
-                        else {
-                            "dest_endpoint_id": str(
-                                (decision.entry.metadata if decision.entry else {}).get(
-                                    "endpoint_id"
-                                )
-                                or ""
-                            ),
-                            "target_endpoint_id": str(
-                                (decision.entry.metadata if decision.entry else {}).get(
-                                    "endpoint_id"
-                                )
-                                or ""
-                            ),
-                        }
-                        if local_source is not None
-                        else {}
-                    ),
-                )
-                if claimed is None:
-                    raise _service_error(
-                        f"call_id {call_id} changed while forwarding ownership was claimed",
-                        "call_changed_during_operation",
-                        call_id=call_id,
+            if session.live:
+                with self.registry.state_operation():
+                    claimed = self.registry.transition(
+                        call_id,
+                        state=CallState.IN_CALL.value
+                        if source.application and source.application.answered
+                        else CallState.CONNECTING.value,
+                        owner="router",
+                        callee=destination,
+                        route_kind=plan.account.route_kind
+                        if plan.account
+                        else plan.decision.action.value,
+                        expected_revision=session.revision,
+                        expected_control=session.control,
+                        automation_resume_ha=ha_claimed,
+                        **(
+                            {"outbound_trunk_id": decision.trunk_id}
+                            if getattr(decision, "trunk_id", "")
+                            else {}
+                        ),
+                        **(
+                            {
+                                "dest_endpoint_id": account_plan.endpoint_id,
+                                "target_endpoint_id": account_plan.endpoint_id,
+                            }
+                            if account_plan
+                            else {
+                                "dest_endpoint_id": str(
+                                    (decision.entry.metadata if decision.entry else {}).get(
+                                        "endpoint_id"
+                                    )
+                                    or ""
+                                ),
+                                "target_endpoint_id": str(
+                                    (decision.entry.metadata if decision.entry else {}).get(
+                                        "endpoint_id"
+                                    )
+                                    or ""
+                                ),
+                            }
+                            if local_source is not None
+                            else {}
+                        ),
                     )
-                stage_bridge_presentation(
-                    claimed,
-                    peer_name=destination,
-                    direction="outgoing" if local_source is not None else "incoming",
-                    route_source="automation",
-                    event_type="forwarding",
-                    last_sip_event="ROUTE_FORWARD",
-                )
-        else:
-            route_already_claimed = False
+                    if claimed is None:
+                        raise _service_error(
+                            f"call_id {call_id} changed while forwarding ownership was claimed",
+                            "call_changed_during_operation",
+                            call_id=call_id,
+                        )
+                    claimed.control.admit_route()
+                    claimed.record_activity(CallActivityKind.FORWARDING, destination=claimed.callee, source='automation')
 
     async def retire_receiver(self, source, plan, receiver_id):
         if source.owned_sip_source is not None:
@@ -985,9 +939,10 @@ class _ForwardAdmission:
         if local_source is not None:
             local_source.pause()
         elif source.application is None and not source.native_caller and receiver_id:
-            _release_ha_softphone_claim(
+            release_browser_participant(
                 self.runtime.hass,
-                self.request.call_id,
+                source.session,
+                cause=TerminalReason.FORWARDED,
                 destination=plan.destination,
                 endpoint_id=receiver_id,
             )
@@ -1010,8 +965,8 @@ class _ForwardAdmission:
                 await source.native_destination.resume()
             else:
                 await self.registry.terminate_call_wait(
-                    self.request.call_id, reason="forward_cancelled"
-                )
+                    self.request.call_id, reason=TerminalReason.CANCELLED
+                , detail='forward_cancelled')
 
     def abort_context(
         self,
@@ -1026,32 +981,9 @@ class _ForwardAdmission:
         local_source = source.local
 
         def resume_browser():
-            from .account_runtime import account_has_ha_binding
-            from .endpoint_registry import EndpointBusyError
-
-            endpoint = (
-                browser_phone(self.runtime.hass, source.receiver_endpoint_id)
-                if source.receiver_endpoint_id else None
-            )
-            if endpoint is None or (
-                not endpoint.kind.is_softphone
-                and not account_has_ha_binding(self.runtime.hass, endpoint.endpoint_id)
-            ) or endpoint_preflight_disposition(
-                endpoint, call_id=self.request.call_id, browser=True,
-            ) is not None:
-                return False
-            try:
-                self.runtime.defer_invite_to_softphone(
-                    source.invite,
-                    route_kind=original_route_kind,
-                    endpoint_id=endpoint.endpoint_id,
-                    endpoint_device_id=receiver_device_id,
-                    callee=original_callee,
-                    last_sip_event="ROUTE_RESUME",
-                )
-            except EndpointBusyError:
-                return False
-            return True
+            from .browser_source_control import resume_browser_offer
+            return resume_browser_offer(self.runtime, source.invite, source.receiver_endpoint_id,
+                callee=original_callee, route_kind=original_route_kind, device_id=receiver_device_id)
 
         forward_abort = RouteAbortContext(
             self.runtime.hass,
@@ -1061,6 +993,9 @@ class _ForwardAdmission:
             resume_callee=original_callee,
             resume_route_kind=original_route_kind,
             transition_resume=source.session is not None,
+            resume_control=source.control,
+            route_control=source.session.control if source.session is not None else None,
+            retained_frame_connection=source.frame_connection,
             resume_owner=application.owner
             if application
             else ("router" if local_source.outgoing else "local_bridge")
@@ -1121,9 +1056,9 @@ class _ForwardAdmission:
                     "expected_sequence": request.expected_sequence,
                     "on_failure": request.on_failure,
                     "trunk_id": request.trunk_id,
-                    "_collected_local_only": request.collected_local_only,
                     **({"ringing_timeout": request.ring_timeout} if request.ring_timeout is not None else {}),
                 },
+                selection=request.selection,
             )
             return self.submitted_result("started")
         self.validate_request(context)
@@ -1166,6 +1101,7 @@ class _ForwardAdmission:
             source = replace(
                 source,
                 session=session,
+                control=session.control if session is not None else None,
                 receiver_endpoint_id=receiver.endpoint_id
                 if receiver is not None
                 else "",
@@ -1183,7 +1119,8 @@ class _ForwardAdmission:
                 source.application is None
                 and not request.initial_deposit
                 and (
-                    bool(session is not None and session.owner == "ha_softphone")
+                    bool(session is not None and source.receiver_endpoint_id in session.endpoint_claims
+                        and session.browser_participant(source.receiver_endpoint_id) is not None)
                     or self.registry.resource_for(call_id, "preanswered") is not None
                     or bool(
                         session is not None

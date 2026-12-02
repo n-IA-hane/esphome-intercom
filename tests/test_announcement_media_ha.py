@@ -1,4 +1,7 @@
 """Real HA media resolution, FFmpeg decoding and SIP/RTP announcement delivery."""
+
+from tests.terminal_test_inputs import legacy_intent_for
+
 import asyncio
 from contextlib import aclosing
 import io
@@ -204,7 +207,7 @@ async def test_incoming_automation_uses_same_file_path(application, media_file):
                 received.extend(converted)
         assert received == media_file[1]
     finally:
-        await registry.terminate_call_wait(app.session.call_id, reason='test_done')
+        await registry.terminate_call_wait(app.session.call_id, intent=legacy_intent_for(registry.terminate_call_wait, 'test_done'))
     assert released
 
 

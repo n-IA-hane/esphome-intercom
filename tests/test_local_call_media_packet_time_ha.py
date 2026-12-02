@@ -1,5 +1,8 @@
 """Local application media normalizes valid wire packet times before resampling."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import hashlib
 import json
@@ -104,7 +107,7 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
     finally:
         unsubscribe()
         await media.stop()
-        await lab.calls.terminate_call_wait(contract.call_id, reason="test_finished")
+        await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_finished"))
         peer.close()
         assert reservation.released and not lab.runtime.rtp_port_pool.get("used")
 
@@ -155,7 +158,7 @@ async def test_local_media_reframes_pcma_once_without_stranding_pipeline_samples
     finally:
         unsubscribe()
         await media.stop()
-        await lab.calls.terminate_call_wait(contract.call_id, reason="test_finished")
+        await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_finished"))
         assert reservation.released and media._consumer_task.done()
     counters = dict(media.audio_leg.counters)
     media.audio_leg.receive_rtp(struct.pack("!BBHII", 0x80, 120, 100, 0, 999) + wire[:160], ("192.0.2.2", 40001))
@@ -202,5 +205,5 @@ async def test_standard_8khz_pcma_keeps_fixed_resampling_quantum_and_assist_16kh
     finally:
         detach()
         await media.stop()
-        await lab.calls.terminate_call_wait(contract.call_id, reason="test_finished")
+        await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_finished"))
         assert reservation.released

@@ -47,6 +47,7 @@ def softphone_commands(monkeypatch):
         "call_scope": {
             "call_belongs_to_endpoint": Mock(return_value=True),
             "endpoint_call_ids": Mock(return_value=[]),
+            "live_browser_sessions": Mock(return_value=()),
             "pending_routes": Mock(return_value={}),
             "single_pending_route_call_id": Mock(return_value=""),
         },
@@ -56,25 +57,6 @@ def softphone_commands(monkeypatch):
             "EndpointTerminationHandler": lambda _hass: SimpleNamespace(
                 terminate=AsyncMock(return_value=True)
             )
-        },
-        "endpoint_session": {
-            "SipTerminationDisposition": SimpleNamespace(
-                BYE="bye",
-                FINAL_RESPONSE="final_response",
-            ),
-            "TerminationInitiator": SimpleNamespace(LOCAL_USER="local_user"),
-            "TerminationIntent": type(
-                "TerminationIntent",
-                (),
-                {
-                    name: classmethod(
-                        lambda cls, reason, *_args, **values: SimpleNamespace(
-                            reason=reason, **values
-                        )
-                    )
-                    for name in ("bye", "final_response")
-                },
-            ),
         },
         "esphome_actions": {
             "async_call_action": AsyncMock(),
@@ -86,13 +68,6 @@ def softphone_commands(monkeypatch):
             "async_require_phone_service_control": AsyncMock(),
             "browser_endpoint_name": Mock(return_value="Casa"),
             "service_browser_endpoint": Mock(return_value=("default", None)),
-        },
-        "fsm": {
-            "TerminalReason": SimpleNamespace(
-                BUSY=SimpleNamespace(value="busy"),
-                CANCELLED=SimpleNamespace(value="cancelled"),
-                DECLINED=SimpleNamespace(value="declined"),
-            )
         },
         "media_ports": {"release_media_reservation": Mock()},
         "local_softphone_bridge": {

@@ -297,9 +297,11 @@ async def test_default_browser_call_response_does_not_require_an_open_card(
     originate.assert_awaited_once()
 
 
+@pytest.mark.parametrize("admitted", [True, False], ids=["current-participant", "metadata-only"])
 async def test_transfer_service_returns_the_refer_subscription_result(
     hass: HomeAssistant,
     monkeypatch: pytest.MonkeyPatch,
+    admitted: bool,
 ) -> None:
     _prepare_integration_dependencies(hass)
     assert await async_setup_component(hass, DOMAIN, {})
@@ -337,12 +339,17 @@ async def test_transfer_service_returns_the_refer_subscription_result(
     monkeypatch.setattr(phones, "resolve_source", resolve_source)
     registry = SipEndpointRuntime()
     registry.activate()
+    registry.bind_endpoint_registry(endpoints)
     runtime = VoipStackRuntime({}, {}, {}, endpoints, phones, sip=registry)
     entry.runtime_data = runtime
     assert call_registry(hass) is registry
     session = registry.upsert(
         "active-call", state="in_call", owner="bridge", endpoint_id="phone-endpoint"
     )
+    if admitted:
+        registry.claim_endpoint(session.call_id, "phone-endpoint", role="source")
+        registry.observe_leg(session.call_id, "native-source", role="caller",
+            endpoint_id="phone-endpoint", state="in_call")
     terminate = AsyncMock()
     monkeypatch.setattr(endpoint_termination, "EndpointTerminationHandler",
                         lambda _hass: SimpleNamespace(terminate_reason=terminate))
@@ -352,6 +359,15 @@ async def test_transfer_service_returns_the_refer_subscription_result(
     monkeypatch.setattr(call_transfer, "async_transfer_call", transfer)
 
     try:
+        if not admitted:
+            with pytest.raises(ServiceValidationError, match="selected phone does not own"):
+                await hass.services.async_call(DOMAIN, "transfer", {
+                    "device_id": "phone-device", "call_id": "active-call", "destination": "427",
+                }, blocking=True, return_response=True)
+            transfer.assert_not_awaited()
+            terminate.assert_not_awaited()
+            assert registry.get_session(session.call_id) is session and session.live
+            return
         response = await hass.services.async_call(
             DOMAIN,
             "transfer",

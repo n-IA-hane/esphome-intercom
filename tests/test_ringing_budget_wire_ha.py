@@ -44,7 +44,7 @@ async def test_unlimited_setting_retains_ringing_until_user_hangs_up(browser_lab
     assert session.live and session.state == 'remote_ringing'
     assert lab.calls.resource_for(session.call_id, 'deadline:phone_policy') is None
     assert not any(request.method == 'CANCEL' for request in lab.phones[0].requests)
-    await lab.calls.request_termination(session.call_id, TerminationIntent('local_hangup'))
+    await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('local_hangup'))
     assert any(request.method == 'CANCEL' for request in lab.phones[0].requests)
 
 
@@ -64,7 +64,7 @@ async def test_inherited_account_no_answer_routes_the_same_browser_caller(browse
     # the old dialog. Observe CANCEL at the peer within the existing bound.
     await wait_until(lambda: any(request.method == 'CANCEL' for request in lab.phones[0].requests))
     assert any(request.method == 'CANCEL' for request in lab.phones[0].requests)
-    await lab.calls.request_termination(session.call_id, TerminationIntent('test_done'))
+    await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
 
 
 @pytest.mark.parametrize('override', [0, 0.12])
@@ -83,7 +83,7 @@ async def test_public_forward_override_reaches_sip_destination(browser_lab, over
         assert not any(request.method == 'CANCEL' for request in lab.phones[1].requests)
         lab.phones[1].answer()
         assert (await asyncio.wait_for(task, 3)).status == 'connected'
-        await lab.calls.request_termination(session.call_id, TerminationIntent('test_done'))
+        await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
     else:
         result = await asyncio.wait_for(task, 3)
         assert result.reason == 'no_answer'
@@ -120,7 +120,7 @@ async def test_automation_call_inherits_global_or_honors_explicit_override(lab, 
             assert not task.done() and session.live
             phone.answer()
             result = await asyncio.wait_for(task, 3)
-            await lab.calls.request_termination(result['call_id'], TerminationIntent('test_done'))
+            await lab.calls.request_termination(result['call_id'], TerminationIntent.from_external('test_done'))
         else:
             with pytest.raises(ServiceValidationError):
                 await asyncio.wait_for(task, 3)

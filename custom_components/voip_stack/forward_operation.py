@@ -6,7 +6,6 @@ import asyncio
 import logging
 from dataclasses import replace
 
-from .call_projection import publish_bridge_projection
 from .config import (
     trunk_config as _get_trunk_config,
 )
@@ -36,7 +35,7 @@ from .inbound_answer import (
 )
 from .media_reservation import release_video_media_reservation
 from .outbound_dial import async_dial_outbound_leg
-from .dial_fork import DialCandidate, DialForkController, terminal_reason
+from .dial_fork import DialCandidate, DialForkController
 from .outbound_bridge_commit import (
     BridgeCommitData,
     BridgeCommitPolicy,
@@ -47,6 +46,7 @@ from .phone_endpoint import EndpointAvailability
 from .route_abort import (
     RouteAbortContext,
     RouteAbortIntent,
+    RouteFailure,
     async_abort_route,
 )
 from .router import RouteAction
@@ -66,19 +66,9 @@ _LOGGER = logging.getLogger(f"{__package__}.call_forwarder")
 def validate_resolved_pickup(registry, call_id, endpoint_id, expected=None):
     """Resolve the same live directed or parked pickup claim at admission and handoff."""
     from .call_pickup import PickupClaim
-    from .parking import ParkingCall
-
-    parked = registry.resource_for(call_id, "parking")
-    directed = registry.resource_for(call_id, "pickup")
-    claim = (
-        directed
-        if isinstance(directed, PickupClaim)
-        else parked.parked.claim
-        if isinstance(parked, ParkingCall)
-        else None
-    )
+    claim = registry.resource_for(call_id, "pickup")
     if (
-        claim is None
+        not isinstance(claim, PickupClaim)
         or (expected is not None and claim is not expected)
         or not claim.authorizes_browser_answer(
             registry.get_session(call_id), endpoint_id
@@ -162,34 +152,21 @@ class ForwardOperation:
 
     def local_answer_authorized(self, endpoint_id):
         from .call_pickup import PickupClaim
-        from .parking import ParkingCall
 
         directed = self.registry.resource_for(self.source.call_id, "pickup")
         if isinstance(directed, PickupClaim) and directed.authorizes_browser_answer(
             self.source.session, endpoint_id
         ):
             return True
-        parked = (
-            self.source.application.parked.claim
-            if isinstance(self.source.application, ParkingCall)
-            else None
-        )
-        return parked is not None and parked.authorizes_browser_answer(
-            self.source.session, endpoint_id
-        )
+        application = self.source.application
+        return application is not None and application.authorizes_browser_answer(
+            self.source.session, endpoint_id)
 
     async def retire_application(self, *, pending_browser=False):
         application = self.source.application
         if application is None:
             return
-        if application.owner == "parking":
-            claim = application.parked.claim
-            if pending_browser and claim is not None and claim.current:
-                return
-        await application.close("forwarded")
-        self.registry.release_resource(
-            self.source.call_id, application.resource_name, value=application
-        )
+        await application.retire_for_route(pending_browser=pending_browser)
 
     async def cleanup_failed_route(self, reason: str) -> None:
         # A terminal source can cancel this route while close_leg finishes.
@@ -202,27 +179,45 @@ class ForwardOperation:
         registry = self.registry
         session = self.source.session
         call_id = self.source.call_id
+        token = session.token if session is not None else None
+        controls = ((self.abort.route_control, self.abort.resume_control) if self.abort is not None
+            else (self.source.control,))
+        destination = next((leg for leg in session.legs.values()
+            if self.client is not None and leg.dialog is self.client), None) if session is not None else None
+        destination_id = destination.leg_id if destination is not None else self.destination_call_id
+
+        def current():
+            return (session is not None and session.live and session.owns(token)
+                and registry.get_session(token.call_id, generation=token.generation) is session
+                and any(session.control is control for control in controls))
+
         if self.prepared_media is not None:
             await self.prepared_media.rollback()
-            if self.prepared_media.committed and self.parked_media is not None:
+            if current() and self.prepared_media.committed and self.parked_media is not None:
                 await self.parked_media.stop()
         attached_client = False
-        if self.destination_call_id:
-            leg = session.legs.get(self.destination_call_id) if session is not None else None
-            owns_client = bool(leg is not None and leg.dialog is self.client and leg.closer is not None)
-            if registry.bridge_link_for(call_id) == self.destination_call_id:
-                registry.forget_bridge_link(call_id)
+        if (destination is not None and current()
+                and session.legs.get(destination_id) is destination):
+            owns_client = destination.closer is not None
             closed_leg = await registry.close_leg(
                 call_id,
-                self.destination_call_id,
+                destination_id,
                 reason=reason,
             )
             # A projected fork leg may observe the client without owning it.
             attached_client = owns_client and closed_leg
-        if self.claimed_endpoint_id and session is not None and session.live:
-            registry.release_endpoint_claim(call_id, self.claimed_endpoint_id)
-            if session.metadata.get("dest_endpoint_id") == self.claimed_endpoint_id:
-                session.update_metadata(dest_endpoint_id="", target_endpoint_id="")
+        if current() and (not destination_id or session.legs.get(destination_id) is None):
+            with registry.state_operation():
+                if self.destination_call_id and registry.bridge_link_for(call_id) == self.destination_call_id:
+                    registry.forget_bridge_link(call_id)
+                if self.claimed_endpoint_id:
+                    registry.release_endpoint_claim(call_id, self.claimed_endpoint_id)
+                    if session.metadata.get("dest_endpoint_id") == self.claimed_endpoint_id:
+                        session.update_metadata(dest_endpoint_id="", target_endpoint_id="")
+        # A successor may retain this exact dialog and its permanent media.
+        # Only detached attempt resources remain ours to drain after rollback.
+        if self.client is not None and registry.client_leg_for(self.client) is not None:
+            return
         if self.reservation is not None and not self.borrowed_reservation:
             self.reservation.release()
         if self.outbound_leg is not None:
@@ -261,10 +256,13 @@ class ForwardOperation:
             from .browser_application_handoff import forward_application_to_browser
 
             await forward_application_to_browser(self.runtime, registry, session, self.invite,
-                endpoint, None, timeout=self.plan.ring_timeout, owned_source=self.owned_sip_source)
+                endpoint, None, timeout=self.plan.ring_timeout, owned_source=self.owned_sip_source,
+                selection=self.plan.selection)
             return TransferResult("connected", destination)
-        if local_source is not None and local_source.outgoing and local_source.established:
-            await local_source.forward_to_browser(self.runtime, endpoint, timeout=self.plan.ring_timeout)
+        if (local_source is not None and local_source.outgoing and local_source.established
+                and not local_source.committed):
+            await local_source.forward_to_browser(self.runtime, endpoint, timeout=self.plan.ring_timeout,
+                selection=self.plan.selection)
             return TransferResult("connected", destination)
         if (
             application is not None
@@ -280,6 +278,7 @@ class ForwardOperation:
                 endpoint,
                 application,
                 timeout=self.plan.ring_timeout,
+                selection=self.plan.selection,
                 accepted_decision=(self.plan.decision.entry.metadata.get("accepted_browser_answer")
                     if self.local_answer_authorized(endpoint.endpoint_id)
                     and self.plan.decision.entry is not None else None),
@@ -290,7 +289,7 @@ class ForwardOperation:
         ):
             if application is not None:
                 await application.release_media_for_forward()
-            local_source.redirect_browser(endpoint.endpoint_id)
+            local_source.redirect_browser(endpoint.endpoint_id, selection=self.plan.selection)
             await self.retire_application(pending_browser=True)
             return TransferResult("ringing", destination)
         session_id = registry.resolve_session_id(call_id)
@@ -334,6 +333,7 @@ class ForwardOperation:
                 callee=endpoint.name,
                 sip_uri=self.plan.decision.sip_uri,
                 last_sip_event="ROUTE_FORWARD",
+                selection=self.plan.selection,
             )
             await self.retire_application(pending_browser=True)
         except Exception:
@@ -376,6 +376,7 @@ class ForwardOperation:
                 slot=decision.entry.metadata["parking_slot"],
                 parker=self.source.receiver_endpoint_id,
                 previous=application,
+                selection=self.plan.selection,
             )
             if self.owned_sip_source is not None:
                 await next_application.answer()
@@ -418,38 +419,18 @@ class ForwardOperation:
                 else CallState.RINGING.value,
                 callee=decision.entry.display_name,
                 route_kind="automation",
-                expected_owner=current.owner,
+                expected_control=current.control,
                 expected_revision=current.revision,
             )
             if claimed is None:
                 raise RuntimeError("Automation route ownership changed")
-            if application is None or application.owner != "automation":
-                next_application = attach_automation_application(
-                    hass,
-                    current,
-                    invite,
-                    decision.entry,
-                    local_ip,
-                    local_source=local_source,
-                    previous=application,
-                )
+            next_application = (await application.reenter_route(decision, invite, local_ip)
+                if application is not None else None)
+            if next_application is None:
+                next_application = attach_automation_application(hass, current, invite,
+                    decision.entry, local_ip, local_source=local_source, previous=application)
                 if application is not None:
-                    await application.close("forwarded")
-                    name = (
-                        "assist_application"
-                        if application.owner == "assist"
-                        else application.owner
-                    )
-                    registry.release_resource(
-                        call_id, f"{name}:{call_id}", value=application
-                    )
-            else:
-                # Transfer the existing media/application resource rather
-                # than binding a second receiver to its RTP port.
-                application.cancel_deadline()
-                application.contact = decision.entry
-                application.controller = ""
-                next_application = application
+                    await application.retire_for_route()
             if self.owned_sip_source is not None:
                 await next_application.answer()
             queue_automation_request(next_application)
@@ -457,22 +438,15 @@ class ForwardOperation:
 
         if decision.action in {RouteAction.QUEUE, RouteAction.PAGING}:
             from .paging import start_paging_application
-            from .queue_call import start_queue_application, transfer_queue_application
+            from .queue_call import start_queue_application
 
             if decision.entry is None:
                 raise RuntimeError("The application destination disappeared")
-            if (
-                application is not None
-                and application.owner == "queue"
-                and decision.action is RouteAction.QUEUE
-            ):
-                await transfer_queue_application(
-                    hass, session, invite, decision.entry, local_ip, application
-                )
-                await self.retire_application()
-                return TransferResult("connected", self.plan.destination)
-            if application is not None and application.owner == decision.action.value:
-                raise RuntimeError("A call cannot re-enter the same application")
+            if application is not None:
+                next_application = await application.reenter_route(decision, invite, local_ip)
+                if next_application is not None:
+                    await self.retire_application()
+                    return TransferResult("connected", self.plan.destination)
             factory = (
                 start_queue_application
                 if decision.action is RouteAction.QUEUE
@@ -490,15 +464,7 @@ class ForwardOperation:
             if self.owned_sip_source is not None:
                 await next_application.answer()
             if application is not None:
-                await application.close("forwarded")
-                name = (
-                    "assist_application"
-                    if application.owner == "assist"
-                    else application.owner
-                )
-                registry.release_resource(
-                    call_id, f"{name}:{call_id}", value=application
-                )
+                await application.retire_for_route()
             return
 
     async def _route_assist(self):
@@ -509,27 +475,22 @@ class ForwardOperation:
         application = self.source.application
         local_source = self.source.local
         invite = self.invite
-        if application is not None and application.owner == "parking":
-            await application.stop_music()
+        if application is not None:
+            await application.before_route()
         current = registry.sessions.get(registry.resolve_session_id(call_id))
-        if current is not None:
-            claimed_assist = registry.transition(
-                call_id,
-                state=CallState.IN_CALL.value
-                if application and application.answered
-                else CallState.CONNECTING.value,
-                owner="assist",
-                callee=destination,
-                expected_revision=current.revision,
-                expected_owner=current.owner,
-            )
-            if claimed_assist is None:
-                raise RuntimeError("Assist route ownership changed")
+        if (current is not self.source.session or current is None or not current.live
+                or (self.abort.route_control is not None
+                    and current.control is not self.abort.route_control)):
+            raise RuntimeError("Assist route ownership changed")
+        # Assist acquires control in the same commit as its accepted media.
+        # Keeping the admitted route authority until then makes a failed
+        # preparation eligible for the original call's guarded rollback.
+        admitted_control = current.control
         assist_invite = invite
         existing_media = None
 
-        async def complete(reason):
-            registry.request_termination(call_id, TerminationIntent(reason),
+        async def complete(intent: TerminationIntent):
+            registry.request_termination(call_id, intent,
                 generation=self.source.session.generation)
 
         from .media_connections import connect_existing_application, prepare_local_application
@@ -551,6 +512,7 @@ class ForwardOperation:
                     else "trunk" if self.preanswered is not None else "sip",
                 called_extension=str((decision.entry.extension if decision.entry is not None else "")
                     or destination),
+                control=admitted_control,
                 release_reservation_on_failure=self.preanswered is None,
                 **({"existing_media": existing_media} if existing_media is not None else {}),
                 **({"prepared_connection": prepared_connection}
@@ -573,7 +535,7 @@ class ForwardOperation:
                 callee=destination, route_kind=decision.action.value,
                 response_already_sent=response_already_sent)
             if not answer_result.committed:
-                raise RuntimeError(answer_result.reason)
+                raise RouteFailure(answer_result.terminal_reason, detail=answer_result.reason)
         if application is not None:
             await application.release_media_for_forward()
         await self.retire_application()
@@ -697,16 +659,10 @@ class ForwardOperation:
             self.client,
             role="callee",
             state=CallState.CALLING.value,
+            endpoint_id=self.claimed_endpoint_id,
             trunk_id=selected_trunk_id if bridge_to_trunk else "",
+            selection=self.plan.selection,
         )
-        if self.claimed_endpoint_id:
-            registry.observe_leg(
-                call_id,
-                self.destination_call_id,
-                role="callee",
-                endpoint_id=self.claimed_endpoint_id,
-                generation=session.generation,
-            )
         if session is not None and bridge_to_trunk:
             session.update_metadata(outbound_trunk_id=selected_trunk_id)
         self.outbound_leg = direct_winner
@@ -743,10 +699,6 @@ class ForwardOperation:
                 caller=self.invite.caller, callee=destination)
             if ringing_session is not None:
                 ringing_session.metadata["bridge_dest_call_id"] = self.destination_call_id
-                publish_bridge_projection(self.runtime.hass, ringing_session,
-                    peer_name=destination,
-                    direction="outgoing" if self.source.local is not None else "incoming",
-                    route_source="automation", last_sip_event="SIP_RESPONSE")
 
         async def dial():
             nonlocal attempt_outcome
@@ -770,14 +722,14 @@ class ForwardOperation:
                 and self.registry.sip_client_for(self.destination_call_id) is self.client)
         if self.artifacts.trunk_closed:
             self.artifacts.trunk_closed = False
-            raise RuntimeError(TerminalReason.CANCELLED.value)
+            raise RouteFailure(TerminalReason.CANCELLED)
         if not result.outcome.answered:
             # A single destination keeps its attempt reason (notably
             # no_answer, used by phone fallback). Fork cancellation after an
             # answer still owns the outcome and must never become in_call.
             outcome = attempt_outcome if attempt_outcome is not None and not attempt_outcome.answered else result.outcome
-            raise RuntimeError(outcome.reason or terminal_reason(
-                outcome.disposition, TerminalReason.TRANSPORT_UNREACHABLE.value))
+            raise RouteFailure(outcome.terminal_reason or TerminalReason.PROTOCOL_ERROR,
+                               detail=outcome.detail)
         return "in_call"
 
     async def _prepare_destination_media(self, direct_winner):
@@ -806,7 +758,6 @@ class ForwardOperation:
         application = self.source.application
         local_source = self.source.local
         invite = self.invite
-        bridge_uri = direct_winner.uri
         response_already_sent = source_dialog_is_answered(self.preanswered)
         committed = await async_commit_outbound_bridge(
             self.runtime.hass,
@@ -859,26 +810,12 @@ class ForwardOperation:
             ),
         )
         if committed is None:
-            raise RuntimeError(TerminalReason.CANCELLED.value)
+            raise RouteFailure(TerminalReason.CANCELLED)
         if self.parked_media is not None:
             await application.release_media_for_forward()
         await self.retire_application()
         if local_source is not None:
             local_source.connected(destination, decision.action.value)
-        if session is not None:
-            publish_bridge_projection(
-                self.runtime.hass,
-                session,
-                peer_name=destination,
-                direction="outgoing" if local_source is not None else "incoming",
-                route_source="automation",
-                answered_by=destination,
-                sip_status_code=200,
-                last_sip_event="SIP_RESPONSE",
-                route_kind=decision.action.value,
-                sip_uri=str(bridge_uri),
-                **committed.media_projection,
-            )
 
     async def forward_sip(self):
         winner, source_id = self.prepare_sip_target()
@@ -941,10 +878,10 @@ class ForwardOperation:
         except asyncio.CancelledError:
             await self.cleanup_failed_route(TerminalReason.CANCELLED.value)
             if self.source.local is not None and not self.source.local.committed and session.live:
-                if await async_abort_route(self.abort, RouteAbortIntent(TerminalReason.CANCELLED.value, "resume")):
+                if await async_abort_route(self.abort, RouteAbortIntent(TerminalReason.CANCELLED, "resume")):
                     return TransferResult("failed_resumed", destination, "cancelled")
             if self.owned_sip_source is not None and not self.owned_sip_source.adopted and session.live:
-                if await async_abort_route(self.abort, RouteAbortIntent(TerminalReason.CANCELLED.value, "resume")):
+                if await async_abort_route(self.abort, RouteAbortIntent(TerminalReason.CANCELLED, "resume")):
                     return TransferResult("failed_resumed", destination, "cancelled")
             resumable_media = self.parked_media or (
                 application.media if application is not None else None
@@ -958,15 +895,19 @@ class ForwardOperation:
             ):
                 if await async_abort_route(
                     self.abort,
-                    RouteAbortIntent(TerminalReason.CANCELLED.value, "resume"),
+                    RouteAbortIntent(TerminalReason.CANCELLED, "resume"),
                 ):
                     return TransferResult("failed_resumed", destination, "cancelled")
             raise
         except Exception as err:  # noqa: BLE001 - convert route failures to policy.
             _LOGGER.debug("Forward attempt failed call_id=%s destination=%s",
                           self.source.call_id, destination, exc_info=True)
-            reason = (TerminalReason.NO_ANSWER.value if isinstance(err, TimeoutError) else
-                      str(err).strip() or TerminalReason.TRANSPORT_UNREACHABLE.value)
+            reason = (TerminalReason.NO_ANSWER if isinstance(err, TimeoutError) else
+                      err.reason if isinstance(err, RouteFailure) else
+                      TerminalReason.PROTOCOL_ERROR if str(err).strip()
+                      else TerminalReason.TRANSPORT_UNREACHABLE)
+            failure_detail = (err.detail if isinstance(err, RouteFailure) else
+                              "" if isinstance(err, TimeoutError) else str(err).strip())
             failure_sip_status = self.failure_sip_status or (
                 self.client.last_sip_status_code
                 if self.client is not None and 300 <= self.client.last_sip_status_code <= 699 else 0)
@@ -1008,7 +949,7 @@ class ForwardOperation:
             await self.cleanup_failed_route(reason)
             if session is None or not session.live:
                 return TransferResult("ended", destination, reason,
-                    sip_status=failure_sip_status)
+                    sip_status=failure_sip_status, detail=failure_detail)
             if self.plan.decision.action is RouteAction.GROUP and self.plan.decision.entry is not None:
                 fallback = str(self.plan.decision.entry.metadata.get("fallback_destination") or "")
                 if fallback:
@@ -1016,7 +957,8 @@ class ForwardOperation:
                     continuation = dispatch_route_fallback(self.runtime.hass, session, fallback,
                         on_failure=self.plan.on_failure)
                     if continuation:
-                        return TransferResult("rerouted", fallback, reason, continuation=continuation)
+                        return TransferResult("rerouted", fallback, reason, continuation=continuation,
+                            sip_status=failure_sip_status, detail=failure_detail)
             if failure_destination is not None:
                 from .phone_policy_runtime import dispatch_phone_failure
 
@@ -1033,22 +975,22 @@ class ForwardOperation:
                                     for resource in session.resources))
 
                     async def restore_source():
-                        if not source_owned() or session.owner != "router":
+                        if not source_owned() or session.control is not self.abort.route_control:
                             return False
                         try:
                             if retained_media.closed.is_set() or not await async_abort_route(
-                                self.abort, RouteAbortIntent(reason, "resume")
+                                self.abort, RouteAbortIntent(reason, "resume", detail=failure_detail)
                             ):
                                 raise RuntimeError("The retained application could not be restored")
-                            if not source_owned() or session.owner != application.owner:
+                            if not source_owned() or session.control.application is not application:
                                 return False
                             if retained_media.closed.is_set():
                                 raise RuntimeError("The retained application media ended during restore")
                             return True
                         except BaseException:
-                            if source_owned() and session.owner in {"router", application.owner}:
+                            if source_owned() and (session.control is self.abort.route_control or session.control.application is application):
                                 self.registry.request_termination(session.call_id,
-                                    TerminationIntent("route_failed"), generation=source_token.generation)
+                                    TerminationIntent(TerminalReason.ROUTE_FAILED), generation=source_token.generation)
                             raise
 
                 continuation = dispatch_phone_failure(
@@ -1059,7 +1001,8 @@ class ForwardOperation:
                     # The same session owns the next route. Return without an
                     # await so finally releases this attempt's forward claim
                     # before the new route task starts.
-                    return TransferResult("rerouted", destination, reason, continuation=continuation)
+                    return TransferResult("rerouted", destination, reason, continuation=continuation,
+                        sip_status=failure_sip_status, detail=failure_detail)
             resumed = await async_abort_route(
                 self.abort,
                 RouteAbortIntent(
@@ -1072,6 +1015,7 @@ class ForwardOperation:
                     else self.plan.on_failure,
                     sip_status=sip_status,
                     sip_reason=sip_reason if sip_status else "",
+                    detail=failure_detail,
                 ),
             )
             trace_call(
@@ -1087,7 +1031,7 @@ class ForwardOperation:
             )
             return TransferResult(
                 "failed_resumed" if resumed else "ended", destination, reason,
-                sip_status=failure_sip_status,
+                sip_status=failure_sip_status, detail=failure_detail,
             )
         finally:
             self.artifacts.forward_claim = False

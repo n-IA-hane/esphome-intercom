@@ -143,7 +143,7 @@ async def test_failed_sip_contact_leaves_shared_card_answerable(
         (tmp_path / "result.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for session in tuple(lab.calls.sessions.values()):
             barrier = lab.calls.request_termination(
-                session.call_id, TerminationIntent("test_done")
+                session.call_id, TerminationIntent.from_external("test_done")
             )
             if barrier is not None:
                 await barrier

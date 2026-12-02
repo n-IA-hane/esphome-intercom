@@ -465,7 +465,7 @@ async def test_public_card_dial_parking_slot_preserves_new_video_and_PCM(
         for session in tuple(lab.calls.sessions.values()):
             if session.live:
                 await lab.calls.request_termination(
-                    session.call_id, TerminationIntent("test_cleanup")
+                    session.call_id, TerminationIntent.from_external("test_cleanup")
                 )
         for browser in browsers:
             browser.force_close()

@@ -66,6 +66,7 @@ AUTOMATION_EVENT_TYPES = [
     "missed",
     "failed",
     "state_changed",
+    "application_occurrence",
 ]
 
 
@@ -212,6 +213,11 @@ def _matches_value(actual, wanted, mode, upper=""):
 
 def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
     """Match the event snapshot rather than mutable Event Entity attributes."""
+    if (hass is not None and payload.get("route_kind") == "automation"
+            and automation_event_type(payload) in {"ringing", "automation_requested"}):
+        from .automation_contact_device import automation_request_is_admitted
+        if not automation_request_is_admitted(hass, payload):
+            return False
     if any(options.get(key) for key in ("destination_device", "destination_entity")):
         if hass is None:
             return False
@@ -282,11 +288,10 @@ def route_window_snapshot(invite, decision=None, *, trunk_invite=False, default_
     entry = getattr(decision, "entry", None)
     target = str(getattr(decision, "target", "") or default_destination or invite.target)
     routing_target = str(getattr(invite, "routing_target", "") or invite.target)
-    metadata = getattr(entry, 'metadata', {}) or {}
     source = str(getattr(invite, 'identified_source_endpoint_id', '')
                  or getattr(invite, 'source_account_username', '') or '')
-    destination = str(metadata.get('endpoint_id') or '') if metadata.get('endpoint_kind') in {
-        'sip_account', 'browser', 'esphome'} else ''
+    from .phone_directory import directory_account_id
+    destination = directory_account_id(entry)
     return {**identity_fields(invite),
         "source_account_username": source, "dest_account_username": destination,
         "source_extension": str(getattr(invite, 'source_extension', '') or ''),

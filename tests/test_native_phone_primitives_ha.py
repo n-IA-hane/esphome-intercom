@@ -1,5 +1,8 @@
 """Native phone selection, entity lifetime and action translations."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from datetime import timedelta
 import asyncio
 import json
@@ -154,7 +157,7 @@ async def test_subentry_delete_uses_native_registry_cleanup_and_keeps_pbx_cleanu
         assert calls.get_session(session.call_id) is session and session.live
         assert lab.runtime.endpoints.require("sip:desk").active_call_id == session.call_id
         assert er.async_get(lab.hass).async_get(entity.entity_id) is None
-        await calls.terminate_call_wait(session.call_id, reason="test_done")
+        await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, "test_done"))
         await lab.hass.async_block_till_done()
         assert lab.runtime.endpoints.get("sip:desk") is None
         assert not manager.entities

@@ -344,7 +344,7 @@ async def test_forwarded_standard_sip_uses_sdp_and_preserves_direct_video(
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         for sock in sockets:
             sock.close()
@@ -612,7 +612,7 @@ async def test_registered_managed_target_negotiates_video_after_audio_only_disco
             caller.bye()
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent('test_done'))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         for transport in transports:
             transport.close()

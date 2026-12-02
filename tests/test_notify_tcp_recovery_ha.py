@@ -1,5 +1,8 @@
 """TCP subscriber ownership, flow loss, lease expiry and fresh full snapshots."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
@@ -142,7 +145,7 @@ async def test_closed_tcp_subscription_recovers_only_by_its_route_and_renews_aft
             await subscribe("initial", tag=sip.extract_tag(initial_accepted.header("To")), cseq=2, expires=0)
             retired, _ = await notification()
             assert retired.header("Subscription-State").startswith("terminated")
-        await lab.calls.terminate_call_wait(call.call_id, reason="remote_hangup")
+        await lab.calls.terminate_call_wait(call.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
         publish_bridge_projection(lab.hass, call, intent=call.termination_intent)
         idle, _ = await notification()
         assert not ElementTree.fromstring(idle.body).findall("d:dialog", NS)

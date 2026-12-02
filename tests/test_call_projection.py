@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from custom_components.voip_stack import call_projection, endpoint_lifecycle, browser_phone_runtime
-from custom_components.voip_stack.endpoint_session import TerminationIntent
+from custom_components.voip_stack.endpoint_session import TerminationIntent, TerminationInitiator
 from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
 
 
@@ -30,15 +30,13 @@ async def test_publisher_delivers_one_described_forward_after_phone_projection(h
     monkeypatch.setattr(browser_phone_runtime, "_set_ha_softphone_call_state", phone_sink)
     publisher = call_projection.CallStatePublisher(hass, registry)
     registry.adopt_component("state_publisher", publisher, closer=publisher.close)
-    session = registry.upsert("described", state="connecting", owner="router", caller="Caller", callee="Target A",
-                              route_kind="direct", source_endpoint_id="card")
-    registry.claim_endpoint(session.call_id, "card", role="caller")
-    session.update_metadata(bridge_presentation={
-        "operation": session.event_context.sequence,
-        "context": (session.owner, session.state, session.callee, session.route_kind),
-        "details": {"peer_name": "Target A", "direction": "outgoing", "route_source": "automation",
-                    "event_type": "forwarding", "last_sip_event": "ROUTE_FORWARD"},
-    })
+    with registry.state_operation():
+        session = registry.upsert("described", state="connecting", owner="router", caller="Caller", callee="Target A",
+                                  route_kind="direct", source_endpoint_id="card")
+        registry.claim_endpoint(session.call_id, "card", role="caller")
+        from custom_components.voip_stack.call_activity import CallActivityKind
+        session.record_activity(CallActivityKind.FORWARDING,
+                                destination="Target A", source="automation")
     try:
         await asyncio.sleep(0)
         assert phone_sink.call_count == 1
@@ -58,7 +56,7 @@ async def test_publisher_delivers_one_described_forward_after_phone_projection(h
         assert phone_sink.call_args.kwargs["peer_name"] == "Target B"
     finally:
         await publisher.close()
-        await registry.request_termination(session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
 
 
 def _runtime(monkeypatch):
@@ -103,7 +101,7 @@ async def test_media_route_keeps_pbx_diagnostics_without_device_commands(monkeyp
     call_projection.publish_media_route(object(), "source-call", "direct")
     await asyncio.gather(*tuple(session.tasks))
     assert sink.await_count == 0
-    await session.terminate(TerminationIntent("local_hangup"))
+    await session.terminate(TerminationIntent.from_external("local_hangup"))
 
 
 @pytest.mark.asyncio
@@ -123,7 +121,7 @@ async def test_media_route_accepts_local_endpoint_resource_without_relay_route(m
                          lambda _reason: None)
     call_projection.publish_media_route(object(), "assist-call", "direct")
     assert session.metadata["committed_media_route"] == "ha_transcoding"
-    await session.terminate(TerminationIntent("local_hangup"))
+    await session.terminate(TerminationIntent.from_external("local_hangup"))
 
 
 @pytest.mark.asyncio
@@ -135,7 +133,7 @@ async def test_media_route_cannot_outlive_its_call_generation(monkeypatch):
     session = runtime.upsert("source-call", state="in_call", source_endpoint_id="p4")
     call_projection.publish_media_route(object(), session.call_id, "ha_transcoding")
     assert session.metadata["committed_media_route"] == "ha_transcoding"
-    await session.terminate(TerminationIntent("local_hangup"))
+    await session.terminate(TerminationIntent.from_external("local_hangup"))
     call_projection.publish_media_route(object(), session.call_id, "direct")
     assert session.metadata["committed_media_route"] == "ha_transcoding"
     sink.assert_not_awaited()
@@ -180,8 +178,8 @@ async def test_media_route_queued_notification_cannot_outlive_relay_owner(monkey
         sink.assert_not_awaited()
         assert not previous.tasks and not current.tasks
     finally:
-        await previous.terminate(TerminationIntent("test_done"))
-        await current.terminate(TerminationIntent("test_done"))
+        await previous.terminate(TerminationIntent.from_external("test_done"))
+        await current.terminate(TerminationIntent.from_external("test_done"))
         await close_relay(relay)
 
 
@@ -237,7 +235,7 @@ async def test_media_route_binding_follows_relay_handoff_and_disposes_old_owner(
         assert callable(current_callback) and current_callback is not previous_callback
         assert callable(current_processing_callback) and current_processing_callback is not previous_processing_callback
         assert current.metadata["committed_media_route"] == "direct"
-        await previous.terminate(TerminationIntent("forwarded"))
+        await previous.terminate(TerminationIntent.from_external("forwarded"))
         assert relay.on_media_route_changed is current_callback
         assert relay.on_media_processing_changed is current_processing_callback
 
@@ -293,8 +291,8 @@ async def test_media_route_binding_follows_relay_handoff_and_disposes_old_owner(
         assert current.metadata["committed_media_route"] == "direct"
         assert sink.await_count == 0
     finally:
-        await previous.terminate(TerminationIntent("test_done"))
-        await current.terminate(TerminationIntent("test_done"))
+        await previous.terminate(TerminationIntent.from_external("test_done"))
+        await current.terminate(TerminationIntent.from_external("test_done"))
         await close_relay(relay)
 
 
@@ -332,7 +330,7 @@ def test_projection_rejects_stale_generation(monkeypatch) -> None:
     sink = Mock()
     monkeypatch.setattr(browser_phone_runtime, "_set_sip_bridge_call_state", sink)
     stale = runtime.upsert("call-1", state="connecting")
-    runtime._discard_dark_session("call-1", TerminationIntent("cancelled"))
+    runtime._discard_dark_session("call-1", TerminationIntent.from_external("cancelled"))
     runtime.create_session("call-1")
 
     assert not call_projection.publish_bridge_projection(object(), stale)
@@ -357,7 +355,7 @@ async def test_terminal_projection_waits_for_cleanup_and_runtime_retirement(
     )
     session = runtime.upsert("call-1", state="in_call", caller="A", callee="B")
     session.add_resource("blocked", object(), lambda _reason: gate.wait())
-    intent = TerminationIntent("busy", public_state="busy")
+    intent = TerminationIntent.from_external("busy", public_state="busy")
 
     cleanup = session.start_termination(intent)
     await asyncio.sleep(0)
@@ -386,7 +384,7 @@ async def test_terminal_projection_rejects_superseded_generation(monkeypatch) ->
     sink = Mock()
     monkeypatch.setattr(browser_phone_runtime, "_set_sip_bridge_call_state", sink)
     session = runtime.upsert("call-1", state="in_call")
-    intent = TerminationIntent("remote_hangup")
+    intent = TerminationIntent.from_external("remote_hangup")
 
     await session.terminate(intent)
     runtime.create_session("call-1")
@@ -402,8 +400,8 @@ async def test_terminal_projection_rejects_superseded_generation(monkeypatch) ->
 def test_terminal_projection_retires_every_ring_group_phone(monkeypatch) -> None:
     phone_sink = Mock(return_value=True)
     bridge_sink = Mock(return_value=True)
-    monkeypatch.setattr(endpoint_lifecycle, "publish_phone_projection", phone_sink)
-    monkeypatch.setattr(endpoint_lifecycle, "publish_bridge_projection", bridge_sink)
+    monkeypatch.setattr(call_projection, "publish_phone_projection", phone_sink)
+    monkeypatch.setattr(call_projection, "publish_bridge_projection", bridge_sink)
     runtime = SipEndpointRuntime()
     runtime.activate()
     session = runtime.upsert(
@@ -414,7 +412,7 @@ def test_terminal_projection_retires_every_ring_group_phone(monkeypatch) -> None
         endpoint_id="casa",
         ring_endpoint_ids=("casa", "test"),
     )
-    intent = TerminationIntent("cancelled")
+    intent = TerminationIntent.from_external("cancelled")
 
     endpoint_lifecycle.project_session_termination(object(), session, intent)
 
@@ -424,10 +422,19 @@ def test_terminal_projection_retires_every_ring_group_phone(monkeypatch) -> None
 
 
 @pytest.mark.asyncio
-async def test_staged_phone_terminal_details_publish_after_cleanup(
+async def test_terminal_participant_facts_publish_after_cleanup(
     monkeypatch,
 ) -> None:
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+
     runtime = _runtime(monkeypatch)
+    endpoints = EndpointRegistry()
+    endpoints.register(PhoneEndpoint(endpoint_id="kitchen", name="Kitchen", kind="browser"))
+    runtime.bind_endpoint_registry(endpoints)
+    data = SimpleNamespace(sip=runtime, endpoints=endpoints)
+    monkeypatch.setattr(call_projection, "require_runtime_data", lambda _hass: data)
+    monkeypatch.setattr(call_projection, "runtime_data", lambda _hass: data)
     sink = Mock()
     monkeypatch.setattr(browser_phone_runtime, "_set_ha_softphone_call_state", sink)
     runtime.bind_termination_observer(
@@ -441,6 +448,7 @@ async def test_staged_phone_terminal_details_publish_after_cleanup(
         caller="Alice",
         callee="Kitchen",
     )
+    assert runtime.claim_endpoint(session.call_id, "kitchen", role="destination")
     runtime.observe_leg(
         "call-1",
         "browser:kitchen",
@@ -448,18 +456,11 @@ async def test_staged_phone_terminal_details_publish_after_cleanup(
         state="in_call",
         endpoint_id="kitchen",
     )
-    call_projection.stage_phone_termination_projection(
-        session,
-        "kitchen",
-        peer_name="Alice",
-        direction="incoming",
-        reason="remote_hangup",
-        origin="remote",
-    )
-
-    await session.terminate(TerminationIntent("remote_hangup"))
+    await session.terminate(TerminationIntent.from_external("remote_hangup", initiator=TerminationInitiator.REMOTE_PEER))
 
     assert runtime.get_session("call-1") is None
+    assert session.termination_participants == frozenset({"kitchen"})
+    assert endpoints.get("kitchen").active_call_id == ""
     assert sink.call_args.args[1] == "idle"
     assert sink.call_args.kwargs["peer_name"] == "Alice"
     assert sink.call_args.kwargs["origin"] == "remote"
@@ -470,14 +471,13 @@ def test_terminal_projection_details_cannot_mutate_terminating_session(
 ) -> None:
     runtime = _runtime(monkeypatch)
     session = runtime.upsert("call-1", state="in_call")
-    session.claim_termination(TerminationIntent("remote_hangup"))
+    session.claim_termination(TerminationIntent.from_external("remote_hangup"))
 
-    assert not call_projection.stage_phone_termination_projection(
-        session,
-        "kitchen",
-        peer_name="late callback",
-    )
-    assert "terminal_phone_projections" not in session.metadata
+    from custom_components.voip_stack.call_activity import CallActivityKind
+    with pytest.raises(RuntimeError, match="no longer current"):
+        session.record_activity(CallActivityKind.TRANSFERRED, destination="late callback")
+    assert not session.call_activities
+
 
 
 def test_live_projection_is_rejected_after_terminal_claim(monkeypatch) -> None:
@@ -485,7 +485,7 @@ def test_live_projection_is_rejected_after_terminal_claim(monkeypatch) -> None:
     sink = Mock()
     monkeypatch.setattr(browser_phone_runtime, "_set_sip_bridge_call_state", sink)
     session = runtime.upsert("call-1", state="in_call")
-    session.claim_termination(TerminationIntent("remote_hangup"))
+    session.claim_termination(TerminationIntent.from_external("remote_hangup"))
 
     assert not call_projection.publish_bridge_projection(
         object(), session, peer_name="late callback"
@@ -493,15 +493,34 @@ def test_live_projection_is_rejected_after_terminal_claim(monkeypatch) -> None:
     sink.assert_not_called()
 
 
-def test_new_phone_leg_rings_while_the_original_caller_is_answered(monkeypatch):
-    runtime = _runtime(monkeypatch)
-    sink = Mock()
-    monkeypatch.setattr(browser_phone_runtime, "_set_ha_softphone_call_state", sink)
-    session = runtime.upsert("greeting", state="in_call", owner="automation", caller="Alice", callee="Welcome")
-    assert call_projection.observe_phone_leg_projection(
-        object(), runtime, session, "reception", "ringing",
-        leg_id="browser:reception", sip_status_code=180,
-    )
-    assert session.state == "in_call"
-    assert sink.call_args.args[1] == "ringing"
-    assert sink.call_args.kwargs["call_id"] == session.call_id
+async def test_new_phone_leg_rings_while_the_original_caller_is_answered(hass, monkeypatch):
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.runtime_data import VoipStackRuntime
+
+    registry = SipEndpointRuntime()
+    registry.activate()
+    endpoints = EndpointRegistry()
+    endpoints.register(PhoneEndpoint(endpoint_id="reception", name="Reception", kind="browser"))
+    registry.bind_endpoint_registry(endpoints)
+    runtime = VoipStackRuntime(transport_config={}, assist_config={}, trunk_config={}, endpoints=endpoints,
+                              phones=None, sip=registry)
+    monkeypatch.setattr(call_projection, "require_runtime_data", lambda _hass: runtime)
+    phone_sink = Mock()
+    monkeypatch.setattr(browser_phone_runtime, "_set_ha_softphone_call_state", phone_sink)
+    monkeypatch.setattr(browser_phone_runtime, "_set_sip_bridge_call_state", Mock())
+    publisher = call_projection.CallStatePublisher(hass, registry)
+    registry.adopt_component("state_publisher", publisher, closer=publisher.close)
+    session = registry.upsert("greeting", state="in_call", owner="automation", caller="Alice", callee="Welcome")
+    try:
+        with registry.state_operation():
+            registry.claim_endpoint(session.call_id, "reception", role="destination")
+            assert registry.observe_leg(session.call_id, "browser:reception", role="ha_softphone",
+                                        endpoint_id="reception", state="ringing")
+        await asyncio.sleep(0)
+        assert session.state == "in_call"
+        assert phone_sink.call_args.args[1] == "ringing"
+        assert phone_sink.call_args.kwargs["call_id"] == session.call_id
+    finally:
+        await publisher.close()
+        await registry.request_termination(session.call_id, TerminationIntent.from_external("local_hangup"))

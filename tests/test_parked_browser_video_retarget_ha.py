@@ -201,7 +201,7 @@ async def test_failed_resume_preserves_leg_and_releases_browser_for_retry(source
                     task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         else:
-            with pytest.raises(ParkingError, match='could not accept'):
+            with pytest.raises(ParkingError, match='The selected phone did not answer the pickup'):
                 await pickup(state, picker)
     if failure in {'prepare', 'cancel', 'cancel_twice', 'cancel_cleanup'}:
         assert seen.is_set(), 'The fault must follow actual connection preparation'
@@ -259,7 +259,7 @@ async def test_superseded_browser_connection_cannot_restore_or_terminate_success
 
     with monkeypatch.context() as fault:
         fault.setattr(DirectBrowserConnection, 'prepare', supersede)
-        with pytest.raises(ParkingError, match='could not accept'):
+        with pytest.raises(ParkingError, match='The selected phone did not answer the pickup'):
             await pickup(state, picker)
     assert registry.get_session(state.call_id).live
     assert not state.client._closing and state.client.dialog is not None
@@ -293,7 +293,7 @@ async def test_failure_after_retiring_previous_application_terminates_current_ca
         raise RuntimeError('injected failure after committed application retirement')
 
     monkeypatch.setattr(type(application), 'release_media_for_forward', fail_after_retirement)
-    with pytest.raises(ParkingError, match='could not accept'):
+    with pytest.raises(ParkingError, match='The pickup conversation changed'):
         await pickup(state, picker)
     assert retired
     await wait_until(lambda: not state.lab.calls.sessions)

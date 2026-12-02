@@ -181,7 +181,7 @@ async def test_two_browser_answer_arbitrates_with_committed_voicemail(
             await current.hass.services.async_call("voip_stack", "hangup", {
                 "device_id": "device-browser", "call_id": call_id,
             }, blocking=True)
-            barrier = current.calls.request_termination(call_id, TerminationIntent("test_done"))
+            barrier = current.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
             if barrier is not None:
                 await barrier
         if browser is not None:

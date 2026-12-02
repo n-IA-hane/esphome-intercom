@@ -201,7 +201,7 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
         await asyncio.gather(*browser_tasks, return_exceptions=True)
         for active in tuple(runtime.calls.sessions.values()):
             if active.live:
-                await runtime.calls.request_termination(active.call_id, TerminationIntent("test_cleanup"))
+                await runtime.calls.request_termination(active.call_id, TerminationIntent.from_external("test_cleanup"))
             if active._termination_task is not None:
                 await asyncio.shield(active._termination_task)
         (tmp_path / "postcommit-interruption.json").write_text(json.dumps(evidence, indent=2) + "\n")

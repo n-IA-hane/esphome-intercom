@@ -1,5 +1,8 @@
 """Local source retirement settles only after the common connection flush."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 
 import pytest
@@ -12,6 +15,7 @@ from custom_components.voip_stack.media_connections import (
     DirectBrowserConnection, acquire_local_endpoint,
 )
 from custom_components.voip_stack.local_call_media import LocalCallMedia
+from custom_components.voip_stack.fsm import TerminalReason
 from custom_components.voip_stack.media_leg import MediaConnection
 from custom_components.voip_stack.roster import RosterEntry
 
@@ -114,7 +118,8 @@ async def test_local_route_flush_failure_preserves_exact_source_and_retry(
             else:
                 result = await attempt()
                 assert result.status == "failed_resumed", result
-                assert result.reason == "injected local route flush failure", result
+                assert result.reason is TerminalReason.PROTOCOL_ERROR, result
+                assert result.detail == "injected local route flush failure", result
         assert seen == [True]
         assert bridge.connection_for(call.call_id) is original_call
         assert not original_call.closed.is_set()
@@ -143,5 +148,5 @@ async def test_local_route_flush_failure_preserves_exact_source_and_retry(
         assert original_call.caller_media.lease is None
         assert original_call.callee_media.lease is None
     finally:
-        await lab.calls.terminate_call_wait(call.call_id, reason="test_done")
+        await lab.calls.terminate_call_wait(call.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         async_shutdown_local_softphone_bridge(lab.hass)

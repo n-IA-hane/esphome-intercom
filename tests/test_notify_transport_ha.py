@@ -1,5 +1,8 @@
 """A UDP subscriber observes application notifications on real UDP/TCP peers."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from .support.sip_policy import configured_registrar_policy
 
 import asyncio
@@ -171,7 +174,7 @@ async def test_udp_subscription_large_dialog_notify_uses_owned_tcp_and_keeps_tar
             document = ElementTree.fromstring(full.body)
             assert protocol == "UDP" and document.attrib["state"] == "full" and document.attrib["version"] == "0"
             assert document.find("d:dialog/d:state", NS).text == "confirmed"
-            await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
             publish_bridge_projection(lab.hass, session, intent=session.termination_intent)
             idle, protocol, _ = await next_notify()
             assert protocol == "UDP" and not ElementTree.fromstring(idle.body).findall("d:dialog", NS)
@@ -216,7 +219,7 @@ async def test_udp_subscription_large_dialog_notify_uses_owned_tcp_and_keeps_tar
         assert confirmed.header("Authorization" if challenge == 401 else "Proxy-Authorization")
         assert "SIP/2.0/TCP" in confirmed.header("Via")
         assert "transport=tcp" in confirmed.header("Contact")
-        await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
         publish_bridge_projection(lab.hass, session, intent=session.termination_intent)
         idle, idle_transport, idle_raw = await next_notify()
         assert len(idle_raw) < 1300

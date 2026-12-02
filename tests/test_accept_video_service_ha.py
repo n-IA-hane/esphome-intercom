@@ -49,7 +49,7 @@ async def test_public_browser_answer_commits_receive_video_independently_of_came
         if call_id:
             session = lab.calls.get_session(call_id)
             if session is not None:
-                await lab.calls.request_termination(call_id, TerminationIntent("test_done"))
+                await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
 
 
 @pytest.mark.parametrize("accept,send", [(False, True), (True, False), (True, True)])
@@ -152,7 +152,7 @@ async def test_public_sip_browser_answer_declares_atomic_video_choice_on_udp(lab
     finally:
         await caller.close()
         if caller.dialog_ids.call_id in lab.calls.sessions:
-            await lab.calls.request_termination(caller.dialog_ids.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(caller.dialog_ids.call_id, TerminationIntent.from_external("test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         source.close()
     assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
@@ -231,7 +231,7 @@ async def test_dashboard_camera_off_receives_casa_camera_on_after_public_answer(
             assert bridge.get_call(call_id).video_direction_for(caller.endpoint_id) == "inactive"
     finally:
         if call_id and lab.calls.get_session(call_id) is not None:
-            await lab.calls.request_termination(call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))
 
 
 async def test_stale_card_park_identity_cannot_select_the_phones_replacement_call(lab):
@@ -292,7 +292,7 @@ async def test_stale_card_park_identity_cannot_select_the_phones_replacement_cal
         assert second.owner == "local_bridge" and not lab.runtime.rtp_port_pool.get("used")
     finally:
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
     assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
 
 
@@ -302,7 +302,7 @@ async def test_camera_intent_native_dto_keeps_in_call_sequence_on_rejection(lab)
     from custom_components.voip_stack.directory_runtime import async_refresh_directory
     from custom_components.voip_stack.roster import dump_roster_json
     from custom_components.voip_stack.local_softphone_runtime import async_setup_local_softphone_bridge
-    from custom_components.voip_stack.softphone_video_intent import _publish_intent_result
+    from custom_components.voip_stack.browser_media_descriptor import record_browser_media_observation
 
     phones = [PhoneEndpoint(endpoint_id=f"browser:camera-seq-{side}", device_id=f"camera-seq-{side}",
         name=f"Camera sequence {side}", kind=EndpointKind.BROWSER,
@@ -321,14 +321,21 @@ async def test_camera_intent_native_dto_keeps_in_call_sequence_on_rejection(lab)
             "device_id": phones[1].device_id, "call_id": call_id}, blocking=True)
         before = _ha_softphone_state(lab.hass, phones[0].endpoint_id)
         assert before["state"] == "in_call" and before["sequence"] > 0
+        session = lab.calls.get_session(call_id)
+        participant = session.browser_participant(phones[0].endpoint_id)
+        control = session.control
         for accepted, reason in ((True, "sip_488"), (False, "video_rejected")):
-            _publish_intent_result(lab.hass, phones[0].endpoint_id, enabled=True,
-                accepted=accepted, direction="recvonly" if accepted else "inactive", reason=reason)
+            assert record_browser_media_observation(lab.calls, session, phones[0].endpoint_id,
+                method="LOCAL_VIDEO_INTENT", video_requested=True,
+                accepted=accepted, failure_detail=reason)
             after = _ha_softphone_state(lab.hass, phones[0].endpoint_id)
             assert after["state"] == before["state"]
             assert after["sequence"] == before["sequence"]
             assert after["revision"] == before["revision"]
             assert after["video_requested"] and after["video_failure_reason"] == reason
+            assert participant.media_observation.failure_detail == reason
+            assert participant.media_observation.revision == 1
+            assert session.control is control and session.termination_intent is None
     finally:
         if call_id:
-            await lab.calls.request_termination(call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(call_id, TerminationIntent.from_external("test_done"))

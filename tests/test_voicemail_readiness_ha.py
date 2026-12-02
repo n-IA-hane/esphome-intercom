@@ -1,5 +1,8 @@
 """Mailbox setup owns its deadline; a ready conversation has no setup limit."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -56,7 +59,7 @@ async def test_menu_readiness_budget_and_call_cleanup(lab, monkeypatch, scenario
             assert not task.done()
             playback.ready(connection)
         elif scenario == "hangup":
-            await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
         if scenario != "hangup":
             await asyncio.wait_for(asyncio.shield(task), 2)
         else:
@@ -79,5 +82,5 @@ async def test_menu_readiness_budget_and_call_cleanup(lab, monkeypatch, scenario
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         if session.live:
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         await playback.close("test_cleanup")

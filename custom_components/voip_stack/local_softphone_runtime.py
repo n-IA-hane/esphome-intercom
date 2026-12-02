@@ -1,6 +1,8 @@
 """Home Assistant adapter for browser-to-browser logical phone calls."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import logging
 import secrets
@@ -10,21 +12,12 @@ from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant, callback
 
-from .call_projection import (
-    observe_phone_leg_projection,
-    publish_phone_projection,
-    publish_phone_departure,
-    stage_phone_termination_projection,
-)
 from .core.audio_format import HA_SIP_PCM_FORMATS
 from .core.media.negotiator import browser_media_contract
 from .endpoint_lifecycle import call_registry
 from .endpoint_termination import EndpointTerminationHandler
 from .endpoint_session import TerminationInitiator, TerminationIntent
 from .local_softphone_bridge import (
-    LocalBridgeEvent,
-    LocalBridgeEventType,
-    LocalCallEndReason,
     LocalCallSnapshot,
     LocalCallState,
     LocalSoftphoneBridge,
@@ -70,6 +63,7 @@ def start_local_softphone_call(
     preserve_handoff=None,
     commit_owner=None,
     publish=None,
+    selection=None,
 ) -> LocalCallSnapshot:
     """Create one local call with HA provenance bound before its first event."""
     bridge = local_softphone_bridge(hass)
@@ -108,15 +102,15 @@ def start_local_softphone_call(
             enable_callee_video_send=enable_callee_video_send,
             callee_leg=callee_leg, ownership_sessions=ownership_sessions,
             preserve_handoff=preserve_handoff, commit_owner=prepare_owner,
-            publish=publish,
+            publish=publish, selection=selection,
         )
     except BaseException:
         if previous_session is None:
             EndpointTerminationHandler(hass).request_reason(
                 call_id,
-                "local_bridge_start_failed",
+                TerminalReason.PROTOCOL_ERROR,
                 TerminationInitiator.RUNTIME,
-            )
+             detail='local_bridge_start_failed')
         raise
 
 
@@ -130,183 +124,6 @@ def _device_id(endpoint: PhoneEndpoint | None) -> str:
 
 def _name(endpoint: PhoneEndpoint | None, fallback: str) -> str:
     return str(getattr(endpoint, "name", "") or fallback).strip()
-
-
-def _state_value(state: LocalCallState) -> str:
-    return state.value
-
-
-def _terminal_state(
-    snapshot: LocalCallSnapshot,
-    endpoint_id: str,
-) -> str:
-    if snapshot.end_reason is LocalCallEndReason.DECLINED:
-        return "declined"
-    return "idle"
-
-
-def _reason(snapshot: LocalCallSnapshot, endpoint_id: str) -> str:
-    """Return the terminal reason from one endpoint's point of view."""
-    if snapshot.end_reason is LocalCallEndReason.DECLINED:
-        return "declined"
-    if snapshot.end_reason is LocalCallEndReason.SHUTDOWN:
-        return "shutdown"
-    is_caller = endpoint_id == snapshot.caller_endpoint_id
-    ended_locally = (
-        is_caller and snapshot.end_reason is LocalCallEndReason.CALLER_HANGUP
-    ) or (not is_caller and snapshot.end_reason is LocalCallEndReason.CALLEE_HANGUP)
-    return "local_hangup" if ended_locally else "remote_hangup"
-
-
-def _origin(snapshot: LocalCallSnapshot, endpoint_id: str) -> str:
-    """Return whether a terminal transition originated at this endpoint."""
-    if snapshot.end_reason is LocalCallEndReason.SHUTDOWN:
-        return "system"
-    is_caller = endpoint_id == snapshot.caller_endpoint_id
-    if snapshot.end_reason is LocalCallEndReason.DECLINED:
-        return "remote" if is_caller else "self"
-    return "self" if _reason(snapshot, endpoint_id) == "local_hangup" else "remote"
-
-
-@callback
-def _publish_leg(
-    hass: HomeAssistant,
-    snapshot: LocalCallSnapshot,
-    endpoint_id: str,
-    *,
-    terminal: bool = False,
-    event_type: str = "",
-) -> None:
-    """Project one local bridge leg into the existing softphone contract."""
-    caller_endpoint = _endpoint(hass, snapshot.caller_endpoint_id)
-    callee_endpoint = _endpoint(hass, snapshot.callee_endpoint_id)
-    caller_name = _name(caller_endpoint, snapshot.caller_endpoint_id)
-    callee_name = _name(callee_endpoint, snapshot.callee_endpoint_id)
-    is_caller = endpoint_id == snapshot.caller_endpoint_id
-    peer_endpoint = callee_endpoint if is_caller else caller_endpoint
-    local_name = caller_name if is_caller else callee_name
-    peer_name = callee_name if is_caller else caller_name
-    state = (
-        _terminal_state(snapshot, endpoint_id)
-        if terminal
-        else _state_value(snapshot.state_for(endpoint_id))
-    )
-    video_direction = (
-        snapshot.video_direction_for(endpoint_id) if state == "in_call" else "inactive"
-    )
-    extra: dict[str, object] = {
-        "local_name": local_name,
-        "role": "caller" if is_caller else "callee",
-        "route_kind": LOCAL_ROUTE_KIND,
-        "media_transport": "websocket",
-        "source_endpoint_id": snapshot.caller_endpoint_id,
-        "dest_endpoint_id": snapshot.callee_endpoint_id,
-        "source_device_id": _device_id(caller_endpoint),
-        "dest_device_id": _device_id(callee_endpoint),
-        "target_device_id": _device_id(peer_endpoint),
-        "video_offered": bool(snapshot.video_requested),
-        "video_active": bool(state == "in_call" and video_direction != "inactive"),
-        "video_format": LOCAL_VIDEO_FORMAT if snapshot.video_enabled else "",
-        "video_send_format": LOCAL_VIDEO_FORMAT if snapshot.video_enabled else "",
-        "video_receive_format": LOCAL_VIDEO_FORMAT if snapshot.video_enabled else "",
-        "video_direction": video_direction,
-        "last_sip_event": (
-            "LOCAL_CALL_ENDED"
-            if terminal
-            else "LOCAL_ANSWER"
-            if state == "in_call"
-            else "LOCAL_INVITE"
-        ),
-    }
-    if state == "in_call":
-        extra.update(
-            {
-                "selected_tx_format": LOCAL_AUDIO_FORMAT.wire_token(),
-                "selected_rx_format": LOCAL_AUDIO_FORMAT.wire_token(),
-                "audio_mode": "full_duplex",
-                "audio_direction": "sendrecv",
-                "sip_status_code": 200,
-            }
-        )
-    elif state == "ringing":
-        extra["sip_status_code"] = 180
-    if event_type:
-        extra["event_type"] = event_type
-    if terminal:
-        terminal_reason = _reason(snapshot, endpoint_id)
-        extra.update(
-            {
-                "reason": terminal_reason,
-                "terminal_reason": terminal_reason,
-                "origin": _origin(snapshot, endpoint_id),
-            }
-        )
-    session = call_registry(hass).get_session(snapshot.call_id)
-    if session is None:
-        return
-    if terminal:
-        stage_phone_termination_projection(
-            session,
-            endpoint_id,
-            peer_name=peer_name,
-            direction="outgoing" if is_caller else "incoming",
-            **extra,
-        )
-        return
-    participant = next((leg for leg in session.legs.values()
-        if leg.endpoint_id == endpoint_id and leg.frame_transport is not None), None)
-    if participant is None:
-        return
-    publish_phone_projection(
-        hass,
-        session,
-        endpoint_id,
-        leg_id=participant.leg_id,
-        peer_name=peer_name,
-        direction="outgoing" if is_caller else "incoming",
-        **extra,
-    )
-
-
-@callback
-def _bridge_event(hass: HomeAssistant, event: LocalBridgeEvent) -> None:
-    snapshot = event.call
-    registry = call_registry(hass)
-    if event.event_type is LocalBridgeEventType.REDIRECTED:
-        session = registry.get_session(snapshot.call_id)
-        if session is None:
-            return
-        publish_phone_departure(hass, session, event.endpoint_id,
-            last_sip_event="ROUTE_FORWARD")
-    if event.event_type in {LocalBridgeEventType.STARTED, LocalBridgeEventType.REDIRECTED}:
-        _publish_leg(hass, snapshot, snapshot.caller_endpoint_id)
-        _publish_leg(hass, snapshot, snapshot.callee_endpoint_id)
-        return
-
-    if event.event_type is LocalBridgeEventType.ANSWERED:
-        _publish_leg(hass, snapshot, snapshot.caller_endpoint_id)
-        _publish_leg(hass, snapshot, snapshot.callee_endpoint_id)
-        return
-
-    if event.event_type is LocalBridgeEventType.VIDEO_UPDATED:
-        _publish_leg(hass, snapshot, snapshot.caller_endpoint_id, event_type="state_changed")
-        _publish_leg(hass, snapshot, snapshot.callee_endpoint_id, event_type="state_changed")
-        return
-
-    if event.event_type is LocalBridgeEventType.ENDED:
-        _publish_leg(
-            hass,
-            snapshot,
-            snapshot.caller_endpoint_id,
-            terminal=True,
-        )
-        _publish_leg(
-            hass,
-            snapshot,
-            snapshot.callee_endpoint_id,
-            terminal=True,
-        )
-
 
 
 @callback
@@ -323,9 +140,6 @@ def async_setup_local_softphone_bridge(
     endpoint_registry = endpoint_directory(hass)
     bridge = LocalSoftphoneBridge(endpoint_registry, call_registry=call_registry(hass))
     runtime.local_bridge = bridge
-    runtime.local_bridge_unsub = bridge.subscribe(
-        lambda event: _bridge_event(hass, event)
-    )
     return bridge
 
 
@@ -362,6 +176,7 @@ class PendingLocalSource:
         self, hass: HomeAssistant, snapshot: LocalCallSnapshot | None,
         local_ip: str, sip_port: int, *, call_id: str = "", retained_endpoint_id: str = "",
         video_peer_format=None, established_client=None, established_dialog=None, established_server=None,
+        departing_endpoint_id: str | None = None,
     ) -> None:
         from .core import sdp, sip
         from .sip_listener import SipInvite
@@ -386,7 +201,7 @@ class PendingLocalSource:
             raise RuntimeError("local call is no longer ringing")
         if self.outgoing:
             self.previous_client = established_client or self.registry.sip_client_for(call_id)
-            valid = (session.owner == "ha_softphone" and session.state in {"calling", "connecting", "remote_ringing"}
+            valid = (session.control.application is None and session.state in {"calling", "connecting", "remote_ringing"}
                      and self.previous_client is not None and self.previous_client.dialog is None)
             if established_client is not None:
                 valid = (self.established and session.live and session.state in {"in_call", "held"}
@@ -400,7 +215,7 @@ class PendingLocalSource:
             if established_server is not None:
                 from .browser_media_descriptor import browser_media_descriptor
                 descriptor = browser_media_descriptor(self.registry, call_id, retained_endpoint_id)
-                valid = (self.established and session.live and session.owner == "ha_softphone"
+                valid = (self.established and session.live and session.control.application is None
                     and session.state in {"in_call", "held"}
                     and session.metadata.get("endpoint_id") == retained_endpoint_id
                     and retained_endpoint_id in session.endpoint_claims
@@ -409,12 +224,14 @@ class PendingLocalSource:
                 if not valid:
                     raise RuntimeError("The inbound browser source has changed")
                 self.call = BrowserSourceIdentity(session.call_id, retained_endpoint_id,
-                    str(session.metadata.get("source_endpoint_id") or ""),
+                    (departing_endpoint_id if departing_endpoint_id is not None
+                     else str(session.metadata.get("source_endpoint_id") or "")),
                     str(descriptor.get("media_client_id") or ""))
             else:
                 self.call = BrowserSourceIdentity(
-                    session.call_id, str(session.metadata.get("source_endpoint_id") or ""),
-                    str(session.metadata.get("target_endpoint_id") or ""),
+                    session.call_id, retained_endpoint_id or str(session.metadata.get("source_endpoint_id") or ""),
+                    (departing_endpoint_id if departing_endpoint_id is not None
+                     else str(session.metadata.get("target_endpoint_id") or "")),
                     str(session.metadata.get("source_media_client_id") or session.metadata.get("media_client_id") or ""),
                 )
         else:
@@ -442,6 +259,7 @@ class PendingLocalSource:
             self.caller_video_receive = bool(snapshot.caller_video_receive
                 if self.call.caller_endpoint_id == snapshot.caller_endpoint_id else snapshot.video_enabled)
         self.token = session.token
+        self.original_control = session.control
         from .browser_media_descriptor import browser_media_descriptor
         self.media = browser_media_descriptor(self.registry, session.call_id, self.call.caller_endpoint_id)
         if self.outgoing and self.media is None:
@@ -455,7 +273,7 @@ class PendingLocalSource:
             "media_client_id", "source_media_client_id", "bridge_dest_call_id", "outbound_trunk_id",
         )} if self.established or self.outgoing else {}
         self.original_parties = (session.caller, session.callee) if self.established or self.outgoing else ("", "")
-        self.original_policy = session.owner, session.state, session.route_kind
+        self.original_policy = session.control, session.state, session.route_kind
         self.original_leg = (self.registry.client_leg_for(self.previous_client, call_id=session.call_id)
             if self.previous_client is not None else None)
         self.paused = False
@@ -650,7 +468,7 @@ class PendingLocalSource:
             return
         session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
         current = self.bridge.get_call(self.token.call_id)
-        if (session is None or not session.live or session.owner != "local_bridge"
+        if (session is None or not session.live
                 or session.state != "in_call" or current is None
                 or current.caller_state is not LocalCallState.IN_CALL
                 or current.callee_state is not LocalCallState.IN_CALL):
@@ -666,16 +484,6 @@ class PendingLocalSource:
         for endpoint, role in participants:
             self.registry.claim_endpoint(session.call_id, endpoint, role=role)
 
-    def _publish_retired_phone(self, session) -> None:
-        retired = self.call.callee_endpoint_id
-        if not retired:
-            return
-        outgoing = self.snapshot is not None and retired == self.snapshot.caller_endpoint_id
-        publish_phone_departure(
-            self.hass, session, retired,
-            peer_name=self.invite.caller, direction="outgoing" if outgoing else "incoming", reason="forwarded",
-            last_sip_event="ROUTE_FORWARD",
-        )
 
     def prepare_handoff(self, *, video_prepared=False):
         """Prepare logical retirement without ending a queue, lease or SIP leg."""
@@ -753,19 +561,19 @@ class PendingLocalSource:
         )
 
     def connect_browser(self, endpoint_id: str, media_owner_id: str, *, send_video: bool,
-                        accept_video: bool = True) -> None:
+                        accept_video: bool = True, selection=None) -> None:
         """Adopt a selected browser winner without replacing the caller media."""
         if not self.registry.is_generation_current(self.token.call_id, self.token.generation):
             raise RuntimeError("local source ended during forwarding")
         if self.outgoing or self.committed:
             self.redirect_browser(endpoint_id, answered_owner_id=media_owner_id,
-                send_video=send_video, accept_video=accept_video)
+                send_video=send_video, accept_video=accept_video, selection=selection)
             return
         current = self.bridge.require_call(self.token.call_id)
         if current.callee_state is not LocalCallState.RINGING:
             raise RuntimeError("local source was already answered")
         session = self.validate()
-        prepared = self.bridge.prepare_redirect(self.token.call_id, endpoint_id)
+        prepared = self.bridge.prepare_redirect(self.token.call_id, endpoint_id, selection=selection)
 
         def commit_source():
             # The winner's existing claim and participant belong to this same
@@ -776,7 +584,7 @@ class PendingLocalSource:
             self.bridge.answer(self.token.call_id, endpoint_id, media_owner_id,
                 enable_video_send=send_video, accept_video=accept_video)
             session.ensure_live(self.token)
-            if session.owner != "local_bridge" or session.metadata.get("dest_endpoint_id") != endpoint_id:
+            if self.bridge.get_call(session.call_id) is None or session.metadata.get("dest_endpoint_id") != endpoint_id:
                 raise RuntimeError("The local browser answer was not published")
             self.committed = True
 
@@ -792,7 +600,7 @@ class PendingLocalSource:
                          answered_owner_id: str | None = None, send_video: bool = False,
                          accept_video: bool = True, callee_leg=None,
                          ownership_sessions=(), commit_owner=None,
-                         publish=None) -> None:
+                         publish=None, selection=None) -> None:
         """Continue the actual browser caller through the existing local bridge."""
         if not self.committed and not self.outgoing:
             raise RuntimeError("The preceding local connection has not committed")
@@ -829,7 +637,7 @@ class PendingLocalSource:
 
         def publish_connection(connection):
             session.ensure_live(self.token)
-            if session.owner != "local_bridge" or session.metadata.get("dest_endpoint_id") != endpoint_id:
+            if self.bridge.get_call(session.call_id) is None or session.metadata.get("dest_endpoint_id") != endpoint_id:
                 raise RuntimeError("The local browser connection was not published")
             self.committed = True
             self.registry.release_resource(self.token.call_id, f"browser_source:{self.token.call_id}", value=self)
@@ -848,6 +656,7 @@ class PendingLocalSource:
                 callee_leg=callee_leg, ownership_sessions=ownership_sessions,
                 preserve_handoff=self.preserve_handoff,
                 commit_owner=commit_source, publish=publish_connection,
+                selection=selection,
             )
         except BaseException:
             self.rollback_handoff()
@@ -900,7 +709,6 @@ class PendingLocalSource:
             source_media_client_id=self.call.caller_media_owner_id,
         )
         # Publish retirement after detaching the bridge and its endpoint claims.
-        self._publish_retired_phone(session)
         departed = next((leg for leg in session.legs.values()
             if leg.endpoint_id == self.call.callee_endpoint_id
             and leg.frame_transport is not None), None)
@@ -925,14 +733,14 @@ class PendingLocalSource:
                             **({"trunk_id": trunk_id} if trunk_id else {}),
                         )
                     except Exception:
-                        self.registry.request_termination(self.token.call_id, TerminationIntent("resume_failed"),
+                        self.registry.request_termination(self.token.call_id, TerminationIntent(TerminalReason.MEDIA_ERROR, detail='resume_failed'),
                                                            generation=self.token.generation)
 
                 if session is not None and session.live:
                     session.create_task(retry_original_route(), name="browser-route-resume")
             elif self.retired:
                 self.registry.request_termination(
-                    self.token.call_id, TerminationIntent("route_failed", initiator=TerminationInitiator.ROUTING),
+                    self.token.call_id, TerminationIntent(TerminalReason.ROUTE_FAILED, initiator=TerminationInitiator.ROUTING),
                     generation=self.token.generation,
                 )
             else:
@@ -950,7 +758,7 @@ class PendingLocalSource:
                         else:
                             session.metadata[key] = value
                     self.registry.transition(self.token.call_id,
-                        owner=self.original_policy[0], state=self.original_policy[1],
+                        control=self.original_policy[0], state=self.original_policy[1],
                         caller=self.original_parties[0], callee=self.original_parties[1],
                         route_kind=self.original_policy[2], expected_generation=self.token.generation)
                     self.paused = False
@@ -973,14 +781,12 @@ class PendingLocalSource:
                     session.metadata[key] = value
             session.update_metadata(media_client_id=current.caller_media_owner_id,
                                     source_media_client_id=current.caller_media_owner_id)
-            self.registry.transition(self.token.call_id, owner="local_bridge", state="in_call",
+            self.registry.transition(self.token.call_id, control=self.original_control, state="in_call",
                 caller=self.original_parties[0], callee=self.original_parties[1], route_kind="local")
-            for endpoint in (self.call.caller_endpoint_id, self.call.callee_endpoint_id):
-                _publish_leg(self.hass, current, endpoint, event_type="state_changed")
             return
-        if session.owner != "local_bridge" or session.state != "ringing":
+        if session.control is not self.original_control or session.state != "ringing":
             self.registry.transition(
-                self.token.call_id, owner="local_bridge", state="ringing",
+                self.token.call_id, control=self.original_control, state="ringing",
                 callee=self.invite.target, route_kind="local",
             )
         if not self.paused:
@@ -990,7 +796,6 @@ class PendingLocalSource:
                 self.token.call_id, f"local:{endpoint}", role="local_phone",
                 state=self.snapshot.state_for(endpoint).value, endpoint_id=endpoint,
             )
-            _publish_leg(self.hass, self.snapshot, endpoint)
 
     def connected(self, destination: str, route_kind: str) -> None:
         session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
@@ -999,34 +804,9 @@ class PendingLocalSource:
         peer_id = str(session.metadata.get("dest_endpoint_id") or "")
         peer = _endpoint(self.hass, peer_id)
         source = _endpoint(self.hass, self.call.caller_endpoint_id)
-        media = self.registry.resource_for(self.token.call_id, "softphone_media") or {}
-        video = getattr(media.get("invite"), "video_format", None)
-        video_direction = str(media.get("video_direction") or "inactive")
-        video_fields = {
-            "video_offered": video is not None,
-            "video_active": video is not None and video_direction != "inactive",
-            "video_format": video.wire_token() if video is not None else "",
-            "video_send_format": video.wire_token() if video is not None else "",
-            "video_receive_format": video.wire_token() if video is not None else "",
-            "video_direction": video_direction,
-        } if "video_direction" in media else {}
         session.update_metadata(target_endpoint_id=peer_id, target_device_id=_device_id(peer),
                                 source_device_id=_device_id(source), dest_device_id=_device_id(peer))
-        participant = next((leg for leg in session.legs.values()
-            if leg.endpoint_id == self.call.caller_endpoint_id
-            and leg.kind.value == "browser" and leg.dialog is None and not leg.closed), None)
+        participant = session.browser_participant(self.call.caller_endpoint_id)
         if participant is None:
             raise RuntimeError("The connected browser has no canonical participant")
-        observe_phone_leg_projection(
-            self.hass, self.registry, session, self.call.caller_endpoint_id, "in_call",
-            leg_id=participant.leg_id,
-            peer_name=destination, direction="outgoing", media_transport="rtp",
-            target_device_id=_device_id(peer),
-            selected_tx_format=self.invite.recv_format.audio_format.wire_token(),
-            selected_rx_format=self.invite.send_format.audio_format.wire_token(),
-            selected_tx_rtp_format=self.invite.recv_format.wire_token(),
-            selected_rx_rtp_format=self.invite.send_format.wire_token(),
-            audio_mode="full_duplex", route_kind=route_kind,
-            **video_fields,
-            sip_status_code=200, last_sip_event="ROUTE_FORWARD",
-        )
+        self.registry.observe_leg(session.call_id, participant.leg_id, role='ha_softphone', endpoint_id=self.call.caller_endpoint_id, state='in_call', generation=session.generation)

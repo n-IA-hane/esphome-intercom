@@ -89,13 +89,12 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertNotIn("frontend", body.lower())
 
     def test_inbound_bridge_completion_does_not_mutate_ha_softphone(self) -> None:
-        bridge_path = _function_body(
-            INBOUND_BRIDGE.read_text(),
-            "route_sip_bridge",
-        )
-        self.assertIn("publish_bridge_projection(", bridge_path)
-        self.assertNotIn("_set_ha_softphone_call_state(", bridge_path)
-        self.assertNotIn("publish_phone_projection(", bridge_path)
+        bridge_path = _function_body(INBOUND_BRIDGE.read_text(), "route_sip_bridge")
+        self.assertIn("async_commit_outbound_bridge(", bridge_path)
+        self.assertIn("registry.register_bridge(", bridge_path)
+        for forbidden in ("_set_ha_softphone_call_state(", "publish_phone_projection(",
+                          "publish_bridge_projection(", "_ha_softphone_store("):
+            self.assertNotIn(forbidden, bridge_path)
 
     def test_ha_softphone_busy_excludes_bridge_runtime_maps(self) -> None:
         ws = (
@@ -303,15 +302,16 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         audio_ws = (
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
-        conference_audio = audio_ws.split("async def _run_conference_audio_session", 1)[
-            1
-        ]
-
-        self.assertIn(
-            "_listen_for_call_end(\n        hass, session.call_id, endpoint_id",
-            conference_audio,
-        )
-        self.assertIn("lifetime_task", conference_audio)
+        conference_audio = _nested_function(audio_ws, "_run_frame_audio_session")
+        listeners = [node for node in ast.walk(ast.parse(conference_audio))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+            and node.func.id == "_listen_for_call_end"]
+        self.assertEqual(len(listeners), 1)
+        self.assertEqual([ast.unparse(arg) for arg in listeners[0].args],
+            ["hass", "session.call_id", "endpoint_id"])
+        self.assertEqual({item.arg: ast.unparse(item.value) for item in listeners[0].keywords},
+            {"token": "session.call_token"})
+        self.assertIn("call_ended.wait()", conference_audio)
         self.assertIn("remove_call_listener()", conference_audio)
 
     def test_sip_offer_profile_delegates_capability_selection_to_the_media_engine(self) -> None:
@@ -415,7 +415,8 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn('store.get("last_terminal_call_id")', body)
         guarded = next(node for node in ast.walk(ast.parse(textwrap.dedent(body)))
             if isinstance(node, ast.If) and ast.unparse(node.test) == "store.get('call_id')")
-        self.assertIn("store['last_sip_event'] = 'rtp_media'", ast.unparse(guarded))
+        self.assertIn("store['last_media_event'] = 'rtp_media'", ast.unparse(guarded))
+        self.assertNotIn("store['last_sip_event'] =", ast.unparse(ast.parse(textwrap.dedent(body))))
 
     def test_audio_negotiation_failure_detaches_without_closing_the_call_leg(self) -> None:
         audio_ws = (
@@ -438,7 +439,7 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
         counters = _nested_function(audio_ws, "publish_counters")
-        conference_start = audio_ws.index("async def _run_conference_audio_session(")
+        conference_start = audio_ws.index("async def _run_frame_audio_session(")
         conference = audio_ws[conference_start:]
 
         self.assertNotIn("_fire_call_event", counters)
@@ -515,17 +516,17 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
                            if isinstance(node, ast.AsyncFunctionDef) and node.name == "start_ring_group_from_ha")
         ring_start = ast.get_source_segment(group_calls, group_start)
         upsert = ring_start.index("session = registry.upsert(")
-        publish = ring_start.index("publish_phone_projection(")
+        participant = ring_start.index("registry.observe_leg(")
         snapshot = ring_start.index("await self.member_roster()")
         self.assertIn("peers = await self.build_peer_snapshot(self.hass)", group_calls)
-        self.assertLess(upsert, publish)
-        self.assertLess(publish, snapshot)
+        self.assertLess(upsert, participant)
+        self.assertLess(participant, snapshot)
         self.assertIn("state=CallState.REMOTE_RINGING.value", ring_start)
         self.assertIn("session.browser_participant(endpoint_id)", ring_start)
-        self.assertIn("leg_id=origin_leg.leg_id", ring_start)
+        self.assertIn("if origin_leg is None:", ring_start)
         self.assertNotIn("registry.add_leg(", ring_start)
         self.assertNotIn("CallProjectionEvent.phone(", ring_start)
-        self.assertIn("TerminalReason.TRANSPORT_UNREACHABLE.value", ring_start)
+        self.assertIn("TerminalReason.TRANSPORT_UNREACHABLE,", ring_start)
         self.assertIn("EndpointTerminationHandler(self.hass).terminate_reason(", ring_start)
 
         orchestrator = RING_GROUP_ORCHESTRATOR.read_text()
@@ -537,74 +538,55 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("answered_owner_id=winner_media_client_id", orchestrator)
 
     def test_initial_outbound_state_precedes_final_response_watcher(self) -> None:
-        """A queued 200 OK must not be overwritten by the earlier 180 result."""
-
-        wrapper = _function_body(self.softphone_originate, "async_originate_browser_call")
-        self.assertIn("return await _async_originate_browser_call(", wrapper)
-        outbound = _function_body(
-            self.softphone_originate, "_async_run_browser_sip_call"
-        )
-        initial_result = outbound.index(
-            'if public_result == CallState.REMOTE_RINGING.value or result == "ringing":'
-        )
+        """The behavioral 180/200 ordering case also runs through real HA."""
+        outbound = _function_body(self.softphone_originate, "_async_run_browser_sip_call")
+        start = outbound.index("await async_start_outbound_dial(")
         watcher = outbound.index("await _track_outbound_sip_client(")
-        self.assertLess(initial_result, watcher)
-        self.assertIn("fast peer can place 180 and 200", outbound)
+        self.assertLess(start, watcher)
+        self.assertNotIn("observe_outbound_call_result(", outbound)
+        tracker = _function_body(self.outbound_lifecycle, "async_track_outbound_sip_client")
+        observation = tracker.index('if result == "ringing":')
+        detached = tracker.index("hass.async_create_task(_watch_sip_lifecycle(")
+        self.assertLess(observation, detached)
+        self.assertIn("observe_outbound_call_result(", tracker[observation:detached])
+        self.assertLess(tracker.index("if answer_committed and not await _complete_attempt():"), detached)
+        self.assertNotIn("publish_phone_projection(", outbound)
 
     def test_outbound_state_carries_resolved_target_device_identity(self) -> None:
-        """The card must not recover the physical peer from SIP display text."""
-
-        preparation = _function_body(
-            self.softphone_originate, "_async_prepare_browser_sip_call"
-        )
+        """Resolve identity once; the committed owner supplies every view."""
+        preparation = _function_body(self.softphone_originate, "_async_prepare_browser_sip_call")
         self.assertIn('getattr(target_endpoint, "device_id", "")', preparation)
         self.assertIn('entry_metadata.get("device_id")', preparation)
         self.assertIn("target_device_id=target_device_id", preparation)
-        outbound = _function_body(
-            self.softphone_originate, "_async_run_browser_sip_call"
-        )
-        self.assertEqual(
-            outbound.count("target_device_id=target_device_id"),
-            3,
-        )
-        self.assertGreaterEqual(outbound.count("publish_phone_projection("), 2)
-        self.assertIn("publish_phone_projection(", preparation)
-        tracker = _function_body(
-            self.outbound_lifecycle,
-            "async_track_outbound_sip_client",
-        )
-        self.assertIn(
-            'target_device_id: str = ""',
-            self.outbound_lifecycle,
-        )
-        self.assertGreaterEqual(
-            tracker.count("target_device_id=target_device_id"),
-            2,
-        )
+        tracker = _function_body(self.outbound_lifecycle, "async_track_outbound_sip_client")
+        self.assertIn("target_device_id=target_device_id", tracker)
+        renderer = (SOFTPHONE_ORIGINATE.parent / "call_presentation.py").read_text()
+        self.assertIn('"target_device_id"', renderer)
+        for body in (preparation, tracker):
+            self.assertNotIn("publish_phone_projection(", body)
 
     def test_final_200_commits_registry_before_publishing_in_call(self) -> None:
-        tracker = _function_body(
-            self.outbound_lifecycle,
-            "async_track_outbound_sip_client",
-        )
-        watcher = tracker.split("async def _watch_sip_lifecycle()", 1)[1]
-        accepted = watcher.split(
-            "if public_final == CallState.IN_CALL.value and client.dialog is not None:",
-            1,
+        tracker = _function_body(self.outbound_lifecycle, "async_track_outbound_sip_client")
+        completion = _nested_function(self.outbound_lifecycle, "_complete_attempt")
+        watcher = _nested_function(self.outbound_lifecycle, "_watch_sip_lifecycle")
+        accepted = completion.split(
+            "if public_final == CallState.IN_CALL.value and client.dialog is not None:", 1
         )[1].split("elif public_final", 1)[0]
-        self.assertIn(
-            "registry.sip_client_for(client.dialog_ids.call_id) is not client",
-            watcher,
-        )
+        self.assertIn("current_session = current_dialog_owner()", watcher)
+        self.assertIn("if current_session is None:", watcher)
+        self.assertIn("registry.client_leg_for(client) is not client_leg", tracker)
+        self.assertIn("client_leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}", tracker)
         self.assertIn("observe_outbound_call_result(", accepted)
-        self.assertIn("registry.add_leg(", accepted)
-        self.assertIn("publish_phone_projection(", accepted)
-        self.assertNotIn("CallProjectionEvent.phone(", accepted)
-        self.assertLess(
-            accepted.index("registry.add_leg("),
-            accepted.index("publish_phone_projection("),
-        )
+        self.assertLess(accepted.index("await prepared_media.commit()"),
+                        accepted.index("observe_outbound_call_result("))
+        self.assertLess(accepted.index("if current_dialog_owner() is not current_session:"),
+                        accepted.index("observe_outbound_call_result("))
+        self.assertIn("registry.observe_leg(current_session.call_id, client_leg.leg_id,", accepted)
+        self.assertIn("role=client_leg.role", accepted)
+        self.assertNotIn("registry.add_leg(", accepted)
         self.assertIn("state=CallState.IN_CALL.value", accepted)
+        self.assertNotIn("publish_phone_projection(", accepted)
+        self.assertNotIn("CallProjectionEvent.phone(", accepted)
 
     def test_outbound_call_claims_source_and_physical_destination_atomically(
         self,
@@ -679,11 +661,11 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
             media_update,
         )
         self.assertNotIn("previous_video_direction", media_update)
-        self.assertIn('"video_active": bool(', media_update)
         self.assertIn("media_endpoint_id = str(", media_update)
-        self.assertIn("_ha_softphone_store(hass, media_endpoint_id)", media_update)
-        self.assertIn("endpoint_id=media_endpoint_id", media_update)
-        self.assertNotIn("_ha_softphone_store(hass)", media_update)
+        self.assertIn("record_browser_media_observation(registry, session, media_endpoint_id", media_update)
+        self.assertIn("on_committed=_published_softphone_update", media_update)
+        self.assertNotIn("_ha_softphone_store(", media_update)
+        self.assertNotIn("_fire_call_event(", media_update)
 
     def test_browser_video_send_is_independent_from_receive_transcoding(self) -> None:
         video_ws = VIDEO_WS.read_text()
@@ -699,19 +681,13 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertNotIn("requires_transcoding", video_ws)
 
     def test_direct_calls_publish_remote_connected_identity(self) -> None:
-        answer = _function_body(self.softphone_answer, "async_answer_browser_call")
-        self.assertIn("connected_party=invite.caller", answer)
-        self.assertIn("answered_by=invite.caller", answer)
-
-        outbound = _function_body(
-            self.outbound_lifecycle,
-            "async_track_outbound_sip_client",
-        )
-        self.assertIn("connected_party = counterpart_display(", outbound)
-        self.assertIn('getattr(client, "connected_party", ""), fallback=target', outbound)
-        self.assertIn("display_name=connected_display_name(client)", outbound)
-        self.assertIn("peer_name=connected_party", outbound)
-        self.assertIn("connected_party=connected_party", outbound)
+        """Identity formatting belongs to the single presentation adapter."""
+        renderer = (SOFTPHONE_ORIGINATE.parent / "call_presentation.py").read_text()
+        self.assertIn("counterpart_display(", renderer)
+        self.assertIn('"connected_party"', renderer)
+        self.assertIn('"connected_display_name"', renderer)
+        for source in (self.softphone_answer, self.outbound_lifecycle):
+            self.assertNotIn("publish_phone_projection(", source)
 
     def test_inbound_answer_preserves_logical_phone_as_callee(self) -> None:
         answer = _function_body(self.softphone_answer, "async_answer_browser_call")
@@ -721,13 +697,16 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         )
         self.assertIn("resolved_callee = str(", answer)
         self.assertIn("callee=resolved_callee", answer)
-        self.assertIn("dialed_target=invite.target", answer)
+        self.assertNotIn("dialed_target=invite.target", answer)
+        self.assertIn("registry.take_pending_invite(call_id)", answer)
+        # The original dialed target survives the answer; it is not rewritten
+        # from a redirected or replaced wire participant.
 
-    def test_call_membership_accepts_both_destination_metadata_spellings(self) -> None:
+    def test_call_membership_cannot_be_granted_by_historical_metadata(self) -> None:
         body = _function_body(self.call_scope, "call_endpoint_ids")
-        self.assertIn('"source_endpoint_id"', body)
-        self.assertIn('"dest_endpoint_id"', body)
-        self.assertIn('"target_endpoint_id"', body)
+        tree = ast.parse(textwrap.dedent(body))
+        self.assertFalse(any(isinstance(node, ast.Attribute) and node.attr == "metadata"
+            for node in ast.walk(tree)), "Membership must come from the current participant claims")
 
     def test_phone_services_accept_only_the_device_selector(self) -> None:
         services = SERVICES.read_text()
@@ -858,7 +837,10 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         self.assertIn("commit_audio_session_update(", outbound)
         self.assertIn("await prepare_video_session_update(", outbound)
         self.assertIn("video_update.commit()", outbound)
-        self.assertIn('"video_active": bool(', outbound)
+        self.assertIn("record_browser_media_observation(registry, session, endpoint_id", outbound)
+        self.assertIn("media_strategy_is_current(client, _prepare_softphone_media_update)", outbound)
+        self.assertNotIn("_ha_softphone_store(", outbound)
+        self.assertNotIn("_fire_call_event(", outbound)
 
     def test_ha_originated_ring_group_exposes_browser_audio_through_existing_relay(
         self,
@@ -920,11 +902,12 @@ class HaSoftphoneBackendContractTest(unittest.TestCase):
         audio_ws = (
             ROOT / "custom_components" / "voip_stack" / "audio_ws_view.py"
         ).read_text()
-        conference_audio = _function_body(audio_ws, "_run_conference_audio_session")
+        conference_audio = _function_body(audio_ws, "_run_frame_audio_session")
         self.assertNotIn("leave_ha_softphone", conference_audio)
         self.assertNotIn("registry.softphone_media.pop", conference_audio)
         self.assertNotIn("registry.terminate_call", conference_audio)
-        self.assertIn("conference_media_handoff", conference_audio)
+        self.assertIn("lease.release()", conference_audio)
+        self.assertIn("document_owner.handoff_requested.wait()", conference_audio)
 
 
 if __name__ == "__main__":

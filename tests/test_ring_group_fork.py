@@ -123,7 +123,8 @@ class RingGroupForkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fork[0].candidate_id, "browser:route-control")
         self.assertIs(outcome.disposition, _Disposition.ANSWERED)
         self.assertIs(payloads["browser:route-control"], browser_leg)
-        self.assertEqual(decision["endpoint_id"], "kitchen")
+        self.assertIs(decision, future)
+        self.assertEqual(decision.result()["endpoint_id"], "kitchen")
 
     async def test_source_cancel_remains_a_control_outcome(self) -> None:
         future = asyncio.get_running_loop().create_future()

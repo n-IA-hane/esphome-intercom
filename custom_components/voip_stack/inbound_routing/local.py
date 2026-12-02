@@ -58,7 +58,9 @@ async def _claim_source(
     state: str,
     route_kind: str,
 ) -> SipInviteResult | None:
-    if source_endpoint is None or source_endpoint.kind.is_softphone:
+    from ..endpoint_admission import native_phone
+    source_endpoint = native_phone(source_endpoint)
+    if source_endpoint is None:
         return None
     registry.upsert(
         invite.call_id,
@@ -79,7 +81,7 @@ async def _claim_source(
     except EndpointBusyError:
         await EndpointTerminationHandler(hass).terminate_reason(
             invite.call_id,
-            TerminalReason.BUSY.value,
+            TerminalReason.BUSY,
             TerminationInitiator.ROUTING,
         )
         return _busy_result()
@@ -122,7 +124,7 @@ async def route_local_assist(
         _LOGGER.warning("Assist RTP port allocation failed: %s", err)
         await EndpointTerminationHandler(runtime.hass).terminate_reason(
             invite.call_id,
-            TerminalReason.TRANSPORT_UNREACHABLE.value,
+            TerminalReason.TRANSPORT_UNREACHABLE,
             TerminationInitiator.MEDIA,
         )
         return SipInviteResult(503, "Service Unavailable", to_tag="")
@@ -141,7 +143,7 @@ async def route_local_assist(
         assist_ports.release()
         await EndpointTerminationHandler(runtime.hass).terminate_reason(
             invite.call_id,
-            TerminalReason.PROTOCOL_ERROR.value,
+            TerminalReason.PROTOCOL_ERROR,
             TerminationInitiator.INTERNAL,
         )
         return SipInviteResult(
@@ -228,13 +230,11 @@ async def route_local_group(
                 name="conference_ringing",
             )
         else:
-            terminal_reason = (
-                result.decline_reason or TerminalReason.TRANSPORT_UNREACHABLE.value
-            )
+            terminal_reason = result.terminal_reason
             await EndpointTerminationHandler(runtime.hass).terminate_reason(
                 invite.call_id,
                 terminal_reason,
-                TerminationInitiator.ROUTING,
+                TerminationInitiator.ROUTING, detail=result.terminal_detail,
             )
         return result
     if group_type == GROUP_TYPE_RING and decision.entry is not None:
@@ -261,13 +261,14 @@ async def route_local_group(
                 peers,
                 roster_entries,
                 ringing_timeout=decision.ringing_timeout,
+                selection=decision.selection,
             ),
         )
         session.own_task(task, name="ring_group")
         return SipInviteResult(180, "Ringing", to_tag="", defer_final=True)
     await EndpointTerminationHandler(runtime.hass).terminate_reason(
         invite.call_id,
-        TerminalReason.TRANSPORT_UNREACHABLE.value,
+        TerminalReason.TRANSPORT_UNREACHABLE,
         TerminationInitiator.ROUTING,
     )
     return SipInviteResult(480, "Temporarily Unavailable", to_tag="")

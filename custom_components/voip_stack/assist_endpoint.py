@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 
-from .call_projection import publish_bridge_projection
 from .assist_runtime import AssistConversation, AssistMediaSession, build_call_connected_intent
 from .local_call_media import LocalCallMedia
 from .automation_routing import canonical_call_origin
@@ -20,11 +19,12 @@ from .const import (
 )
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CallToken
-from .fsm import CallState, TerminalReason
+from .fsm import CallState
 from .pbx_routing import roster_entry_for_target
 from .router import RouteAction
 
 if TYPE_CHECKING:
+    from .call_control import CallControl
     from .media_ports import RtpPortReservation
     from .roster import RosterEntry
     from .sip_listener import SipInvite
@@ -49,6 +49,7 @@ class AssistEndpoint:
         release_reservation_on_failure: bool = True,
         existing_media: LocalCallMedia | None = None,
         prepared_connection=None,
+        control: CallControl | None = None,
     ) -> LocalCallMedia:
         """Attach an accepted SIP dialog to the configured Assist pipeline."""
 
@@ -77,13 +78,17 @@ class AssistEndpoint:
             if caller_entry is not None
             else str(invite.caller or caller_id or "Unknown").strip()
         )
-        caller_uri = str(invite.caller_uri) if invite.caller_uri is not None else ""
         destination_name = str(assist_cfg.get("name") or "Assist").strip() or "Assist"
         assist_leg_id = f"assist:{invite.call_id}"
         registry = call_registry(self.hass)
         existing_session = registry.sessions.get(
             registry.resolve_session_id(invite.call_id)
         )
+        admitted_control = control or (existing_session.control if existing_session is not None else None)
+        if admitted_control is not None:
+            admitted_control.require_current()
+            if admitted_control.session is not existing_session:
+                raise RuntimeError("The admitted Assist call changed before preparation")
         existing_metadata = (
             existing_session.metadata if existing_session is not None else {}
         )
@@ -98,14 +103,15 @@ class AssistEndpoint:
             existing_session.token if existing_session is not None else None
         )
 
-        async def complete(reason: str) -> None:
+        async def complete(intent) -> None:
             await completion_ready.wait()
             if completion_token is None:
                 return
             await self.terminate_sip_bridge(
                 self.hass,
                 invite.call_id,
-                terminal_reason=reason or TerminalReason.PROTOCOL_ERROR.value,
+                terminal_reason=intent.reason,
+                terminal_detail=intent.detail,
                 expected_generation=completion_token.generation,
             )
 
@@ -143,6 +149,8 @@ class AssistEndpoint:
 
         def publish(accepted):
             nonlocal session, completion_token
+            if admitted_control is not None:
+                admitted_control.require_current()
             if accepted is not media:
                 raise RuntimeError("The prepared Assist application changed before publication")
             session = registry.upsert(
@@ -210,23 +218,4 @@ class AssistEndpoint:
                 reservation.release()
             raise
         completion_ready.set()
-        publish_bridge_projection(
-            self.hass,
-            session,
-            peer_name=destination_name,
-            direction="outgoing" if source == "browser" else "incoming",
-            route_kind=RouteAction.ASSIST.value,
-            ingress=call_ingress,
-            origin=call_ingress,
-            selected_tx_format=invite.send_format.audio_format.wire_token(),
-            selected_rx_format=invite.recv_format.audio_format.wire_token(),
-            selected_tx_rtp_format=invite.send_format.wire_token(),
-            selected_rx_rtp_format=invite.recv_format.wire_token(),
-            audio_direction=invite.local_audio_direction,
-            audio_connection_held=invite.remote_audio_connection_held,
-            sip_status_code=200,
-            last_sip_event="ASSIST_PIPELINE",
-            caller_uri=caller_uri,
-            source=source,
-        )
         return media

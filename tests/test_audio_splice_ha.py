@@ -1,5 +1,8 @@
 """Audio handoff preserves transport addresses, RTP clocks and ownership."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 import socket
@@ -79,7 +82,7 @@ async def test_application_pickup_keeps_bound_socket_and_bidirectional_audio(app
         await relay.stop()
         assert parked_again.transport is transport and not transport.is_closing()
         assert parked_again.rtp_source.ssrc == source_ssrc and not released
-        await registry.terminate_call_wait(app.session.call_id, reason="test_complete")
+        await registry.terminate_call_wait(app.session.call_id, intent=legacy_intent_for(registry.terminate_call_wait, "test_complete"))
         assert len(released) == 1 and not registry.sessions
         assert transport.is_closing()
     finally:

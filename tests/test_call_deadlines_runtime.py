@@ -1,32 +1,41 @@
 """Deadline replacement and stale guards using the real call resource owner."""
 
+from custom_components.voip_stack.fsm import TerminalReason
+
+
 import asyncio
 
 import pytest
+from homeassistant.core import callback
 
 from custom_components.voip_stack import call_deadlines as deadlines
 from custom_components.voip_stack.endpoint_session import TerminationIntent
-from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+from custom_components.voip_stack.const import CALL_EVENT
+from .test_committed_projection_ha import projection as projection
 
 pytestmark = pytest.mark.ha
 
 
 @pytest.fixture
-def deadline_call(hass, monkeypatch):
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
-    registry.activate()
+async def deadline_call(hass, projection):
+    runtime, _state_events = projection
+    registry = runtime.sip
     session = registry.upsert("call-1", state="ringing", owner="router")
-    registry.event_fields(session.call_id, "ringing")
     events = []
     fired = asyncio.Event()
 
-    def emit(_hass, payload, source):
-        events.append((payload, source))
+    @callback
+    def observe(event):
+        if event.data.get("event_type") != "ringing_timeout_requested":
+            return
+        events.append((event.data, event.data["scope"]))
         fired.set()
 
-    monkeypatch.setattr(deadlines, "call_registry", lambda _: registry)
-    monkeypatch.setattr(deadlines, "_fire_call_event", emit)
-    return registry, session, events, fired
+    unsubscribe = hass.bus.async_listen(CALL_EVENT, observe)
+    try:
+        yield registry, session, events, fired
+    finally:
+        unsubscribe()
 
 
 async def test_unchanged_call_fires_one_scoped_timeout_event(hass, deadline_call):
@@ -40,8 +49,11 @@ async def test_unchanged_call_fires_one_scoped_timeout_event(hass, deadline_call
         await fired.wait()
     assert len(events) == 1
     payload, source = events[0]
-    assert source == "sip"
+    assert source == "automation_deadline"
     assert payload["event_type"] == "ringing_timeout_requested"
+    assert payload["type"] == "ringing_timeout_requested"
+    assert payload["state"] == "ringing"
+    assert payload["generation"] == session.generation
     assert payload["armed_sequence"] == sequence
     assert not session.resources
 
@@ -81,7 +93,7 @@ async def test_call_cleanup_cancels_its_deadline(hass, deadline_call):
         "call_id": session.call_id, "phase": "ringing", "timeout": 10,
     })
     deadline = registry.resource_for(session.call_id, "deadline")
-    result = await registry.request_termination(session.call_id, TerminationIntent.bye("local_hangup"))
+    result = await registry.request_termination(session.call_id, TerminationIntent.bye(TerminalReason.LOCAL_HANGUP))
     assert result.errors == ()
     assert deadline.closed
     assert events == []

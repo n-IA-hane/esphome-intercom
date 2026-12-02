@@ -1,5 +1,8 @@
 """An inbound SIP dialog commits accepted audio independently of rejected video."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import socket
 from types import SimpleNamespace
@@ -264,7 +267,7 @@ async def test_inbound_send_video_preserves_active_audio_owner(lab, monkeypatch,
         if worker is not None:
             await asyncio.wait_for(worker, 2)
         for session in list(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
         peer_transport.close()
         for handle in (old_audio, new_audio, video):

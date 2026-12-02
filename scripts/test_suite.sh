@@ -132,6 +132,12 @@ path_mode=$(
 
 pytest_args=(tests -q --tb=short)
 ha_tests=(
+  tests/test_ring_group.py
+  tests/test_outbound_lifecycle_runtime.py
+  tests/test_forward_operation_ownership_ha.py
+  tests/test_inbound_softphone_routing.py
+  tests/test_routing_selection_admission_ha.py
+  tests/test_participant_context_ha.py
   tests/test_direct_uas_attended_browser_ha.py
   tests/test_direct_uas_attended_transfer_ha.py
   tests/test_camera_h264_direction_contract_ha.py
@@ -165,6 +171,11 @@ ha_tests=(
   tests/test_video_hold_activation_ha.py
   tests/test_direct_camera_witness_ha.py
   tests/test_preanswered_media_owner_ha.py
+  tests/test_browser_application_rollback_ha.py
+  tests/test_browser_attachment_rollback_ha.py
+  tests/test_browser_application_admission_ha.py
+  tests/test_forward_group_settlement_ha.py
+  tests/test_browser_fork_selection_ha.py
   tests/test_prepared_video_transcoder_ha.py
   tests/test_video_answer_contract_ha.py
   tests/test_browser_media_descriptors_ha.py
@@ -181,6 +192,8 @@ ha_tests=(
   tests/test_forward_default_local_call_ha.py
   tests/test_pbx_device_ha.py
   tests/test_pickup_preliminary_session_ha.py
+  tests/test_incoming_pickup_cleanup_ha.py
+  tests/test_absorbed_dtmf_commands_ha.py
   tests/test_pbx_media_diagnostics.py
   tests/test_sip_client_remote_video_nat_ha.py
   tests/test_video_transcoder_concurrency_ha.py
@@ -296,6 +309,7 @@ ha_tests=(
   tests/test_trunk_receive_budget_ha.py
   tests/test_audio_splice_ha.py
   tests/test_media_call_lifetime_ha.py
+  tests/test_retired_participant_authority_ha.py
   tests/test_pbx_defaults_ha.py
   tests/test_parking_lot_ha.py
   tests/test_source_video_updates_ha.py
@@ -351,6 +365,8 @@ ha_tests=(
   tests/test_browser_phone_owner_ha.py
   tests/test_browser_automation_contact_ha.py
   tests/test_conference_service_ha.py
+  tests/test_conference_browser_chromium_ha.py
+  tests/test_outbound_dial_paths_ha.py
   tests/test_browser_answer_noanswer_race_ha.py
   tests/test_browser_logical_availability_ha.py
   tests/test_account_consolidation_ha.py
@@ -373,6 +389,7 @@ ha_tests=(
   tests/test_shared_account_fork_ha.py
   tests/test_shared_account_browser_handoff_ha.py
   tests/test_browser_retained_refer_ha.py
+  tests/test_browser_source_parking_ha.py
   tests/test_known_sip_uri_routing_ha.py
   tests/test_shared_account_policy_ha.py
   tests/test_shared_account_projection_ha.py
@@ -426,6 +443,9 @@ ha_tests=(
   tests/test_endpoint_dialing.py
   tests/test_outbound_bridge_commit.py
   tests/test_call_projection.py
+  tests/test_committed_projection_ha.py
+  tests/test_lifecycle_event_contract_ha.py
+  tests/test_retained_browser_video_ha.py
   tests/test_route_abort.py
   tests/test_invite_router_behavior.py
   tests/test_ring_group_orchestrator_behavior.py

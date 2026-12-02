@@ -182,7 +182,8 @@ async def test_connected_identity_survives_accepted_source_revision_and_rejects_
         await close_relay(relay)
 
 
-async def test_audio_update_stays_staged_until_generation_checked(monkeypatch):
+@pytest.mark.parametrize("cutover", ["different_application_kind", "same_application_kind"])
+async def test_audio_update_stays_staged_until_generation_checked(monkeypatch, cutover):
     previous, destination = _invite(), _dialog()
     fmt = SDP.RtpPcmFormat(8, "PCMA", 8000, 1, 40)
     candidate = replace(destination, send_format=fmt, recv_format=fmt, remote_rtp_port=49000)
@@ -204,7 +205,13 @@ async def test_audio_update_stays_staged_until_generation_checked(monkeypatch):
         assert scope.relay.right_media.contract.remote_rtp_port == 49000
         assert scope.relay.left_media.contract is old_source
         stale = await scope.client.on_media_update(destination, candidate, "UPDATE")
-        scope.session.owner = "terminal"
+        captured = scope.session.control
+        if cutover == "different_application_kind":
+            scope.session.owner = "terminal"
+        else:
+            scope.session.install_application_control(SimpleNamespace(session=scope.session))
+            assert scope.session.owner == captured.name
+        assert scope.session.control is not captured
         with pytest.raises(RuntimeError, match="owner changed"):
             await stale.commit()
         await stale.rollback()

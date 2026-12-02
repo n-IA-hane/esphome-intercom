@@ -73,6 +73,15 @@ def account_fork_entry(hass, endpoint, entry, *, all_transports=False):
     })
 
 
+def account_redirect_entry(hass, endpoint, entry, client, *, trunk=False):
+    """Admit an account's received Contact redirect as a new transport offer."""
+    from .phone_endpoint import EndpointKind
+    if (trunk or endpoint is None or endpoint.kind is not EndpointKind.SIP_ACCOUNT
+            or client.last_sip_status_code != 302 or not client.last_redirect_contacts):
+        return None
+    return account_fork_entry(hass, endpoint, entry, all_transports=True)
+
+
 def account_dial_decision(hass, decision, *, all_transports=False):
     """Select the existing multi-transport fork after account policy resolution."""
     row = decision.entry

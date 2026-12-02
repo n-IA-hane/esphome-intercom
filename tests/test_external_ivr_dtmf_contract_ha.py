@@ -4,6 +4,9 @@ Both peers send SIP/RTP on their own sockets. Telephone events are constructed
 and decoded with struct, independently of the integration's DTMF implementation.
 """
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from contextlib import asynccontextmanager
 import re
@@ -243,7 +246,7 @@ async def external_call(lab, monkeypatch, caller_mode, provider_mode, *, explici
     finally:
         unsubscribe()
         if lab.calls.get_session(call_id) is not None:
-            await lab.calls.terminate_call_wait(call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         transport.close()
         audio.close()
         assert not lab.calls.sessions

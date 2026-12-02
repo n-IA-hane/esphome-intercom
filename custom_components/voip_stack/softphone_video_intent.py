@@ -1,6 +1,8 @@
 """Apply browser camera intent to the currently owned call generation."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 import logging
@@ -14,12 +16,11 @@ from .core.sip_transaction import reinvite_retry_delay
 from .core.sdp import DEFAULT_VIDEO_FORMATS, browser_video_send_supported
 from .endpoint_lifecycle import call_registry
 from .sip_bridge import acquire_leg_video
-from .media_session_updates import commit_audio_session_update, commit_video_session_update as commit_video_session_update, committed_video_format_state
+from .media_session_updates import commit_audio_session_update, commit_video_session_update as commit_video_session_update
 from .runtime_data import require_runtime_data
 from .sip_leg_control import inbound_sip_dialog
-from .call_events import fire_call_event as _fire_call_event
 from .browser_phone_data import _ha_softphone_store
-from .browser_media_descriptor import browser_media_descriptor
+from .browser_media_descriptor import browser_media_descriptor, record_browser_media_observation
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,36 +39,18 @@ def _video_formats(current: object | None = None, *, camera_send: bool = False) 
     )
 
 
-def _publish_intent_result(
+def _record_intent_result(
     hass: HomeAssistant,
+    session,
     endpoint_id: str,
     *,
     enabled: bool,
     accepted: bool,
-    direction: str,
     reason: str = "",
-    negotiated: object | None = None,
 ) -> None:
-    store = _ha_softphone_store(hass, endpoint_id)
-    if negotiated is not None:
-        store.update(committed_video_format_state(negotiated))
-    store.update(
-        {
-            "video_active": bool(accepted and direction != "inactive"),
-            "video_requested": bool(enabled),
-            "video_negotiated": bool(accepted),
-            "video_status": (
-                "degraded" if reason and accepted else "rejected" if reason
-                else "active" if accepted and direction != "inactive" else "inactive"
-            ),
-            "video_failure_reason": reason,
-            "video_direction": direction,
-            "last_sip_event": "LOCAL_VIDEO_INTENT",
-            "media_renegotiations": int(store.get("media_renegotiations") or 0)
-            + int(accepted),
-        }
-    )
-    _fire_call_event(hass, dict(store, endpoint_id=endpoint_id), "session")
+    record_browser_media_observation(call_registry(hass), session, endpoint_id,
+        method="LOCAL_VIDEO_INTENT", video_requested=enabled,
+        failure_detail=reason, accepted=accepted)
 
 
 async def _prepare_client_reinvite(client, *, port: int, formats: tuple, direction: str,
@@ -137,7 +120,7 @@ async def _compensate_intent(hass, call_id, prepared, *, owns):
         registry = call_registry(hass)
         session = registry.get_session(registry.resolve_session_id(call_id))
         if session is not None:
-            registry.request_termination(call_id, TerminationIntent("video_intent_restore_failed"),
+            registry.request_termination(call_id, TerminationIntent(TerminalReason.MEDIA_ERROR, detail='video_intent_restore_failed'),
                 generation=session.generation)
 
 
@@ -148,30 +131,32 @@ async def async_apply_send_video_intent(
 ) -> bool:
     """Apply camera intent without creating a parallel call lifecycle."""
 
-    store = _ha_softphone_store(hass, endpoint_id)
-    call_id = str(store.get("call_id") or "").strip()
     registry = call_registry(hass)
-    session = registry.get_session(call_id) if call_id else None
+    endpoint = require_runtime_data(hass).endpoints.get(endpoint_id)
+    call_id = endpoint.active_call_id if endpoint is not None else ""
+    session = registry.get_session(registry.resolve_session_id(call_id)) if call_id else None
+    participant = session.browser_participant(endpoint_id) if session is not None else None
     if (session is None or not session.live or endpoint_id not in session.endpoint_claims
-            or str(store.get("state") or "") not in _ACTIVE_STATES):
+            or participant is None or participant.state not in _ACTIVE_STATES):
         return False
+    call_id = session.call_id
     from .media_camera_authorization import request_camera_send
     authorization = request_camera_send(hass, session, endpoint_id, enabled)
     generation = session.generation
     async with session.video_intent_lock:
-        current = _ha_softphone_store(hass, endpoint_id)
         if (
             registry.get_session(call_id) is not session
             or not registry.is_generation_current(call_id, generation)
-            or str(current.get("call_id") or "") != call_id
-            or str(current.get("state") or "") not in _ACTIVE_STATES
+            or not session.live or endpoint_id not in session.endpoint_claims
+            or session.browser_participant(endpoint_id) is not participant
+            or participant.state not in _ACTIVE_STATES
         ):
             return False
         owned_source = registry.resource_for(call_id, "owned_sip_source")
         if (owned_source is not None and getattr(owned_source, "endpoint_id", None) == endpoint_id
                 and (owned_source.adopted or owned_source.successor is not None)):
             return False
-        return await _async_apply_send_video_intent(hass, endpoint_id, enabled, authorization.admitted())
+        return await _async_apply_send_video_intent(hass, session, endpoint_id, enabled, authorization.admitted())
 
 
 async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, session, client, media, authorization):
@@ -181,7 +166,8 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
     from .sip_endpoint import PreparedEndpointVideoReinvite
 
     registry = call_registry(hass)
-    call_id, generation, owner = session.call_id, session.generation, session.owner
+    call_id, generation, control = session.call_id, session.generation, session.control
+    participant = session.browser_participant(endpoint_id)
     client_leg = registry.client_leg_for(client, call_id=call_id)
     if client_leg is None:
         return False
@@ -193,15 +179,15 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
     port = int(previous.local_video_rtp_port or 0)
 
     def owns():
-        store = _ha_softphone_store(hass, endpoint_id)
         return (registry.get_session(call_id) is session and session.live
-            and registry.is_generation_current(call_id, generation) and session.owner == owner
+            and registry.is_generation_current(call_id, generation) and session.control is control
             and browser_media_descriptor(registry, call_id, endpoint_id) is media
             and (not isinstance(media, dict) or media.get("endpoint_id") == endpoint_id)
             and (registry.sip_client_for(call_id) is client or registry.source_sip_client_for(call_id) is client)
             and registry.client_leg_for(client, call_id=call_id) is client_leg
-            and str(store.get("call_id") or "") == call_id
-            and str(store.get("state") or "") in _ACTIVE_STATES)
+            and endpoint_id in session.endpoint_claims
+            and session.browser_participant(endpoint_id) is participant
+            and participant is not None and participant.state in _ACTIVE_STATES)
 
     async def prepare():
         nonlocal prepared
@@ -220,8 +206,7 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
         if not enabled and previous.video_format is None:
             if isinstance(media, dict):
                 media["camera_send_authorized"] = False
-            _publish_intent_result(hass, endpoint_id, enabled=False, accepted=False,
-                direction="inactive", negotiated=previous)
+            _record_intent_result(hass, session, endpoint_id, enabled=False, accepted=False)
             return True
         if port or enabled:
             stream = acquire_leg_video(hass, call_id, client_leg.leg_id)
@@ -230,9 +215,7 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
         if not owns():
             return False
         if prepared is None:
-            _publish_intent_result(hass, endpoint_id, enabled=enabled,
-                accepted=previous.video_format is not None, direction=previous.local_video_direction,
-                reason=f"sip_{int(getattr(client, 'last_sip_status_code', 0)) or 488}")
+            _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=False, reason=f"sip_{int(getattr(client, 'last_sip_status_code', 0)) or 488}")
             return False
         candidate = prepared.candidate
         leg = registry.get_leg_media(call_id, client_leg.leg_id)
@@ -282,9 +265,7 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
             audio_update.finish()
             committed = True
             if bool(_ha_softphone_store(hass, endpoint_id).get("send_video", False)) == bool(enabled):
-                _publish_intent_result(hass, endpoint_id, enabled=enabled, accepted=accepted_video,
-                    direction=candidate.local_video_direction,
-                    reason="" if accepted_video or not enabled else "video_rejected", negotiated=candidate)
+                _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=accepted_video, reason='' if accepted_video or not enabled else 'video_rejected')
             return accepted_video or not enabled
         return await audio_update.guarded(publish)()
     finally:
@@ -309,16 +290,14 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
 
 async def _async_apply_send_video_intent(
     hass: HomeAssistant,
+    session,
     endpoint_id: str,
     enabled: bool,
     authorization,
 ) -> bool:
     """Prepare and publish one camera choice while its call owner is locked."""
 
-    store = _ha_softphone_store(hass, endpoint_id)
-    call_id = str(store.get("call_id") or "").strip()
-    if not call_id or str(store.get("state") or "") not in _ACTIVE_STATES:
-        return False
+    call_id = session.call_id
     cfg = transport_config(hass)
     directory = require_runtime_data(hass).endpoints
     endpoint = directory.get(endpoint_id)
@@ -327,21 +306,12 @@ async def _async_apply_send_video_intent(
         and bool(cfg.get(CONF_VIDEO_CAMERA_SEND, False))
         and endpoint is not None and endpoint.supports("video")
     ):
-        _publish_intent_result(
-            hass,
-            endpoint_id,
-            enabled=enabled,
-            accepted=False,
-            direction="inactive",
-            reason="video_disabled",
-        )
+        _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=False, reason='video_disabled')
         return False
 
     registry = call_registry(hass)
-    session = registry.get_session(call_id)
-    if session is None:
-        return False
     generation = session.generation
+    participant = session.browser_participant(endpoint_id)
 
     media = browser_media_descriptor(registry, call_id, endpoint_id)
     gateway = media.get("gateway_video") if isinstance(media, dict) else None
@@ -354,23 +324,14 @@ async def _async_apply_send_video_intent(
     if isinstance(local_source, PendingLocalSource) and local_source.call.caller_endpoint_id == endpoint_id:
         from .local_video_source import apply_local_video_intent
         accepted = await apply_local_video_intent(local_source, enabled, authorization=authorization)
-        _publish_intent_result(hass, endpoint_id, enabled=enabled, accepted=accepted,
-            direction=str(local_source.media.get("video_direction") or "inactive"),
-            negotiated=local_source.media.get("invite"))
+        _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=accepted)
         return accepted
 
 
     bridge = local_softphone_bridge(hass)
     if bridge is not None and bridge.get_call(call_id) is not None:
         snapshot = bridge.set_video_send(call_id, endpoint_id, authorization.apply())
-        direction = snapshot.video_direction_for(endpoint_id)
-        _publish_intent_result(
-            hass,
-            endpoint_id,
-            enabled=enabled,
-            accepted=snapshot.video_enabled,
-            direction=direction,
-        )
+        _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=snapshot.video_enabled)
         return True
 
 
@@ -384,16 +345,16 @@ async def _async_apply_send_video_intent(
     if not isinstance(media, dict) or manager is None or media.get("invite") is None:
         return False
     previous = media["invite"]
-    session_owner = session.owner
+    session_control = session.control
 
     def owns():
-        current = _ha_softphone_store(hass, endpoint_id)
         return (registry.get_session(call_id) is session and session.live
             and registry.is_generation_current(call_id, generation)
-            and session.owner == session_owner
+            and session.control is session_control
             and browser_media_descriptor(registry, call_id, endpoint_id) is media
-            and str(current.get("call_id") or "") == call_id
-            and str(current.get("state") or "") in _ACTIVE_STATES)
+            and endpoint_id in session.endpoint_claims
+            and session.browser_participant(endpoint_id) is participant
+            and participant is not None and participant.state in _ACTIVE_STATES)
 
     formats = _video_formats()
     stream = None
@@ -424,14 +385,7 @@ async def _async_apply_send_video_intent(
             return False
         if prepared is None:
             status, _reason = manager.video_reinvite_result(wire_id)
-            _publish_intent_result(
-                hass,
-                endpoint_id,
-                enabled=enabled,
-                accepted=previous.video_format is not None,
-                direction=str(media.get("video_direction") or "inactive"),
-                reason=f"sip_{status or 488}",
-            )
+            _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=False, reason=f'sip_{status or 488}')
             return False
         owner = registry.get_leg_media(call_id, wire_id)
         if owner is None or owner.audio is None:
@@ -490,15 +444,7 @@ async def _async_apply_send_video_intent(
             audio_update.finish()
             committed = True
             if bool(current_store.get("send_video", False)) == bool(enabled):
-                _publish_intent_result(
-                    hass,
-                    endpoint_id,
-                    enabled=enabled,
-                    accepted=accepted_video,
-                    direction=negotiated_direction,
-                    reason="" if accepted_video or not enabled else "video_rejected",
-                    negotiated=prepared.candidate,
-                )
+                _record_intent_result(hass, session, endpoint_id, enabled=enabled, accepted=accepted_video, reason='' if accepted_video or not enabled else 'video_rejected')
             return accepted_video or not enabled
         return await audio_update.guarded(publish)()
     finally:

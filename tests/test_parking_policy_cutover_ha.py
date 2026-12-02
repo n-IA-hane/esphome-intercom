@@ -1,5 +1,8 @@
 """A concurrent parking policy edit cannot strand the original browser call."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 
 import pytest
@@ -80,7 +83,7 @@ async def test_local_parking_flush_failure_restores_queues_leases_and_policy(lab
             {"device_id": first.device_id}, blocking=True)
         assert get_parking_lot(lab.hass).calls
     finally:
-        await lab.calls.terminate_call_wait(call.call_id, reason="test_done")
+        await lab.calls.terminate_call_wait(call.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         async_shutdown_local_softphone_bridge(lab.hass)
 
 
@@ -239,7 +242,7 @@ async def test_parking_rechecks_policy_before_committing_prepared_media(
         await asyncio.gather(task, return_exceptions=True)
         await lot.close()
         if session.live:
-            await lab.calls.terminate_call_wait(call.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(call.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         async_shutdown_local_softphone_bridge(lab.hass)
         assert not lab.runtime.rtp_port_pool.get("used")
         assert not lab.runtime.rtp_port_pool.get("leases")

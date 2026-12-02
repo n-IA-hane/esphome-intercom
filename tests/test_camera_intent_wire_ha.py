@@ -260,7 +260,7 @@ async def test_camera_intent_follows_connected_wire_dialog_and_releases_each_gen
     finally:
         from custom_components.voip_stack.endpoint_session import TerminationIntent
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         if created_bindings:
             await bindings.async_close()
             lab.runtime.ha_bindings = None

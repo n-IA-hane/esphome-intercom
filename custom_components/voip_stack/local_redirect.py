@@ -28,9 +28,9 @@ from .endpoint_routing import EndpointRouteResolver
 from .group_candidates import GroupCandidates, async_prepare_account_candidates
 from .inbound_routing.targets import resolve_phone_target, validate_target_endpoint
 from .outbound_attempts import OutboundLeg, async_close_outbound_leg
-from .phone_endpoint import EndpointKind
 from .ring_group_fork import build_offer_candidates
 from .router import RouteAction
+from .routing_selection import DestinationSelection
 from .runtime_data import require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
 from .trunk_policy import call_external_call_denied, is_any_trunk_uri
@@ -87,6 +87,7 @@ class LocalAccountRedirect:
     overall_timeout: float
     on_leg_close: Callable[[OutboundLeg, LegCloseMode], Awaitable[None]] | None = None
     redirected_attempts: list[OutboundLeg] = field(default_factory=list)
+    selection: DestinationSelection | None = None
 
     async def close_candidate(self, attempt, mode):
         if self.on_leg_close is not None:
@@ -113,19 +114,18 @@ class LocalAccountRedirect:
                 self.session.update_metadata(**changes)
 
     async def follow(self, outbound, dial_sip):
+        from .endpoint_admission import local_redirect_contacts
         endpoint = self.endpoint_registry.get(outbound.endpoint_id)
-        if outbound.trunk_id or endpoint is None or endpoint.kind is not EndpointKind.SIP_ACCOUNT:
+        try:
+            contacts = local_redirect_contacts(outbound, endpoint)
+        except (ValueError, sip.SipError):
+            return DialOutcome(DialDisposition.UNAVAILABLE, 400, "invalid_redirect", "Bad Request")
+        if not contacts:
             return None
         limit = LOCAL_REDIRECT_HOPS_FIELD.validate(self.config[LOCAL_REDIRECT_MAX_HOPS])
         path = outbound.redirect_path or (outbound.endpoint_id,)
         if len(path) > limit:
             return DialOutcome(DialDisposition.UNAVAILABLE, 483, "redirect_hop_limit", "Too Many Hops")
-        try:
-            contacts = redirect_contacts(getattr(outbound.client, "last_redirect_contacts", ()))
-        except (ValueError, sip.SipError):
-            return DialOutcome(DialDisposition.UNAVAILABLE, 400, "invalid_redirect", "Bad Request")
-        if not contacts:
-            return None
         resolver = EndpointRouteResolver(self.hass, self.local_ip, int(self.config["sip_port"]),
             source_endpoint_id=self.source_endpoint_id)
         targets = []
@@ -137,7 +137,18 @@ class LocalAccountRedirect:
             member = contact.user if sip.sip_uri_targets_listener(contact,
                 listener_hosts=(self.local_ip, str(self.config.get("advertise_host") or "")),
                 listener_port=int(self.config["sip_port"])) else str(contact)
-            resolution = resolve_phone_target(decision=resolver.route(member, self.entries),
+            decision = resolver.route(member, self.entries)
+            selected_by = outbound.selection or self.selection
+            if selected_by is not None:
+                from homeassistant.exceptions import ServiceValidationError
+
+                try:
+                    decision = selected_by.redirected(member).admit(self.hass, decision)
+                except ServiceValidationError as error:
+                    failures.append(DialOutcome(DialDisposition.UNAVAILABLE, 403,
+                        error.translation_key or "forbidden", "Forbidden"))
+                    continue
+            resolution = resolve_phone_target(decision=decision,
                 endpoint_registry=self.endpoint_registry, roster_entries=self.entries,
                 route_resolver=resolver.route, call_id=self.session.call_id)
             decision, target = resolution.decision, resolution.endpoint
@@ -171,7 +182,7 @@ class LocalAccountRedirect:
                 failures.append(DialOutcome(DialDisposition.UNAVAILABLE, 482, "redirect_loop", "Loop Detected"))
                 continue
             if identity not in seen_targets:
-                targets.append((decision.entry.id if decision.entry else member, identity, preference))
+                targets.append((decision.entry.id if decision.entry else member, identity, preference, decision.selection))
                 seen_targets.add(identity)
         if not targets:
             return reduce_dial_failures(failures)
@@ -194,14 +205,14 @@ class LocalAccountRedirect:
             browser_tiers = {}
             sip_tiers = {}
             tiers = {q: index for index, q in enumerate(sorted({item[2] for item in targets}, reverse=True))}
-            for member, endpoint_id, preference in targets:
+            for member, endpoint_id, preference, selected_by in targets:
                 first_attempt = len(prepared.attempts)
                 first_browser = len(prepared.browser_legs)
                 await async_prepare_account_candidates(prepared, self.preparation,
                     call_id=self.session.call_id, members=[member], peers=self.peers,
                     roster_entries=self.entries, local_name=self.invite.caller,
                     ring_policy=policy, source_endpoint_id=self.source_endpoint_id,
-                    outbound_context={"invite": self.invite})
+                    outbound_context={"invite": self.invite}, selection=selected_by)
                 self.redirected_attempts.extend(prepared.attempts[first_attempt:])
                 for attempt in prepared.attempts[first_attempt:]:
                     attempt.redirect_path = (*path, endpoint_id)

@@ -1,6 +1,8 @@
 """Receive-only browser paging through the existing call and WebSocket owners."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from dataclasses import dataclass, field
@@ -11,7 +13,6 @@ from homeassistant.exceptions import ServiceValidationError
 
 from .automation_call import AutomationCall
 from .browser_playback import BrowserPlayback
-from .call_projection import publish_phone_projection
 from .core.audio_format import AudioFormat
 from .core.audio_pcm import PcmFrameConverter
 from .endpoint_lifecycle import call_registry
@@ -129,10 +130,6 @@ class BrowserPagingApplication(AutomationCall):
                              endpoint_id=self.endpoint_id, state="in_call", generation=session.generation)
         self.answered = True
         self.accepted.set()
-        publish_phone_projection(self.hass, session, self.endpoint_id, direction="incoming",
-                                 peer_name="Announcement", audio_direction="recvonly",
-                                 announcement_id=session.metadata["announcement_id"], answer_mode="auto",
-                                 event_type="answered")
 
     async def answer(self):
         self.require_current()
@@ -162,8 +159,6 @@ def stage_browser_paging(application):
     registry.attach_media(session.call_id, {"endpoint_id": identity, "application_playback": media})
     registry.observe_leg(session.call_id, f"browser:{identity}", role="ha_softphone",
         endpoint_id=identity, state="ringing", generation=session.generation)
-    publish_phone_projection(hass, session, identity, direction="incoming", peer_name=session.caller,
-        audio_direction="recvonly", answer_mode="auto", announcement_id=session.metadata["announcement_id"], event_type="ringing")
 
 
 async def wait_browser_paging_ready(application, timeout):
@@ -229,6 +224,7 @@ async def async_originate_browser_paging(job, endpoint):
             playback=playback, endpoint_id=current.endpoint_id)
         registry.own_resource(session.call_id, f"automation:{session.call_id}", application, application.close,
                               stage=CleanupStage.MEDIA, generation=session.generation)
+        session.control.bind_application(application)
         stage_browser_paging(application)
         timeout = resolve_ringing_timeout(runtime.transport_config, account=current,
             override=job.data.get("answer_timeout"))
@@ -236,7 +232,7 @@ async def async_originate_browser_paging(job, endpoint):
         return {"call_id": session.call_id, "generation": session.generation}
     except BaseException as error:
         await async_wait_for_cleanup(asyncio.create_task(
-            registry.terminate_call_wait(session.call_id, reason="paging_recipient_unavailable")))
+            registry.terminate_call_wait(session.call_id, reason=TerminalReason.UNAVAILABLE, detail='paging_recipient_unavailable')))
         if isinstance(error, (TimeoutError, ConnectionError, EndpointBusyError)):
             raise ServiceValidationError("The paging browser did not become ready") from error
         raise

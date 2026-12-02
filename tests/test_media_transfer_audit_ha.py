@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from custom_components.voip_stack import audio_ws_view, browser_application_handoff, call_projection
+from custom_components.voip_stack import audio_ws_view, browser_application_handoff
 from custom_components.voip_stack.account_runtime import recompute_account_availability
 from custom_components.voip_stack.core import rtp
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
@@ -109,7 +109,7 @@ async def incoming_card_call(runtime, card):
         yield caller, audio, session
     finally:
         if call_id and (current := runtime.calls.get_session(call_id)) is not None and current.live:
-            await runtime.calls.request_termination(call_id, TerminationIntent("audit_test_cleanup"))
+            await runtime.calls.request_termination(call_id, TerminationIntent.from_external("audit_test_cleanup"))
         if call_id:
             await wait_until(lambda: runtime.calls.get_session(call_id) is None)
         if watcher is not None:
@@ -184,7 +184,7 @@ async def outgoing_reserved_card_call(runtime, card):
         yield client, runtime.phones[0].rtp_socket, session
     finally:
         if call_id and (current := runtime.calls.get_session(call_id)) is not None and current.live:
-            await runtime.calls.request_termination(call_id, TerminationIntent("audit_test_cleanup"))
+            await runtime.calls.request_termination(call_id, TerminationIntent.from_external("audit_test_cleanup"))
         if call_id:
             await wait_until(lambda: runtime.calls.get_session(call_id) is None)
 
@@ -211,7 +211,7 @@ async def test_failed_application_adoption_keeps_original_reservation_and_udp_us
         async def installation_failure(_self):
             raise OSError("deterministic endpoint installation failure")
         async def complete(reason):
-            await runtime.calls.request_termination(session.call_id, TerminationIntent(reason))
+            await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external(reason))
         with monkeypatch.context() as context:
             context.setattr(LocalCallMedia, "prepare", installation_failure)
             with pytest.raises(OSError, match="endpoint installation"):
@@ -244,24 +244,28 @@ async def test_failed_application_adoption_keeps_original_reservation_and_udp_us
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_parking_commits_canonical_application_party_to_original_card(queue_lab, card_accounts, monkeypatch):
-    from custom_components.voip_stack.parking import get_parking_lot, park_browser_sip_call
+async def test_parking_commits_canonical_application_party_to_original_card(queue_lab, card_accounts):
+    from custom_components.voip_stack.parking import get_parking_lot, park_call
     from custom_components.voip_stack.store import config_entry
+    from custom_components.voip_stack.const import CALL_EVENT
 
     runtime = queue_lab
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
     card = await card_accounts("audit-parking-card")
     projections = []
-    original = call_projection.observe_phone_leg_projection
-    def observe(*args, **kwargs):
-        result = original(*args, **kwargs)
-        projections.append(kwargs)
-        return result
-    monkeypatch.setattr(call_projection, "observe_phone_leg_projection", observe)
-    async with incoming_card_call(runtime, card) as (_caller, _audio, session):
-        await park_browser_sip_call(runtime.hass, session.call_id, card.endpoint_id, slot="701")
-        assert get_parking_lot(runtime.hass).calls["701"].session is session
-        assert any(p.get("dialed_target") == "Parking 701" and p.get("reason") == "forwarded"
-                   for p in projections)
-        assert session.live and session.owner == "parking"
+    remove = runtime.hass.bus.async_listen(CALL_EVENT, lambda event: projections.append(dict(event.data)))
+    try:
+        async with incoming_card_call(runtime, card) as (_caller, _audio, session):
+            await park_call(runtime.hass, session.call_id, card.endpoint_id, slot="701")
+            async with asyncio.timeout(1):
+                while not any(p.get("endpoint_id") == card.endpoint_id
+                              and p.get("reason") == "forwarded" for p in projections):
+                    await asyncio.sleep(0)
+            assert get_parking_lot(runtime.hass).calls["701"].session is session
+            assert any(p.get("endpoint_id") == card.endpoint_id
+                       and p.get("dialed_target") == "Parking 701" and p.get("reason") == "forwarded"
+                       for p in projections)
+            assert session.live and session.owner == "parking"
+    finally:
+        remove()

@@ -51,9 +51,6 @@ def test_local_browser_connection_has_no_parallel_call_registry_or_projection_li
     assert not any(isinstance(node, ast.Attribute) and node.attr == '_calls'
                    for node in ast.walk(connection))
     runtime = ast.parse((ROOT / 'local_softphone_runtime.py').read_text())
-    projection = next(node for node in ast.walk(runtime)
-                      if isinstance(node, ast.FunctionDef) and node.name == '_bridge_event')
-    lifecycle = {'upsert', 'observe_leg', 'transition', 'claim_endpoint',
-                 'request_termination', 'release_endpoint_claim'}
-    assert not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                   and node.func.attr in lifecycle for node in ast.walk(projection))
+    assert not any(isinstance(node, ast.FunctionDef)
+                   and node.name in {"_bridge_event", "_publish_leg"}
+                   for node in ast.walk(runtime))

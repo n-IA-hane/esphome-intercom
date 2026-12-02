@@ -1,11 +1,15 @@
 """A real incoming REFER retains the existing browser call and media owner."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
 
 from custom_components.voip_stack import softphone_originate, call_forwarder
+from custom_components.voip_stack.const import CALL_EVENT
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.roster import RosterEntry
@@ -15,6 +19,16 @@ from .test_sip_phone_transfers_ha import registered_phones as registered_phones
 from .test_phone_state_ha import phones as phones
 
 pytestmark = pytest.mark.ha
+
+
+@pytest.fixture
+async def call_events(hass):
+    events = []
+    unsubscribe = hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
+    try:
+        yield events
+    finally:
+        unsubscribe()
 
 
 async def wait_for(predicate):
@@ -67,7 +81,7 @@ def send_refer(lab, target, *, sequence=42):
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("target_kind", ["browser", "sip"])
 @pytest.mark.parametrize("outcome", ["answer", "decline", "cancel"])
-async def test_blind_refer_keeps_browser_and_waits_for_native_destination_answer(trunks, monkeypatch, target_kind, outcome):
+async def test_blind_refer_keeps_browser_and_waits_for_native_destination_answer(trunks, monkeypatch, call_events, target_kind, outcome):
     lab = trunks
     session = await browser_call(lab, monkeypatch)
     source = lab.calls.sip_client_for(session.call_id)
@@ -88,6 +102,11 @@ async def test_blind_refer_keeps_browser_and_waits_for_native_destination_answer
                    if target_kind == "browser" else lab.phones[1].invited.is_set())
     assert session.live and not lab.phones[0].bye.is_set()
     assert lab.calls.sip_client_for(session.call_id) is source
+    if target_kind == "browser":
+        await asyncio.sleep(0)
+        offered = [event for event in call_events if event.get("endpoint_id") == "destination"
+            and event.get("call_id") == session.call_id]
+        assert [event["state"] for event in offered] == ["ringing"]
     if outcome == "cancel":
         transaction = source._incoming_refer_task
         transaction.cancel()
@@ -106,6 +125,12 @@ async def test_blind_refer_keeps_browser_and_waits_for_native_destination_answer
         assert source.dialog is not None and not lab.phones[0].bye.is_set()
         assert lab.calls.sip_client_for(session.call_id) is source
         assert not lab.runtime.endpoints.require("destination").active_call_id
+        if target_kind == "browser" and outcome == "cancel":
+            await asyncio.sleep(0)
+            terminal = [event for event in call_events if event.get("endpoint_id") == "destination"
+                and event.get("call_id") == session.call_id and event.get("terminal_reason")]
+            assert len(terminal) == 1
+            assert terminal[0]["reason"] == terminal[0]["terminal_reason"] == "cancelled"
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": "device-retained", "call_id": session.call_id,
         }, blocking=True)
@@ -477,7 +502,7 @@ async def test_attended_refer_reuses_answered_consultation(registered_phones, tr
     finally:
         remove()
         for item in list(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(item.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(item.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
@@ -768,7 +793,7 @@ async def test_browser_replacement_rollback_cancellation_never_cancels_owned_cle
 
 
 async def test_consecutive_browser_transfer_retirements_keep_distinct_owned_tasks(hass, phones):
-    from custom_components.voip_stack.browser_transfer import RetainedBrowserSource
+    from custom_components.voip_stack.browser_source_control import RetainedBrowserSource
     from custom_components.voip_stack.endpoint_session import TerminationIntent
     from .test_ha_call_transfer import _established
 
@@ -776,6 +801,8 @@ async def test_consecutive_browser_transfer_retirements_keep_distinct_owned_task
     session = calls.upsert("retained-browser", state="in_call", owner="ha_softphone",
         caller="Office", callee="Kitchen", source_endpoint_id="office", target_endpoint_id="kitchen")
     calls.claim_endpoint(session.call_id, "office", role="source")
+    calls.observe_leg(session.call_id, "browser:office", role="ha_softphone",
+        endpoint_id="office", state="in_call")
     gates = [asyncio.Event(), asyncio.Event()]
     entered = [asyncio.Event(), asyncio.Event()]
     closed, clients = [], []
@@ -800,7 +827,7 @@ async def test_consecutive_browser_transfer_retirements_keep_distinct_owned_task
         tasks = tuple(task for name, task in session.named_tasks.items()
                       if name.startswith("sip-leg-retirement:"))
         assert len(tasks) == 2 and len({task.get_name() for task in tasks}) == 2
-        teardown = calls.request_termination(session.call_id, TerminationIntent("test_done"))
+        teardown = calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         await asyncio.sleep(0)
         assert not teardown.done() and sorted(closed) == [0, 1]
         for gate in gates:
@@ -875,10 +902,10 @@ async def test_browser_replaces_video_uses_standard_contract_and_owned_reservati
         assert descriptor["media_handoff"] == {"previous_call_id": lab.old.call_id, "endpoint_id": "kitchen"}
         assert "browser:kitchen" in current.legs
         assert current.call_id in current.retired_signaling_ids
-        await lab.calls.terminate_call_wait(current.call_id, intent=TerminationIntent("test_complete"))
+        await lab.calls.terminate_call_wait(current.call_id, intent=TerminationIntent.from_external("test_complete"))
         assert not lab.runtime.rtp_port_pool.get("used")
     if lab.old.live:
-        await lab.calls.terminate_call_wait(lab.old.call_id, intent=TerminationIntent("test_complete"))
+        await lab.calls.terminate_call_wait(lab.old.call_id, intent=TerminationIntent.from_external("test_complete"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

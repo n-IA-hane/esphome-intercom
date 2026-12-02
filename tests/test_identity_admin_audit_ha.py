@@ -561,7 +561,7 @@ async def test_pending_identity_retry_recovers_after_call_starts_during_prepare(
         await lab.hass.async_block_till_done()
         assert account.data["username"] == old and session.live
         assert attempts == 1
-        barrier = lab.runtime.sip.request_termination(session.call_id, TerminationIntent("test_finished"))
+        barrier = lab.runtime.sip.request_termination(session.call_id, TerminationIntent.from_external("test_finished"))
         if barrier is not None:
             await barrier
         await lab.hass.async_block_till_done()

@@ -170,7 +170,7 @@ async def test_native_100_did_dictionary_and_explicit_exceptions_from_real_wire(
             headers = [(key, response.header(key)) for key in ("Via", "From", "To", "Call-ID")]
             headers.append(("CSeq", "1 ACK"))
             await hass.loop.sock_sendto(source, sip.build_request("ACK", "sip:account-contact@127.0.0.1", headers), address)
-            await registry.request_termination(call_id, TerminationIntent("test_done"))
+            await registry.request_termination(call_id, TerminationIntent.from_external("test_done"))
             retired = registry.event_fields(call_id, "idle")
             assert retired["called_number"] == did and retired["inbound_trunk_id"] == "provider-a"
         await asyncio.gather(*tasks)
@@ -210,7 +210,7 @@ async def test_original_missing_did_and_caller_name_are_not_invented_by_forwardi
     lab.calls.set_pending_invite("missing", replace(invite, called_number="invented", caller_name="Forwarded peer"))
     fields = lab.calls.event_fields("missing", "connecting")
     assert fields["called_number"] == fields["called_number_raw"] == fields["caller_name"] == ""
-    await lab.calls.request_termination("missing", TerminationIntent("test_done"))
+    await lab.calls.request_termination("missing", TerminationIntent.from_external("test_done"))
     assert lab.calls.event_fields("missing", "idle")["called_number"] == ""
 
 
@@ -288,4 +288,4 @@ async def test_named_core_automation_is_attributed_to_its_public_routing_action(
         source.close()
         transport.close()
         await owner.wait_closed()
-        await lab.calls.request_termination("named-routing", TerminationIntent("test_done"))
+        await lab.calls.request_termination("named-routing", TerminationIntent.from_external("test_done"))

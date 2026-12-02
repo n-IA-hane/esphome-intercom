@@ -42,13 +42,13 @@ class LocalOfferAdmission:
     registry: object
     session: object
     token: object
-    owner: str
+    control: object
     released: bool = False
 
     def validate(self):
         if (self.released or not self.session.owns(self.token)
                 or self.registry.get_session(self.token.call_id, generation=self.token.generation) is not self.session
-                or self.session.owner != self.owner or not self.session.video_intent_lock.locked()):
+                or self.session.control is not self.control or not self.session.video_intent_lock.locked()):
             raise RuntimeError("The local offer no longer owns its call intention")
 
     def release(self):
@@ -65,9 +65,9 @@ async def admit_local_offer(hass, call_id):
     session = registry.get_session(registry.resolve_session_id(call_id))
     if session is None or not session.live:
         raise RuntimeError("The local offer has no live call")
-    token, owner = session.token, session.owner
+    token, control = session.token, session.control
     await session.video_intent_lock.acquire()
-    admission = LocalOfferAdmission(registry, session, token, owner)
+    admission = LocalOfferAdmission(registry, session, token, control)
     try:
         admission.validate()
         return admission

@@ -21,3 +21,12 @@ def service_error(
         translation_key=key,
         **({"translation_placeholders": translated} if translated else {}),
     )
+
+
+def termination_for_service_error(error, *, reason="", status=0):
+    """Translate HA/legacy error keys at the service boundary, not in the core."""
+    from .endpoint_session import TerminationIntent
+
+    return TerminationIntent.from_external(
+        reason or getattr(error, "translation_key", "") or "transport_unreachable",
+        response_status=status)

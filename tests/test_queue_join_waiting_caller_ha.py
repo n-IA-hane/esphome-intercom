@@ -1,5 +1,8 @@
 """Public agent login wakes an already waiting caller and retains duplex audio."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 import struct
@@ -211,7 +214,7 @@ async def test_public_agent_join_wakes_waiting_call_before_retry_and_preserves_d
     finally:
         await client.terminate()
         if session.live:
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         if worker is not None:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)

@@ -127,12 +127,12 @@ def _snapshot(runtime, selected_endpoint_id=None):
                 # still carries the earlier connected-party display from its
                 # unchanged SIP dialog, which described this source itself.
                 peer_name = peer.name
-            if source and session.owner == "parking":
-                application = calls.resource_for(session.call_id, "parking")
-                if application is not None and application.session is session:
-                    # The SIP URI still describes the original dialog; the
-                    # current opposite party is its owned parking application.
-                    peer_id, peer, peer_name = "", None, application.contact.display_name
+            application = session.control.application
+            contact = getattr(application, "contact", None)
+            if source and contact is not None:
+                # The actual application is the opposite participant. The
+                # unchanged SIP URI still identifies the original dialog.
+                peer_id, peer, peer_name = "", None, contact.display_name
             for leg in matching or (None,):
                 wire_id = (
                     leg.sip_call_id
@@ -148,8 +148,8 @@ def _snapshot(runtime, selected_endpoint_id=None):
                     wire_id = (pending_source.client.dialog_ids.call_id
                                if pending_source.client is not None else session.call_id)
                     client = pending_source.client
-                if (client is None and not source and session.owner == "ha_softphone"
-                        and session.route_kind == "direct"
+                if (client is None and not source
+                        and session.browser_participant(str(session.metadata.get("source_endpoint_id") or "")) is not None
                         and not session.metadata.get("bridge_dest_call_id")
                         and endpoint_id == (session.metadata.get("dest_endpoint_id")
                                             or session.metadata.get("target_endpoint_id"))

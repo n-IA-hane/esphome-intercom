@@ -65,10 +65,13 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
     contact = automation_contact_records(entry)["welcome-id"]
     session = calls.upsert("welcome-forward-reentry", state="ringing", owner="automation",
         caller="Caller", callee="Welcome", route_kind="automation")
-    application = automation_call.attach_automation_application(hass, session, None, contact, "127.0.0.1")
     payload = {"call_id": session.call_id, "generation": session.generation, "direction": "incoming",
         "state": "ringing", "event_type": "automation_requested", "callee": "Welcome", "route_kind": "automation"}
     options = {field: selected}
+    assert not matches_call(payload, options, hass=hass)
+    assert not matches_call(payload, {"destination": "Welcome"}, hass=hass)
+    application = automation_call.attach_automation_application(hass, session, None, contact, "127.0.0.1")
+    application_control = session.control
     runs = []
 
     def run_action(variables, *_args):
@@ -84,7 +87,10 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
         await hass.async_block_till_done()
         assert len(runs) == 1
         assert matches_call(payload, options, hass=hass)
+        assert matches_call(payload, {"destination": "Welcome"}, hass=hass)
         assert not matches_call({**payload, "generation": session.generation + 1}, options, hass=hass)
+        assert not matches_call({**payload, "generation": session.generation + 1},
+            {"destination": "Welcome"}, hass=hass)
         calls.transition(session.call_id, owner="router", state="ringing", callee="Test", route_kind="transfer")
         forwarded = {**payload, "callee": "Test", "event_type": "ringing", "route_kind": "transfer"}
         assert not matches_call(forwarded, options, hass=hass)
@@ -97,7 +103,7 @@ async def test_selected_contact_filter_keeps_observations_and_same_call_reentry(
             assert matches_call({**forwarded, "event_type": event_type}, options, hass=hass)
         # A failed forward may resume Welcome; another actual route may enter
         # it again without changing the call's generation.
-        calls.transition(session.call_id, owner="automation", state="ringing", callee="Welcome", route_kind="automation")
+        calls.transition(session.call_id, control=application_control, state="ringing", callee="Welcome", route_kind="automation")
         application.require_current(session.generation)
         assert matches_call(payload, options, hass=hass)
         automation_call.queue_automation_request(application)
@@ -193,7 +199,7 @@ async def test_selected_contact_forward_to_card_does_not_retrigger(lab, monkeypa
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
             if barrier is not None:
                 await barrier
         await client.close()
@@ -373,7 +379,7 @@ async def test_native_selected_contact_script_speaks_collects_and_forwards_same_
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
             if barrier is not None:
                 await barrier
         await client.close()

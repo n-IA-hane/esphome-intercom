@@ -5,6 +5,9 @@ authentication, INVITE/Replaces, ACK/BYE and RTP sockets remain real. The
 separate independent-phone suite exercises complete peer-driven REFER usages.
 """
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import socket
 import struct
@@ -120,7 +123,7 @@ async def conversations(lab):
         for gate in gates:
             gate.set()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         for peer in peers:
             await peer.close()
         for observer in observers:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import importlib.util
 from pathlib import Path
@@ -170,30 +173,6 @@ def endpoint_termination(monkeypatch):
                     ),
                     "project_session_termination": project_session_termination,
                 },
-                "endpoint_session": {
-                    "LegPhase": SimpleNamespace(CLOSING="closing", CLOSED="closed"),
-                    "EndpointCallSession": object,
-                    "SipTerminationDisposition": SimpleNamespace(NONE="none", AUTO="auto"),
-                    "TerminationInitiator": SimpleNamespace(
-                        INTERNAL="internal",
-                        REMOTE_PEER="remote_peer",
-                    ),
-                    "TerminationIntent": lambda reason, initiator, **values: SimpleNamespace(
-                        reason=reason,
-                        initiator=initiator,
-                        public_state="cancelled" if reason == "cancelled" else "idle",
-                        **values,
-                    ),
-                },
-        "fsm": {
-            "CallState": SimpleNamespace(
-                CANCELLED=SimpleNamespace(value="cancelled"),
-                IDLE=SimpleNamespace(value="idle"),
-            ),
-            "TerminalReason": SimpleNamespace(
-                CANCELLED=SimpleNamespace(value="cancelled"),
-            ),
-        },
         "media_ports": {
             "release_media_reservation": release,
         },
@@ -208,9 +187,6 @@ def endpoint_termination(monkeypatch):
             "endpoint_directory": lambda _hass: SimpleNamespace(
                 get=lambda _endpoint_id: None,
             ),
-        },
-        "session_cleanup": {
-            "async_cleanup_sip_runtime": cleanup,
         },
         "websocket_api": {
             "_ha_softphone_store": (
@@ -269,7 +245,7 @@ async def test_sync_request_claims_once_then_drains_in_runtime_task(
     endpoint_termination.hass_holder["hass"] = hass
     handler = endpoint_termination.EndpointTerminationHandler(hass)
 
-    assert handler.request_reason("call-1", "local_hangup") is True
+    assert handler.request_reason("call-1", legacy_intent_for(handler.request_reason, 'local_hangup').reason) is True
     assert len(registry.begin_calls) == 1
 
     for _ in range(10):
@@ -279,7 +255,7 @@ async def test_sync_request_claims_once_then_drains_in_runtime_task(
 
     assert registry.finished
     registry.begin_result = False
-    assert handler.request_reason("call-1", "local_hangup") is False
+    assert handler.request_reason("call-1", legacy_intent_for(handler.request_reason, 'local_hangup').reason) is False
 
 
 def test_bridge_termination_delegates_cleanup_to_the_session(
@@ -289,6 +265,7 @@ def test_bridge_termination_delegates_cleanup_to_the_session(
     invite = SimpleNamespace(caller="Kitchen", target="Desk")
     registry.pending_invites["call-1"] = invite
     registry.sessions["call-1"] = SimpleNamespace(
+        generation=1,
         call_id="call-1",
         legs={},
         retired_signaling_ids=frozenset(),
@@ -337,6 +314,7 @@ def test_pending_softphone_termination_uses_owning_endpoint(
     invite = SimpleNamespace(caller="Door", target="HA")
     registry.pending_invites["call-2"] = invite
     registry.sessions["call-2"] = SimpleNamespace(
+        generation=1,
         call_id="call-2",
         legs={},
         retired_signaling_ids=frozenset(),
@@ -372,6 +350,7 @@ def test_early_router_cancel_publishes_one_terminal_event(
     registry.preanswered = None
     registry.active_media = {}
     registry.sessions["call-3"] = SimpleNamespace(
+        generation=1,
         call_id="call-3",
         legs={},
         retired_signaling_ids=frozenset(),
@@ -405,6 +384,7 @@ def test_preanswer_cancel_without_phone_owner_projects_bridge_terminal(
         target="HA",
     )
     registry.sessions["call-4"] = SimpleNamespace(
+        generation=1,
         call_id="call-4",
         legs={},
         retired_signaling_ids=frozenset(),

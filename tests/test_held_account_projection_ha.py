@@ -18,9 +18,15 @@ async def test_hold_resume_keeps_call_clock_controls_and_blf_live(hass, phones, 
     from custom_components.voip_stack import websocket_api as api
     from custom_components.voip_stack.const import CALL_EVENT
     from custom_components.voip_stack.dialog_info import document, snapshot
+    from custom_components.voip_stack.endpoint_lifecycle import call_registry
     from custom_components.voip_stack.phone_state import phone_states, phone_state_dto
 
     connection, events, _, _, _ = connection_for(hass, phones, control=True)
+    # Bind the normal projector before admission, as integration setup does;
+    # subscribing the card later cannot stand in for publishing the answer.
+    assert call_registry(hass) is phones.calls
+    occurrence_events = []
+    detach = hass.bus.async_listen(CALL_EVENT, lambda event: occurrence_events.append(dict(event.data)))
     role = "ha_softphone" if browser else "caller" if source else "callee"
     leg_id = "browser:kitchen" if browser else "native-kitchen"
     with phones.calls.state_operation():
@@ -30,14 +36,12 @@ async def test_hold_resume_keeps_call_clock_controls_and_blf_live(hass, phones, 
             dest_endpoint_id="office" if source else "kitchen")
         phones.calls.claim_endpoint(call.call_id, "kitchen", role="source" if source else "destination")
         phones.calls.observe_leg(call.call_id, leg_id, endpoint_id="kitchen", role=role, state="in_call")
-    api._ha_softphone_store(hass, "kitchen").update(call_id=call.call_id, state="in_call",
-        direction="outgoing" if source else "incoming")
     api.websocket_subscribe_ha_softphone_state(hass, connection, {"id": 1, "endpoint_id": "kitchen"})
     await hass.async_block_till_done()
     clock = events[-1]["connected_at"]
     assert clock > 0
-    occurrence_events = []
-    detach = hass.bus.async_listen(CALL_EVENT, lambda event: occurrence_events.append(dict(event.data)))
+    assert len([event for event in occurrence_events if event.get("event_type") == "answered"]) == 1
+    occurrence_events.clear()
     try:
         for state in ("held", "in_call", "held", "in_call"):
             phones.calls.observe_leg(call.call_id, leg_id, endpoint_id="kitchen", role=role, state=state)

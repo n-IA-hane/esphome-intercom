@@ -13,6 +13,7 @@ from custom_components.voip_stack import invite_router
 from custom_components.voip_stack.core.sdp import RtpPcmFormat
 from custom_components.voip_stack.core.sip import parse_sip_uri
 from custom_components.voip_stack.router import RouteAction, RouteDecision
+from custom_components.voip_stack.roster import RosterEntry
 from custom_components.voip_stack.sip_listener import SipInvite
 from custom_components.voip_stack.endpoint_session import LegPhase
 
@@ -109,27 +110,43 @@ def _patch_route_prefix(
     )
 
 
-@pytest.mark.parametrize("invalid", [None, "trunk", "ended", "generation", "claim", "account", "leg", "flow"])
+@pytest.mark.parametrize("invalid", [None, "trunk", "ended", "generation", "claim", "account", "leg", "flow",
+                                     "missing_browser", "retired_browser"])
 @pytest.mark.parametrize("leg_id", ["call-1", "uac:call-1"])
 async def test_local_browser_source_requires_current_account_generation_and_owned_client(monkeypatch, invalid, leg_id):
     from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
     from custom_components.voip_stack.sip_ingress import owned_local_call_source
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.endpoint_session import SessionPhase
+    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
 
     runtime = _runtime()
     runtime.config["sip_port"] = 5060
     client = SimpleNamespace(matches_local_invite_source=Mock(return_value=invalid != "flow"))
-    endpoint = PhoneEndpoint(endpoint_id="source", name="Alice", username="alice", kind=EndpointKind.BROWSER,
-        active_call_id="another" if invalid == "account" else "call-1")
-    session = SimpleNamespace(call_id="call-1", live=invalid != "ended", generation=7,
-        metadata={"source_endpoint_id": "source"},
-        endpoint_claims={"source": "destination" if invalid == "claim" else "source"},
-        legs={leg_id: SimpleNamespace(dialog=client, role="ha_softphone",
-            phase=LegPhase.CLOSING if invalid == "leg" else LegPhase.INVITING)})
-    registry = SimpleNamespace(component=lambda _name: None, sip_client_for=lambda _id: client,
-        client_leg_for=lambda value, **_: session.legs[leg_id] if value is client else None,
-        get_session=lambda _id, generation=None: None if generation is not None and invalid == "generation" else session)
+    endpoints = EndpointRegistry()
+    endpoints.register(PhoneEndpoint(endpoint_id="source", name="Alice", username="alice", kind=EndpointKind.BROWSER))
+    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    registry.bind_endpoint_registry(endpoints)
+    session = registry.upsert("call-1", owner="ha_softphone", state="calling", source_endpoint_id="source")
+    registry.claim_endpoint(session.call_id, "source", role="destination" if invalid == "claim" else "source")
+    registry.observe_leg(session.call_id, leg_id, role="callee", sip_call_id=session.call_id,
+        dialog=client, state="calling")
+    if invalid == "leg":
+        session.legs[leg_id].phase = LegPhase.CLOSING
+    if invalid != "missing_browser":
+        registry.observe_leg(session.call_id, "browser:source", role="ha_softphone", endpoint_id="source",
+            state="cancelled" if invalid == "retired_browser" else "calling")
+    if invalid == "account":
+        endpoints.release_call("source", session.call_id, remaining_call_id="another")
+    if invalid == "ended":
+        session.phase = SessionPhase.TERMINATED
+    if invalid == "generation":
+        current_session = registry.get_session
+        monkeypatch.setattr(registry, "get_session", lambda call_id, generation=None:
+            None if generation is not None else current_session(call_id))
+    endpoint = endpoints.require("source")
     invite = replace(_invite(), received_via_trunk=invalid == "trunk")
-    correlated = owned_local_call_source(invite, registry, SimpleNamespace(get=lambda _id: endpoint),
+    correlated = owned_local_call_source(invite, registry, endpoints,
         listener_hosts={runtime.local_ip, "127.0.0.1", "::1"}, listener_port=5060)
     assert correlated is (endpoint if invalid is None else None)
     if invalid is None:
@@ -212,8 +229,8 @@ async def test_direct_trunk_preserves_called_target_and_uses_fallback_only_if_un
     original = replace(_invite(), request_uri=parse_sip_uri("sip:601@192.0.2.1"),
         target="601", target_route="601", received_via_trunk=True,
         called_number="601", called_number_raw="601", called_number_source="request_uri")
-    destination = SimpleNamespace(extension="601", display_name="Bedroom")
-    fallback = SimpleNamespace(extension="777", display_name="Assistant")
+    destination = RosterEntry("Bedroom", extension="601")
+    fallback = RosterEntry("Assistant", extension="777")
     initial = RouteDecision(RouteAction.FORWARD if known else RouteAction.TRUNK,
                             target="Bedroom" if known else "601", entry=destination if known else None)
     selected_fallback = RouteDecision(RouteAction.ASSIST, target="Assistant", entry=fallback)
@@ -254,6 +271,7 @@ async def test_direct_trunk_preserves_called_target_and_uses_fallback_only_if_un
 
 @pytest.mark.parametrize(("override", "collected"), [(False, False), (True, False), (True, True)])
 async def test_restricted_registered_caller_cannot_egress_after_route_override(monkeypatch, override, collected):
+    from custom_components.voip_stack.routing_selection import DestinationSelection
     from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
     _patch_route_prefix(monkeypatch)
     runtime = _runtime()
@@ -277,7 +295,8 @@ async def test_restricted_registered_caller_cannot_egress_after_route_override(m
     runtime.hass.data = {"voip_stack": {"registration": SimpleNamespace(route_trigger_filters={})}}
     monkeypatch.setattr(invite_router, "request_route_override", AsyncMock(return_value=SimpleNamespace(
         action="forward" if override else "", destination="441234567890" if override else "",
-        ringing_timeout=None, collected_local_only=collected,
+        ringing_timeout=None, selection=(DestinationSelection.collected("441234567890")
+            if collected else DestinationSelection("441234567890")),
     )))
     monkeypatch.setattr(invite_router, "automation_rejection", lambda **_: None)
     monkeypatch.setattr(invite_router, "resolve_inbound_target", lambda **kwargs: SimpleNamespace(

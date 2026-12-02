@@ -1,5 +1,8 @@
 """A ring-group winner adopts the same actual browser participants."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 
 import pytest
@@ -43,13 +46,15 @@ async def test_group_answer_preserves_original_participants_and_call(lab, winner
     lab.runtime.directory.replace(lab.roster)
     bridge = async_setup_local_softphone_bridge(lab.hass)
     lab.phones[0].auto_answer = False
-    call_id = await lab.calls.start_ring_group_from_ha(group, endpoint_id=source.endpoint_id,
+    session = await lab.calls.start_ring_group_from_ha(group, endpoint_id=source.endpoint_id,
         media_client_id="source-document")
-    session = lab.calls.get_session(call_id)
+    call_id = session.call_id
     token = session.token
     caller, = browser_participants(session, source.endpoint_id)
     try:
         await until(lambda: browser_participants(session, loser.endpoint_id))
+        assert session.metadata["dialed_target"] == group.display_name
+        assert lab.runtime.softphones[source.endpoint_id]["dialed_target"] == group.display_name
         if winner_kind == "ha":
             await until(lambda: browser_participants(session, target.endpoint_id))
             recipient, = browser_participants(session, target.endpoint_id)
@@ -86,6 +91,10 @@ async def test_group_answer_preserves_original_participants_and_call(lab, winner
         assert set(session.endpoint_claims) == {source.endpoint_id, target_id}
         assert lab.runtime.softphones[source.endpoint_id]["call_id"] == call_id
         assert lab.runtime.softphones[source.endpoint_id]["state"] == "in_call"
+        assert session.metadata["dialed_target"] == group.display_name
+        assert lab.runtime.softphones[source.endpoint_id]["dialed_target"] == group.display_name
+        assert lab.runtime.softphones[source.endpoint_id]["answered_by"] == (
+            target.name if winner_kind == "ha" else lab.runtime.endpoints.require(target_id).name)
         assert all(not identity.startswith("browser-origin:") for identity in session.legs)
         await lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": source.device_id, "call_id": call_id,
@@ -94,7 +103,7 @@ async def test_group_answer_preserves_original_participants_and_call(lab, winner
         assert_call_resources_released(lab)
     finally:
         if session.live:
-            await lab.calls.terminate_call_wait(call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         async_shutdown_local_softphone_bridge(lab.hass)
 
 
@@ -109,9 +118,9 @@ async def test_group_adoption_failure_restores_claims_and_actual_participants(la
         "overall_timeout": 5, "step_timeout": 5,
     })
     bridge = async_setup_local_softphone_bridge(lab.hass)
-    call_id = await lab.calls.start_ring_group_from_ha(group, endpoint_id=source.endpoint_id,
+    session = await lab.calls.start_ring_group_from_ha(group, endpoint_id=source.endpoint_id,
         media_client_id="source-document")
-    session = lab.calls.get_session(call_id)
+    call_id = session.call_id
     native_start = local_softphone_runtime.start_local_softphone_call
     native_release = lab.calls.release_endpoint_claim
     restored = []
@@ -160,5 +169,5 @@ async def test_group_adoption_failure_restores_claims_and_actual_participants(la
         assert_call_resources_released(lab)
     finally:
         if session.live:
-            await lab.calls.terminate_call_wait(call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         async_shutdown_local_softphone_bridge(lab.hass)

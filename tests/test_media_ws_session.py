@@ -339,10 +339,19 @@ class MediaWebSocketSessionTest(unittest.IsolatedAsyncioTestCase):
             local_bridge=None,
         )
         request = types.SimpleNamespace(transport=object(), get=lambda _: object())
-        call = types.SimpleNamespace(generation=1, live=True)
-        registry = types.SimpleNamespace(get_session=lambda _: call)
+        from tests.voip_phase1_support import _load_intercom_module
+        registry = _load_intercom_module("pbx_runtime").SipEndpointRuntime(allow_dark_sessions=True)
+        endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
+        phone = _load_intercom_module("phone_endpoint").PhoneEndpoint(
+            endpoint_id="phone", name="Phone", kind="browser", availability="available")
+        endpoints.register(phone)
+        registry.bind_endpoint_registry(endpoints)
+        call = registry.upsert("call-1", state="in_call")
+        registry.claim_endpoint(call.call_id, "phone", role="source")
+        registry.observe_leg(call.call_id, "browser:phone", role="ha_softphone",
+            endpoint_id="phone", state="in_call")
         hass.runtime.sip = registry
-        hass.runtime.endpoints = {"phone": object()}
+        hass.runtime.endpoints = endpoints
         runtime_data.runtime_data = lambda value: value.runtime
         authorization = types.ModuleType(f"{PKG_NAME}.authorization")
         authorization.POLICY_CONTROL = "control"

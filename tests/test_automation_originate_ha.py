@@ -1,5 +1,8 @@
 """Ordinary HA scripts originate announcement calls over real SIP/RTP sockets."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import re
 import secrets
@@ -322,7 +325,7 @@ async def lab(hass, monkeypatch, socket_enabled):
         await runtime.phonebook.async_close()
     from custom_components.voip_stack.endpoint_session import TerminationIntent
     for session in list(calls.sessions.values()):
-        task = calls.request_termination(session.call_id, TerminationIntent("test_done"))
+        task = calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         if task is not None:
             await task
     if runtime.sip is calls:
@@ -695,10 +698,13 @@ async def test_announcement_forward_can_resume_original_destination(lab, monkeyp
         await asyncio.wait_for(first.invited.wait(), 2)
         original_id = first.invites[0].header("Call-ID")
         original_session = lab.calls.get_session(original_id)
+        original_control = original_session.control
+        original_application = original_control.application
         first.auto_answer = True
         await async_forward_existing_call(SimpleNamespace(
             hass=lab.hass, config=lab.runtime.transport_config, local_ip="127.0.0.1",
         ), call_id=original_id, destination=destination, on_failure=failure_policy)
+        assert original_session.control is original_control
         if failure_policy != "resume":
             with pytest.raises(ServiceValidationError):
                 await asyncio.wait_for(task, 5)
@@ -711,6 +717,8 @@ async def test_announcement_forward_can_resume_original_destination(lab, monkeyp
             return
         result = await asyncio.wait_for(task, 5)
         assert result["call_id"] == original_id
+        assert original_session.control is original_control
+        assert original_session.control.application is original_application
         assert len(first.invites) == 2
         assert first.invites[1].header("Call-ID") != original_id
         assert len(second.invites) == (1 if destination == "bedroom1" else 0)
@@ -953,7 +961,7 @@ async def test_outgoing_announcement_owns_rtp_port_before_invite_and_reuses_it(l
         assert not exposed, "The INVITE advertised an RTP port not yet bound by its owner"
         media = lab.calls.resource_for(result["call_id"], "relay")
         assert media.transport.get_extra_info("sockname")[1] == advertised[-1]
-        await lab.calls.terminate_call_wait(result["call_id"], reason="test_done")
+        await lab.calls.terminate_call_wait(result["call_id"], intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         assert not lab.calls.sessions
         assert not lab.runtime.rtp_port_pool["used"]
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
@@ -977,7 +985,7 @@ async def test_outgoing_rtp_bind_failure_releases_call_and_allows_retry(lab, mon
     result = await dial(lab, Context())
     media = lab.calls.resource_for(result["call_id"], "relay")
     port = media.local_rtp_port
-    await lab.calls.terminate_call_wait(result["call_id"], reason="test_done")
+    await lab.calls.terminate_call_wait(result["call_id"], intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
     assert not lab.calls.sessions
     assert not lab.runtime.rtp_port_pool["used"]
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:

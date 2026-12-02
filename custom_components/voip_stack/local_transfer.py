@@ -1,10 +1,13 @@
 """Local audio transfer for a remaining peer which cannot execute REFER."""
+from .fsm import TerminalReason
+
 
 import asyncio
 import logging
 
+from .call_activity import CallActivityKind
 from .bridge_manager import async_watch_sip_bridge_destination
-from .call_projection import publish_bridge_projection, publish_media_route
+from .call_projection import publish_media_route
 from .core.sip_transfer import SipTransferResult
 from .endpoint_session import CleanupStage, LegPhase, TerminationIntent
 from .media_connections import prepare_retained_connection
@@ -143,9 +146,9 @@ async def try_local_audio_transfer(hass, runtime, grant, referrer):
     new_watcher = calls.cancel_task(consultation.call_id, f"client_watcher:{new_destination}")
     ready.set()
     grant.release()
-    calls.request_termination(consultation.call_id, TerminationIntent("forwarded"))
+    calls.request_termination(consultation.call_id, TerminationIntent(TerminalReason.FORWARDED))
     retirement.after_refer()
-    publish_bridge_projection(hass, goal, event_type="transferred", last_sip_event="REFER")
+    goal.record_activity(CallActivityKind.TRANSFERRED, source='REFER')
     publish_media_route(hass, goal.call_id, relay.media_route)
     results = await async_wait_for_cleanup(asyncio.gather(
         source_relay.stop(), destination_relay.stop(),

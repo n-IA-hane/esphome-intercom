@@ -197,7 +197,7 @@ async def test_failed_browser_connection_keeps_live_transport_and_original_owner
     monkeypatch.setattr(view, "_ha_softphone_store", lambda *_args: hass.store)
     monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(view, "publish_media_route", lambda *_args: None)
-    monkeypatch.setattr(view, "_listen_for_call_end", lambda *_args: (asyncio.Event(), lambda: None))
+    monkeypatch.setattr(view, "_listen_for_call_end", lambda *_args, **_kwargs: (asyncio.Event(), lambda: None))
     session = view._SoftphoneMediaSession(call_id=call_id, local_rtp_port=owner.local_port,
         remote_rtp_host="127.0.0.1", remote_rtp_port=peer.getsockname()[1],
         send_format=fmt, recv_format=fmt, audio_leg=owner)

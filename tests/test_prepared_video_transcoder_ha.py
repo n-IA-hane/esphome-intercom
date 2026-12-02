@@ -63,7 +63,7 @@ async def test_real_prepared_decoder_is_adopted_by_restarted_browser_worker(
     monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
     monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a: (ended, lambda: None))
+    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None))
     local, control = bind_media_pair()
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.1", 0))

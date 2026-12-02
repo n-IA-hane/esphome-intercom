@@ -1,5 +1,8 @@
 """Outgoing browser calls keep their session while a SIP destination is replaced."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import logging
 import re
@@ -15,6 +18,7 @@ from custom_components.voip_stack import call_forwarder, softphone_originate
 from custom_components.voip_stack.endpoint_dialing import EndpointDialer
 from custom_components.voip_stack.endpoint_routing import EndpointRouteResolver
 from custom_components.voip_stack.endpoint_session import TerminationIntent
+from custom_components.voip_stack.fsm import TerminalReason
 from custom_components.voip_stack.local_softphone_runtime import (
     async_setup_local_softphone_bridge, async_shutdown_local_softphone_bridge,
 )
@@ -69,6 +73,45 @@ async def originate(lab, *, send_video=False):
         }, context=Context()), endpoint_id=endpoint.endpoint_id, browser_endpoint=endpoint,
     )
     return lab.calls.get_session(lab.phones[0].invites[0].header("Call-ID"))
+
+
+@pytest.mark.parametrize("destination", ["kitchen", "bedroom0"])
+async def test_originate_response_keeps_operation_identity_when_card_cache_is_stale(
+    browser_lab, monkeypatch, destination,
+):
+    from custom_components.voip_stack import phone_control
+
+    lab = browser_lab
+    native = phone_control.async_originate_browser_call
+    completed = []
+
+    async def delayed_render(*args, **kwargs):
+        result = await native(*args, **kwargs)
+        endpoint = lab.runtime.endpoints.require("browser")
+        session = lab.calls.control_session(endpoint.active_call_id)
+        participant = session.browser_participant(endpoint.endpoint_id)
+        completed.append((session, participant.state))
+        # A stale card render is permitted; it must not replace the identity
+        # and outcome returned by the completed PBX operation.
+        lab.runtime.softphones[endpoint.endpoint_id].update(
+            call_id="unrelated-old-call", state="held")
+        return result
+
+    monkeypatch.setattr(phone_control, "async_originate_browser_call", delayed_render)
+    try:
+        response = await lab.hass.services.async_call("voip_stack", "call", {
+            "device_id": "device-browser", "destination": destination,
+            "media_client_id": "browser-owner",
+        }, blocking=True, return_response=True)
+        session, state = completed[0]
+        assert response["call"]["call_id"] == session.call_id
+        assert response["call"]["state"] == state
+        assert lab.calls.control_session(session.call_id) is session
+        assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
+    finally:
+        for session, _state in completed:
+            await lab.calls.terminate_call_wait(session.call_id,
+                intent=TerminationIntent.from_external("test_done"))
 
 
 @pytest.mark.parametrize("destination", ["Wakeup-Caller", "kitchen", "bedroom1"])
@@ -169,7 +212,7 @@ async def test_outgoing_browser_forward_preserves_caller_and_closes_old_sip_leg(
         ServiceCall(lab.hass, "voip_stack", "hangup", {"device_id": "device-browser", "call_id": session.call_id}),
         PhoneOperation.HANGUP, CallControlRequest(call_id=session.call_id),
     )
-    barrier = lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+    barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
     if barrier is not None:
         await barrier
     assert not session.live
@@ -215,7 +258,7 @@ async def test_two_no_answer_destinations_then_automation_keep_the_browser_calle
                 await asyncio.sleep(.005)
         assert app.media is not None
         assert lab.runtime.endpoints.require("browser").active_call_id == session.call_id
-        await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+        await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         assert not lab.calls.sessions
     finally:
         unsubscribe()
@@ -453,7 +496,8 @@ async def test_outgoing_uac_retirement_waits_for_route_flush_and_retry(browser_l
             else:
                 result = await attempt()
                 assert result.status == "failed_resumed", result
-                assert result.reason == "injected UAC route flush failure", result
+                assert result.reason is TerminalReason.PROTOCOL_ERROR, result
+                assert result.detail == "injected UAC route flush failure", result
         assert seen == [True]
         assert session.live and (session.owner, session.state, dict(session.endpoint_claims)) == initial
         assert {endpoint.endpoint_id: endpoint.active_call_id
@@ -477,7 +521,7 @@ async def test_outgoing_uac_retirement_waits_for_route_flush_and_retry(browser_l
     finally:
         if binding is not None:
             automation_context.current_execution.reset(binding)
-        await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
 
 
 async def test_failed_browser_forward_preserves_exact_original_destination_with_same_call(browser_lab, caplog):
@@ -503,7 +547,7 @@ async def test_failed_browser_forward_preserves_exact_original_destination_with_
     assert len(decisions) == 1
     assert "failure policy=resume, original call resumed=True" in decisions[0].getMessage()
     assert decisions[0].getMessage().endswith(f"[call_id={session.call_id}]")
-    await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+    await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
     assert not lab.calls.sessions
 
 
@@ -534,5 +578,5 @@ async def test_named_core_automation_attributes_an_ordinary_unanswered_forward(
     assert len(choices) == 1
     assert 'Automation "Office unanswered forwarding" requests forwarding to bedroom1' in choices[0]
     assert choices[0].endswith(f"[call_id={session.call_id}]")
-    await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+    await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
     assert not lab.calls.sessions

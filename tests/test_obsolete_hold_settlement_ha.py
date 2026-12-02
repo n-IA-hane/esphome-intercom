@@ -1,5 +1,8 @@
 """A retired REFER leg cannot publish or terminate through an old media commit."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 import json
@@ -175,7 +178,7 @@ async def test_active_joined_uas_media_failure_still_reports_and_terminates(
             failed.set()
             # Irrecoverable media failures may start their own cleanup before
             # rollback returns. That closing state is not proof of supersession.
-            calls.request_termination(session.call_id, TerminationIntent('controlled_active_media_failure'),
+            calls.request_termination(session.call_id, TerminationIntent.from_external('controlled_active_media_failure'),
                 generation=token.generation)
             raise RuntimeError('controlled failure in an active accepted media commit')
 
@@ -197,7 +200,7 @@ async def test_active_joined_uas_media_failure_still_reports_and_terminates(
         assert not runtime.runtime.rtp_port_pool.get('used')
     finally:
         for session in list(calls.sessions.values()):
-            await calls.terminate_call_wait(session.call_id, reason='test_done')
+            await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, 'test_done'))
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
@@ -264,4 +267,4 @@ async def test_failure_rollback_closing_only_its_leg_is_not_supersession(
         assert len(commit_errors(caplog)) == 1, 'Rollback retirement hid the genuine media failure'
     finally:
         for session in list(calls.sessions.values()):
-            await calls.terminate_call_wait(session.call_id, reason='test_done')
+            await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, 'test_done'))

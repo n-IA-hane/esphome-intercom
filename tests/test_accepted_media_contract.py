@@ -1,5 +1,8 @@
 """Remote optional-video admission and immutable local answers share one leg."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
@@ -88,7 +91,7 @@ def test_permanent_dispatcher_tracks_token_cutover_rollback_and_session_reparent
             if incoming_audio is not None:
                 assert incoming_audio.contract is incoming_contract
                 assert registry.get_leg_media(session.call_id, previous.call_id).audio is incoming_audio
-                await registry.terminate_call_wait(session.call_id, reason="incoming_ended")
+                await registry.terminate_call_wait(session.call_id, intent=legacy_intent_for(registry.terminate_call_wait, "incoming_ended"))
                 assert incoming_audio.closed and not audio.closed
                 assert client._media_signaling.current()[0] is target
                 assert registry.sip_client_for(previous.call_id) is client

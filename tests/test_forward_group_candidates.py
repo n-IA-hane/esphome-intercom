@@ -58,7 +58,6 @@ def _load_module():
     sys.modules[dial_plan.__name__] = dial_plan
 
     ring_group = types.ModuleType(f"{PACKAGE}.ring_group")
-    ring_group.endpoint_is_esphome = lambda _endpoint: False
     ring_group.endpoint_preflight_disposition = lambda *_args, **_kwargs: None
     sys.modules[ring_group.__name__] = ring_group
 
@@ -225,6 +224,8 @@ class ForwardGroupCandidatesTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(registry.claims, [])
 
     async def test_ring_policy_expands_contacts_and_closes_busy_leg(self) -> None:
+        phone_model = importlib.import_module(f"{PACKAGE}.phone_endpoint")
+        logical = phone_model.PhoneEndpoint("logical", "Logical account", "sip_account")
         first = SimpleNamespace(
             uri="sip:first@example.test",
             endpoint_id="first",
@@ -267,9 +268,7 @@ class ForwardGroupCandidatesTest(unittest.IsolatedAsyncioTestCase):
                 registry=registry,
                 endpoint_registry=None,
                 browser_leg_for_member=lambda *_args: None,
-                logical_endpoint_for_member=lambda *_args: SimpleNamespace(
-                    endpoint_id="logical"
-                ),
+                logical_endpoint_for_member=lambda *_args: logical,
                 prepare_outbound_leg=prepare,
             ),
             invite=SimpleNamespace(

@@ -73,7 +73,6 @@ from .browser_phone_projection import (
 )
 from .browser_phone_runtime import (
     _update_browser_presence as _update_browser_presence,
-    _release_ha_softphone_claim as _release_ha_softphone_claim,
     async_set_ha_softphone_settings as async_set_ha_softphone_settings,
     _async_shutdown_all as _async_shutdown_all,
     _async_load_ha_softphone_store as _async_load_ha_softphone_store,

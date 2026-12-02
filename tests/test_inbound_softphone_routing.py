@@ -1,355 +1,154 @@
-"""Behavioral tests for inbound browser softphone routing."""
+"""Inbound browser routing observed through the real registry and HA projector."""
 
-from __future__ import annotations
+import asyncio
 
-from dataclasses import dataclass
-from enum import StrEnum
-import importlib.util
-from pathlib import Path
-from types import SimpleNamespace
-import sys
-import types
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
-from .voip_phase1_support import sdp as protocol_sdp, sip as protocol_sip, sip_listener as protocol_listener
+from custom_components.voip_stack.call_projection import bind_state_publisher, project_session_termination
+from custom_components.voip_stack.const import CALL_EVENT
+from custom_components.voip_stack.core import sdp, sip
+from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+from custom_components.voip_stack.fsm import TerminalReason
+from custom_components.voip_stack.inbound_routing import softphone
+from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+from custom_components.voip_stack.runtime_data import VoipStackRuntime
+from custom_components.voip_stack.router import RouteAction, RouteDecision
+from custom_components.voip_stack.sip_listener import SipInvite
 
-
-ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (
-    ROOT
-    / "custom_components"
-    / "voip_stack"
-    / "inbound_routing"
-    / "softphone.py"
-)
-PACKAGE = "voip_inbound_softphone_test"
+pytestmark = pytest.mark.ha
 
 
-def _module(name: str, **values):
-    if "." in name:
-        parent = name.rsplit(".", 1)[0]
-        parent_name = f"{PACKAGE}.{parent}"
-        if parent_name not in sys.modules:
-            package = types.ModuleType(parent_name)
-            package.__path__ = [str(SOURCE.parents[1].joinpath(*parent.split(".")))]
-            sys.modules[parent_name] = package
-    module = types.ModuleType(f"{PACKAGE}.{name}")
-    for key, value in values.items():
-        setattr(module, key, value)
-    sys.modules[module.__name__] = module
-    return module
-
-
-_Result = protocol_listener.SipInviteResult
-
-
-class _EndpointKind(StrEnum):
-    BROWSER = "browser"
-    ESPHOME = "esphome"
-
-    @property
-    def is_softphone(self):
-        return self is self.BROWSER
-
-
-
-class _Availability(StrEnum):
-    AVAILABLE = "available"
-    UNAVAILABLE = "unavailable"
-
-
-@dataclass(frozen=True)
-class _Endpoint:
-    endpoint_id: str
-    kind: _EndpointKind
-    device_id: str = ""
-    availability: _Availability = _Availability.AVAILABLE
-    capabilities: frozenset[str] = frozenset({"audio", "video"})
-    dnd: bool = False
-    active_call_id: str = ""
-
-    def supports(self, capability: str) -> bool:
-        return capability in self.capabilities
-
-
-class _BusyError(Exception):
-    pass
-
-
-class _Registry:
-    def __init__(self, *, busy: bool = False) -> None:
-        self.busy = busy
-        self.upserts: list[tuple[str, dict]] = []
-        self.claims: list[tuple[str, str, dict]] = []
-        self.finished: list[tuple[str, dict]] = []
-        self.media: dict[str, dict] = {}
-        self.legs: list[tuple[str, str, dict]] = []
-        self.sessions: dict[str, SimpleNamespace] = {}
-
-    def upsert(self, call_id: str, **values):
-        self.upserts.append((call_id, values))
-        session = self.sessions.setdefault(call_id, SimpleNamespace(call_id=call_id))
-        for key, value in values.items():
-            setattr(session, key, value)
-        return session
-
-    def claim_endpoint(self, call_id: str, endpoint_id: str, **values) -> None:
-        if self.busy:
-            raise _BusyError(endpoint_id)
-        self.claims.append((call_id, endpoint_id, values))
-
-    def terminate_call(self, call_id: str, **values) -> None:
-        self.finished.append((call_id, values))
-
-    def attach_media(self, call_id: str, media: dict) -> None:
-        self.media[call_id] = media
-
-    def add_leg(self, call_id: str, leg_id: str, **values) -> None:
-        self.legs.append((call_id, leg_id, values))
-
-
-class _EndpointRegistry:
-    def __init__(self, endpoint: _Endpoint | None) -> None:
-        self.endpoint = endpoint
-
-    def get(self, endpoint_id: str):
-        return self.endpoint if endpoint_id == "default" else None
-
-
-def _load_module():
-    package = types.ModuleType(PACKAGE)
-    package.__path__ = [str(SOURCE.parents[1])]
-    sys.modules[PACKAGE] = package
-    inbound = types.ModuleType(f"{PACKAGE}.inbound_routing")
-    inbound.__path__ = [str(SOURCE.parent)]
-    sys.modules[inbound.__name__] = inbound
-
-    homeassistant = types.ModuleType("homeassistant")
-    homeassistant.__path__ = []
-    core = types.ModuleType("homeassistant.core")
-    core.HomeAssistant = object
-    sys.modules.setdefault("homeassistant", homeassistant)
-    sys.modules.setdefault("homeassistant.core", core)
-
-    class CallState(StrEnum):
-        RINGING = "ringing"
-        CONNECTING = "connecting"
-        IN_CALL = "in_call"
-        BUSY = "busy"
-
-    class TerminalReason(StrEnum):
-        BUSY = "busy"
-
-    class RouteReason(StrEnum):
-        TARGET_UNREACHABLE = "target_unreachable"
-
-    state_updates: list[dict] = []
-    answer_calls: list[dict] = []
-    port_allocations: list[object] = []
-
-    _module("const", HA_SOFTPHONE_DEVICE_ID="ha-device")
-    _module("endpoint_registry", EndpointBusyError=_BusyError)
-    _module("endpoint_lifecycle", call_registry=lambda hass: hass.registry)
-    _module("runtime_data", endpoint_directory=lambda hass: hass.runtime.endpoints)
-    call_projection = _module("call_projection")
-
-    def publish_phone_projection(_hass, session, endpoint_id, **details) -> bool:
-        state_updates.append(
-            {
-                "state": session.state,
-                "endpoint_id": endpoint_id,
-                "caller": session.caller,
-                "callee": session.callee,
-                "call_id": session.call_id,
-                **details,
-            }
-        )
-        return True
-
-    def observe_phone_leg_projection(_hass, _registry, session, endpoint_id, state, **values):
-        state_updates.append({"state": state, "endpoint_id": endpoint_id, "call_id": session.call_id, **values})
-
-    call_projection.observe_phone_leg_projection = observe_phone_leg_projection
-    call_projection.publish_phone_projection = publish_phone_projection
-    _module(
-        "endpoint_session",
-        TerminationInitiator=SimpleNamespace(ROUTING="routing"),
-        TerminationIntent=lambda reason, **values: SimpleNamespace(
-            reason=reason,
-            **values,
-        ),
-    )
-
-    class _TerminationHandler:
-        def __init__(self, hass) -> None:
-            self.registry = hass.registry
-
-        def request_reason(self, call_id: str, reason: str, _initiator) -> bool:
-            self.registry.finished.append((call_id, {"reason": reason}))
-            return True
-
-    _module("endpoint_termination", EndpointTerminationHandler=_TerminationHandler)
-    _module("fsm", CallState=CallState, TerminalReason=TerminalReason)
-    _module(
-        "media_ports",
-        allocate_sip_rtp_port=lambda hass: port_allocations.append(hass) or 40000,
-        take_delayed_offer_ports=lambda _hass, _call_id: None,
-        reserve_sip_video_media=lambda _hass: (_ for _ in ()).throw(
-            AssertionError("video reservation is not expected")
-        ),
-    )
-    _module(
-        "phone_endpoint",
-        DEFAULT_ENDPOINT_ID="default",
-        EndpointAvailability=_Availability,
-        EndpointKind=_EndpointKind,
-        PhoneEndpoint=_Endpoint,
-    )
-    _module("router", RouteReason=RouteReason)
-
-    def build_answer_directional(*args, **kwargs):
-        answer_calls.append({"args": args, "kwargs": kwargs})
-        return protocol_sdp.build_answer_directional(*args, **kwargs)
-
-    protocol_exports = {name: value for name, value in vars(protocol_sdp).items()
-                        if not name.startswith("__")}
-    protocol_exports["build_answer_directional"] = build_answer_directional
-    _module("core.sdp", **protocol_exports)
-    _module("sip_listener", SipInviteResult=_Result)
-
-    spec = importlib.util.spec_from_file_location(
-        f"{PACKAGE}.inbound_routing.softphone",
-        SOURCE,
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module, state_updates, answer_calls, port_allocations
+@pytest.fixture
+async def routing(hass):
+    endpoints = EndpointRegistry()
+    for identity, kind in (("esp", "esphome"), ("browser", "browser"), ("default", "browser")):
+        endpoints.register(PhoneEndpoint(endpoint_id=identity, name=identity,
+            kind=kind, device_id=f"{identity}-device", availability="available",
+            capabilities=frozenset({"audio"})))
+    registry = SipEndpointRuntime()
+    registry.activate()
+    registry.bind_endpoint_registry(endpoints)
+    runtime = VoipStackRuntime(transport_config={}, assist_config={}, trunk_config={},
+                              endpoints=endpoints, phones=None, sip=registry)
+    entry = MockConfigEntry(domain="voip_stack", data={})
+    entry.add_to_hass(hass)
+    entry.runtime_data = runtime
+    registry.bind_termination_observer(lambda session, intent: project_session_termination(hass, session, intent))
+    bind_state_publisher(hass, registry)
+    events = []
+    unsub = hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
+    try:
+        yield runtime, events
+    finally:
+        unsub()
+        await registry.shutdown()
 
 
 def _invite():
-    audio = protocol_sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
-    remote = protocol_sdp.build_offer_directional("192.0.2.20", "192.0.2.20", 42000,
+    audio = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
+    remote = sdp.build_offer_directional("192.0.2.20", "192.0.2.20", 42000,
         [audio.audio_format], [audio.audio_format]).encode()
-    return protocol_listener.SipInvite(
-        source_host="192.0.2.20", source_port=5060,
-        request_uri=protocol_sip.parse_sip_uri("sip:HA@192.0.2.10"),
-        caller_uri=protocol_sip.parse_sip_uri("sip:ESP@192.0.2.20"),
+    return SipInvite(source_host="192.0.2.20", source_port=5060,
+        request_uri=sip.parse_sip_uri("sip:HA@192.0.2.10"),
+        caller_uri=sip.parse_sip_uri("sip:ESP@192.0.2.20"),
         target="HA", caller="ESP", call_id="call-1", cseq="1 INVITE",
         remote_sdp=remote, send_format=audio, recv_format=audio,
-        remote_rtp_host="192.0.2.20", remote_rtp_port=42000,
-    )
+        remote_rtp_host="192.0.2.20", remote_rtp_port=42000)
 
 
 def _decision():
-    return SimpleNamespace(
-        action=SimpleNamespace(value="answer_ha"),
-        sip_uri="sip:ha@example.invalid",
-    )
+    return RouteDecision(RouteAction.ANSWER_HA, sip_uri="sip:ha@example.invalid")
 
 
-def test_deferred_browser_answer_rings_and_claims_source() -> None:
-    module, _states, _answers, _ports = _load_module()
-    registry = _Registry()
-    source = _Endpoint("esp", _EndpointKind.ESPHOME)
-    browser = _Endpoint("browser", _EndpointKind.BROWSER, device_id="browser-device")
-    deferred: list[tuple[object, dict]] = []
+async def test_deferred_browser_answer_rings_and_claims_source(hass, routing):
+    runtime, events = routing
+    registry = runtime.sip
+    deferred = []
 
-    result = module.defer_browser_softphone_invite(
-        hass=SimpleNamespace(registry=registry),
-        registry=registry,
-        invite=_invite(),
-        decision=_decision(),
-        resolved_callee="HA",
-        source_endpoint=source,
-        target_endpoint=browser,
-        defer_invite=lambda invite, **values: deferred.append((invite, values)),
-    )
+    def defer(invite, **values):
+        deferred.append(values)
+        softphone.defer_invite(hass, invite, **values)
 
-    assert result.status == 180
-    assert result.defer_final is True
-    assert registry.claims == [
-        ("call-1", "esp", {"role": "source", "adopt_transport": True})
-    ]
-    assert deferred[0][1]["endpoint_id"] == "browser"
-    assert deferred[0][1]["endpoint_device_id"] == "browser-device"
-
-
-def test_deferred_browser_answer_releases_busy_call() -> None:
-    module, _states, _answers, _ports = _load_module()
-    registry = _Registry(busy=True)
-    source = _Endpoint("esp", _EndpointKind.ESPHOME)
-    browser = _Endpoint("browser", _EndpointKind.BROWSER, device_id="browser-device")
-
-    result = module.defer_browser_softphone_invite(
-        hass=SimpleNamespace(registry=registry),
-        registry=registry,
-        invite=_invite(),
-        decision=_decision(),
-        resolved_callee="HA",
-        source_endpoint=source,
-        target_endpoint=browser,
-        defer_invite=lambda *_args, **_kwargs: None,
-    )
-
-    assert result.status == 486
-    assert result.decline_reason == "busy"
-    assert registry.finished == [("call-1", {"reason": "busy"})]
+    result = softphone.defer_browser_softphone_invite(hass=hass, registry=registry,
+        invite=_invite(), decision=_decision(), resolved_callee="HA",
+        source_endpoint=runtime.endpoints.get("esp"), target_endpoint=runtime.endpoints.get("browser"),
+        defer_invite=defer)
+    assert result.status == 180 and result.defer_final
+    await hass.async_block_till_done()
+    session = registry.get_session("call-1")
+    assert session.endpoint_claims["esp"] == "source"
+    assert session.endpoint_claims["browser"] == "destination"
+    assert deferred[0]["endpoint_id"] == "browser"
+    assert deferred[0]["endpoint_device_id"] == "browser-device"
+    projected = [event for event in events if event.get("endpoint_id") == "browser"]
+    assert projected[-1]["state"] == "ringing"
+    assert projected[-1]["call_id"] == session.call_id
+    assert runtime.softphones["browser"]["state"] == "ringing"
 
 
-def test_immediate_answer_rejects_unavailable_browser() -> None:
-    module, _states, _answers, _ports = _load_module()
-    browser = _Endpoint(
-        "default",
-        _EndpointKind.BROWSER,
-        availability=_Availability.UNAVAILABLE,
-    )
+async def test_deferred_browser_answer_releases_busy_call(hass, routing):
+    runtime, _events = routing
+    registry = runtime.sip
+    existing = registry.upsert("existing", owner="bridge", state="in_call")
+    registry.claim_endpoint(existing.call_id, "browser", role="destination")
+    deferred = []
 
-    result = module.answer_inbound_ha_softphone(
-        hass=SimpleNamespace(),
-        local_ip="192.0.2.10",
-        registry=_Registry(),
-        invite=_invite(),
-        decision=_decision(),
-        resolved_callee="HA",
-        source_endpoint=None,
-        target_endpoint=browser,
-    )
+    def defer(invite, **values):
+        softphone.defer_invite(hass, invite, **values)
+        deferred.append(True)
 
-    assert result.status == 480
-    assert result.decline_reason == "target_unreachable"
+    result = softphone.defer_browser_softphone_invite(hass=hass, registry=registry,
+        invite=_invite(), decision=_decision(), resolved_callee="HA",
+        source_endpoint=runtime.endpoints.get("esp"), target_endpoint=runtime.endpoints.get("browser"),
+        defer_invite=defer)
+    rejected = registry.get_session("call-1")
+    assert result.status == 486 and result.decline_reason == "busy"
+    assert rejected.termination_intent.reason is TerminalReason.BUSY
+    await asyncio.wait_for(rejected.terminated.wait(), 1)
+    await hass.async_block_till_done()
+    assert not deferred and rejected.terminated.is_set()
+    assert registry.get_session("call-1") is None
+    assert existing.live and runtime.endpoints.get("browser").active_call_id == "existing"
+    assert runtime.softphones["browser"]["call_id"] == "existing"
+    assert runtime.softphones["browser"]["state"] == "in_call"
+    assert not runtime.endpoints.get("esp").active_call_id
 
 
-def test_immediate_audio_answer_owns_media_and_publishes_state() -> None:
-    module, states, answers, ports = _load_module()
-    registry = _Registry()
-    hass = SimpleNamespace()
-    browser = _Endpoint(
-        "default",
-        _EndpointKind.BROWSER,
-        device_id="browser-device",
-        capabilities=frozenset({"audio"}),
-    )
+async def test_immediate_answer_rejects_unavailable_browser(hass, routing):
+    runtime, _events = routing
+    browser = PhoneEndpoint(endpoint_id="default", name="default", kind="browser", availability="unavailable")
+    result = softphone.answer_inbound_ha_softphone(hass=hass, local_ip="192.0.2.10",
+        registry=runtime.sip, invite=_invite(), decision=_decision(), resolved_callee="HA",
+        source_endpoint=None, target_endpoint=browser)
+    assert result.status == 480 and result.decline_reason == "target_unreachable"
+    assert runtime.sip.get_session("call-1") is None
 
-    result = module.answer_inbound_ha_softphone(
-        hass=hass,
-        local_ip="192.0.2.10",
-        registry=registry,
-        invite=_invite(),
-        decision=_decision(),
-        resolved_callee="HA",
-        source_endpoint=None,
-        target_endpoint=browser,
-    )
 
-    assert result.status == 200
-    assert result.answer_sdp.startswith("v=0")
-    assert ports == [hass]
-    assert answers[0]["args"][2] == 40000
-    assert registry.claims == [
-        ("call-1", "default", {"role": "destination"})
-    ]
-    assert registry.media["call-1"]["local_rtp_port"] == 40000
-    assert states[0]["state"] == "in_call"
-    assert states[0]["endpoint_id"] == "default"
-    assert states[0]["video_status"] == "inactive"
+async def test_immediate_audio_answer_owns_media_and_publishes_state(hass, routing, monkeypatch):
+    runtime, events = routing
+    ports, answers = [], []
+    real_answer = softphone.build_answer_directional
+
+    def answer(*args, **kwargs):
+        answers.append((args, kwargs))
+        return real_answer(*args, **kwargs)
+
+    monkeypatch.setattr(softphone, "allocate_sip_rtp_port", lambda _hass: ports.append(_hass) or 40000)
+    monkeypatch.setattr(softphone, "build_answer_directional", answer)
+    result = softphone.answer_inbound_ha_softphone(hass=hass, local_ip="192.0.2.10",
+        registry=runtime.sip, invite=_invite(), decision=_decision(), resolved_callee="HA",
+        source_endpoint=None, target_endpoint=runtime.endpoints.get("default"))
+    assert result.status == 200 and result.answer_sdp.startswith("v=0")
+    assert ports == [hass] and answers[0][0][2] == 40000
+    session = runtime.sip.get_session("call-1")
+    assert session.endpoint_claims == {"default": "destination"}
+    assert runtime.sip.resource_for("call-1", "softphone_media")["local_rtp_port"] == 40000
+    await hass.async_block_till_done()
+    projected = [event for event in events if event.get("endpoint_id") == "default"]
+    assert projected[-1]["state"] == "in_call"
+    assert projected[-1]["video_status"] == "inactive"
+    assert projected[-1]["call_id"] == "call-1"
+    assert runtime.softphones["default"]["state"] == "in_call"
+    assert runtime.softphones["default"]["selected_tx_rtp_format"] == "pt=96:L16/16000/1/20ms"

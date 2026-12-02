@@ -150,19 +150,30 @@ async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_cont
     owner = media_owners.own(make_memory_audio_leg(contract))
     permanent = _owner_state(owner)
     room = conference.ConferenceRoom(media_owners.hass, name="Room", local_ip="127.0.0.1")
-    leg = conference._ConferenceLeg("door", "Door", "sip", media=owner)
+    leg = conference._ConferenceLeg("door", "Door", "sip", media=owner,
+        control=media_owners.registry.get_session("door").control)
     leg.attachment = owner.connect_pcm(
         leg, lambda pcm, _format: room._receive_pcm(leg, pcm),
         pcm_format=conference.CONFERENCE_FORMAT,
         on_discontinuity=lambda: room._clear_input(leg),
     )
-    other = conference._ConferenceLeg(
-        "browser", "Browser", "local", local_out=asyncio.Queue(),
-        in_fifo=[struct.pack("<320h", *([2000] * 320))],
-    )
+    session = media_owners.registry.upsert("browser", state="in_call", owner="bridge")
+    browser = _load_intercom_module("frame_audio_port").FrameAudioPort(
+        input_format=conference.CONFERENCE_FORMAT, output_format=conference.CONFERENCE_FORMAT)
+    participant = media_owners.registry.add_leg("browser", "browser:phone", role="ha_softphone", state="in_call")
+    participant.frame_transport = browser
+    other = conference._ConferenceLeg("browser", "Browser", "local", media=browser,
+        control=session.control)
+    other.attachment = browser.prepare_consumer(other,
+        on_pcm=lambda pcm, _format: room._receive_pcm(other, pcm),
+        pcm_format=conference.CONFERENCE_FORMAT).commit()
+    document = browser.acquire_document(
+        _load_intercom_module("websocket_owner").MediaWebSocketOwner(client_id="mixer-listener"),
+        is_current=lambda: True)
     room.legs.update(door=leg, browser=other)
+    assert document.send(struct.pack("<320h", *([2000] * 320)))
     fifo = leg.in_fifo
-    room.handle_rtp("door", rtp.build_packet(rtp.RtpPacket(
+    owner.stream.receive(rtp.build_packet(rtp.RtpPacket(
         payload_type=97, sequence=1, timestamp=0, ssrc=44, payload=bytes(640),
     )), (owner.remote_host, owner.remote_port))
     assert leg.rx_packets == 1
@@ -187,6 +198,10 @@ async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_cont
         # call or its permanent media owner has ended.
         mixer.cancel()
         outcomes = await asyncio.gather(mixer, return_exceptions=True)
+    try:
+        heard = await asyncio.wait_for(document.receive(), 1)
+    finally:
+        await participant.close(_load_intercom_module("fsm").TerminalReason.COMPLETED)
     assert isinstance(outcomes[0], asyncio.CancelledError)
     expected = PCM_TX if symmetric else PCMU
     assert owner.encoder.input_format == expected.audio_format
@@ -203,6 +218,6 @@ async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_cont
     if symmetric:
         samples = struct.unpack("<320h", sent[0].payload)
         assert all(abs(value - 2000) <= 5 for value in samples[64:])
-    assert other.local_out.get_nowait() == bytes(conference.CONFERENCE_FRAME_BYTES)
+    assert heard == bytes(conference.CONFERENCE_FRAME_BYTES)
     assert leg.attachment.current and leg.attachment.owner is leg
     _assert_owner_retained(owner, permanent)

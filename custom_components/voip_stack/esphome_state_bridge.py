@@ -77,7 +77,8 @@ async def async_emit_state_event(
         None,
     )
     payload = {
-        "state": state,
+        "state": CallState.RINGING.value if raw_state == "incoming" else sip_public_state(raw_state),
+        "reported_state": state,
         "old_state": old_state,
         "entity_id": entity_id,
         "direction": "",
@@ -150,7 +151,7 @@ async def async_emit_state_event(
             payload["direction"] = "outgoing"
     if runtime.sip is not None:
         runtime.sip.observe_external_state(
-            str(payload.get("call_id") or ""), sip_public_state(state),
+            str(payload.get("call_id") or ""), payload["state"],
             endpoint_id=str(payload.get("endpoint_id") or ""),
             direction=str(payload.get("direction") or ""),
             caller=str(payload.get("caller") or ""), callee=str(payload.get("callee") or ""),

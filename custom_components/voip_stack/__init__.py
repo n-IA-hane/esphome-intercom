@@ -4,6 +4,8 @@ HA is a SIP softphone and SIP B2BUA/router for ESPHome SIP phones. Public call
 control is expressed in SIP/SDP/RTP terms only; logical targets are resolved by
 the central phonebook and routed through HA as SIP dialogs when needed.
 """
+from .fsm import TerminalReason
+
 
 import asyncio
 import logging
@@ -62,7 +64,6 @@ from .phone_control import (
     PhoneAdapterRegistry,
     PhoneOperation,
 )
-from .softphone_forward import async_forward_browser_call as _forward_browser_call
 from .phone_config import (
     async_ensure_phone_subentries,
     async_bootstrap_browser_phone,
@@ -311,7 +312,7 @@ async def _handle_sip_hangup_service(call: ServiceCall) -> None:
     ):
         application.claim(call)
         barrier = call_registry(call.hass).request_termination(
-            call_id, TerminationIntent(str(call.data.get("reason") or "local_hangup")),
+            call_id, TerminationIntent.from_external(str(call.data.get("reason") or "local_hangup")),
             generation=application.session.generation,
         )
         if barrier is not None:
@@ -495,7 +496,7 @@ async def _handle_sip_route_service(call: ServiceCall) -> None:
     _set_pending_route_decision(call.hass, dict(call.data))
 
 
-async def _handle_select_inbound_destination_service(call: ServiceCall) -> None:
+async def _handle_select_inbound_destination_service(call: ServiceCall, *, selection=None) -> None:
     """Select the initial destination of one pending inbound route request."""
     from homeassistant.exceptions import ServiceValidationError
 
@@ -512,36 +513,27 @@ async def _handle_select_inbound_destination_service(call: ServiceCall) -> None:
         raise ServiceValidationError(str(err)) from err
     data["call_id"] = call_id
     data["action"] = "forward"
-    _set_pending_route_decision(call.hass, data)
+    _set_pending_route_decision(call.hass, data, selection=selection)
 
 
-async def _handle_sip_forward_service(call: ServiceCall) -> None:
+async def _handle_sip_forward_service(call: ServiceCall, *, selection=None) -> None:
     from .automation_context import current_execution
     from .automation_call import async_forward_automation_call
     execution = current_execution.get()
     if execution is not None and (execution.route_window is not None
             or _call_registry(call.hass).artifact_for(
                 str(call.data.get("call_id") or ""), "pending_route") is not None):
-        await _handle_select_inbound_destination_service(call)
+        await _handle_select_inbound_destination_service(call, selection=selection)
         return
-    if not await async_forward_automation_call(call):
-        from .call_scope import call_belongs_to_endpoint
+    if not await async_forward_automation_call(call, selection=selection):
         runtime = _runtime_data(call.hass)
-        phone = await runtime.phones.resolve_source(call) if call.data.get("device_id") else None
-        if phone is not None and not phone.kind.is_softphone:
-            endpoint = runtime.endpoints.get(phone.endpoint_id)
-            call_id = str(call.data.get("call_id") or (endpoint.active_call_id if endpoint else "") or "")
-            registry = _call_registry(call.hass)
-            if not call_belongs_to_endpoint(registry, call_id, phone.endpoint_id):
-                raise ServiceValidationError("The selected phone does not own this call")
-        elif phone is None and current_execution.get() is not None:
-            from .authorization import async_require_service_admin
-            await async_require_service_admin(call.hass, call)
-            call_id = str(call.data.get("call_id") or "")
-            registry = _call_registry(call.hass)
-        else:
-            await _forward_browser_call(call)
+        if call.data.get("device_id") or current_execution.get() is None:
+            await runtime.phones.forward(call, selection=selection)
             return
+        from .authorization import async_require_service_admin
+        await async_require_service_admin(call.hass, call)
+        call_id = str(call.data.get("call_id") or "")
+        registry = _call_registry(call.hass)
         expected = call.data.get("expected_generation")
         if expected is not None and not registry.is_generation_current(call_id, expected):
             raise ServiceValidationError("The selected call generation is no longer current")
@@ -553,8 +545,8 @@ async def _handle_sip_forward_service(call: ServiceCall) -> None:
             trunk_id=str(call.data.get("trunk_id") or ""),
             expected_state=call.data.get("expected_state", ""),
             expected_sequence=int(call.data.get("expected_sequence") or 0),
-            **({"_collected_local_only": True} if call.data.get("_collected_local_only") else {}),
-            control_endpoint_id=phone.endpoint_id if phone is not None and call.data.get("expected_state") else "")
+            selection=selection,
+            control_endpoint_id="")
 
 
 async def _handle_sip_transfer_service(call: ServiceCall) -> dict[str, object]:
@@ -624,7 +616,7 @@ async def _handle_sip_transfer_service(call: ServiceCall) -> dict[str, object]:
         from .endpoint_session import TerminationInitiator
 
         await EndpointTerminationHandler(call.hass).terminate_reason(
-            request.call_id, "forwarded", TerminationInitiator.ROUTING,
+            request.call_id, TerminalReason.FORWARDED, TerminationInitiator.ROUTING,
         )
     return {
         "schema_version": 1,

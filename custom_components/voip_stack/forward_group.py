@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from .routing_selection import RouteChoice
+
 import asyncio
 from dataclasses import replace as replace
 import logging
 from typing import TYPE_CHECKING
 
-from .call_projection import publish_bridge_projection
+from .call_activity import CallActivityKind
 from .counterpart_display import connected_display_name, counterpart_display
 from .const import (
     DOMAIN,
@@ -44,6 +46,7 @@ from .ring_group_fork import (
 from .route_abort import (
     RouteAbortContext,
     RouteAbortIntent,
+    RouteFailure,
     async_abort_route,
 )
 from .runtime_data import (
@@ -80,21 +83,25 @@ class ForwardGroup:
         registry = self.operation.registry
         session = registry.get_session(self.operation.source.call_id)
         retained = {kwargs.get("keep_endpoint_id"), kwargs.get("retain_claim_endpoint_id")}
-        for endpoint_id in {attempt.endpoint_id for attempt in self.candidates.attempts} - retained - {""}:
-            if session is not None and session.endpoint_claims.get(endpoint_id) == "group_candidate":
-                registry.release_endpoint_claim(session.call_id, endpoint_id)
-        _settle_ring_browser_candidates(
-            self.operation.runtime.hass,
-            self.operation.registry,
-            self.candidates.browser_legs,
-            call_id=self.operation.source.call_id,
-            caller=self.operation.invite.caller,
-            callee=self.entry.display_name,
-            route_kind=self.route_kind,
-            state=state,
-            reason=reason,
-            **kwargs,
-        )
+        # A logical account can own several SIP offers and one browser offer.
+        # Release its claim and commit that browser leg's outcome together: a
+        # projector must never observe the account gone before its cause exists.
+        with registry.state_operation():
+            for endpoint_id in {attempt.endpoint_id for attempt in self.candidates.attempts} - retained - {""}:
+                if session is not None and session.endpoint_claims.get(endpoint_id) == "group_candidate":
+                    registry.release_endpoint_claim(session.call_id, endpoint_id)
+            _settle_ring_browser_candidates(
+                self.operation.runtime.hass,
+                self.operation.registry,
+                self.candidates.browser_legs,
+                call_id=self.operation.source.call_id,
+                caller=self.operation.invite.caller,
+                callee=self.entry.display_name,
+                route_kind=self.route_kind,
+                state=state,
+                reason=reason,
+                **kwargs,
+            )
 
     async def abort(self, reason, *, cleanup=True):
         await async_abort_route(
@@ -104,9 +111,10 @@ class ForwardGroup:
                 self.operation.source.call_id,
                 settle=self.settle,
                 attempts=self.candidates.attempts if cleanup else (),
-                resume_owner="local_bridge"
-                if self.operation.source.local is not None
-                else "ha_softphone",
+                retained_frame_connection=self.operation.source.frame_connection,
+                route_control=self.operation.abort.route_control,
+                pending_route=self.operation.abort.pending_route,
+                route_token=self.operation.abort.route_token,
             ),
             RouteAbortIntent(reason, "cleanup"),
         )
@@ -138,6 +146,7 @@ class ForwardGroup:
                 local_name=self.operation.invite.caller
                 or _ha_peer_name(self.operation.runtime.hass),
                 ring_policy=self.operation.plan.ring_policy,
+                selection=self.operation.plan.selection,
                 source_endpoint_id=str(
                     (
                         self.operation.source.session.metadata
@@ -166,7 +175,7 @@ class ForwardGroup:
                         registry.release_endpoint_claim(current.call_id, attempt.endpoint_id)
         except Exception:
             await self.abort(
-                TerminalReason.PROTOCOL_ERROR.value,
+                TerminalReason.PROTOCOL_ERROR,
             )
             raise
         if not self.candidates.attempts and not self.candidates.browser_legs:
@@ -189,23 +198,27 @@ class ForwardGroup:
         )
         if self.session is None:
             await self.abort(
-                TerminalReason.CANCELLED.value,
+                TerminalReason.CANCELLED,
             )
             raise RuntimeError("forward source call is no longer current")
 
     def publish_offers(self):
+        if not self.operation.abort.current():
+            raise RuntimeError("The source route changed before its group offers were published")
         invite = self.operation.invite
         self.route_future = asyncio.get_running_loop().create_future()
+        route = {
+            "invite": invite,
+            "future": self.route_future,
+            "ring_group_endpoint_ids": tuple(
+                leg.endpoint_id for leg in self.candidates.browser_legs
+            ),
+            "declined_endpoint_ids": set(),
+        }
+        self.operation.abort.pending_route = route
         self.operation.registry.set_pending_route(
             self.operation.source.call_id,
-            {
-                "invite": invite,
-                "future": self.route_future,
-                "ring_group_endpoint_ids": tuple(
-                    leg.endpoint_id for leg in self.candidates.browser_legs
-                ),
-                "declined_endpoint_ids": set(),
-            },
+            route,
         )
         self.publish_browser_candidates(self.candidates.browser_legs)
 
@@ -231,28 +244,11 @@ class ForwardGroup:
                     endpoint_device_id=browser_leg.device_id,
                     callee=self.entry.display_name,
                     last_sip_event="ROUTE_FORWARD",
+                    selection=browser_leg.selection,
                 )
 
     def publish_ringing(self):
-        ringing_session = self.operation.registry.transition(
-            self.operation.source.call_id,
-            state=CallState.REMOTE_RINGING.value,
-            caller=self.operation.invite.caller,
-            callee=self.entry.display_name,
-            route_kind=self.route_kind,
-        )
-        if ringing_session is not None:
-            publish_bridge_projection(
-                self.operation.runtime.hass,
-                ringing_session,
-                peer_name=self.entry.display_name,
-                direction="outgoing"
-                if self.operation.source.local is not None
-                else "incoming",
-                route_source="automation",
-                route_kind=self.route_kind,
-                last_sip_event="SIP_RESPONSE",
-            )
+        self.operation.registry.transition(self.operation.source.call_id, state=CallState.REMOTE_RINGING.value, caller=self.operation.invite.caller, callee=self.entry.display_name, route_kind=self.route_kind)
 
     def offer_start(self, endpoint_id, *, rang=False):
         if self.operation.queue_offer is None or not endpoint_id:
@@ -332,7 +328,8 @@ class ForwardGroup:
     async def select_winner(self):
         account_plan = self.operation.plan.account
         self.observe_leg = group_leg_observer(
-            self.operation.runtime.hass, self.operation.registry, self.session
+            self.operation.runtime.hass, self.operation.registry, self.session,
+            selection=self.operation.plan.selection,
         )
         close_leg = group_leg_closer(self.operation.registry, self.session)
         for browser_leg in self.candidates.browser_legs:
@@ -350,6 +347,7 @@ class ForwardGroup:
             browser_legs=self.candidates.browser_legs,
             publish_browser=self.publish_browser_candidates, on_leg_state=self.leg_state,
             on_leg_close=close_leg,
+            selection=self.operation.plan.selection,
             overall_timeout=(self.operation.plan.ring_timeout
                 if self.operation.plan.ring_timeout is not None else float("inf")),
         )
@@ -410,19 +408,22 @@ class ForwardGroup:
             )
         except asyncio.CancelledError:
             await self.abort(
-                TerminalReason.CANCELLED.value,
+                TerminalReason.CANCELLED,
                 cleanup=False,
             )
             raise
         except Exception:
             await self.abort(
-                TerminalReason.PROTOCOL_ERROR.value,
+                TerminalReason.PROTOCOL_ERROR,
             )
             raise
         finally:
             if fork_result is not None and fork_result.winner is not None:
                 winner = candidate_payloads.get(fork_result.winner.candidate_id)
             self.finish_offers(fork_result, winner, pickup_gate)
+        browser_decision = (RouteChoice.from_payload(browser_decision.result())
+                            if browser_decision.done() and not browser_decision.cancelled()
+                            else RouteChoice())
         return fork_result, winner, pickup_gate, browser_decision
 
     async def commit_browser(self, winner, browser_decision):
@@ -434,7 +435,7 @@ class ForwardGroup:
         registry.take_pending_route(call_id)
         self.settle(
             CallState.CANCELLED.value,
-            TerminalReason.CANCELLED.value,
+            TerminalReason.CANCELLED,
             keep_endpoint_id=winner.endpoint_id,
         )
         if self.operation.owned_sip_source is not None:
@@ -446,7 +447,7 @@ class ForwardGroup:
             await forward_application_to_browser(self.operation.runtime, registry,
                 self.operation.source.session, invite, endpoint, None,
                 timeout=self.operation.plan.ring_timeout, accepted_decision=browser_decision,
-                owned_source=self.operation.owned_sip_source)
+                owned_source=self.operation.owned_sip_source, selection=winner.selection)
             if not self.operation.borrowed_reservation:
                 self.operation.reservation.release()
             return TransferResult("connected", destination)
@@ -468,6 +469,7 @@ class ForwardGroup:
                 application,
                 timeout=self.operation.plan.ring_timeout,
                 accepted_decision=browser_decision,
+                selection=winner.selection,
             )
             if not self.operation.borrowed_reservation:
                 self.operation.reservation.release()
@@ -475,9 +477,10 @@ class ForwardGroup:
         if self.operation.source.local is not None:
             self.operation.source.local.connect_browser(
                 winner.endpoint_id,
-                str(browser_decision.get("media_client_id") or ""),
-                send_video=bool(browser_decision.get("send_video", False)),
-                accept_video=bool(browser_decision.get("accept_video", True)),
+                str(browser_decision.media_client_id or ""),
+                send_video=bool(browser_decision.send_video),
+                accept_video=bool(browser_decision.accept_video),
+                selection=winner.selection,
             )
             self.operation.reservation.release()
             return TransferResult("connected", destination)
@@ -505,14 +508,10 @@ class ForwardGroup:
                     # endpoint ID remains runtime metadata.
                     "device_id": winner.device_id,
                     "media_client_id": str(
-                        browser_decision.get("media_client_id") or ""
+                        browser_decision.media_client_id or ""
                     ),
-                    "send_video": bool(browser_decision.get("send_video", False)),
-                    **(
-                        {"accept_video": browser_decision["accept_video"]}
-                        if "accept_video" in browser_decision
-                        else {}
-                    ),
+                    "send_video": bool(browser_decision.send_video),
+                    "accept_video": browser_decision.accept_video,
                 },
                 blocking=True,
                 context=registry.ha_context(call_id),
@@ -523,12 +522,7 @@ class ForwardGroup:
         if not self.operation.borrowed_reservation:
             self.operation.reservation.release()
         if winner.pickup:
-            publish_bridge_projection(
-                self.operation.runtime.hass,
-                self.operation.source.session,
-                event_type="picked_up",
-                route_kind="pickup",
-            )
+            self.operation.source.session.record_activity(CallActivityKind.PICKED_UP)
         return TransferResult("connected", destination)
 
     async def commit_sip(self, winner):
@@ -539,7 +533,7 @@ class ForwardGroup:
         self.operation.registry.take_pending_route(self.operation.source.call_id)
         self.settle(
             CallState.CANCELLED.value,
-            TerminalReason.CANCELLED.value,
+            TerminalReason.CANCELLED,
             retain_claim_endpoint_id=winner.endpoint_id,
         )
 
@@ -610,7 +604,7 @@ class ForwardGroup:
             ),
         )
         if committed is None:
-            raise RuntimeError(TerminalReason.CANCELLED.value)
+            raise RuntimeError(TerminalReason.CANCELLED)
         if self.operation.parked_media is not None:
             await application.release_media_for_forward()
         session.update_metadata(connected_party=connected_party,
@@ -618,22 +612,6 @@ class ForwardGroup:
         await self.operation.retire_application()
         if local_source is not None:
             local_source.connected(connected_party, self.route_kind)
-        if session is not None:
-            publish_bridge_projection(
-                self.operation.runtime.hass,
-                session,
-                peer_name=connected_party,
-                dialed_target=self.entry.display_name,
-                connected_party=connected_party,
-                answered_by=connected_party,
-                direction="outgoing" if local_source is not None else "incoming",
-                route_source="automation",
-                route_kind=self.route_kind,
-                sip_status_code=200,
-                last_sip_event="SIP_RESPONSE",
-                sip_uri=str(winner.uri),
-                **committed.media_projection,
-            )
         return
 
     async def run(self):
@@ -645,13 +623,13 @@ class ForwardGroup:
                 self.operation.registry.take_pending_route(
                     self.operation.source.call_id
                 )
-                self.settle(CallState.CANCELLED.value, TerminalReason.CANCELLED.value)
+                self.settle(CallState.CANCELLED.value, TerminalReason.CANCELLED)
                 if not self.operation.borrowed_reservation:
                     self.operation.reservation.release()
                 return
             winner = pickup_gate.current.payload
         reroute_decision = (
-            dict(browser_decision)
+            browser_decision
             if fork_result.outcome.disposition is DialDisposition.REROUTE
             else None
         )
@@ -670,21 +648,21 @@ class ForwardGroup:
                 self.operation.reservation.release()
             handoff = route.get("forward_handoff")
             if handoff is not None and not handoff.done():
-                handoff.set_result(dict(reroute_decision))
+                handoff.set_result(reroute_decision)
             return
         if winner is None:
             no_answer = fork_result.outcome.disposition is DialDisposition.TIMEOUT
             self.operation.failure_sip_status = 480 if no_answer else fork_result.outcome.status
             self.operation.failure_sip_reason = "" if no_answer else fork_result.outcome.response_reason
-            failure = (TerminalReason.NO_ANSWER.value if no_answer else terminal_reason(
+            failure = (TerminalReason.NO_ANSWER if no_answer else terminal_reason(
                 fork_result.outcome.disposition,
-                fork_result.outcome.reason or "transport_unreachable",
+                TerminalReason.TRANSPORT_UNREACHABLE,
             ))
             await self.abort(
-                TerminalReason.TRANSPORT_UNREACHABLE.value,
+                TerminalReason.TRANSPORT_UNREACHABLE,
                 cleanup=False,
             )
-            raise RuntimeError(failure)
+            raise RouteFailure(failure)
         if isinstance(winner, BrowserLeg):
             return await self.commit_browser(winner, browser_decision)
         try:

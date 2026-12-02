@@ -43,6 +43,12 @@ class BrowserConnectionPlan:
     committed: bool = False
     discarded: bool = False
     retired_descriptors: list = field(default_factory=list)
+    control: object = field(init=False)
+    source_control: object = field(init=False)
+
+    def __post_init__(self):
+        self.control = self.session.control
+        self.source_control = self.source_session.control
 
     @property
     def registry(self):
@@ -57,8 +63,10 @@ class BrowserConnectionPlan:
         if (self.committed or self.discarded
                 or registry.get_session(self.session.call_id) is not self.session
                 or not self.session.owns(self.token)
+                or self.session.control is not self.control
                 or registry.get_session(self.source_session.call_id) is not self.source_session
                 or not self.source_session.owns(self.source_token)
+                or self.source_session.control is not self.source_control
                 or registry.get_leg_media(self.source_session.call_id, self.source.owner_leg_id) is not self.owner
                 or self.owner.closed or self.owner.audio is not self.source.audio_leg
                 or self.source.audio_leg.contract is not self.audio_contract
@@ -118,7 +126,7 @@ class BrowserConnectionPlan:
                 capability = self.source_capability
                 if capability is not None:
                     handoff.preserve(capability, "previous_watcher", "previous_connection",
-                        "retired_descriptor", "retired_preanswered", "adopted", "successor")
+                        "retired_descriptor", "retired_preanswered", "retired_media_owners", "adopted", "successor")
                 if self.source_client is not None:
                     handoff.preserve(self.source_client, "video_receive_allowed")
 
@@ -182,19 +190,27 @@ class BrowserConnectionPlan:
             self.gateway.prepared_owners.clear()
             self.gateway.publish()
 
+    def _descriptor_retained_by_successor(self):
+        return (self.registry.get_session(self.session.call_id) is self.session
+            and self.session.live and self.session.control is not self.control
+            and any(resource.value is self.descriptor for resource in self.session.resources))
+
     async def rollback(self):
         if self.discarded:
             return
         self.discarded = True
+        if self._descriptor_retained_by_successor():
+            return
         try:
             if self.connection is not None:
                 await self.connection.rollback()
         finally:
             try:
-                if self.gateway is not None:
+                if self.gateway is not None and not self._descriptor_retained_by_successor():
                     await self.gateway.discard_prepared_owners()
             finally:
-                release_media_reservation(self.descriptor)
+                if not self._descriptor_retained_by_successor():
+                    release_media_reservation(self.descriptor)
 
 
 async def reserve_browser_connection(hass, session, source, *, endpoint_id, media_client_id="",

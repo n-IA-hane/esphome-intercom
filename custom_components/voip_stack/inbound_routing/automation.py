@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING, Callable, Protocol
 
 from homeassistant.core import HomeAssistant
 
 from ..routing_automation import request_route_window
+from ..routing_selection import RouteChoice as AutomationRoute
 from ..routing_automation import SIP_ROUTE_DECISION_TIMEOUT as SIP_ROUTE_DECISION_TIMEOUT
 from ..endpoint_lifecycle import call_registry
 from ..fsm import CallState, TerminalReason
@@ -27,37 +27,6 @@ class AutomationRouteRuntime(Protocol):
 
     hass: HomeAssistant
     ha_peer_name: Callable[..., str]
-
-
-@dataclass(frozen=True, slots=True)
-class AutomationRoute:
-    """Normalized result of one optional HA routing decision."""
-
-    action: str = "default"
-    destination: str = ""
-    status: int = 0
-    reason: str = ""
-    decline_reason: str = ""
-    endpoint_id: str = ""
-    trunk_id: str = ""
-    ringing_timeout: float | None = None
-    collected_local_only: bool = False
-
-    @classmethod
-    def from_payload(cls, payload: object) -> AutomationRoute:
-        if not isinstance(payload, dict):
-            return cls()
-        return cls(
-            action=str(payload.get("action") or "default").strip().lower(),
-            destination=str(payload.get("destination") or "").strip(),
-            status=int(payload.get("status") or 0),
-            reason=str(payload.get("reason") or "").strip(),
-            decline_reason=str(payload.get("decline_reason") or "").strip(),
-            endpoint_id=str(payload.get("endpoint_id") or "").strip(),
-            trunk_id=str(payload.get("trunk_id") or "").strip(),
-            ringing_timeout=payload.get("ringing_timeout"),
-            collected_local_only=bool(payload.get("_collected_local_only")),
-        )
 
 
 async def request_route_override(
@@ -96,32 +65,7 @@ async def request_route_override(
     )
     if session is None:
         return AutomationRoute()
-    from ..automation_routing import RouteRequest, route_window_snapshot
-
-    logical = isinstance(invite, RouteRequest)
-    presentation = route_window_snapshot(invite, decision, trunk_invite=trunk_invite)
-    presentation.update(peer_name=invite.caller, local_name=runtime.ha_peer_name(hass),
-        route_kind=decision.action.value, sip_uri=decision.sip_uri,
-        direction="outgoing" if logical else "incoming",
-        origin=presentation["ingress"], source_host=invite.source_host,
-        caller_route=invite.routing_caller, target_route=invite.routing_target,
-        dialed_target=invite.routing_target, target=decision.target,
-        default_destination=decision.target, fallback_destination=decision.target)
-    if logical:
-        from ..counterpart_display import counterpart_display
-
-        presentation["peer_name"] = counterpart_display(fallback=invite.target, entry=decision.entry)
-    else:
-        presentation.update(sip_status_code=100, last_sip_event="INVITE")
-    if getattr(invite, "send_format", None) is not None:
-        presentation.update(
-            selected_tx_format=invite.send_format.audio_format.wire_token(),
-            selected_rx_format=invite.recv_format.audio_format.wire_token(),
-            selected_tx_rtp_format=invite.send_format.wire_token(),
-            selected_rx_rtp_format=invite.recv_format.wire_token(), audio_mode="full_duplex",
-            rtp_format=f"{invite.selected_format.encoding}/{invite.selected_format.sample_rate}/{invite.selected_format.channels}")
-    payload = await request_route_window(hass, session, invite=invite, decision=decision,
-                                       **presentation)
+    payload = await request_route_window(hass, session, invite=invite, decision=decision)
     return AutomationRoute.from_payload(payload)
 
 

@@ -164,11 +164,6 @@ async def test_ring_group_without_candidates_terminates_cleanly(
         "_take_pending_route",
         Mock(return_value=None),
     )
-    monkeypatch.setattr(
-        ring_group_orchestrator,
-        "_publish_ring_group_origin_state",
-        Mock(),
-    )
     monkeypatch.setattr(ring_group_orchestrator, "async_abort_route", abort)
     entry = RosterEntry(
         id="empty-group",

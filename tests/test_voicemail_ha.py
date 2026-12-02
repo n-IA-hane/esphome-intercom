@@ -627,7 +627,7 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
         await asyncio.wait_for(received.wait(), 2)
         detach()
         recorded_format = app.media.decoder.output_pcm
-        await lab.calls.request_termination(session.call_id, TerminationIntent("test_hangup"))
+        await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_hangup"))
         archive = await get_archive(lab.hass)
         message = archive.list("kitchen")[0]
         with wave.open(str(archive.segment_path(message["id"], "kitchen")), "rb") as wav:
@@ -847,7 +847,7 @@ async def test_browser_dials_same_mailbox_destination_as_sip_phone(trunks, tmp_p
         assert lab.runtime.softphones[source.endpoint_id]["peer_name"] == "Kitchen"
         for session in tuple(lab.calls.sessions.values()):
             if session.live:
-                await lab.calls.request_termination(session.call_id, TerminationIntent("test_hangup"))
+                await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_hangup"))
         assert not lab.calls.sessions
     finally:
         unsubscribe()

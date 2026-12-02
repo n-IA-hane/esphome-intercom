@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import math
 from collections.abc import Mapping
 
@@ -47,19 +46,3 @@ def cap_ringing_timeout(timeout: float | None, *caps: float | None) -> float | N
     """Apply enclosing finite budgets without treating unlimited as zero."""
     finite = [value for value in (timeout, *caps) if value is not None]
     return min(finite) if finite else None
-
-
-async def wait_for_ringing_result(client, timeout: float | None) -> str:
-    """Bound application ringing while the existing SIP task owns cleanup."""
-    if client.dialog is not None:
-        return "in_call"
-    try:
-        async with asyncio.timeout(timeout):
-            return await client.wait_for_final()
-    except TimeoutError:
-        # wait_for_final requests CANCEL when its waiter is cancelled. A final
-        # accepted response wins even if its task has not resumed this waiter.
-        if client.dialog is not None:
-            return "in_call"
-        client.request_cancel()
-        return "no_answer"

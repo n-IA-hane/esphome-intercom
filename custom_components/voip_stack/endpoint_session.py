@@ -13,11 +13,12 @@ import logging
 from typing import Any, TypeAlias, TYPE_CHECKING
 from weakref import WeakKeyDictionary, ref
 
-from .fsm import sip_public_state, terminal_reason_fields
+from .fsm import TerminalReason, sip_public_state, terminal_reason_fields
 from .session_cleanup import async_wait_for_cleanup
 
 if TYPE_CHECKING:
     from .call_state import CallStateSnapshot
+    from .routing_selection import DestinationSelection, RouteChoice
     from .pbx_runtime import SipEndpointRuntime
 
 
@@ -93,7 +94,7 @@ class SipTerminationDisposition(StrEnum):
 class TerminationIntent:
     """One immutable terminal decision shared by all cleanup observers."""
 
-    reason: str
+    reason: TerminalReason
     initiator: TerminationInitiator = TerminationInitiator.INTERNAL
     public_state: str = ""
     sip_disposition: SipTerminationDisposition = SipTerminationDisposition.AUTO
@@ -102,36 +103,49 @@ class TerminationIntent:
     detail: str = ""
 
     def __post_init__(self) -> None:
-        fields = terminal_reason_fields(self.reason, detail=self.detail, sip_status=self.response_status)
-        object.__setattr__(self, "reason", fields["reason"])
-        object.__setattr__(self, "detail", fields["terminal_detail"])
-        object.__setattr__(self, "response_status", fields.get("sip_status_code", 0))
+        if not isinstance(self.reason, TerminalReason):
+            raise TypeError("TerminationIntent requires TerminalReason; parse external outcomes at their boundary")
+        object.__setattr__(self, "detail", str(self.detail or "").strip())
+        object.__setattr__(self, "response_status", int(self.response_status or 0))
         state = str(self.public_state or "").strip()
         object.__setattr__(self, "public_state", state or sip_public_state(self.reason))
 
     @classmethod
+    def from_external(cls, reason: str,
+                      initiator: TerminationInitiator = TerminationInitiator.INTERNAL,
+                      *, detail: str = "", response_status: int = 0, **fields):
+        """Normalize a protocol/HA/legacy boundary before entering the lifecycle."""
+        normalized = terminal_reason_fields(reason, detail=detail, sip_status=response_status)
+        return cls(TerminalReason(normalized["reason"]), initiator=initiator,
+                   detail=normalized["terminal_detail"],
+                   response_status=normalized.get("sip_status_code", 0), **fields)
+
+    @classmethod
     def bye(
         cls,
-        reason: str,
+        reason: TerminalReason,
         initiator: TerminationInitiator = TerminationInitiator.LOCAL_USER,
         *,
         response_status: int = 0,
+        detail: str = "",
     ) -> "TerminationIntent":
         return cls(
             reason,
             initiator=initiator,
             sip_disposition=SipTerminationDisposition.BYE,
             response_status=response_status,
+            detail=detail,
         )
 
     @classmethod
     def final_response(
         cls,
-        reason: str,
+        reason: TerminalReason,
         status: int,
         initiator: TerminationInitiator = TerminationInitiator.ROUTING,
         *,
         response_reason: str = "",
+        detail: str = "",
     ) -> "TerminationIntent":
         return cls(
             reason,
@@ -139,6 +153,7 @@ class TerminationIntent:
             sip_disposition=SipTerminationDisposition.FINAL_RESPONSE,
             response_status=status,
             response_reason=response_reason,
+            detail=detail,
         )
 
 
@@ -165,6 +180,20 @@ async def _run_closer(closer: AsyncCloser | None, reason: str) -> None:
         await result
 
 
+@dataclass(frozen=True, slots=True)
+class MediaObservation:
+    """One participant's accepted operation or diagnostic refusal.
+
+    Formats, directions and active attachments remain on the media owner.
+    This records only facts that cannot be reconstructed from that contract.
+    """
+
+    method: str
+    video_requested: bool | None
+    failure_detail: str
+    revision: int
+
+
 @dataclass(slots=True)
 class CallLeg:
     """One independently closable signaling/media leg of a call."""
@@ -183,6 +212,8 @@ class CallLeg:
     local_uri: str = ""
     remote_uri: str = ""
     trunk_id: str = ""
+    selection: DestinationSelection | None = None
+    media_observation: MediaObservation | None = None
     media_client_id: str = ""
     closer: AsyncCloser | None = field(default=None, repr=False)
     _close_task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
@@ -285,11 +316,13 @@ class CallArtifacts:
     pending_invite: Any | None = None
     caller_invite: Any | None = None
     pending_route: dict[str, Any] | None = None
+    route_token: object = field(default_factory=object, repr=False)
     video_parameter_sets: tuple[bytes, ...] | None = None
     forward_claim: bool = False
     answer_commit: bool = False
     trunk_closed: bool = False
     delayed_offer_ports: Any | None = None
+    routing_decisions: dict[tuple[str, str], RouteChoice] = field(default_factory=dict)
 
     def settle(self, intent: TerminationIntent | None = None) -> None:
         """Make every pending coordination artifact terminal exactly once."""
@@ -311,6 +344,7 @@ class CallArtifacts:
         self.pending_invite = None
         self.caller_invite = None
         self.pending_route = None
+        self.routing_decisions.clear()
         self.video_parameter_sets = None
         self.forward_claim = False
         self.answer_commit = False
@@ -355,7 +389,8 @@ class EndpointCallSession:
         self.generation = int(generation)
         self.revision = 0
         self._state = phase.value
-        self.owner = ""
+        from .call_control import CallControl
+        self._control = CallControl(self)
         self.outcome = ""
         self.caller = ""
         self.callee = ""
@@ -363,6 +398,9 @@ class EndpointCallSession:
         self.phase = phase
         self.terminal_reason = ""
         self.termination_intent: TerminationIntent | None = None
+        # Freeze the admitted participants before reservation cleanup empties
+        # the live claims. Historical legs are not recipients of a later BYE.
+        self.termination_participants: frozenset[str] | None = None
         self.answer_committed = False
         self.legs: dict[str, CallLeg] = {}
         self.resources: list[ManagedResource] = []
@@ -372,6 +410,9 @@ class EndpointCallSession:
         self.camera_send_authorizations: dict[str, Any] = {}
         self.endpoint_claims: dict[str, str] = {}
         self.event_context = CallEventContext()
+        # Operation occurrences are committed with the same transaction as
+        # ownership. They contain no view state or adapter payload.
+        self.call_activities = ()
         self.committed_state: CallStateSnapshot | None = None
         self._state_observer: Callable[[EndpointCallSession], None] | None = None
         self._state_notification_depth = 0
@@ -385,6 +426,40 @@ class EndpointCallSession:
         self._termination_signaler = termination_signaler
         self._termination_observer = termination_observer
         self._on_terminated = on_terminated
+
+    @property
+    def control(self):
+        """The current operation owner; its identity fences stale commands."""
+        return self._control
+
+    def install_application_control(self, application):
+        """Revoke the preceding operation owner at the application's cutover."""
+        from .call_control import CallControl
+        self.ensure_live()
+        if application.session is not self:
+            raise RuntimeError("The application belongs to another call")
+        if self._control.application is not application:
+            successor = CallControl(self, self._control.name)
+            successor.application = application
+            self._control = successor
+
+    def restore_control(self, control):
+        """Restore an explicitly retained authority after a failed route."""
+        self.ensure_live()
+        if control.session is not self:
+            raise RuntimeError("The retained control belongs to another call")
+        self._control = control
+
+    @property
+    def owner(self):
+        """Compatibility label for diagnostics and serialized snapshots."""
+        return self._control.name
+
+    @owner.setter
+    def owner(self, value):
+        from .call_control import CallControl
+        if self._control.name != value:
+            self._control = CallControl(self, value)
 
     @property
     def call_id(self) -> str:
@@ -496,6 +571,15 @@ class EndpointCallSession:
         self.metadata.update(values)
         self.state_changed()
 
+    def record_activity(self, kind, **facts) -> None:
+        """Record an accepted operation; the committed-state observer renders it."""
+        from .call_activity import CallActivity
+
+        self.ensure_live()
+        activity = CallActivity(len(self.call_activities) + 1, kind, **facts)
+        self.call_activities = (*self.call_activities, activity)
+        self.state_changed()
+
     @property
     def routing_origin(self):
         from .routing_facts import CallOrigin
@@ -537,6 +621,7 @@ class EndpointCallSession:
         if not leg.leg_id or leg.leg_id in self.legs:
             raise ValueError(f"duplicate or empty leg_id {leg.leg_id!r}")
         self.legs[leg.leg_id] = leg
+        self.state_changed()
         return leg
 
     def add_resource(
@@ -554,6 +639,7 @@ class EndpointCallSession:
             raise ValueError(f"duplicate resource name {name!r}")
         resource = ManagedResource(str(name), value, closer, stage)
         self.resources.append(resource)
+        self.state_changed()
         return resource
 
     def release_resource(
@@ -567,7 +653,9 @@ class EndpointCallSession:
         self.ensure_transferable()
         for index, resource in enumerate(self.resources):
             if resource.name == name and (value is None or resource.value is value):
-                return self.resources.pop(index)
+                released = self.resources.pop(index)
+                self.state_changed()
+                return released
         return None
 
     def release_leg(
@@ -582,7 +670,9 @@ class EndpointCallSession:
         leg = self.legs.get(str(leg_id or "").strip())
         if leg is None or (dialog is not None and leg.dialog is not dialog):
             return None
-        return self.legs.pop(leg.leg_id)
+        released = self.legs.pop(leg.leg_id)
+        self.state_changed()
+        return released
 
     def own_task(
         self,
@@ -797,6 +887,7 @@ class EndpointCallSession:
 
         if not self.live:
             return False
+        self.termination_participants = frozenset(self.endpoint_claims)
         self.phase = SessionPhase.TERMINATING
         self.termination_intent = intent
         self.terminal_reason = intent.reason
@@ -870,15 +961,15 @@ class SessionHandoff:
             session.ensure_live()
             self.preserve(session, "caller", "callee", "route_kind",
                           "_absorbed_into_call_id", "_absorbed_call_ids",
-                          "retired_signaling_ids", "revision")
+                          "retired_signaling_ids", "revision", "call_activities")
             self.preserve(session.artifacts, *(item.name for item in fields(CallArtifacts)))
             self.saved.append((session, dict(session.legs), list(session.resources),
                                dict(session.metadata), dict(session.endpoint_claims),
                                set(session.tasks), dict(session.named_tasks),
-                               session.answer_committed, session.owner, session._state, session.phase))
+                               session.answer_committed, session._control, session._state, session.phase))
             self.leg_states.extend((leg, leg.state, leg.phase, leg.role,
                                     leg.endpoint_id, leg.sip_call_id, leg.media_client_id,
-                                    leg.frame_transport, leg.media)
+                                    leg.frame_transport, leg.media, leg.selection, leg.media_observation)
                                    for leg in session.legs.values())
             for key in session.legs:
                 if self.registry is not None:
@@ -915,15 +1006,17 @@ class SessionHandoff:
 
     def _restore(self):
         unpublished_claims = []
-        for leg, state, phase, role, endpoint, wire, media_client, frames, media in self.leg_states:
+        for leg, state, phase, role, endpoint, wire, media_client, frames, media, selection, observation in self.leg_states:
             leg.state, leg.phase, leg.role = state, phase, role
             leg.endpoint_id, leg.sip_call_id = endpoint, wire
             leg.media_client_id = media_client
             leg.frame_transport = frames
             leg.media = media
+            leg.selection = selection
+            leg.media_observation = observation
         for owner, name, value in reversed(self.attributes):
             setattr(owner, name, value)
-        for session, legs, resources, metadata, claims, tasks, named, answered, owner, state, phase in self.saved:
+        for session, legs, resources, metadata, claims, tasks, named, answered, control, state, phase in self.saved:
             session.ensure_live()
             unpublished_claims.extend((endpoint_id, session.call_id)
                 for endpoint_id in set(session.endpoint_claims) - set(claims))
@@ -941,7 +1034,7 @@ class SessionHandoff:
             session.metadata.clear()
             session.metadata.update(metadata)
             session.endpoint_claims = claims
-            session.answer_committed, session.owner = answered, owner
+            session.answer_committed, session._control = answered, control
             session._state, session.phase = state, phase
         for key, owner in self.index.items():
             if owner is None:

@@ -292,7 +292,7 @@ async def test_standard_pcm_camera_intent_preserves_existing_audio_and_leases(la
     finally:
         from custom_components.voip_stack.endpoint_session import TerminationIntent
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         transport.close()
         peer_media.close()
         await endpoint_runtime.async_stop_sip_endpoint(lab.hass)

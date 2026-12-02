@@ -288,7 +288,7 @@ class SipApplicationMethods:
     def _refer(self, request, addr, transport, account, sender, flow_trunk_id, *, request_flow=None):
         """Authorize Target-Dialog against the existing leg's stable principal."""
         from .runtime_data import require_runtime_data, sip_trunks
-        from .call_transfer import _inbound_server
+        from .sip_leg_control import inbound_server as _inbound_server
         from .trunk_policy import identify_inbound_trunk
 
         try:

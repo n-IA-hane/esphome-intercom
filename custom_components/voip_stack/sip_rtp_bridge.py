@@ -371,6 +371,9 @@ class SipRtpRelay:
         self._cn_generations = {"left": 0, "right": 0}
         self._audio_observers = {}
         self.video_relay = None
+        # Outcome of optional video preparation belongs to this connection;
+        # it is independent of the two accepted wire contracts.
+        self.video_failure_reason = ""
         self.video_holds = ()
         self.left_to_right_clock, self.right_to_left_clock = _PayloadRelayClock(), _PayloadRelayClock()
         self.left_to_right_passthrough = (not self.debug_capture and payload_relay_compatible(

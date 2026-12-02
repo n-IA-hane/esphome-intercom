@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from homeassistant.core import HomeAssistant
 
 from .session_cleanup import async_wait_for_cleanup
+from .routing_selection import DestinationSelection
 
 if TYPE_CHECKING:
     from .account_dialing import AccountCallPlan
@@ -57,6 +58,7 @@ class TransferResult:
     call_id: str = ""
     continuation: asyncio.Task[TransferResult | None] | None = field(default=None, repr=False, compare=False)
     sip_status: int = 0
+    detail: str = ""
 
     def committed_for(self, session) -> bool:
         """Match the committed receipt, even after a later application transition."""
@@ -108,6 +110,7 @@ class ForwardPlan:
     ring_timeout: float | None
     on_failure: str
     ring_policy: Any = None
+    selection: DestinationSelection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,12 +126,14 @@ class ForwardSource:
     session: EndpointCallSession | None = None
     receiver_endpoint_id: str = ""
     owned_sip_source: Any | None = None
+    control: Any | None = None
+    frame_connection: Any | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class ForwardRequest:
     call_id: str
-    destination: str
+    selection: DestinationSelection
     on_failure: str
     expected_state: str
     expected_sequence: int
@@ -139,7 +144,10 @@ class ForwardRequest:
     resolved_decision: RouteDecision | None
     ring_timeout: float | None
     queue_offer: Any
-    collected_local_only: bool = False
+
+    @property
+    def destination(self) -> str:
+        return self.selection.destination
 
     @property
     def initial_deposit(self) -> bool:

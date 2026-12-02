@@ -1,6 +1,8 @@
 """An automation controls one call while the PBX retains signaling and media."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from dataclasses import dataclass, field
@@ -9,9 +11,9 @@ from typing import ClassVar
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
+from .call_activity import CallActivityKind
 from .authorization import async_require_service_admin
 from .automation_context import current_execution
-from .call_projection import publish_bridge_projection
 from .call_deadlines import CallDeadline
 from .duration_policy import resolve_service_timeout, validate_duration
 from .endpoint_lifecycle import call_registry
@@ -38,6 +40,26 @@ class AutomationCall(LocalCallApplication):
     operation: asyncio.Task | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
+    def require_current(self, generation: int | None = None) -> None:
+        # An action admitted while the call was live can run again before the
+        # asynchronous cleanup drain cancels it. The terminal decision already
+        # revoked that owned task; a new service request remains a validation
+        # error, as does a control change while the call itself stays live.
+        if (self.operation is not None and self.operation is asyncio.current_task()
+                and self.session.termination_started.is_set()):
+            raise asyncio.CancelledError
+        LocalCallApplication.require_current(self, generation)
+
+    async def reenter_route(self, decision, invite, local_ip):
+        from .router import RouteAction
+        if decision.action is not RouteAction.AUTOMATION:
+            return None
+        self.cancel_deadline()
+        self.contact = decision.entry
+        self.controller = ""
+        self.session.control.bind_application(self)
+        return self
+
     def claim(self, call: ServiceCall) -> None:
         self.require_current(int(call.data.get("expected_generation", -1)))
         execution = current_execution.get()
@@ -55,7 +77,7 @@ class AutomationCall(LocalCallApplication):
 
     def arm_deadline(self) -> None:
         self.cancel_deadline()
-        if not self.session.live or self.session.owner != "automation":
+        if not self.session.live or self.session.control.application is not self:
             return
         execution = current_execution.get()
         if execution is not None and execution.active and self.controller == execution.controller:
@@ -79,14 +101,14 @@ class AutomationCall(LocalCallApplication):
                 self.cancel_deadline()
                 call_registry(self.hass).request_termination(
                     self.session.call_id,
-                    TerminationIntent("fallback_failed"),
+                    TerminationIntent(TerminalReason.ROUTE_FAILED, detail='fallback_failed'),
                     generation=self.session.generation,
                 )
         else:
             intent = (
-                TerminationIntent.bye("timeout")
+                TerminationIntent.bye(TerminalReason.TIMEOUT)
                 if self.answered
-                else TerminationIntent.final_response("timeout", 480)
+                else TerminationIntent.final_response(TerminalReason.TIMEOUT, 480)
             )
             call_registry(self.hass).request_termination(
                 self.session.call_id, intent, generation=self.session.generation
@@ -116,8 +138,8 @@ class AutomationCall(LocalCallApplication):
             except BaseException:
                 if self.outgoing:
                     await call_registry(self.hass).terminate_call_wait(
-                        self.session.call_id, reason="automation_action_failed"
-                    )
+                        self.session.call_id, reason=TerminalReason.APPLICATION_FAILED
+                    , detail='automation_action_failed')
                 raise
             finally:
                 self.operation = None
@@ -264,7 +286,7 @@ class AutomationCall(LocalCallApplication):
         return await self.run_operation(call, send, timeout=None)
 
     async def forward(self, destination: str, *, on_failure: str = "resume", trunk_id: str = "",
-                      ringing_timeout: float | None = None, collected_local_only: bool = False) -> None:
+                      ringing_timeout: float | None = None, selection=None) -> None:
         self.require_current()
         if self.outgoing:
             raise ServiceValidationError("Forward is supported for incoming automation calls")
@@ -283,7 +305,7 @@ class AutomationCall(LocalCallApplication):
                 on_failure=on_failure,
                 **({"trunk_id": trunk_id} if trunk_id else {}),
                 **({"ringing_timeout": ringing_timeout} if ringing_timeout is not None else {}),
-                **({"_collected_local_only": True} if collected_local_only else {}),
+                selection=selection,
             )
         except BaseException:
             self.arm_deadline()
@@ -293,13 +315,6 @@ class AutomationCall(LocalCallApplication):
         if self.answered and self.media is None:
             await self.answer()
         self.arm_deadline()
-        publish_bridge_projection(
-            self.hass,
-            self.session,
-            direction="incoming",
-            event_type="state_changed",
-            route_kind="automation",
-        )
 
 
 def automation_call(hass, call_id: str) -> AutomationCall | None:
@@ -320,18 +335,14 @@ def queue_automation_request(application: AutomationCall) -> None:
     """Publish the accepted application target, suppressing superseded routes."""
     session = application.session
     registry = call_registry(application.hass)
-    revision, contact = session.revision, application.contact
+    revision, contact, control = session.revision, application.contact, session.control
 
     def publish() -> None:
         if (not session.live or application.contact is not contact
-                or not registry.is_current(session.call_id, revision=revision, owner="automation")):
+                or not registry.is_current(session.call_id, revision=revision, control=control)):
             return
         application.arm_deadline()
-        publish_bridge_projection(
-            application.hass, session, direction="incoming", event_type="automation_requested",
-            route_kind="automation", generation=session.generation,
-            called_extension=contact.extension, destination=contact.display_name,
-        )
+        session.record_activity(CallActivityKind.AUTOMATION_REQUESTED, called_extension=contact.extension, destination=contact.display_name)
 
     application.hass.loop.call_soon(publish)
 
@@ -344,7 +355,7 @@ async def take_over_ringing_phone(call: ServiceCall, call_id: str) -> Automation
     """
     from .peer_snapshot import async_advertise_host
     from .roster import RosterEntry
-    from .browser_phone_runtime import _release_ha_softphone_claim
+    from .participant_control import release_browser_participant
 
     execution = current_execution.get()
     registry = call_registry(call.hass)
@@ -352,37 +363,17 @@ async def take_over_ringing_phone(call: ServiceCall, call_id: str) -> Automation
             or execution.token.call_id != registry.resolve_session_id(call_id)
             or execution.snapshot.get("automation_control") == "observed"):
         raise ServiceValidationError("The selected phone has no call handled by an automation")
-    local_ip = await async_advertise_host(call.hass)
     session = registry.get_session(call_id, generation=execution.token.generation)
-    invite = registry.artifact_for(call_id, "pending_invite")
-    from .pending_sip_destination import PendingSipDestination
-    native_destination = PendingSipDestination.capture(call.hass, registry, session)
-    if native_destination is not None:
-        invite = native_destination.invite
-    if (not local_ip or session is None or not session.live
-            or session.owner not in {"ha_softphone", "local_bridge", "bridge"}
+    control = session.control if session is not None else None
+    local_ip = await async_advertise_host(call.hass)
+    current = registry.get_session(call_id, generation=execution.token.generation)
+    if (not local_ip or session is None or current is not session or not session.live
+            or session.control is not control
+            or session.control.application is not None
             or session.state not in {CallState.RINGING.value, CallState.REMOTE_RINGING.value}):
         raise ServiceValidationError("The triggering call is no longer an unanswered Home Assistant phone call")
-    local_source = None
-    if session.owner == "local_bridge":
-        from .local_softphone_runtime import PendingLocalSource, local_softphone_bridge
-        from .runtime_data import require_runtime_data
-
-        bridge = local_softphone_bridge(call.hass)
-        snapshot = bridge.get_call(call_id) if bridge is not None else None
-        if snapshot is not None:
-            local_source = PendingLocalSource(call.hass, snapshot, local_ip, int(
-                require_runtime_data(call.hass).transport_config.get("sip_port", 5060)
-            ))
-            invite = local_source.invite
-    elif invite is None and session.owner == "ha_softphone" and session.state == CallState.REMOTE_RINGING.value:
-        from .local_softphone_runtime import PendingLocalSource
-        from .runtime_data import require_runtime_data
-
-        local_source = PendingLocalSource(call.hass, None, local_ip, int(
-            require_runtime_data(call.hass).transport_config.get("sip_port", 5060)
-        ), call_id=call_id)
-        invite = local_source.invite
+    invite, local_source, native_destination, _application = session.control.pickup_source(
+        call.hass, None, local_ip)
     if invite is None:
         raise ServiceValidationError("The triggering caller has no media source available")
     revision = session.revision
@@ -391,7 +382,7 @@ async def take_over_ringing_phone(call: ServiceCall, call_id: str) -> Automation
         "automation_timeout": resolve_service_timeout(call.hass, "automation_timeout")})
     claimed = registry.transition(
         call_id, owner="automation", state=CallState.RINGING.value, route_kind="automation",
-        expected_owner=session.owner, expected_revision=revision,
+        expected_control=session.control, expected_revision=revision,
         expected_generation=execution.token.generation,
     )
     if claimed is None:
@@ -406,16 +397,15 @@ async def take_over_ringing_phone(call: ServiceCall, call_id: str) -> Automation
         )
     except BaseException:
         if registry.get_session(call_id, generation=execution.token.generation) is session:
-            await registry.terminate_call_wait(call_id, intent=TerminationIntent("application_takeover_failed"))
+            await registry.terminate_call_wait(call_id, intent=TerminationIntent(TerminalReason.APPLICATION_FAILED, detail='application_takeover_failed'))
         raise
     if endpoint_id and local_source is None and native_destination is None:
-        if not _release_ha_softphone_claim(call.hass, call_id, endpoint_id=endpoint_id):
+        if not release_browser_participant(call.hass, session,
+                endpoint_id=endpoint_id, cause=TerminalReason.FORWARDED):
             registry.release_endpoint_claim(call_id, endpoint_id)
     # Application control remains valid after the call leaves ringing.
     execution.ringing_guard = None
-    publish_bridge_projection(
-        call.hass, session, direction="incoming", event_type="forwarding", route_kind="automation",
-    )
+    session.record_activity(CallActivityKind.FORWARDING, destination=session.callee, source='automation')
     return application
 
 
@@ -470,7 +460,7 @@ async def async_wait_for_dtmf(call: ServiceCall) -> dict:
     return await application.wait_for_dtmf(call)
 
 
-async def async_forward_automation_call(call: ServiceCall) -> bool:
+async def async_forward_automation_call(call: ServiceCall, *, selection=None) -> bool:
     application = automation_call(call.hass, str(call.data.get("call_id") or ""))
     if application is None:
         return False
@@ -480,7 +470,7 @@ async def async_forward_automation_call(call: ServiceCall) -> bool:
         call.data["destination"], on_failure=call.data.get("on_failure", "resume"),
         trunk_id=str(call.data.get("trunk_id") or ""),
         ringing_timeout=call.data.get("ringing_timeout"),
-        collected_local_only=bool(call.data.get("_collected_local_only")),
+        selection=selection,
     )
     return True
 

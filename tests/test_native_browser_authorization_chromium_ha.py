@@ -1,5 +1,8 @@
 """HA session and media authorization in Chromium, without a card login."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import json
 import re
@@ -204,7 +207,7 @@ async def test_HA_session_media_permissions_two_accounts_and_real_reload(
                 except (TimeoutError, RuntimeError, BrokenPipeError) as error:
                     evidence[f"last_{name}"] = {"error": str(error)}
         for session in list(runtime.calls.sessions.values()):
-            await runtime.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_done"))
         for browser in (caller, callee, spectator):
             await browser.close()
         (tmp_path / "HA_SESSION_MEDIA_AUTHORIZATION.json").write_text(json.dumps(evidence, indent=2) + "\n")
@@ -326,7 +329,7 @@ async def test_real_Chromium_audio_round_trip_through_independent_SIPp_RTP_echo(
             finally:
                 # Keep the independent peer alive until HA can complete BYE.
                 for session in list(runtime.calls.sessions.values()):
-                    await runtime.calls.terminate_call_wait(session.call_id, reason="test_done")
+                    await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_done"))
 
     finally:
         if card.process is not None and card.process.returncode is None:
@@ -335,7 +338,7 @@ async def test_real_Chromium_audio_round_trip_through_independent_SIPp_RTP_echo(
             except (TimeoutError, RuntimeError, BrokenPipeError) as error:
                 evidence["driver_error"] = str(error)
         for session in list(runtime.calls.sessions.values()):
-            await runtime.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_done"))
         await card.close()
         await observer.close()
         (tmp_path / "SIPP_CHROMIUM_RTP_ECHO.json").write_text(json.dumps(evidence, indent=2) + "\n")

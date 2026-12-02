@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import logging
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -11,13 +11,15 @@ from .dial_plan import RingPolicy, build_sip_contact_targets
 from .endpoint_registry import EndpointBusyError, EndpointRegistry
 from .outbound_attempts import BrowserLeg, OutboundLeg, async_close_outbound_leg
 from .pbx_routing import browser_endpoint_can_ring, caller_matches_group_member
-from .ring_group import endpoint_is_esphome, endpoint_preflight_disposition
+from .ring_group import endpoint_preflight_disposition
+from .endpoint_admission import claim_outbound_phone
 
 if TYPE_CHECKING:
     from .pbx_runtime import SipEndpointRuntime
     from .peer import Peer
     from .roster import RosterEntry
     from .sip_listener import SipInvite
+    from .routing_selection import DestinationSelection
 
 _LOGGER = logging.getLogger(__name__)
 MAX_GROUP_ATTEMPTS = 16
@@ -92,6 +94,7 @@ async def async_prepare_group_candidates(
     source_endpoint_id: str = "",
     group_name: str = "",
     excluded_endpoint_ids: frozenset[str] = frozenset(),
+    selection: DestinationSelection | None = None,
 ) -> None:
     """Adapt real SIP ingress to the shared account admission implementation."""
     await async_prepare_account_candidates(
@@ -101,6 +104,7 @@ async def async_prepare_group_candidates(
         excluded_endpoint_ids=excluded_endpoint_ids,
         member_matches_source=lambda member: _caller_matches(invite, member, peers, source_endpoint_id),
         outbound_context={"invite": invite},
+        selection=selection,
     )
 
 
@@ -119,6 +123,7 @@ async def async_prepare_account_candidates(
     excluded_endpoint_ids: frozenset[str] = frozenset(),
     member_matches_source: Callable[[str], bool] | None = None,
     outbound_context: dict[str, Any] | None = None,
+    selection: DestinationSelection | None = None,
 ) -> None:
     """Prepare and claim bounded account adapters for calls and announcements.
 
@@ -186,11 +191,16 @@ async def async_prepare_account_candidates(
                         )
                     )
                 continue
-            result.browser_legs.append(browser_leg)
-            # A logical account may offer both HA and SIP. The HA candidate
-            # must not hide its registered Contacts or acquire a second claim.
-            if endpoint is None or endpoint.kind.is_softphone:
-                continue
+            result.browser_legs.append(
+                replace(browser_leg, selection=selection) if selection is not None else browser_leg)
+        targets = build_sip_contact_targets(
+            (member,), roster_entries, policy=ring_policy or RingPolicy(),
+            exclude_endpoint_id=source_endpoint_id,
+        )
+        # Compose actual transport offers. An HA offer contributes no native
+        # attempt unless the same identity also supplied SIP Contact targets.
+        if not targets and browser_leg is not None:
+            continue
         logical_endpoint = (
             runtime.logical_endpoint_for_member(member, peers, roster_entries)
             if runtime.logical_endpoint_for_member is not None
@@ -216,14 +226,6 @@ async def async_prepare_account_candidates(
                 )
                 continue
 
-        targets = build_sip_contact_targets(
-            (member,),
-            roster_entries,
-            policy=ring_policy or RingPolicy(),
-            exclude_endpoint_id=source_endpoint_id,
-        )
-        if not targets and browser_leg is not None:
-            continue
         targets = targets or (None,)
         for contact_order, target in enumerate(targets):
             if len(result.attempts) >= MAX_GROUP_ATTEMPTS:
@@ -275,6 +277,8 @@ async def async_prepare_account_candidates(
                 return
             if leg is None:
                 continue
+            if selection is not None:
+                leg.selection = selection
             if not detailed_preflight:
                 leg.candidate_id = leg.candidate_id or f"forward:{member_order}"
                 leg.order = target.order if target is not None else member_order
@@ -285,11 +289,11 @@ async def async_prepare_account_candidates(
                 continue
             try:
                 if leg.endpoint_id:
-                    runtime.registry.claim_endpoint(
+                    claim_outbound_phone(runtime.registry,
                         call_id,
-                        leg.endpoint_id,
+                        logical_endpoint,
+                        endpoint_id=leg.endpoint_id,
                         role="group_candidate",
-                        adopt_transport=endpoint_is_esphome(logical_endpoint),
                     )
             except EndpointBusyError:
                 await async_close_outbound_leg(leg)

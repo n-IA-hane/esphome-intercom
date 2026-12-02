@@ -198,5 +198,5 @@ async def test_bridge_keeps_each_legs_own_negotiated_audio(
     finally:
         await caller.close()
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         audio.close()

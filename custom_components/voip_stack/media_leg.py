@@ -14,9 +14,35 @@ from collections import deque
 from dataclasses import dataclass
 import inspect
 import logging
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Protocol
+
+if TYPE_CHECKING:
+    from .core.audio_format import AudioFormat
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class PcmAudioPort(Protocol):
+    """The mixer-facing contract; packet and document transports stay in adapters."""
+
+    @property
+    def can_receive(self) -> bool: ...
+    @property
+    def can_send(self) -> bool: ...
+    @property
+    def connection_held(self) -> bool: ...
+    @property
+    def rx_packets(self) -> int: ...
+    @property
+    def tx_packets(self) -> int: ...
+    @property
+    def rx_suppressed(self) -> int: ...
+
+    def prepare_application_consumer(self, owner, *, hass, call_id,
+            on_pcm: Callable[[bytes, AudioFormat], None], pcm_format: AudioFormat,
+            on_discontinuity: Callable[[], None]): ...
+    def tick_pcm(self) -> None: ...
+    def send_pcm(self, pcm: bytes, source_format: AudioFormat) -> int: ...
 
 
 class StaleMediaConnection(RuntimeError):

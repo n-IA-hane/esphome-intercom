@@ -241,15 +241,22 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
         self.assertFalse(self.bridge.validate_media_lease("call-1", "hall", answer.media_lease.token))
 
     def test_prepared_same_receiver_answer_rollback_preserves_its_waiting_media(self) -> None:
-        self.start(caller_owner_id="caller-card", request_video=True)
+        selections = _load_module("routing_selection")
+        original_selection = selections.DestinationSelection.configured("kitchen")
+        replacement_selection = selections.DestinationSelection.collected("kitchen")
+        self.start(caller_owner_id="caller-card", request_video=True, selection=original_selection)
         original = self.bridge.connection_for("call-1")
+        self.assertIs(original.callee_leg.selection, original_selection)
         original.callee_media.audio.put_nowait(b"queued-before-answer")
-        prepared = self.bridge.prepare_redirect("call-1", "kitchen")
+        prepared = self.bridge.prepare_redirect("call-1", "kitchen", selection=replacement_selection)
+        self.assertIs(original.callee_leg.selection, original_selection)
         prepared.commit()
+        self.assertIs(prepared.candidate.callee_leg.selection, replacement_selection)
         self.bridge.answer("call-1", "kitchen", "kitchen-card")
         candidate_release = prepared.candidate.callee_media.lease.released
         self.assertTrue(prepared.rollback())
         self.assertIs(self.bridge.connection_for("call-1"), original)
+        self.assertIs(original.callee_leg.selection, original_selection)
         self.assertIsNone(original.callee_media.lease)
         self.assertTrue(candidate_release.is_set())
         self.assertEqual(original.callee_media.audio.get_nowait(), b"queued-before-answer")
@@ -649,32 +656,7 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
             callee_end.end_reason, bridge_module.LocalCallEndReason.CALLEE_HANGUP
         )
 
-    def test_terminal_reason_and_origin_are_projected_per_endpoint_leg(self) -> None:
-        runtime = _load_runtime_module()
-        self.start()
-        caller_end = self.bridge.hangup("call-1", "office")
 
-        self.assertEqual(runtime._reason(caller_end, "office"), "local_hangup")
-        self.assertEqual(runtime._origin(caller_end, "office"), "self")
-        self.assertEqual(runtime._reason(caller_end, "kitchen"), "remote_hangup")
-        self.assertEqual(runtime._origin(caller_end, "kitchen"), "remote")
-
-        self.bridge.start_call("office", "kitchen", call_id="call-2")
-        callee_end = self.bridge.hangup("call-2", "kitchen")
-        self.assertEqual(runtime._reason(callee_end, "office"), "remote_hangup")
-        self.assertEqual(runtime._origin(callee_end, "office"), "remote")
-        self.assertEqual(runtime._reason(callee_end, "kitchen"), "local_hangup")
-        self.assertEqual(runtime._origin(callee_end, "kitchen"), "self")
-
-    def test_decline_is_remote_for_caller_and_self_for_callee(self) -> None:
-        runtime = _load_runtime_module()
-        self.start()
-        declined = self.bridge.decline("call-1", "kitchen")
-
-        self.assertEqual(runtime._reason(declined, "office"), "declined")
-        self.assertEqual(runtime._origin(declined, "office"), "remote")
-        self.assertEqual(runtime._reason(declined, "kitchen"), "declined")
-        self.assertEqual(runtime._origin(declined, "kitchen"), "self")
 
     def test_events_cover_state_and_lease_lifecycle_without_exposing_token(
         self,

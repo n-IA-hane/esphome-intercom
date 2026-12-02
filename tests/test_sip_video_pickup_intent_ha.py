@@ -1,5 +1,8 @@
 """A replacement SIP phone owns its video intent independently of an old card."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from collections import defaultdict
 import json
@@ -34,7 +37,7 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
     registered_phones, trunks, monkeypatch, tmp_path, source_intent, source_role,
 ):
     from custom_components.voip_stack import softphone_originate
-    from custom_components.voip_stack.call_transfer import _inbound_server
+    from custom_components.voip_stack.sip_leg_control import inbound_server as _inbound_server
     from custom_components.voip_stack.roster import RosterEntry, dump_roster_json
     from unittest.mock import AsyncMock
 
@@ -201,7 +204,7 @@ async def test_replacement_video_phone_does_not_inherit_old_card_camera_off(
         assert_peer_audio_tones(tmp_path, (('transfer_a', 550), ('transfer_b', 450)))
     finally:
         for session in list(runtime.calls.sessions.values()):
-            await runtime.calls.terminate_call_wait(session.call_id, reason='test_done')
+            await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, 'test_done'))
         for writer in writers:
             writer.force_close()
         for task in tasks:
@@ -284,7 +287,7 @@ async def test_accepted_peer_offer_ends_with_its_uac_dialog(lab, source_uac, mon
             await asyncio.sleep(0)
     first = client.dialog
     await client.terminate(timeout=.5)
-    await calls.terminate_call_wait(original_id, reason='test_done')
+    await calls.terminate_call_wait(original_id, intent=legacy_intent_for(calls.terminate_call_wait, 'test_done'))
     assert client.dialog is None and 'peer_offer_sdp' not in vars(client)
     assert first.peer_offer_sdp == body.encode()
     from custom_components.voip_stack.sip_client import SipCallClient

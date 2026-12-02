@@ -162,7 +162,7 @@ async def test_slot_contention_rollback_cleanup_and_reuse():
     assert successor.current
     successor.commit()
     replacement = lot.reserve(second)
-    await first.terminate(TerminationIntent("remote_hangup"))
+    await first.terminate(TerminationIntent.from_external("remote_hangup"))
     assert lot.calls["701"] is replacement
     with pytest.raises(ParkingError):
         successor.commit()
@@ -204,7 +204,7 @@ async def test_remote_hangup_revokes_pending_pickup_and_owned_timer():
         pytest.fail("A terminated call returned from parking")
     lot.arm_return(parked, 60, unexpected)
     claim = lot.claim("701", "pickup")
-    await session.terminate(TerminationIntent("remote_hangup"))
+    await session.terminate(TerminationIntent.from_external("remote_hangup"))
     assert not lot.calls and parked.timer.done()
     with pytest.raises(ParkingError):
         claim.commit()
@@ -1034,7 +1034,7 @@ async def test_browser_video_parking_requires_audio_readiness_without_mutating_c
     before_ports = set(runtime.runtime.rtp_port_pool.get("used", ()))
     try:
         with pytest.raises(ParkingError, match="SIP dialog ended"):
-            await parking.park_browser_sip_call(runtime.hass, owner.call_id, endpoint.endpoint_id)
+            await parking.park_call(runtime.hass, owner.call_id, endpoint.endpoint_id)
         assert registry.resource_for(owner.call_id, "softphone_media") is descriptor
         assert endpoint.endpoint_id in owner.endpoint_claims and owner.live
         assert not video_owner.handoff_requested.is_set()
@@ -1042,7 +1042,7 @@ async def test_browser_video_parking_requires_audio_readiness_without_mutating_c
     finally:
         runtime.runtime.media.owners_for("video").pop(key, None)
         video_owner.released.set()
-        await registry.request_termination(owner.call_id, TerminationIntent("test_cleanup"))
+        await registry.request_termination(owner.call_id, TerminationIntent.from_external("test_cleanup"))
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
@@ -1315,7 +1315,7 @@ async def test_unlimited_parking_owns_no_return_timer_and_releases_on_lifecycle(
         lot.claim("701", "pickup").commit()
         assert session.live
     elif ending == "hangup":
-        await session.terminate(TerminationIntent("remote_hangup"))
+        await session.terminate(TerminationIntent.from_external("remote_hangup"))
     else:
         await lot.close()
     assert not lot.calls

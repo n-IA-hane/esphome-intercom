@@ -134,7 +134,7 @@ async def test_lost_byes_outlive_ui_and_media_close_until_real_200(socket_enable
         # signaling task when close() returns at the UI wait budget.
         session.add_resource("sip-client", client, lambda _reason: client.close(), stage=CleanupStage.LEG)
         started = loop.time()
-        cleanup = calls.request_termination(session.call_id, TerminationIntent("local_hangup"))
+        cleanup = calls.request_termination(session.call_id, TerminationIntent.from_external("local_hangup"))
         first, _, _, _ = await peer.receive("BYE")
         await asyncio.wait_for(asyncio.shield(cleanup), 2.5)
         ui_closed = loop.time()

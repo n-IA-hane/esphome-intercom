@@ -1,6 +1,8 @@
 """Queue waiting policy attached to the shared call/media/forward owners."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 import logging
@@ -8,7 +10,6 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .call_projection import publish_bridge_projection
 from .call_queues import QueueExit, get_queue_manager
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CleanupStage, TerminationIntent, SessionHandoff
@@ -38,6 +39,25 @@ class QueueCall(LocalCallApplication):
     detached: bool = False
     policy_snapshot: object = None
     ringing_timeout: float | None = None
+
+    async def before_route(self):
+        await self.stop_music()
+
+    def queue_admission(self, manager, queue_id):
+        return None if self.ticket.queue_id == queue_id else manager.admission_rejection(queue_id)
+
+    def record_queue_continuation(self, destination):
+        if self.ticket.exit is not None:
+            from .call_queues import QueueExit
+            previous = self.ticket.exit
+            self.ticket.exit = QueueExit(previous.cause, previous.disposition, destination)
+
+    async def reenter_route(self, decision, invite, local_ip):
+        from .router import RouteAction
+        if decision.action is not RouteAction.QUEUE:
+            return None
+        return await transfer_queue_application(self.hass, self.session, invite,
+            decision.entry, local_ip, self)
 
     def policy(self):
         try:
@@ -77,8 +97,6 @@ class QueueCall(LocalCallApplication):
             await self.answer()
         self.start_music()
         self.ticket.changed.set()
-        publish_bridge_projection(self.hass, self.session, direction="incoming",
-                                  event_type="state_changed", route_kind="queue", queue_id=self.ticket.queue_id)
 
     async def close(self, reason):
         await self.stop_music()
@@ -118,7 +136,11 @@ class QueueCall(LocalCallApplication):
         elif self.session.live:
             trace_call(_LOGGER, self.session.call_id, "Queue %s has no fallback: %s (reason=%s); ending the call",
                        self.session.callee, _QUEUE_CAUSE_TEXT.get(reason, reason), reason)
-            await call_registry(self.hass).terminate_call_wait(self.session.call_id, reason=reason)
+            await call_registry(self.hass).terminate_call_wait(self.session.call_id,
+                reason=(TerminalReason.TIMEOUT if reason == "queue_timeout" else
+                        TerminalReason.UNAVAILABLE if reason in {
+                            "queue_no_agents", "queue_disabled", "queue_removed", "queue_full"}
+                        else TerminalReason.PROTOCOL_ERROR), detail=reason)
 
     async def run(self):
         registry = call_registry(self.hass)
@@ -135,7 +157,7 @@ class QueueCall(LocalCallApplication):
                 policy = self.policy()
                 if self.manager.closed:
                     await registry.terminate_call_wait(self.session.call_id,
-                        intent=TerminationIntent("runtime_shutdown", public_state="idle"))
+                        intent=TerminationIntent(TerminalReason.RUNTIME_SHUTDOWN, public_state="idle"))
                     return
                 if definition is None:
                     await self._fallback(policy, "queue_removed")
@@ -193,7 +215,7 @@ class QueueCall(LocalCallApplication):
             raise
         except Exception:
             if self.session.live:
-                await registry.terminate_call_wait(self.session.call_id, reason="queue_failed")
+                await registry.terminate_call_wait(self.session.call_id, reason=TerminalReason.APPLICATION_FAILED, detail='queue_failed')
             raise
         finally:
             if not self.detached:
@@ -236,6 +258,7 @@ async def route_queue_call(runtime, invite, decision, registry, source_endpoint)
                                      resource_key=f"queue_admission:{session.call_id}")
             registry.own_resource(session.call_id, app.resource_name, app, app.close,
                                   stage=CleanupStage.MEDIA, generation=session.generation)
+            session.control.bind_application(app)
             token = session.token
             async def route_fallback():
                 from homeassistant.exceptions import ServiceValidationError
@@ -318,6 +341,7 @@ async def transfer_queue_application(hass, session, invite, contact, local_ip, p
             previous.resource_key, next_app.resource_key = old.name, resource.name
             previous.detached = True
             previous.media = None
+            session.control.bind_application(next_app)
             if next_app.media is not None:
                 next_app.media.on_dtmf = next_app.handle_dtmf
         next_app.waiter = session.create_task(next_app.run(), name=f"queue-waiter:{target.identity}:{ticket.entry_id}")

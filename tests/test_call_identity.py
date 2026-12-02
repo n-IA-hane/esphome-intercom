@@ -54,7 +54,7 @@ async def test_retiring_consultation_preserves_surviving_wire_index_and_its_own_
         calls.add_leg("original", leg.leg_id, role="callee", state="in_call")
         original.absorb_consultation(consultation)
     assert calls.resolve_session_id("consultation") == "original"
-    await calls.request_termination("consultation", session_module.TerminationIntent("forwarded"))
+    await calls.request_termination("consultation", session_module.TerminationIntent.from_external("forwarded"))
     assert calls.get_session("consultation") is None
     assert calls.resolve_session_id(leg.leg_id) == "original"
     assert original.legs[leg.leg_id] is leg and not leg.closed

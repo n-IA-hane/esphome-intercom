@@ -1,7 +1,9 @@
 """Immutable call preconditions shared by PBX operations and HA adapters."""
 
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
+
+from .call_activity import CallActivity
 
 if TYPE_CHECKING:
     from .endpoint_session import EndpointCallSession
@@ -15,6 +17,7 @@ class LegSnapshot:
     role: str
     state: str
     phase: str
+    media_observation: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +40,17 @@ class CallStateSnapshot:
     sequence: int = field(compare=False)
     absorbed_into_call_id: str = ""
     absorbed_call_ids: tuple[str, ...] = ()
+    activities: tuple[CallActivity, ...] = ()
+    presentation_facts: tuple[tuple[str, Any], ...] = ()
+
+    def without_media_observations(self):
+        """The call occurrence, excluding a participant's media acknowledgement.
+
+        A camera refusal still refreshes its view, but it does not invalidate
+        an unchanged call-state guard. Ownership, phases, topology, activities
+        and accepted contracts retain their ordinary occurrence semantics.
+        """
+        return replace(self, legs=tuple(replace(leg, media_observation=None) for leg in self.legs))
 
     @classmethod
     def capture(cls, session: "EndpointCallSession", media_contracts=()) -> "CallStateSnapshot":
@@ -44,7 +58,7 @@ class CallStateSnapshot:
             session.call_id, session.generation, session.owner, session.state,
             session.phase.value, session.caller, session.callee, session.route_kind,
             tuple(LegSnapshot(leg.leg_id, leg.endpoint_id, leg.sip_call_id,
-                              leg.role, leg.state, leg.phase.value)
+                              leg.role, leg.state, leg.phase.value, leg.media_observation)
                   for leg in session.legs.values()),
             tuple(sorted(session.endpoint_claims)),
             tuple((key, str(session.metadata.get(key) or "")) for key in (
@@ -54,7 +68,66 @@ class CallStateSnapshot:
             tuple(media_contracts),
             session.revision, session.event_context.sequence,
             session.absorbed_into_call_id, session.absorbed_call_ids,
+            session.call_activities, _presentation_facts(session),
         )
+
+
+_PRESENTATION_METADATA = (
+    "dialed_target", "connected_party", "connected_uri", "connected_display_name",
+    "caller_name", "source_endpoint_id", "dest_endpoint_id", "target_endpoint_id",
+    "endpoint_id", "session_device_id", "source_device_id", "target_device_id",
+    "direction", "route_source", "video_requested", "video_receive_allowed",
+    "video_send_enabled", "video_failure_reason", "conference_room", "announcement_id",
+    "queue_id", "parking_slot", "event_only", "browser_early_media_tag",
+)
+_DESCRIPTOR_FACTS = (
+    "endpoint_id", "endpoint_ids", "media_client_id", "local_bridge", "conference_room",
+    "video_enabled", "video_requested", "video_failure_reason", "video_direction",
+    "camera_send_authorized", "video_receive_allowed", "local_video_rtp_port",
+    "early_media", "defer_audio_commit",
+)
+
+
+def _immutable(value):
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (tuple, list, set, frozenset)):
+        return tuple(_immutable(item) for item in value)
+    return None
+
+
+def _presentation_facts(session):
+    """Fingerprint owned facts that change a view without changing call phase.
+
+    A descriptor's identity participates so its pre-READY installation is a
+    committed change. This stores no card cache and makes no lifecycle choice.
+    """
+    values = [(key, _immutable(session.metadata.get(key))) for key in _PRESENTATION_METADATA]
+    for resource in session.resources:
+        if resource.name.startswith(("softphone_media", "browser_connection:", "preanswered:")):
+            value = resource.value
+            data = (tuple((key, _immutable(value.get(key))) for key in _DESCRIPTOR_FACTS)
+                    if isinstance(value, dict) else
+                    tuple((key, _immutable(getattr(value, key, None))) for key in (
+                        "video_requested", "video_enabled", "caller_video_send",
+                        "caller_video_receive", "callee_video_send")))
+            values.append((resource.name, (id(value), data)))
+        if resource.name.startswith("relay:"):
+            relay = resource.value
+            video = getattr(relay, "video_relay", None)
+            values.append((resource.name, (
+                id(relay), getattr(relay, "video_failure_reason", ""),
+                id(video) if video is not None else None,
+                getattr(video, "started", False), getattr(video, "_stop_requested", False),
+                str(getattr(getattr(video, "left", None), "video_format", "")),
+                str(getattr(getattr(video, "right", None), "video_format", "")),
+            )))
+    for leg in session.legs.values():
+        frames = leg.frame_transport
+        if frames is not None:
+            values.append((f"frames:{leg.leg_id}", (id(frames), frames.connection_generation,
+                frames.media_generation, frames.closed)))
+    return tuple(values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,18 +138,19 @@ class CallPrecondition:
     generation: int
     owner: str
     sequence: int
+    control: object
 
     @classmethod
     def capture(cls, session: "EndpointCallSession") -> "CallPrecondition":
         return cls(session.call_id, session.generation, session.owner,
-                   session.event_context.sequence)
+                   session.event_context.sequence, session.control)
 
     def matches(self, session: "EndpointCallSession | None") -> bool:
         return bool(session is not None and session.live
                     and not session.absorbed_into_call_id
                     and session.call_id == self.call_id
                     and session.generation == self.generation
-                    and session.owner == self.owner
+                    and session.control is self.control
                     and session.event_context.sequence == self.sequence)
 
 

@@ -1,8 +1,11 @@
 """Authorized RFC 3891 replacement of a session-owned inbound bridge leg."""
+from .fsm import TerminalReason
+
 
 import asyncio
 from dataclasses import dataclass, replace
 
+from .call_activity import CallActivityKind
 from .core.sip_transfer import SipReplaces
 from .endpoint_session import (
     CallLeg, CleanupStage, EndpointCallSession, LegKind, LegPhase,
@@ -179,7 +182,7 @@ class ReplacementParticipants:
 
         async def retire_consultation():
             if self.old is not self.goal:
-                barrier = self.calls.request_termination(self.old.call_id, TerminationIntent("forwarded"),
+                barrier = self.calls.request_termination(self.old.call_id, TerminationIntent(TerminalReason.FORWARDED),
                     generation=self.old.generation)
                 if barrier is not None:
                     await async_wait_for_cleanup(barrier)
@@ -189,7 +192,7 @@ class ReplacementParticipants:
 
 
 def replacement_invite(runtime, replaces):
-    from .call_transfer import _inbound_server
+    from .sip_leg_control import inbound_server as _inbound_server
 
     server, _uri = _inbound_server(runtime, replaces.call_id)
     lookup = getattr(server, "invite_for_replaces", None)
@@ -208,9 +211,12 @@ def prepare_replacement_grant(runtime, call_id, target, source_client):
     if target.replaces.early_only:
         raise ReplacementRejected(486)
     source_leg = calls.client_leg_for(source_client, call_id=original.call_id) if source_client is not None else None
+    browser_source = str(original.metadata.get("source_endpoint_id") or "")
     from_callee = (source_client is not None and (
         source_client.dialog_ids.call_id == original.metadata.get("bridge_dest_call_id")
-        or (source_leg is not None and source_leg.dialog is source_client and source_leg.role == "ha_softphone")))
+        or (source_leg is not None and source_leg.dialog is source_client
+            and source_leg.role == "callee" and browser_source in original.endpoint_claims
+            and original.browser_participant(browser_source) is not None)))
     sender_key, receiver_key = (
         ("dest_endpoint_id", "source_endpoint_id") if from_callee
         else ("source_endpoint_id", "dest_endpoint_id")
@@ -230,7 +236,7 @@ def prepare_replacement_grant(runtime, call_id, target, source_client):
 
 async def prepare_replacement(hass, invite, local_ip):
     from .runtime_data import require_runtime_data
-    from .call_transfer import _inbound_server
+    from .sip_leg_control import inbound_server as _inbound_server
 
     runtime = require_runtime_data(hass)
     client = runtime.sip.sip_client_for(invite.replaces.call_id)
@@ -297,16 +303,7 @@ async def _prepare_early_pickup(hass, runtime, invite, local_ip):
     leg = session.legs.get(replaces.call_id)
     if leg is None:
         return SipInviteResult(481, "Call/Transaction Does Not Exist")
-    target, leg_id = leg.endpoint_id, leg.leg_id
-    if (session.owner == "ha_softphone" and session.route_kind == "direct"
-            and not session.metadata.get("bridge_dest_call_id")
-            and replaces.call_id == session.call_id):
-        # A direct browser call owns one SIP leg and a separate callee claim.
-        target = str(session.metadata.get("dest_endpoint_id") or session.metadata.get("target_endpoint_id") or "")
-        if (not target or target == session.metadata.get("source_endpoint_id")
-                or target not in session.endpoint_claims):
-            return SipInviteResult(481, "Call/Transaction Does Not Exist")
-        leg_id = leg.leg_id if leg.endpoint_id == target else ""
+    target, leg_id = session.control.pickup_identity(leg)
     if not target:
         return SipInviteResult(481, "Call/Transaction Does Not Exist")
     return await prepare_sip_pickup(hass, invite, target, local_ip,
@@ -318,7 +315,7 @@ async def _prepare_replacement_locked(hass, invite, local_ip, previous):
     from .media_connections import prepare_incoming_connection
     from .bridge_manager import async_watch_sip_bridge_destination
     from .softphone_termination import async_terminate_sip_bridge_session
-    from .call_projection import publish_bridge_projection, publish_media_route
+    from .call_projection import publish_media_route
     from .endpoint_registry import EndpointBusyError
 
     runtime = require_runtime_data(hass)
@@ -473,7 +470,7 @@ async def _prepare_replacement_locked(hass, invite, local_ip, previous):
         finalize = getattr(prepared, "finalize", None)
         if finalize is not None:
             await async_wait_for_cleanup(asyncio.create_task(finalize(), name="voip-replacement-finalize"))
-        publish_bridge_projection(hass, goal, direction="incoming", event_type="transferred", last_sip_event="REPLACES")
+        goal.record_activity(CallActivityKind.TRANSFERRED, source='REPLACES')
         if retired is not None:
             await asyncio.gather(retired, return_exceptions=True)
 

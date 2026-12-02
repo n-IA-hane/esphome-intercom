@@ -1,5 +1,8 @@
 """Public local video parking retains its browser source for ordinary pickup."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import json
 import socket
@@ -148,6 +151,8 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
             'call_id': call_id, 'media_client_id': 'owner-b',
             'send_video': retained_camera if retained == 'local-b' else parker_camera, 'accept_video': True}, blocking=True)
         assert bridge.require_call(call_id).video_active
+        retained_participant = lab.calls.get_session(call_id).browser_participant(retained)
+        assert retained_participant is not None
         peers = {}
         for name, owner in (('local-a', 'owner-a'), ('local-b', 'owner-b')):
             lease = bridge.acquire_media(call_id, name, owner)
@@ -516,9 +521,12 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
             assert lab.calls.get_leg_media(call_id, f'local:{retained}') is retained_owner
             assert (hold.stream, hold.stream.rtp_transport, hold.stream.rtcp_transport,
                 hold.stream.rtp_socket.fileno(), hold.stream.rtcp_socket.fileno(), hold.stream.lease) == retained_video_identity
+        retained_role = retained_participant.role
         await lab.hass.services.async_call('voip_stack', 'park', {'device_id': 'device-bedroom0'}, blocking=True)
         parked_again = lab.calls.resource_for(call_id, 'parking')
         assert parked_again is not None and parked_again.media.video_hold is not None
+        assert lab.calls.get_session(call_id).browser_participant(retained) is retained_participant
+        assert retained_participant.role == retained_role
         assert parked_again.media.video_hold.current
         assert parked_again.media.video_hold.stream is retained_owner.video
         await lab.hass.services.async_call('voip_stack', 'pickup', {'device_id': 'device-local-c',
@@ -526,6 +534,7 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
         resumed = bridge.require_call(call_id)
         assert resumed.caller_endpoint_id == retained and resumed.callee_endpoint_id == 'local-c'
         assert resumed.video_direction_for(retained) == ('sendrecv' if retained_camera else 'recvonly')
+        assert lab.calls.get_session(call_id).browser_participant(retained) is retained_participant
         assert lab.calls.get_leg_media(call_id, f'local:{retained}') is retained_owner
         assert not retained_owner.closed and not retained_browser_owner.closed
     finally:
@@ -540,7 +549,7 @@ async def test_local_video_park_then_audio_sip_pickup(trunks, monkeypatch, tmp_p
         await picker.terminate()
         await picker.close()
         for session in list(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason='test_done')
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, 'test_done'))
         for browser in browsers:
             browser.force_close()
         for task in tasks:

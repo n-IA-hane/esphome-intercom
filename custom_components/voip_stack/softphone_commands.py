@@ -12,6 +12,7 @@ from homeassistant.exceptions import ServiceValidationError
 from .call_scope import (
     call_belongs_to_endpoint,
     endpoint_call_ids,
+    live_browser_sessions,
     pending_routes,
     single_pending_route_call_id,
 )
@@ -78,13 +79,13 @@ async def async_resolve_browser_call_command(
     if not endpoint_id:
         endpoint_id, endpoint = service_browser_endpoint(hass, call, strict=True)
     await async_require_phone_service_control(hass, call, endpoint=endpoint)
+    registry = call_registry(hass)
     call_id = str(call.data.get("call_id") or "").strip()
     if not call_id:
-        call_id = (
-            single_pending_route_call_id(hass, endpoint_id)
-            or str(_ha_softphone_store(hass, endpoint_id).get("call_id") or "").strip()
-        )
-    registry = call_registry(hass)
+        sessions = live_browser_sessions(registry, endpoint_id)
+        if len(sessions) > 1:
+            raise ServiceValidationError("Choose one current call for this phone")
+        call_id = sessions[0].call_id if sessions else single_pending_route_call_id(hass, endpoint_id)
     already_terminated = bool(
         call_id and allow_terminated
         and registry.is_terminated_for_endpoint(call_id, endpoint_id)
@@ -144,6 +145,10 @@ async def async_decline_browser_call(
         else:
             app_reason = reason or TerminalReason.DECLINED.value
 
+    # The HA action is the text boundary; core and conference receive the cause.
+    terminal = TerminationIntent.from_external(app_reason,
+        initiator=TerminationInitiator.LOCAL_USER, response_status=status)
+
     from .local_softphone_bridge import LocalBridgeError
     from .local_softphone_runtime import local_softphone_bridge
 
@@ -159,7 +164,7 @@ async def async_decline_browser_call(
         if manager is not None and await manager.decline_ha_softphone(
             call_id,
             endpoint_id,
-            reason=app_reason,
+            reason=terminal.reason,
         ):
             return
         raise ServiceValidationError(
@@ -206,10 +211,10 @@ async def async_decline_browser_call(
         )
         await EndpointTerminationHandler(hass).terminate(
             call_id,
-            TerminationIntent.bye(app_reason)
+            TerminationIntent.bye(terminal.reason, detail=terminal.detail)
             if final_response_sent
             else TerminationIntent.final_response(
-                app_reason, status, TerminationInitiator.LOCAL_USER
+                terminal.reason, status, TerminationInitiator.LOCAL_USER, detail=terminal.detail
             ),
         )
         return
@@ -230,6 +235,6 @@ async def async_decline_browser_call(
     await EndpointTerminationHandler(hass).terminate(
         call_id,
         TerminationIntent.final_response(
-            app_reason, status, TerminationInitiator.LOCAL_USER
+            terminal.reason, status, TerminationInitiator.LOCAL_USER, detail=terminal.detail
         ),
     )

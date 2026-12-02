@@ -226,6 +226,8 @@ async def test_complete_pending_contract_reaches_cached_application_with_actual_
             accepted = with_video(accepted, video_peer.getsockname()[1])
         application = Application(hass, lab.session, lab.previous,
             RosterEntry("automation:test", name="Automation"), "127.0.0.1", answered=True)
+        lab.session.control.bind_application(application)
+        assert lab.session.control.application is application
         result = await prepare(hass, lab, lab.previous, accepted)
         await result.commit()
         assert lab.descriptor["invite"] is accepted

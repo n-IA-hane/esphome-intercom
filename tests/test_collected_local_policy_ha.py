@@ -82,7 +82,7 @@ async def _select_local_destination(lab, digits, expected_number):
                 task.cancel()
         await asyncio.gather(*runs, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
             if barrier is not None:
                 await barrier
         await caller.close()

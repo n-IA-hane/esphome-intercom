@@ -144,7 +144,7 @@ async def wire_lab(trunks, request):
             idle_ports=set(lab.runtime.rtp_port_pool.get("used", ())))
     finally:
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         for phone in phones:
             phone.transport.close()
         if tcp_socket is not None:
@@ -631,7 +631,7 @@ async def test_ordinary_registered_phone_uses_listener_for_provisional_and_cance
         assert wire.manager.udp_server.transport is not None
     finally:
         for session in tuple(wire.lab.calls.sessions.values()):
-            await wire.lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await wire.lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         if not calling.done():
             calling.cancel()
         await asyncio.gather(calling, return_exceptions=True)

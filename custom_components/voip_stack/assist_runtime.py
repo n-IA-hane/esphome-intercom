@@ -1,6 +1,9 @@
 """Assist conversation attached to the shared local SIP audio transport."""
 from __future__ import annotations
 
+from .endpoint_session import TerminationIntent
+from .fsm import TerminalReason
+
 import asyncio
 from collections import deque
 from collections.abc import AsyncGenerator
@@ -239,7 +242,7 @@ class AssistConversation:
         finally:
             if not self.detached and not self.media.closed.is_set() and not self.media._completed:
                 self.media._completed = True
-                self.hass.async_create_task(self.media.on_complete(reason))
+                self.hass.async_create_task(self.media.on_complete(TerminationIntent(TerminalReason.PROTOCOL_ERROR, detail=reason)))
 
 
 class AssistMediaSession(LocalCallMedia):

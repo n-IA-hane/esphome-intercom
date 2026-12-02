@@ -123,7 +123,7 @@ def _alias_canonical_media_core(package_name):
     # port registry, or media owner under a second Python package identity.
     for name in ("runtime_data", "media_leg", "media_ports", "audio_media_leg",
                  "local_call_media", "media_session_updates", "pbx_runtime",
-                 "endpoint_session"):
+                 "endpoint_session", "media_signaling"):
         sys.modules[f"{package_name}.{name}"] = _load_intercom_module(name)
     canonical = f"{PKG_NAME}.core"
     for name, module in tuple(sys.modules.items()):

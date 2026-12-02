@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .routing_selection import DestinationSelection
+
 from dataclasses import dataclass
 from enum import StrEnum
 import re
@@ -81,6 +83,7 @@ class RouteDecision:
     entry: RosterEntry | None = None
     trunk_id: str = ""
     ringing_timeout: float | None = None
+    selection: DestinationSelection | None = None
 
 
 _PUBLIC_NUMBER_RE = re.compile(r"^\+?[0-9][0-9 .()/-]{2,}$")
@@ -161,10 +164,8 @@ def _uri(user: str, host: str, port: int = 5060, transport: str = "") -> str:
 def _entry_uri(entry: RosterEntry) -> str:
     if entry.sip_uri or not entry.address:
         return entry.sip_uri
-    user = entry.id
-    if entry.metadata.get("endpoint_kind") not in {"esphome", "sip_account"}:
-        # Older address-only contacts use their label as an underscore dial string.
-        user = re.sub(r"[^A-Za-z0-9_.!~*'()-]+", "_", user.strip()).strip("_")
+    from .phone_directory import directory_sip_user
+    user = directory_sip_user(entry)
     return _uri(user, entry.address, _entry_port(entry), _entry_transport(entry))
 
 
@@ -230,8 +231,8 @@ def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: b
     if not target.lower().startswith(("sip:", "sips:")):
         # A selected SIP account is authoritative before display aliases,
         # implicit user@host addresses and PBX service prefixes.
-        accounts = [entry for entry in entries if entry.id.casefold() == target.casefold()
-                    and entry.metadata.get("endpoint_kind") in {"sip_account", "esphome", "browser", "ha_softphone"}]
+        from .phone_directory import directory_account_matches
+        accounts = directory_account_matches(entries, target)
         if len(accounts) == 1:
             return _route_ha_entry(accounts[0], target, trunk_ready=trunk_ready)
         if len(accounts) > 1:
@@ -292,7 +293,6 @@ def resolve_ha_router(target: str, entries: list[RosterEntry], *, trunk_ready: b
 def _route_ha_entry(entry: RosterEntry, target: str, *, trunk_ready: bool) -> RouteDecision:
     if not entry.enabled:
         return RouteDecision(RouteAction.REJECT, target=target, status=403, reason=RouteReason.TARGET_DISABLED, entry=entry)
-    endpoint_kind = str(entry.metadata.get("endpoint_kind") or "")
     service = entry.metadata.get("virtual_endpoint")
     if service in {"queue", "paging"}:
         action = RouteAction.QUEUE if service == "queue" else RouteAction.PAGING
@@ -305,15 +305,10 @@ def _route_ha_entry(entry: RosterEntry, target: str, *, trunk_ready: bool) -> Ro
         return RouteDecision(RouteAction.GROUP, target=entry.id, reason=RouteReason.EXPLICIT_ROUTE, source="phonebook", entry=entry)
     if bool(entry.metadata.get("local_ha")):
         return RouteDecision(RouteAction.ANSWER_HA, target=entry.id, reason=RouteReason.DEFAULT_HA, source="phonebook", entry=entry)
-    if endpoint_kind == "sip_account" and not entry.sip_uri:
-        return RouteDecision(
-            RouteAction.REJECT,
-            target=entry.id,
-            status=480,
-            reason=RouteReason.TARGET_UNREACHABLE,
-            source="phonebook",
-            entry=entry,
-        )
+    from .phone_directory import directory_transport_rejection
+    rejection = directory_transport_rejection(entry)
+    if rejection is not None:
+        return rejection
     matched_extension = entry_matches_extension(entry, target)
     if entry.number and not entry.address and not entry.sip_uri and not matched_extension:
         if trunk_ready:

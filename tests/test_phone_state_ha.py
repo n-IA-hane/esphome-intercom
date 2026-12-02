@@ -448,18 +448,21 @@ async def test_registry_commit_updates_card_and_releases_losing_browser_without_
     assert not calls.event_context(session.call_id).terminal_summary_claimed
     assert session.live
     from custom_components.voip_stack.endpoint_session import TerminationIntent
-    await calls.request_termination(session.call_id, TerminationIntent('test_done'))
+    await calls.request_termination(session.call_id, TerminationIntent.from_external('test_done'))
     await hass.async_block_till_done()
     publisher = calls.component('state_publisher')
-    assert not publisher.pending and not publisher.delivered
+    assert not publisher.delivered and not publisher.activities
 
 
 async def test_retained_answered_caller_does_not_answer_new_browser_destination(hass, phones):
     calls = phones.calls
     session = calls.upsert('retained', state='in_call', owner='router', caller='SIP caller')
-    calls.transition(session.call_id, owner='ha_softphone', state='ringing',
-                     endpoint_id='kitchen', dest_endpoint_id='kitchen', callee='Kitchen')
-    calls.claim_endpoint(session.call_id, 'kitchen', role='destination')
+    with calls.state_operation():
+        calls.transition(session.call_id, owner='ha_softphone', state='ringing',
+                         endpoint_id='kitchen', dest_endpoint_id='kitchen', callee='Kitchen')
+        calls.claim_endpoint(session.call_id, 'kitchen', role='destination')
+        calls.observe_leg(session.call_id, 'browser:kitchen', role='ha_softphone',
+                          endpoint_id='kitchen', state='ringing')
     assert session.state == 'in_call'
     assert session.legs['browser:kitchen'].state == 'ringing'
     assert phone_states(hass)['kitchen']['state'] == 'ringing'
@@ -470,6 +473,11 @@ async def test_outgoing_browser_state_never_creates_browser_leg_for_sip_destinat
     session = phones.calls.upsert('outgoing', state='remote_ringing', owner='ha_softphone',
                                   endpoint_id='office', source_endpoint_id='office',
                                   dest_endpoint_id='desk')
+    assert not session.legs, 'Presentation metadata cannot create a participant'
+    with phones.calls.state_operation():
+        phones.calls.claim_endpoint(session.call_id, 'office', role='source')
+        phones.calls.observe_leg(session.call_id, 'browser:office', role='ha_softphone',
+                                endpoint_id='office', state='remote_ringing')
     assert 'browser:desk' not in session.legs
     assert session.legs['browser:office'].state == 'remote_ringing'
 
@@ -517,7 +525,7 @@ async def test_absorbed_public_id_cannot_control_retained_call_through_native_se
         original.add_leg(surviving_leg)
         calls.add_leg("original", surviving_leg.leg_id, role="callee", state="in_call")
         original.absorb_consultation(consultation)
-    await calls.request_termination("consultation", TerminationIntent("forwarded"))
+    await calls.request_termination("consultation", TerminationIntent.from_external("forwarded"))
     assert calls.resolve_session_id("consultation") == "original"
     with pytest.raises(ServiceValidationError, match="absorbed"):
         await hass.services.async_call("voip_stack", service,

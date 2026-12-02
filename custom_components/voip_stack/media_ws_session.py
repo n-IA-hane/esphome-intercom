@@ -261,8 +261,9 @@ async def async_claimed_media_websocket(
     from .runtime_data import runtime_data
 
     runtime = require_runtime_data(context.hass)
-    call = registry.get_session(context.call_id)
+    call = registry.control_session(context.call_id)
     generation = call.generation if call is not None else None
+    participant = call.browser_participant(context.endpoint_id) if call is not None else None
     revoked = False
 
     def validate():
@@ -272,10 +273,13 @@ async def async_claimed_media_websocket(
         for policy in (POLICY_READ, POLICY_CONTROL):
             require_user_endpoint_permission(context.hass, request.get("hass_user"),
                 runtime.endpoints.get(context.endpoint_id), policy)
-        current = registry.get_session(context.call_id)
+        current = registry.control_session(context.call_id)
         if (runtime_data(context.hass) is not runtime or runtime.sip is not registry
                 or runtime.media.shutdown.is_set() or current is not call
-                or current is None or current.generation != generation or not current.live):
+                or current is None or current.generation != generation or not current.live
+                or context.endpoint_id not in current.endpoint_claims
+                or participant is None
+                or current.browser_participant(context.endpoint_id) is not participant):
             raise web.HTTPConflict(text="media call changed before attachment")
 
     @callback

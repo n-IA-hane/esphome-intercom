@@ -141,7 +141,7 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
     async def close():
         from custom_components.voip_stack.endpoint_session import TerminationIntent
         for session in list(calls.sessions.values()):
-            await calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         await endpoint_runtime.async_stop_sip_endpoint(hass)
         for audio, phone_transport, collector, phone in resources:
             phone_transport.close()

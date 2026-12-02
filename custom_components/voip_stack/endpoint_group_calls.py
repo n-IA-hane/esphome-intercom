@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.core import HomeAssistant
 
 from .call_events import home_phone_name
-from .call_projection import publish_phone_projection
 from .core import sdp as sip_sdp
 from .core.audio_format import HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
 from .core.sip import parse_sip_uri
@@ -26,6 +25,7 @@ from .runtime_data import browser_phone
 from .sip_listener import SipInvite
 
 if TYPE_CHECKING:
+    from .endpoint_session import EndpointCallSession
     from .peer import Peer
     from .roster import RosterEntry
 
@@ -78,7 +78,8 @@ class EndpointGroupCalls:
         outbound_trunk_id: str = "",
         call_id: str = "",
         ringing_timeout: float | None = None,
-    ) -> str:
+        selection=None,
+    ) -> EndpointCallSession:
         browser_endpoint = browser_phone(self.hass, endpoint_id)
         if browser_endpoint is None:
             raise ValueError("a Home Assistant phone is required")
@@ -95,12 +96,16 @@ class EndpointGroupCalls:
             call_id, group_name, local_name, self.local_ip, int(self.config["sip_port"])
         )
         registry = call_registry(self.hass)
+        previous = registry.get_session(call_id)
+        dialed_target = str((previous.metadata.get("dialed_target") if previous is not None else "")
+            or (selection.destination if selection is not None else "") or group_name)
         session = registry.upsert(
             call_id,
             state=CallState.REMOTE_RINGING.value,
             owner="ha_softphone",
             caller=local_name,
             callee=group_name,
+            dialed_target=dialed_target,
             route_kind=route_kind,
             endpoint_id=endpoint_id,
             session_device_id=endpoint_device_id,
@@ -111,10 +116,13 @@ class EndpointGroupCalls:
         )
         try:
             registry.claim_endpoint(call_id, endpoint_id, role="source")
+            registry.observe_leg(call_id, f"browser:{endpoint_id}", role="ha_softphone",
+                endpoint_id=endpoint_id, state=CallState.REMOTE_RINGING.value,
+                generation=session.generation)
         except EndpointBusyError:
             await EndpointTerminationHandler(self.hass).terminate_reason(
                 call_id,
-                TerminalReason.BUSY.value,
+                TerminalReason.BUSY,
                 TerminationInitiator.ROUTING,
             )
             raise
@@ -127,28 +135,17 @@ class EndpointGroupCalls:
         origin_leg = session.browser_participant(endpoint_id)
         if origin_leg is None:
             raise RuntimeError("The group caller has no browser participant")
-        publish_phone_projection(
-            self.hass,
-            session,
-            endpoint_id,
-            leg_id=origin_leg.leg_id,
-            peer_name=group_name,
-            direction="outgoing",
-            route_kind=route_kind,
-            sip_status_code=180,
-            last_sip_event="LOCAL_RING_GROUP",
-        )
         try:
             peers, roster_entries = await self.member_roster()
         except Exception:
             await EndpointTerminationHandler(self.hass).terminate_reason(
                 call_id,
-                TerminalReason.TRANSPORT_UNREACHABLE.value,
+                TerminalReason.TRANSPORT_UNREACHABLE,
                 TerminationInitiator.RUNTIME,
             )
             raise
         if not session.live:
-            return call_id
+            return session
         task = create_runtime_task(
             self.hass,
             self.run_ring_group(
@@ -161,10 +158,11 @@ class EndpointGroupCalls:
                 request_video=bool(request_video),
                 enable_caller_video_send=bool(enable_caller_video_send),
                 ringing_timeout=ringing_timeout,
+                selection=selection,
             ),
         )
         session.own_task(task, name="ring_group")
-        return call_id
+        return session
 
 
 def _group_origin_invite(

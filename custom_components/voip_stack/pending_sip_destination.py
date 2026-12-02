@@ -1,4 +1,6 @@
 """Retire one unanswered SIP destination while retaining its real caller."""
+from .fsm import TerminalReason
+
 
 import asyncio
 from dataclasses import dataclass
@@ -132,6 +134,11 @@ class PendingSipDestination:
     retired: bool = False
     cleanup_task: object = None
     retained_media: RetainedSourceMedia | None = None
+    original_control: object = None
+
+    def __post_init__(self):
+        if self.original_control is None:
+            self.original_control = self.session.control
 
     @classmethod
     def capture(cls, hass, registry, session):
@@ -142,7 +149,7 @@ class PendingSipDestination:
         if (
             session is None
             or not session.live
-            or session.owner != "bridge"
+            or session.control.application is not None
             or session.state not in {"connecting", "ringing", "remote_ringing"}
         ):
             return None
@@ -284,7 +291,7 @@ class PendingSipDestination:
         if (not self.retired and self.session.live
                 and self.registry.sip_client_for(self.destination_id) is self.client
                 and self.client.dialog is None):
-            self.registry.transition(self.session.call_id, owner=self.original_owner,
+            self.registry.transition(self.session.call_id, control=self.original_control,
                 state=self.original_state, callee=self.original_name, route_kind=self.original_route_kind)
 
     async def resume(self):
@@ -412,15 +419,14 @@ class EstablishedSipDestination(PendingSipDestination):
     async def prepare(cls, hass, runtime, original, referrer, wire_id, *, refer_operation=None):
         from .local_call_media import ApplicationCallSource
         from .sip_rtp_bridge import SipRtpRelay
-        from .call_transfer import _inbound_dialog
         from .bridge_manager import async_watch_owned_sip_dialog
-        from .sip_leg_control import prepare_leg_retirement
+        from .sip_leg_control import inbound_sip_dialog, prepare_leg_retirement
 
         registry = runtime.sip
         destination_id = registry.bridge_link_for(original.call_id)
         destination = registry.client_leg_for(registry.sip_client_for(destination_id), call_id=original.call_id)
         relay = registry.resource_for(original.call_id, "relay")
-        if (original.owner != "bridge" or original.state not in {"in_call", "held"}
+        if (original.control.application is not None or original.state not in {"in_call", "held"}
                 or destination is None or destination.dialog is None
                 or not isinstance(relay, SipRtpRelay)):
             return None
@@ -441,7 +447,7 @@ class EstablishedSipDestination(PendingSipDestination):
                 trunk_id=(str(original.metadata.get("inbound_trunk_id") or "") if from_callee else destination.trunk_id),
                 allow_video=True)
         else:
-            server, source_wire_id, _ = _inbound_dialog(runtime, original.call_id)
+            server, source_wire_id, _ = inbound_sip_dialog(runtime, original.call_id)
             invite = server.invite_for_call(source_wire_id) if server is not None else None
         if invite is None:
             return None
@@ -491,7 +497,7 @@ class EstablishedSipDestination(PendingSipDestination):
                 original.artifacts.caller_invite = invite
                 registry.own_resource(original.call_id, f"native_destination:{original.call_id}", operation, None)
                 original.update_metadata(source_endpoint_id=retained_endpoint,
-                    inbound_trunk_id=source_leg.trunk_id, dest_endpoint_id="", target_endpoint_id="",
+                    dest_endpoint_id="", target_endpoint_id="",
                     policy_endpoint_ids=policies)
                 operation.retired = True
         if not from_callee and retained_client is not None:
@@ -536,7 +542,7 @@ class EstablishedSipDestination(PendingSipDestination):
                 self.registry.set_bridge_link(session.call_id, self.destination_id)
                 session.metadata.clear()
                 session.metadata.update(self.original_metadata)
-                self.registry.transition(session.call_id, owner=self.original_owner, state=self.original_state,
+                self.registry.transition(session.call_id, control=self.original_control, state=self.original_state,
                     caller=self.original_caller, callee=self.original_name, route_kind=self.original_route_kind)
                 self.registry.take_pending_invite(session.call_id)
                 self.registry.release_resource(session.call_id, f"native_destination:{session.call_id}", value=self)
@@ -570,5 +576,5 @@ class EstablishedSipDestination(PendingSipDestination):
             self.registry.release_resource(session.call_id, f"native_destination:{session.call_id}", value=self)
             if not success:
                 self.registry.request_termination(session.call_id,
-                    TerminationIntent("transfer_failed"), generation=session.generation)
+                    TerminationIntent(TerminalReason.TRANSFER_FAILED), generation=session.generation)
         self.retirement.after_refer(finalized)

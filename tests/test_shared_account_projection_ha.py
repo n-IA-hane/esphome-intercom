@@ -1,5 +1,8 @@
 """Committed browser-leg ownership changes reach the existing account stream."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from copy import deepcopy
 
 import pytest
@@ -48,7 +51,7 @@ async def test_duration_projects_the_call_clock_instead_of_a_stale_browser_cache
     assert state["connected_at"] == session.event_context.connected_at_epoch
     assert state["connected_at"] > 1.0
     assert state["can_attach_media"]
-    await phones.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+    await phones.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(phones.calls.terminate_call_wait, "remote_hangup"))
     _set_ha_softphone_call_state(
         hass, "idle", endpoint_id="kitchen", call_id=session.call_id,
     )
@@ -185,7 +188,7 @@ async def test_terminal_commit_replay_preserves_native_idle_scope_and_successor(
                 state="in_call", endpoint_id="kitchen")
         await hass.async_block_till_done()
         assert connection.events[-1]["connected_at"] > 0
-        await calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+        await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, "remote_hangup"))
         await hass.async_block_till_done()
         terminal = session.committed_state
         assert terminal.phase == "terminated"

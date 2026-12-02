@@ -112,7 +112,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_terminal_signaling_selects_exactly_one_sip_action(self) -> None:
         owner = _Server(owns="call-1")
         hass = SimpleNamespace(data={DOMAIN: {"sip_endpoint": owner}})
-        intent = sip_runtime.TerminationIntent("local_hangup")
+        intent = sip_runtime.TerminationIntent.from_external("local_hangup")
 
         await sip_runtime.async_signal_termination(hass, "call-1", intent)
 
@@ -123,7 +123,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
         owner = _Server(owns="call-1")
         owner.send_bye = lambda call_id: False
         hass = SimpleNamespace(data={DOMAIN: {"sip_endpoint": owner}})
-        intent = sip_runtime.TerminationIntent("busy")
+        intent = sip_runtime.TerminationIntent.from_external("busy")
 
         await sip_runtime.async_signal_termination(hass, "call-1", intent)
 
@@ -132,7 +132,7 @@ class SipRuntimeTest(unittest.IsolatedAsyncioTestCase):
     async def test_remote_termination_does_not_echo_signaling(self) -> None:
         owner = _Server(owns="call-1")
         hass = SimpleNamespace(data={DOMAIN: {"sip_endpoint": owner}})
-        intent = sip_runtime.TerminationIntent(
+        intent = sip_runtime.TerminationIntent.from_external(
             "remote_hangup",
             sip_disposition=sip_runtime.SipTerminationDisposition.NONE,
         )

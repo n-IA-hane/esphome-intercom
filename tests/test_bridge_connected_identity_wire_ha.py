@@ -220,7 +220,7 @@ async def test_callee_updates_reach_original_sip_source_with_same_dialog_and_dup
             assert 0 < (current.timestamp - previous.timestamp) % 2**32 < 2**31
         assert len(target.invites) == 1
         assert not any(message.method == "REFER" for message in source_requests)
-        await runtime.calls.request_termination(call_id, TerminationIntent("test_complete"))
+        await runtime.calls.request_termination(call_id, TerminationIntent.from_external("test_complete"))
         await wait_until(lambda: not runtime.calls.sessions)
         bye = next(message for message in reversed(source_requests) if message.method == "BYE")
         assert _dialog_identity(bye) == source_key
@@ -230,6 +230,6 @@ async def test_callee_updates_reach_original_sip_source_with_same_dialog_and_dup
     finally:
         for active in tuple(runtime.calls.sessions.values()):
             if active.live:
-                await runtime.calls.request_termination(active.call_id, TerminationIntent("test_cleanup"))
+                await runtime.calls.request_termination(active.call_id, TerminationIntent.from_external("test_cleanup"))
         if lifetime is not None:
             await asyncio.wait_for(lifetime, 3)

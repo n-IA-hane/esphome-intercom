@@ -19,6 +19,7 @@ from .endpoint_session import (
     TerminationIntent,
 )
 from .runtime_data import call_runtime_artifacts
+from .fsm import TerminalReason
 _LOGGER = logging.getLogger(__name__)
 
 __all__ = ["EndpointTerminationHandler", "project_session_termination"]
@@ -51,7 +52,7 @@ class _EndpointTerminationHandler:
         signal_source = source != call_id and leg is not None and leg.dialog is None
         await self.terminate(
             call_id,
-            TerminationIntent(
+            TerminationIntent.from_external(
                 reason,
                 initiator=TerminationInitiator.REMOTE_PEER,
                 sip_disposition=SipTerminationDisposition.AUTO if signal_source else SipTerminationDisposition.NONE,
@@ -62,19 +63,20 @@ class _EndpointTerminationHandler:
         self,
         call_id: str,
         intent: TerminationIntent,
+        *, generation: int | None = None,
     ) -> bool:
         """Claim, signal, drain and project one call exactly once."""
 
-        claimed = self._claim(call_id, intent)
+        claimed = self._claim(call_id, intent, generation=generation)
         if claimed is None:
             return False
         await self._drain(*claimed, intent)
         return True
 
-    def request(self, call_id: str, intent: TerminationIntent) -> bool:
+    def request(self, call_id: str, intent: TerminationIntent, *, generation: int | None = None) -> bool:
         """Claim immediately and let the runtime drain from a sync callback."""
 
-        claimed = self._claim(call_id, intent)
+        claimed = self._claim(call_id, intent, generation=generation)
         if claimed is None:
             return False
         create_runtime_task(self.hass, self._drain(*claimed, intent))
@@ -83,19 +85,23 @@ class _EndpointTerminationHandler:
     def request_reason(
         self,
         call_id: str,
-        reason: str,
+        reason: TerminalReason,
         initiator: TerminationInitiator = TerminationInitiator.INTERNAL,
+        *, detail: str = "", generation: int | None = None,
     ) -> bool:
         """Request termination without exposing intent construction to callers."""
 
         return self.request(
             call_id,
-            TerminationIntent(reason, initiator=initiator),
+            TerminationIntent(reason, initiator=initiator, detail=detail),
+            generation=generation,
         )
 
-    def _claim(self, call_id: str, intent: TerminationIntent):
+    def _claim(self, call_id: str, intent: TerminationIntent, *, generation: int | None = None):
         registry = call_registry(self.hass)
         session = registry.sessions.get(registry.resolve_session_id(call_id))
+        if generation is not None and (session is None or session.generation != generation):
+            return None
         leg = session.legs.get(call_id) if session is not None else None
         if (intent.initiator is TerminationInitiator.REMOTE_PEER
                 and session is not None and call_id in session.retired_signaling_ids):
@@ -115,27 +121,30 @@ class _EndpointTerminationHandler:
                 intent.reason,
             )
             return None
-        return call_id, registry
+        return call_id, registry, session.generation if session is not None else None
 
     async def _drain(
         self,
         call_id,
         registry,
+        generation,
         intent: TerminationIntent,
     ) -> None:
-        await registry.terminate_call_wait(call_id, intent=intent)
+        await registry.terminate_call_wait(call_id, intent=intent, generation=generation)
 
     async def terminate_reason(
         self,
         call_id: str,
-        reason: str,
+        reason: TerminalReason,
         initiator: TerminationInitiator = TerminationInitiator.INTERNAL,
+        *, detail: str = "", generation: int | None = None,
     ) -> bool:
         """Terminate from a reason when no special SIP disposition is needed."""
 
         return await self.terminate(
             call_id,
-            TerminationIntent(reason, initiator=initiator),
+            TerminationIntent(reason, initiator=initiator, detail=detail),
+            generation=generation,
         )
 
 

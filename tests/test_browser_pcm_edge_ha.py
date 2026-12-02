@@ -110,7 +110,7 @@ async def test_ten_ms_browser_capture_preserves_sixty_ms_wire_payload_and_tone(l
     monkeypatch.setattr(audio_ws_view, "_ha_softphone_store", lambda *_args: store)
     monkeypatch.setattr(audio_ws_view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(audio_ws_view, "publish_media_route", lambda *_args: None)
-    monkeypatch.setattr(audio_ws_view, "_listen_for_call_end", lambda *_args: (asyncio.Event(), lambda: None))
+    monkeypatch.setattr(audio_ws_view, "_listen_for_call_end", lambda *_args, **_kwargs: (asyncio.Event(), lambda: None))
     monkeypatch.setattr(audio_ws_view, "media_capture_enabled", lambda *_args: False)
     monkeypatch.setattr(audio_ws_view, "debug_mode", lambda *_args: False)
     task = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, ws, session,
@@ -176,7 +176,7 @@ async def test_actual_ws_microphone_and_speaker_keep_a_10khz_tone_with_selected_
     monkeypatch.setattr(audio_ws_view, "_ha_softphone_store", lambda *_args: store)
     monkeypatch.setattr(audio_ws_view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(audio_ws_view, "publish_media_route", lambda *_args: None)
-    monkeypatch.setattr(audio_ws_view, "_listen_for_call_end", lambda *_args: (ended, lambda: None))
+    monkeypatch.setattr(audio_ws_view, "_listen_for_call_end", lambda *_args, **_kwargs: (ended, lambda: None))
     monkeypatch.setattr(audio_ws_view, "media_capture_enabled", lambda *_args: False)
     monkeypatch.setattr(audio_ws_view, "debug_mode", lambda *_args: False)
     task = asyncio.create_task(audio_ws_view._run_audio_session(lab.hass, ws, session,

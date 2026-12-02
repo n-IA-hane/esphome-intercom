@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant
 
+from .call_activity import CallActivityKind
 from .bridge_manager import async_watch_sip_bridge_destination
-from .bridge_media_updates import prepare_source_video_update
 from .bridge_video_state import BridgeVideoState, committed_bridge_video_state
 from .config import debug_mode, media_capture_enabled
 from .const import CONF_VIDEO_TRANSCODING
@@ -19,7 +19,7 @@ from .inbound_answer import async_commit_runtime_answer
 from .media_ports import release_video_media_reservation
 from .media_paths import debug_capture_path
 from .outbound_attempts import OutboundLeg, async_apply_outbound_video_answer
-from .runtime_data import require_runtime_data, sip_endpoint_manager
+from .runtime_data import require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
 from .core.sdp import build_answer_directional
 from .sip_bridge import (
@@ -95,31 +95,6 @@ class BridgeCommitResult:
     def video_failure_reason(self) -> str:
         return self.video_state.failure_reason
 
-    @property
-    def media_projection(self):
-        """Expose accepted media to projections without policy rebuilding it."""
-        contract = self.source_contract
-        return {
-            "selected_tx_format": contract.send_format.audio_format.wire_token(),
-            "selected_rx_format": contract.recv_format.audio_format.wire_token(),
-            "selected_tx_rtp_format": contract.send_format.wire_token(),
-            "selected_rx_rtp_format": contract.recv_format.wire_token(),
-            "video_requested": self.video_requested,
-            **self.video_state.projection,
-        }
-
-    @property
-    def browser_media_projection(self):
-        """Describe the retained source browser's opposite wire orientation."""
-        contract = self.source_contract
-        return {
-            "selected_tx_format": contract.recv_format.audio_format.wire_token(),
-            "selected_rx_format": contract.send_format.audio_format.wire_token(),
-            "selected_tx_rtp_format": contract.recv_format.wire_token(),
-            "selected_rx_rtp_format": contract.send_format.wire_token(),
-            "video_requested": self.video_requested,
-            **self.video_state.projection,
-        }
 
 
 def _initial_allocations(registry, data):
@@ -200,10 +175,6 @@ async def _commit_retained_browser_outbound(hass, registry, data, policy, source
 
     try:
         require_current()
-        if policy.dest_state == CallState.RINGING.value:
-            if await client.wait_for_final() != CallState.IN_CALL.value:
-                raise RuntimeError("The selected browser destination did not answer")
-            require_current()
         prepared = await PreparedBrowserConnection.prepare_outbound(source, winner)
         require_current()
         watcher = asyncio.create_task(watch(), name=f"voip-bridge-destination-{dest_id}")
@@ -274,9 +245,10 @@ async def _commit_retained_browser_outbound(hass, registry, data, policy, source
         source_video=getattr(source_contract, "video_format", None),
         destination_video=getattr(client.dialog, "video_format", None),
         failure_reason=winner.video_failure_reason)
+    relay.video_failure_reason = winner.video_failure_reason
+    session.update_metadata(video_requested=bool(invite.video_format is not None))
     if winner.pickup:
-        from .call_projection import publish_bridge_projection
-        publish_bridge_projection(hass, session, event_type="picked_up", route_kind="pickup")
+        session.record_activity(CallActivityKind.PICKED_UP)
     return BridgeCommitResult(relay, dest_id, prepared.source_video_answer, video_state,
         source_contract, bool(invite.video_format is not None))
 
@@ -290,6 +262,11 @@ async def async_commit_outbound_bridge(
     session: EndpointCallSession | None = None,
 ) -> BridgeCommitResult | None:
     """Commit one winning leg into a new or already registered session."""
+
+    # Selection and response waiting belong to the outgoing attempt driver.
+    # Media publication never starts or extends an unanswered SIP attempt.
+    if data.winner.client.dialog is None:
+        raise RuntimeError("The selected destination has no accepted dialog")
 
     if policy.local_source:
         retained_browser = registry.resource_for(data.invite.call_id, "browser_source")
@@ -380,7 +357,7 @@ async def async_commit_outbound_bridge(
     offered_video = None
     relay_adopted = False
     ports_transferred = False
-    failure_reason = TerminalReason.MEDIA_INCOMPATIBLE.value
+    failure_reason = TerminalReason.MEDIA_INCOMPATIBLE
     allocations = _initial_allocations(registry, data)
 
     def _require_current() -> None:
@@ -398,7 +375,9 @@ async def async_commit_outbound_bridge(
                 try:
                     # Once adopted, only the session closes the relay. Before
                     # adoption this function still owns the prepared resource.
-                    if relay is not None and not relay_adopted:
+                    if prepared_connection is not None and not prepared_connection.committed:
+                        await prepared_connection.rollback()
+                    elif relay is not None and not relay_adopted:
                         await relay.stop()
                 finally:
                     try:
@@ -414,19 +393,30 @@ async def async_commit_outbound_bridge(
 
     try:
         _require_current()
-        if policy.dest_state == CallState.RINGING.value and watcher is not None:
-            final = await client.wait_for_final()
-            _require_current()
-            if final != CallState.IN_CALL.value or client.dialog is None:
-                raise RuntimeError(final)
-
         if client.dialog is not None and session.state in {CallState.RINGING.value, CallState.REMOTE_RINGING.value}:
             registry.transition(invite.call_id, state=CallState.CONNECTING.value,
                                 expected_generation=generation)
         source_port, destination_port, source_allocation = await _accepted_endpoint_ports(registry, data, allocations)
         _require_current()
-        video_answer = (data.prepared_media.source_video_answer
-            if data.prepared_media is not None else None)
+        if (prepared_connection is None and policy.response_already_sent
+                and not policy.local_source):
+            from .media_connections import LocalMediaEndpoint, PreparedMediaConnection
+
+            source = data.retained_media
+            if source is not None:
+                source.validate(registry)
+            else:
+                contract = data.source_client.dialog if data.source_client is not None else invite
+                audio = acquire_leg_audio(hass, contract, source_port,
+                    call_id=invite.call_id, client=data.source_client, reservation=source_allocation)
+                source = LocalMediaEndpoint.from_audio_owner(hass, invite.call_id, audio, invite)
+            # A delayed-offer/previously answered ingress uses the same
+            # complete connection transaction as forwarding and pickup.
+            # Its optional video upgrade therefore follows the audio commit.
+            prepared_connection = await PreparedMediaConnection.prepare_outbound(source, winner)
+            _require_current()
+        video_answer = (prepared_connection.source_video_answer
+            if prepared_connection is not None else None)
         if prepared_connection is not None:
             # The engine already prepared the full accepted contract. The
             # prospective offer connector must not publish a second revision
@@ -441,7 +431,7 @@ async def async_commit_outbound_bridge(
             await async_apply_outbound_video_answer(winner, video_answer)
             _require_current()
 
-        failure_reason = TerminalReason.TRANSPORT_UNREACHABLE.value
+        failure_reason = TerminalReason.TRANSPORT_UNREACHABLE
         if prepared_connection is not None:
             await prepared_connection.acquire_source()
             _require_current()
@@ -510,8 +500,8 @@ async def async_commit_outbound_bridge(
         for item in allocations.values():
             item.release()
         ports_transferred = True
-        if data.prepared_media is not None and data.prepared_media.owned_source is not None:
-            data.prepared_media.owned_source.release_to_session(relay)
+        if prepared_connection is not None and prepared_connection.owned_source is not None:
+            prepared_connection.owned_source.release_to_session(relay)
         if policy.local_source:
             local_source = registry.resource_for(invite.call_id, "browser_source")
             descriptor = (local_source.prepare_bridge_media(relay, video_answer,
@@ -534,35 +524,7 @@ async def async_commit_outbound_bridge(
 
         request_video_keyframe = await async_start_sip_bridge_media(relay)
         _require_current()
-        if (policy.response_already_sent and video_answer is not None and relay.video_relay is not None
-                and data.prepared_media is None):
-            video_formats = tuple(dict.fromkeys((
-                relay.video_relay.left.recv_format, relay.video_relay.left.send_format,
-            )))
-            if data.source_client is not None:
-                from .sip_local_media import apply_endpoint_local_offer
-
-                async def prepare_activation():
-                    _require_current()
-                    prepared = await prepare_source_video_update(
-                        hass, invite.call_id, source_client=data.source_client,
-                        local_video_rtp_port=int(relay.video_relay.left_port),
-                        video_formats=video_formats, video_direction=video_answer.direction,
-                    )
-                    _require_current()
-                    return prepared.candidate if prepared is not None else None
-
-                activated = await apply_endpoint_local_offer(data.source_client, prepare_activation)
-            else:
-                endpoint = sip_endpoint_manager(hass)
-                activated = bool(endpoint is not None and await endpoint.async_activate_video_reinvite(
-                    invite.call_id, local_video_rtp_port=int(relay.video_relay.left_port),
-                    video_formats=video_formats, video_direction=video_answer.direction,
-                ))
-            if not activated:
-                raise RuntimeError("preanswered source rejected video activation")
-        _require_current()
-        failure_reason = TerminalReason.PROTOCOL_ERROR.value
+        failure_reason = TerminalReason.PROTOCOL_ERROR
         answer = ""
         if not policy.response_already_sent and not policy.local_source:
             answer = build_answer_directional(
@@ -624,6 +586,12 @@ async def async_commit_outbound_bridge(
         from .call_projection import publish_media_route
 
         publish_media_route(hass, invite.call_id, relay.media_route)
+        if watcher_ready is not None:
+            watcher_ready.set()
+        if winner.pickup:
+            session.record_activity(CallActivityKind.PICKED_UP)
+        if prepared_connection is not None:
+            await prepared_connection.retire_previous()
         source_contract = (prepared_connection.invite if prepared_connection is not None
             else data.source_client.dialog if data.source_client is not None else invite)
         source_video = (getattr(source_contract, "video_format", None)
@@ -632,6 +600,8 @@ async def async_commit_outbound_bridge(
         video_state = committed_bridge_video_state(relay.video_relay,
             source_video=source_video, destination_video=getattr(client.dialog, "video_format", None),
             failure_reason=winner.video_failure_reason)
+        relay.video_failure_reason = winner.video_failure_reason
+        session.update_metadata(video_requested=bool(invite.video_format is not None))
         result = BridgeCommitResult(
             relay,
             dest_call_id,
@@ -640,13 +610,6 @@ async def async_commit_outbound_bridge(
             source_contract,
             bool(invite.video_format is not None),
         )
-        if watcher_ready is not None:
-            watcher_ready.set()
-        if winner.pickup:
-            from .call_projection import publish_bridge_projection
-            publish_bridge_projection(hass, session, event_type="picked_up", route_kind="pickup")
-        if prepared_connection is not None:
-            await prepared_connection.retire_previous()
         return result
     except BaseException:
         # Claim in the original caller before shielding cleanup. The session

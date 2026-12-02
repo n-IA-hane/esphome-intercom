@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+
 import asyncio
-import contextlib
 from dataclasses import dataclass, field
 import logging
 import secrets
@@ -14,12 +14,8 @@ import numpy as np
 
 from homeassistant.core import HomeAssistant
 
-from .call_projection import (
-    observe_phone_leg_projection,
-    stage_phone_termination_projection,
-)
 from .core.audio_format import AudioFormat, PcmFormat
-from .core.audio_pcm import PcmFrameConverter
+from .call_control import CallControl
 from .endpoint_lifecycle import call_registry
 from .endpoint_termination import EndpointTerminationHandler
 from .endpoint_session import CleanupStage, TerminationInitiator
@@ -28,8 +24,9 @@ from .fsm import CallState, TerminalReason
 from .groups import GROUP_TYPE_CONFERENCE
 from .media_ports import RtpPortReservation, attach_leg_media
 from .audio_media_leg import AudioMediaLeg, acquire_client_audio
+from .frame_audio_port import FrameAudioPort
+from .media_leg import PcmAudioPort
 from .core.sdp import build_answer_directional
-from .core import sdp
 from .session_cleanup import async_wait_for_cleanup
 from .runtime_data import (
     browser_phone,
@@ -38,7 +35,7 @@ from .runtime_data import (
     sip_endpoint_runtime,
 )
 from .sip_listener import SipInvite, SipInviteResult
-from .call_events import fire_call_event as _fire_call_event
+from .call_events import fire_call_occurrence
 from .phone_endpoint import EndpointAvailability
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,7 +44,6 @@ CONFERENCE_FORMAT = AudioFormat(16000, PcmFormat.S16LE, 1, 20)
 CONFERENCE_FRAME_BYTES = CONFERENCE_FORMAT.nominal_frame_bytes
 CONFERENCE_TICK_S = CONFERENCE_FORMAT.frame_ms / 1000.0
 MAX_CONFERENCE_LEGS = 8
-CONFERENCE_RTP_FORMAT = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
 _CONFERENCE_SILENCE = b"\x00" * CONFERENCE_FRAME_BYTES
 
 
@@ -73,50 +69,46 @@ def mix_frames(frames: list[bytes]) -> list[bytes]:
 
 @dataclass(slots=True)
 class _ConferenceLeg:
-    """A mixer membership; transport and codec state stay on the SIP leg."""
+    """A mixer membership; its participant retains the PCM/RTP transport."""
 
     call_id: str
     caller: str
     role: str
+    media: PcmAudioPort
+    control: CallControl
     endpoint_id: str = ""
-    media: AudioMediaLeg | None = None
     attachment: Any = None
-    local_out: asyncio.Queue[bytes] | None = None
     in_fifo: list[bytes] = field(default_factory=list)
-    local_rx_packets: int = 0
-    local_tx_packets: int = 0
     dropped_frames: int = 0
     tx_suppressed: int = 0
-    input_converter: PcmFrameConverter = field(default_factory=lambda:
-        PcmFrameConverter(CONFERENCE_FORMAT, CONFERENCE_FORMAT))
+
+    @property
+    def session(self):
+        return self.control.session
 
     @property
     def rx_packets(self):
-        return self.media.counters["rtp_rx"] if self.media is not None else self.local_rx_packets
+        return self.media.rx_packets
 
     @property
     def tx_packets(self):
-        return self.media.counters["rtp_tx"] if self.media is not None else self.local_tx_packets
+        return self.media.tx_packets
 
     @property
     def can_receive(self):
-        return self.media.can_receive if self.media is not None else True
+        return self.media.can_receive
 
     @property
     def can_send(self):
-        return self.media.can_send if self.media is not None else True
+        return self.media.can_send
 
     @property
     def connection_held(self):
-        return bool(self.media is not None and self.media.contract.remote_audio_connection_held)
+        return self.media.connection_held
 
     @property
     def rx_suppressed(self):
-        return self.media.counters["drop_direction"] if self.media is not None else 0
-
-    @property
-    def remote_port(self):
-        return self.media.remote_port if self.media is not None else 0
+        return self.media.rx_suppressed
 
 
 class ConferenceRoom:
@@ -136,9 +128,10 @@ class ConferenceRoom:
         self._task: asyncio.Task | None = None
         self._close_task: asyncio.Task[None] | None = None
         self._closed = False
-        self._ha_softphone_announced: dict[str, str] = {}
+        self._ha_softphone_announced: dict[str, tuple[str, CallControl]] = {}
 
-    def _session_for(self, call_id: str):
+    def _admit_session(self, call_id: str):
+        """Admit once at entry; resumed media work never calls this method."""
         registry = call_registry(self.hass)
         session = registry.get_session(registry.resolve_session_id(call_id))
         if session is None:
@@ -149,10 +142,17 @@ class ConferenceRoom:
             raise RuntimeError("The conference call ended during media preparation")
         return session
 
-    def _own_media(self, call_id: str, media: AudioMediaLeg, *, client=None) -> None:
+    def _current(self, control: CallControl) -> bool:
+        session = control.session
+        return (call_registry(self.hass).get_session(session.call_id) is session
+            and session.live and session.control is control)
+
+    def _own_media(self, call_id: str, media: AudioMediaLeg, *, control: CallControl, client=None) -> None:
         """Publish the signaling leg, then give its lifetime the media owner."""
         registry = call_registry(self.hass)
-        session = self._session_for(call_id)
+        if not self._current(control):
+            raise RuntimeError("The conference participant no longer owns its call")
+        session = control.session
         if client is not None:
             registry.attach_sip_client(session.call_id, call_id, client,
                 role="callee", state=CallState.IN_CALL.value)
@@ -166,17 +166,15 @@ class ConferenceRoom:
         attach_leg_media(self.hass, session.call_id, owner_leg_id, "audio", media)
 
     def _connect_member(self, leg: _ConferenceLeg) -> None:
-        """The mixer consumes PCM; the signaling leg keeps every RTP resource."""
-        if leg.media is None:
-            raise ValueError("A SIP conference member requires its media leg")
+        """All participants use the same PCM connection and mixer lifecycle."""
         from .media_leg import MediaConnection
-        prepared = leg.media.prepare_consumer(leg,
+        if not self._current(leg.control):
+            raise RuntimeError("The conference participant no longer owns its call")
+        prepared = leg.media.prepare_application_consumer(leg,
+            hass=self.hass, call_id=leg.session.call_id,
             on_pcm=lambda pcm, _format: self._receive_pcm(leg, pcm),
             pcm_format=CONFERENCE_FORMAT,
             on_discontinuity=lambda: self._clear_input(leg))
-        from .media_signaling import prepare_application_strategy
-        prepared.attachment.signaling = prepare_application_strategy(
-            self.hass, self._session_for(leg.call_id).call_id, leg.media)
         connection = MediaConnection(prepared)
         previous = self.legs.get(leg.call_id)
         try:
@@ -202,27 +200,35 @@ class ConferenceRoom:
         ring_endpoints: tuple[tuple[str, str], ...] = (),
     ) -> SipInviteResult:
         if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS or invite.call_id in self.legs:
-            return SipInviteResult(486, "Busy Here", to_tag="", decline_reason=TerminalReason.BUSY.value)
+            return SipInviteResult(486, "Busy Here", to_tag="", decline_reason=TerminalReason.BUSY)
         from .media_connections import acquire_incoming_endpoint
 
         media = None
         leg = None
         owned = False
+        session = self._admit_session(invite.call_id)
+        control = session.control
         try:
-            session = self._session_for(invite.call_id)
             endpoint = await acquire_incoming_endpoint(self.hass, session.call_id,
                 invite, already_answered=session.answer_committed)
             media = endpoint.audio_leg
-            self._own_media(invite.call_id, media)
+            if not self._current(control):
+                return SipInviteResult(487, "Request Terminated", to_tag="",
+                    decline_reason=TerminalReason.CANCELLED)
+            self._own_media(invite.call_id, media, control=control)
             owned = True
             await media.start()
+            if not self._current(control):
+                return SipInviteResult(487, "Request Terminated", to_tag="",
+                    decline_reason=TerminalReason.CANCELLED)
             if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS or invite.call_id in self.legs:
                 await EndpointTerminationHandler(self.hass).terminate_reason(
-                    invite.call_id, TerminalReason.BUSY.value, TerminationInitiator.INTERNAL)
-                return SipInviteResult(486, "Busy Here", to_tag="", decline_reason=TerminalReason.BUSY.value)
+                    session.call_id, TerminalReason.BUSY, TerminationInitiator.INTERNAL,
+                    generation=session.generation)
+                return SipInviteResult(486, "Busy Here", to_tag="", decline_reason=TerminalReason.BUSY)
             was_empty = not self.legs
             leg = _ConferenceLeg(call_id=invite.call_id, caller=invite.caller,
-                role="owner" if was_empty else "manual", media=media)
+                role="owner" if was_empty else "manual", media=media, control=control)
             self._connect_member(leg)
             for endpoint_id, call_id in ring_endpoints:
                 self._set_softphone_ringing(invite, endpoint_id=endpoint_id, call_id=call_id)
@@ -242,11 +248,11 @@ class ConferenceRoom:
                 self.legs.pop(invite.call_id, None)
                 if leg.attachment is not None:
                     leg.attachment.detach()
-            if owned:
+            if owned and session.control is control:
                 await EndpointTerminationHandler(self.hass).terminate_reason(
-                    invite.call_id, TerminalReason.TRANSPORT_UNREACHABLE.value,
-                    TerminationInitiator.MEDIA)
-            elif media is not None:
+                    session.call_id, TerminalReason.TRANSPORT_UNREACHABLE,
+                    TerminationInitiator.MEDIA, generation=session.generation)
+            elif not owned and media is not None and not session.live:
                 await media.close()
             raise
 
@@ -258,31 +264,42 @@ class ConferenceRoom:
         client: Any,
         port_reservation: RtpPortReservation,
         role: str = "manual",
+        control: CallControl | None = None,
     ) -> bool:
         dialog = getattr(client, "dialog", None)
         if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS or call_id in self.legs or dialog is None:
             port_reservation.release()
             return False
+        if control is None:
+            session = (call_registry(self.hass).get_session(call_id)
+                if role == "auto_invited" else self._admit_session(call_id))
+            control = session.control if session is not None else None
+        if control is None or not self._current(control):
+            port_reservation.release()
+            return False
+        session = control.session
         media = None
         leg = None
         owned = False
         try:
-            session = self._session_for(call_id)
             call_registry(self.hass).attach_sip_client(session.call_id, call_id, client,
                 role="callee", state=CallState.IN_CALL.value)
             owned = True
             media = acquire_client_audio(self.hass, client, call_id=session.call_id,
                 reservation=port_reservation)
-            self._own_media(call_id, media, client=client)
+            self._own_media(call_id, media, control=control, client=client)
             owned = True
             port_reservation.release()
             await media.start()
+            if not self._current(control):
+                return False
             if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS or call_id in self.legs:
                 await EndpointTerminationHandler(self.hass).terminate_reason(
-                    call_id, TerminalReason.BUSY.value, TerminationInitiator.INTERNAL)
+                    session.call_id, TerminalReason.BUSY, TerminationInitiator.INTERNAL,
+                    generation=session.generation)
                 return False
             was_empty = not self.legs
-            leg = _ConferenceLeg(call_id=call_id, caller=caller, role=role, media=media)
+            leg = _ConferenceLeg(call_id=call_id, caller=caller, role=role, media=media, control=control)
             self._connect_member(leg)
             if was_empty:
                 self._fire("conference_started", call_id, count=1)
@@ -293,11 +310,11 @@ class ConferenceRoom:
                 self.legs.pop(call_id, None)
                 if leg.attachment is not None:
                     leg.attachment.detach()
-            if owned:
+            if owned and session.control is control:
                 await EndpointTerminationHandler(self.hass).terminate_reason(
-                    call_id, TerminalReason.TRANSPORT_UNREACHABLE.value,
-                    TerminationInitiator.MEDIA)
-            elif media is not None:
+                    session.call_id, TerminalReason.TRANSPORT_UNREACHABLE,
+                    TerminationInitiator.MEDIA, generation=session.generation)
+            elif not owned and media is not None:
                 await media.close()
             raise
         finally:
@@ -315,16 +332,12 @@ class ConferenceRoom:
             leg.dropped_frames += 1
         leg.in_fifo.append(pcm)
 
-    def handle_rtp(self, call_id: str, data: bytes, addr) -> None:
-        """Feed diagnostic packets through the same permanent leg admission."""
+    async def leave(self, call_id: str, reason: TerminalReason = TerminalReason.REMOTE_HANGUP,
+                    *, control: CallControl | None = None) -> bool:
         leg = self.legs.get(call_id)
-        if leg is not None and leg.media is not None:
-            leg.media.stream.receive(data, addr)
-
-    async def leave(self, call_id: str, reason: str = "remote_hangup") -> bool:
-        leg = self.legs.pop(call_id, None)
-        if leg is None:
+        if leg is None or (control is not None and leg.control is not control):
             return False
+        self.legs.pop(call_id)
         origin = asyncio.current_task()
         cleanup = asyncio.create_task(
             self._finish_leave(leg, reason=reason, origin=origin),
@@ -340,13 +353,14 @@ class ConferenceRoom:
         self,
         leg: _ConferenceLeg,
         *,
-        reason: str,
+        reason: TerminalReason,
         origin: asyncio.Task[Any] | None,
     ) -> None:
         await self._dispose_leg(leg, reason=reason)
         self._fire(
             "conference_participant_left",
             leg.call_id,
+            generation=leg.session.generation,
             caller=leg.caller,
             count=len(self.legs),
             reason=reason,
@@ -356,7 +370,7 @@ class ConferenceRoom:
 
     async def close(
         self,
-        reason: str = "idle",
+        reason: TerminalReason = TerminalReason.COMPLETED,
         *,
         _origin: asyncio.Task[Any] | None = None,
     ) -> None:
@@ -374,7 +388,7 @@ class ConferenceRoom:
     async def _close(
         self,
         *,
-        reason: str,
+        reason: TerminalReason,
         origin: asyncio.Task[Any] | None,
     ) -> None:
         self._closed = True
@@ -393,19 +407,25 @@ class ConferenceRoom:
         if isinstance(manager, ConferenceManager) and manager.rooms.get(self.name) is self:
             manager.rooms.pop(self.name, None)
 
-    async def _dispose_leg(self, leg: _ConferenceLeg, *, reason: str) -> None:
+    async def _dispose_leg(self, leg: _ConferenceLeg, *, reason: TerminalReason) -> None:
         # Removing a connection never closes its transport. The authoritative
         # signaling lifetime drains codecs, sockets and leases after signaling.
         if leg.attachment is not None:
             leg.attachment.detach()
             leg.attachment = None
         self._clear_input(leg)
-        await EndpointTerminationHandler(self.hass).terminate_reason(
-            leg.call_id, reason, TerminationInitiator.RUNTIME)
+        if leg.session.control is leg.control:
+            await EndpointTerminationHandler(self.hass).terminate_reason(
+                leg.session.call_id, reason, TerminationInitiator.RUNTIME,
+                detail="idle" if reason is TerminalReason.COMPLETED else "",
+                generation=leg.session.generation)
 
     def _input_frame(self, leg):
         """The media engine supplies CN on the mixer's existing pacing tick."""
-        if not leg.in_fifo and leg.media is not None:
+        if leg.attachment is None or not leg.attachment.current:
+            self._clear_input(leg)
+            return _silence()
+        if not leg.in_fifo:
             leg.media.tick_pcm()
         return leg.in_fifo.pop(0) if leg.in_fifo else _silence()
 
@@ -426,14 +446,7 @@ class ConferenceRoom:
                 leg_items = list(self.legs.items())
                 input_frames = [self._input_frame(leg) for _call_id, leg in leg_items]
                 for (_call_id, leg), mixed in zip(leg_items, mix_frames(input_frames), strict=True):
-                    if leg.local_out is not None:
-                        if leg.local_out.full():
-                            with contextlib.suppress(asyncio.QueueEmpty):
-                                leg.local_out.get_nowait()
-                            leg.dropped_frames += 1
-                        leg.local_out.put_nowait(mixed)
-                        leg.local_tx_packets += 1
-                    elif leg.media is not None and leg.attachment is not None and leg.attachment.current:
+                    if leg.attachment is not None and leg.attachment.current:
                         if not leg.media.can_send:
                             leg.tx_suppressed += 1
                         try:
@@ -446,7 +459,7 @@ class ConferenceRoom:
             raise
         finally:
             if not self._closed and not self.legs:
-                await self.close(reason="idle")
+                await self.close(reason=TerminalReason.COMPLETED)
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -458,7 +471,7 @@ class ConferenceRoom:
                     "role": leg.role,
                     "rx_packets": leg.rx_packets,
                     "tx_packets": leg.tx_packets,
-                    "dropped_frames": leg.dropped_frames,
+                    "dropped_frames": leg.dropped_frames + getattr(leg.media, "dropped_frames", 0),
                     "can_receive": leg.can_receive,
                     "can_send": leg.can_send,
                     "connection_held": leg.connection_held,
@@ -469,61 +482,61 @@ class ConferenceRoom:
             },
         }
 
-    def add_ha_softphone_leg(
+    def add_browser_leg(
         self,
         *,
         call_id: str,
         endpoint_id: str,
-    ) -> asyncio.Queue[bytes] | None:
+    ) -> FrameAudioPort | None:
         existing = self.legs.get(call_id)
-        if existing is not None and existing.local_out is not None:
-            return existing.local_out
-        if len(self.legs) >= MAX_CONFERENCE_LEGS:
+        if existing is not None:
+            return existing.media if existing.endpoint_id == endpoint_id else None
+        if self._closed or len(self.legs) >= MAX_CONFERENCE_LEGS:
             return None
         was_empty = not self.legs
-        queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=8)
-        self.legs[call_id] = _ConferenceLeg(
+        registry = call_registry(self.hass)
+        session = self._admit_session(call_id)
+        leg_id = f"browser:{endpoint_id}"
+        if not registry.observe_leg(session.call_id, leg_id, role="ha_softphone",
+                endpoint_id=endpoint_id, state=CallState.IN_CALL.value, generation=session.generation):
+            raise RuntimeError("The browser participant no longer owns its call")
+        participant = session.legs[leg_id]
+        media = participant.frame_transport
+        if media is None:
+            media = participant.frame_transport = FrameAudioPort(
+                input_format=CONFERENCE_FORMAT, output_format=CONFERENCE_FORMAT)
+        leg = _ConferenceLeg(
             call_id=call_id,
             caller="HA",
             role="ha",
             endpoint_id=endpoint_id,
-            local_out=queue,
+            media=media,
+            control=session.control,
         )
-        if self._task is None or self._task.done():
-            self._task = self.hass.async_create_task(self._mix_loop())
+        self._connect_member(leg)
         if was_empty:
             self._fire("conference_started", call_id, count=1)
         self._fire("conference_participant_joined", call_id, caller="HA", count=len(self.legs))
-        self._ha_softphone_announced[call_id] = endpoint_id
-        return queue
+        self._ha_softphone_announced[call_id] = (endpoint_id, session.control)
+        return media
 
     async def remove_ha_softphone_leg(
         self,
         call_id: str,
         *,
-        reason: str = "local_hangup",
+        reason: TerminalReason = TerminalReason.LOCAL_HANGUP,
     ) -> None:
-        endpoint_id = self._ha_softphone_announced.get(call_id, "")
-        removed = await self.leave(call_id, reason=reason)
+        announced = self._ha_softphone_announced.get(call_id)
+        control = announced[1] if announced is not None else None
+        session = control.session if control is not None else None
+        removed = await self.leave(call_id, reason=reason, control=control)
         if removed and not self._closed:
             self._set_softphone_idle(reason, call_id=call_id)
-        elif endpoint_id:
+        elif announced is not None:
             self._set_softphone_idle(reason, call_id=call_id)
-        await call_registry(self.hass).terminate_call_wait(
-            call_id,
-            reason=reason,
-        )
-
-    def push_ha_audio(self, call_id: str, pcm: bytes) -> None:
-        leg = self.legs.get(call_id)
-        if leg is None:
-            return
-        leg.local_rx_packets += 1
-        for frame in leg.input_converter.convert(pcm):
-            if len(leg.in_fifo) >= 3:
-                leg.in_fifo.pop(0)
-                leg.dropped_frames += 1
-            leg.in_fifo.append(frame)
+        if session is not None and session.control is control:
+            await call_registry(self.hass).terminate_call_wait(
+                session.call_id, reason=reason, generation=session.generation)
 
     def _set_softphone_ringing(
         self,
@@ -537,7 +550,6 @@ class ConferenceRoom:
         endpoint = endpoint_directory(self.hass).get(endpoint_id)
         if endpoint is None or not endpoint.supports_ha_client:
             raise ValueError(f"endpoint {endpoint_id!r} is not a browser phone")
-        self._ha_softphone_announced[call_id] = endpoint_id
         registry = call_registry(self.hass)
         session = registry.transition(
             call_id,
@@ -547,36 +559,33 @@ class ConferenceRoom:
         )
         if session is None:
             return
+        self._ha_softphone_announced[call_id] = (endpoint_id, session.control)
         leg_id = f"browser:{endpoint_id}"
-        observe_phone_leg_projection(
-            self.hass, registry, session, endpoint_id, CallState.RINGING.value,
-            leg_id=leg_id,
-            peer_name=session.caller, direction="incoming",
-            route_kind=GROUP_TYPE_CONFERENCE, sip_status_code=180,
-            last_sip_event="INVITE",
-        )
+        registry.observe_leg(session.call_id, leg_id, role='ha_softphone', endpoint_id=endpoint_id, state=CallState.RINGING.value, generation=session.generation)
 
     def _set_softphone_idle(
         self,
-        reason: str,
+        reason: TerminalReason,
         *,
         call_id: str = "",
+        detail: str = "",
     ) -> None:
         selected = (
-            {call_id: self._ha_softphone_announced.get(call_id, "")}
+            {call_id: self._ha_softphone_announced.get(call_id)}
             if call_id
             else dict(self._ha_softphone_announced)
         )
         endpoint_registry = endpoint_directory(self.hass)
         registry = call_registry(self.hass)
-        for softphone_call_id, endpoint_id in selected.items():
-            if not endpoint_id:
+        for softphone_call_id, announced in selected.items():
+            if announced is None:
                 continue
+            endpoint_id, control = announced
             endpoint = endpoint_registry.get(endpoint_id)
             if endpoint is None or not endpoint.supports_ha_client:
                 continue
-            session = registry.get_session(softphone_call_id)
-            if session is None:
+            session = control.session
+            if registry.get_session(session.call_id) is not session or session.control is not control:
                 continue
             leg_id = f"browser:{endpoint_id}"
             registry.observe_leg(
@@ -587,34 +596,16 @@ class ConferenceRoom:
                 endpoint_id=endpoint_id,
                 generation=session.generation,
             )
-            stage_phone_termination_projection(
-                session,
-                endpoint_id,
-                peer_name=self.name,
-                direction="incoming",
-                reason=reason,
-                route_kind=GROUP_TYPE_CONFERENCE,
-                last_sip_event="BYE",
-            )
             EndpointTerminationHandler(self.hass).request_reason(
                 softphone_call_id,
                 reason,
-                TerminationInitiator.RUNTIME,
+                TerminationInitiator.RUNTIME, detail=detail,
+                generation=session.generation,
             )
 
-    def _fire(self, event: str, call_id: str, **extra: Any) -> None:
-        _fire_call_event(
-            self.hass,
-            {
-                "event": event,
-                "state": event,
-                "scope": "conference",
-                "room": self.name,
-                "call_id": call_id,
-                **extra,
-            },
-            "sip",
-        )
+    def _fire(self, event: str, call_id: str, *, generation: int | None = None, **extra: Any) -> None:
+        fire_call_occurrence(self.hass, event, scope="conference", call_id=call_id,
+            generation=generation, details={"room": self.name, **extra})
 
 
 class ConferenceManager:
@@ -638,42 +629,43 @@ class ConferenceManager:
         call_id: str,
         *,
         ha_softphone: bool,
+        control: CallControl | None = None,
     ) -> bool:
         """Bind one room participant to its authoritative call lifetime."""
 
         room_name = str(room_name or "").strip()
         call_id = str(call_id or "").strip()
         registry = call_registry(self.hass)
-        if registry.get_session(call_id) is None:
-            registry.upsert(
-                call_id,
-                state=CallState.IN_CALL.value,
-                owner="bridge",
-                callee=room_name,
-                route_kind=GROUP_TYPE_CONFERENCE,
-                conference_room=room_name,
-            )
-        membership = (room_name, ha_softphone)
+        session = registry.get_session(registry.resolve_session_id(call_id))
+        control = control or (session.control if session is not None else None)
+        if (session is None or control is None or session is not control.session
+                or not session.live or session.control is not control):
+            return False
+        membership = (room_name, ha_softphone, control)
         owned_room = self.rooms.get(room_name)
         if registry.resource_for(call_id, "conference_membership") == membership:
             return True
 
-        async def _leave(reason: str) -> None:
+        async def _leave(reason: TerminalReason) -> None:
             room = owned_room or self.rooms.get(room_name)
             if room is not None:
-                await room.leave(call_id, reason=reason)
-                room._ha_softphone_announced.pop(call_id, None)
+                await room.leave(call_id, reason=reason, control=control)
+                announced = room._ha_softphone_announced.get(call_id)
+                if announced is not None and announced[1] is control:
+                    room._ha_softphone_announced.pop(call_id, None)
                 if room._closed and self.rooms.get(room_name) is room:
                     self.rooms.pop(room_name, None)
-            if ha_softphone:
+            current = registry.get_session(session.call_id)
+            if ha_softphone and (current is None or current is session):
                 self.forget_ha_call(call_id)
 
         return registry.own_resource(
-            call_id,
+            session.call_id,
             f"conference_membership:{call_id}",
             membership,
             _leave,
             stage=CleanupStage.MEDIA,
+            generation=session.generation,
         )
 
     def _reserve_ha_call(
@@ -698,7 +690,7 @@ class ConferenceManager:
             if existing != (room_name, endpoint_id):
                 raise ValueError(f"conference call_id {candidate!r} is already bound")
             return candidate
-        registry.upsert(
+        session = registry.upsert(
             candidate,
             state=state,
             owner="ha_softphone",
@@ -710,11 +702,14 @@ class ConferenceManager:
             session_device_id=endpoint.device_id,
         )
         try:
+            if not registry.observe_leg(candidate, f"browser:{endpoint_id}", role="ha_softphone",
+                    endpoint_id=endpoint_id, state=state, generation=session.generation):
+                raise RuntimeError("The conference participant ended during admission")
             registry.claim_endpoint(candidate, endpoint_id, role="ha_softphone")
         except BaseException:
             EndpointTerminationHandler(self.hass).request_reason(
                 candidate,
-                TerminalReason.TRANSPORT_UNREACHABLE.value,
+                TerminalReason.TRANSPORT_UNREACHABLE,
                 TerminationInitiator.RUNTIME,
             )
             raise
@@ -723,10 +718,11 @@ class ConferenceManager:
             room_name,
             candidate,
             ha_softphone=True,
+            control=session.control,
         ):
             EndpointTerminationHandler(self.hass).request_reason(
                 candidate,
-                TerminalReason.TRANSPORT_UNREACHABLE.value,
+                TerminalReason.TRANSPORT_UNREACHABLE,
                 TerminationInitiator.RUNTIME,
             )
             raise RuntimeError(f"conference call {candidate!r} is no longer active")
@@ -737,7 +733,8 @@ class ConferenceManager:
         reservations: list[tuple[str, str]] | tuple[tuple[str, str], ...],
         *,
         room: ConferenceRoom | None = None,
-        reason: str = TerminalReason.TRANSPORT_UNREACHABLE.value,
+        reason: TerminalReason = TerminalReason.TRANSPORT_UNREACHABLE,
+        detail: str = "",
         state: str = CallState.TRANSPORT_UNREACHABLE.value,
     ) -> None:
         """Release provisional browser legs even when publication failed.
@@ -749,12 +746,12 @@ class ConferenceManager:
         for _endpoint_id, call_id in reservations:
             try:
                 if room is not None and call_id in room._ha_softphone_announced:
-                    room._set_softphone_idle(reason, call_id=call_id)
+                    room._set_softphone_idle(reason, call_id=call_id, detail=detail)
                 else:
                     EndpointTerminationHandler(self.hass).request_reason(
                         call_id,
                         reason,
-                        TerminationInitiator.RUNTIME,
+                        TerminationInitiator.RUNTIME, detail=detail,
                     )
             except Exception:  # pragma: no cover - defensive state adapter isolation
                 _LOGGER.exception(
@@ -852,16 +849,17 @@ class ConferenceManager:
                 room_name,
                 invite.call_id,
                 ha_softphone=False,
+                control=room.legs[invite.call_id].control,
             ):
                 await room.leave(
                     invite.call_id,
-                    reason=TerminalReason.CANCELLED.value,
+                    reason=TerminalReason.CANCELLED,
                 )
                 return SipInviteResult(
                     487,
                     "Request Terminated",
                     to_tag="",
-                    decline_reason=TerminalReason.CANCELLED.value,
+                    decline_reason=TerminalReason.CANCELLED,
                 )
         except BaseException:
             self._release_ha_reservations(ring_endpoints, room=room)
@@ -872,8 +870,7 @@ class ConferenceManager:
             self._release_ha_reservations(
                 ring_endpoints,
                 room=room,
-                reason=result.decline_reason
-                or TerminalReason.TRANSPORT_UNREACHABLE.value,
+                reason=result.terminal_reason, detail=result.terminal_detail,
             )
             if not room.legs and self.rooms.get(room_name) is room:
                 self.rooms.pop(room_name, None)
@@ -888,6 +885,7 @@ class ConferenceManager:
         client: Any,
         port_reservation: RtpPortReservation,
         role: str = "manual",
+        control: CallControl | None = None,
     ) -> bool:
         if self._closing or self._closed:
             port_reservation.release()
@@ -910,17 +908,19 @@ class ConferenceManager:
             client=client,
             port_reservation=port_reservation,
             role=role,
+            control=control,
         )
         if joined and not self._own_membership(
             room_key,
             call_id,
             ha_softphone=False,
+            control=room.legs[call_id].control,
         ):
-            await room.leave(call_id, reason=TerminalReason.CANCELLED.value)
+            await room.leave(call_id, reason=TerminalReason.CANCELLED)
             return False
         return joined
 
-    async def leave_call(self, call_id: str, reason: str = "remote_hangup") -> bool:
+    async def leave_call(self, call_id: str, reason: TerminalReason = TerminalReason.REMOTE_HANGUP) -> bool:
         for name, room in list(self.rooms.items()):
             if await room.leave(call_id, reason=reason):
                 if room._closed:
@@ -934,7 +934,7 @@ class ConferenceManager:
         *,
         endpoint_id: str = "",
         call_id: str = "",
-    ) -> tuple[str, asyncio.Queue[bytes]] | None:
+    ) -> tuple[str, FrameAudioPort] | None:
         if self._closing or self._closed:
             return None
         room = self.rooms.get(str(room_name or "").strip())
@@ -952,22 +952,22 @@ class ConferenceManager:
         resolved_endpoint_id = self.ha_calls[resolved_call_id][1]
         reservation = [(resolved_endpoint_id, resolved_call_id)]
         try:
-            queue = room.add_ha_softphone_leg(
+            media = room.add_browser_leg(
                 call_id=resolved_call_id,
                 endpoint_id=resolved_endpoint_id,
             )
         except BaseException:
             self._release_ha_reservations(reservation, room=room)
             raise
-        if queue is None:
+        if media is None:
             self._release_ha_reservations(
                 reservation,
                 room=room,
-                reason=TerminalReason.BUSY.value,
+                reason=TerminalReason.BUSY,
                 state=CallState.BUSY.value,
             )
             return None
-        return resolved_call_id, queue
+        return resolved_call_id, media
 
     def start_ha_softphone(
         self,
@@ -975,7 +975,7 @@ class ConferenceManager:
         *,
         endpoint_id: str = "",
         call_id: str = "",
-    ) -> tuple[str, asyncio.Queue[bytes]] | None:
+    ) -> tuple[str, FrameAudioPort] | None:
         if self._closing or self._closed:
             return None
         room_key = str(room_name or "").strip()
@@ -993,18 +993,12 @@ class ConferenceManager:
             self.rooms.pop(room_key, None)
         return joined
 
-    def push_ha_audio(self, call_id: str, pcm: bytes) -> None:
-        resolved = self.resolve_ha_call(call_id)
-        room = self.rooms.get(resolved[0]) if resolved is not None else None
-        if room is not None and not room._closed:
-            room.push_ha_audio(call_id, pcm)
-
     async def leave_ha_softphone(
         self,
         room_name: str,
         *,
         call_id: str,
-        reason: str = "local_hangup",
+        reason: TerminalReason = TerminalReason.LOCAL_HANGUP,
     ) -> None:
         try:
             await EndpointTerminationHandler(self.hass).terminate_reason(
@@ -1020,7 +1014,7 @@ class ConferenceManager:
         call_id: str,
         endpoint_id: str,
         *,
-        reason: str = TerminalReason.DECLINED.value,
+        reason: TerminalReason = TerminalReason.DECLINED,
     ) -> bool:
         resolved = self.resolve_ha_call(call_id)
         if resolved is None or resolved[1] != endpoint_id:
@@ -1032,7 +1026,7 @@ class ConferenceManager:
         )
         return True
 
-    async def close(self, reason: str = "local_hangup") -> None:
+    async def close(self, reason: TerminalReason = TerminalReason.LOCAL_HANGUP) -> None:
         self._closing = True
         if self._close_task is None:
             self._close_task = asyncio.create_task(
@@ -1042,7 +1036,7 @@ class ConferenceManager:
         cleanup = self._close_task
         await async_wait_for_cleanup(cleanup)
 
-    async def _close(self, *, reason: str) -> None:
+    async def _close(self, *, reason: TerminalReason) -> None:
         try:
             rooms = list(self.rooms.values())
             self.rooms.clear()

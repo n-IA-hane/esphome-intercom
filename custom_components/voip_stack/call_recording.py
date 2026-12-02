@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from homeassistant.exceptions import ServiceValidationError
 
-from .call_scope import call_belongs_to_endpoint, call_endpoint_id
+from .call_scope import call_belongs_to_endpoint
 from .duration_policy import resolve_service_timeout
 from .endpoint_session import CleanupStage
 from .mailbox import get_archive, message_audio_reference
@@ -97,17 +97,9 @@ class CallRecording:
 
 
 def _browser_media_endpoint(runtime, session):
-    """Use the call's existing browser transport owner, never its archive owner."""
-    if (not session.live or session.owner != "ha_softphone"
-            or session.route_kind == "conference"
-            or not runtime.sip.is_generation_current(session.call_id, session.generation)):
-        return ""
-    identity = call_endpoint_id(runtime.sip, session.call_id)
-    endpoint = runtime.endpoints.get(identity)
-    if (endpoint is None or not endpoint.supports_ha_client
-            or not call_belongs_to_endpoint(runtime.sip, session.call_id, identity)):
-        return ""
-    return identity
+    """Read the selected media driver at the participant boundary."""
+    from .participant_control import browser_recording_endpoint
+    return browser_recording_endpoint(runtime, session)
 
 
 def bind_browser_recording(runtime, media, endpoint_id):
@@ -135,30 +127,11 @@ def bind_browser_recording(runtime, media, endpoint_id):
 
 
 def _media_observer(runtime, session, endpoint_id):
-    """Select the existing media adapter, without starting another receiver."""
-    bridge = runtime.local_bridge
-    local = bridge.get_call(session.call_id) if bridge is not None else None
-    if local is not None:
-        from .local_softphone_runtime import LOCAL_AUDIO_FORMAT
-        def attach(recording):
-            return bridge.observe_audio(session.call_id,
-                lambda sender, pcm: recording.capture("left" if sender == local.caller_endpoint_id else "right", pcm, LOCAL_AUDIO_FORMAT),
-                recording.end)
-        return attach
-    relay = runtime.sip.resource_for(session.call_id, "relay")
-    if relay is not None and hasattr(relay, "observe_audio"):
-        return lambda recording: relay.observe_audio(recording.capture, recording.end)
-    browser_endpoint = _browser_media_endpoint(runtime, session)
-    audio = runtime.media.sessions_for("audio").get((session.call_id, browser_endpoint))
-    if audio is not None and audio.observe_audio is not None:
-        if audio.call_token != session.token:
-            raise ServiceValidationError("Call audio belongs to a previous call generation")
-        return lambda recording: audio.observe_audio(recording.capture, recording.end)
-    if browser_endpoint:
-        # The connected event can precede the browser media attachment.
-        # The existing adapter binds this session-owned tap when it starts.
-        return lambda _recording: None
-    raise ServiceValidationError("Call audio is not ready or does not pass through Home Assistant")
+    """Ask the current control to attach a non-owning tap."""
+    try:
+        return session.control.recording_observer(runtime, endpoint_id)
+    except RuntimeError as error:
+        raise ServiceValidationError(str(error)) from error
 
 
 async def _selected_call(call):
@@ -191,8 +164,8 @@ async def async_start_recording(call):
 
 async def _start_recording(call, runtime, session, endpoint):
     maximum = resolve_service_timeout(call.hass, "recording_timeout", call.data.get("max_seconds"))
-    if session.state != "in_call" or session.owner not in {"bridge", "ha_softphone", "local_bridge"}:
-        raise ServiceValidationError("Select an established conversation to record")
+    control = session.control
+    _media_observer(runtime, session, endpoint.endpoint_id)
     if runtime.sip.resource_for(session.call_id, "recording") is not None:
         raise ServiceValidationError("This call is already being recorded")
     _media_observer(runtime, session, endpoint.endpoint_id)
@@ -201,7 +174,7 @@ async def _start_recording(call, runtime, session, endpoint):
     recording = CallRecording(call.hass, session, endpoint, archive, writer, maximum if maximum else None)
     try:
         if (not runtime.sip.is_generation_current(session.call_id, session.generation)
-                or session.state != "in_call" or session.owner not in {"bridge", "ha_softphone", "local_bridge"}
+                or session.state != "in_call" or session.control is not control
                 or runtime.endpoints.get(endpoint.endpoint_id) is None
                 or not call_belongs_to_endpoint(runtime.sip, session.call_id, endpoint.endpoint_id)):
             raise ServiceValidationError("The call changed while recording was being prepared")

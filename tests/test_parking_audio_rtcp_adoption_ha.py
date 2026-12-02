@@ -18,7 +18,7 @@ from .test_trunk_calls_ha import trunks as trunks, lab as lab
 pytestmark = pytest.mark.ha
 
 
-async def measured_duplex(runtime, relay):
+async def measured_duplex(runtime, relay, *, sequence=100):
     """Independent SIP sockets send distinct PCM and decode opposite payloads."""
     peers = runtime.phones
     for peer in peers:
@@ -30,8 +30,8 @@ async def measured_duplex(runtime, relay):
             ("right", peers[1], -1230, 0x840002),
         ):
             clock = 320
-            packet = rtp.build_packet(rtp.RtpPacket(peer.payload_type, 100 + index,
-                (100 + index) * clock, ssrc, struct.pack("!h", sample) * clock))
+            packet = rtp.build_packet(rtp.RtpPacket(peer.payload_type, sequence + index,
+                (sequence + index) * clock, ssrc, struct.pack("!h", sample) * clock))
             await runtime.hass.loop.sock_sendto(peer.rtp_socket, packet,
                 ("127.0.0.1", getattr(relay, side + "_port")))
         await asyncio.sleep(.02)
@@ -199,5 +199,5 @@ async def test_audio_only_HA_pickup_adopts_same_RTCP_and_RTP_owners(queue_lab, t
             await asyncio.gather(pickup, return_exceptions=True)
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
-                await runtime.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+                await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         assert not runtime.runtime.rtp_port_pool.get("used")

@@ -16,14 +16,26 @@ from .service_endpoints import (
 )
 
 
-async def async_forward_browser_call(call: ServiceCall) -> None:
-    """Forward one browser-owned call through the canonical PBX dispatcher."""
+async def async_forward_browser_call(call: ServiceCall, *, selection=None) -> None:
+    """Translate browser selection/authorization into the shared forward ingress."""
+    endpoint_id, endpoint = service_browser_endpoint(call.hass, call, strict=True)
+    await async_require_phone_service_control(call.hass, call, endpoint=endpoint)
+
+    async def active_call():
+        from .softphone_commands import async_resolve_browser_call_command
+        command = await async_resolve_browser_call_command(call.hass, call,
+            endpoint_id=endpoint_id, endpoint=endpoint)
+        return command.call_id
+
+    await async_forward_phone_call(call, endpoint_id, endpoint, active_call=active_call, selection=selection)
+
+
+async def async_forward_phone_call(call: ServiceCall, endpoint_id, endpoint, *, active_call=None, selection=None) -> None:
+    """Resolve one already authorized phone and forward through the common owner."""
 
     hass = call.hass
     data = dict(call.data)
     registry = call_registry(hass)
-    endpoint_id, endpoint = service_browser_endpoint(hass, call, strict=True)
-    await async_require_phone_service_control(hass, call, endpoint=endpoint)
     owned_routes = {
         call_id: route
         for call_id, route in registry.artifact_items("pending_route")
@@ -37,13 +49,8 @@ async def async_forward_browser_call(call: ServiceCall) -> None:
     requested_call_id = str(data.get("call_id") or "").strip()
     if (not requested_call_id and not owned_routes and not owned_invites
             and getattr(endpoint, "active_call_id", "")):
-        # Local HA calls have no pending SIP invite. Select the current owned
-        # call through the same boundary as answer, decline and hangup.
-        from .softphone_commands import async_resolve_browser_call_command
-
-        command = await async_resolve_browser_call_command(hass, call,
-            endpoint_id=endpoint_id, endpoint=endpoint)
-        requested_call_id = command.call_id
+        requested_call_id = (await active_call() if active_call is not None
+                             else endpoint.active_call_id)
     try:
         selected_call_id = resolve_forward_call_id(
             requested_call_id,
@@ -71,7 +78,7 @@ async def async_forward_browser_call(call: ServiceCall) -> None:
         route = routes[selected_call_id]
         data["action"] = "forward"
         if not route.get("ring_group_endpoint_ids"):
-            set_pending_route_decision(hass, data)
+            set_pending_route_decision(hass, data, selection=selection)
             return
 
         # Fork handoff belongs to the common forward operation, including
@@ -90,5 +97,5 @@ async def async_forward_browser_call(call: ServiceCall) -> None:
         **({"control_endpoint_id": endpoint_id} if call.data.get("expected_state") else {}),
         **({"trunk_id": str(data["trunk_id"])} if data.get("trunk_id") else {}),
         **({"ringing_timeout": data["ringing_timeout"]} if "ringing_timeout" in data else {}),
-        **({"_collected_local_only": True} if data.get("_collected_local_only") else {}),
+        selection=selection,
     )

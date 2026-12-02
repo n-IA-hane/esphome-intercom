@@ -547,8 +547,7 @@ async def test_ring_group_worker_terminal_outcomes_allow_next_call(
                 return await asyncio.wait_for(created, 3)
             finally:
                 unsubscribe()
-        call_id = await lab.calls.start_ring_group_from_ha(group, endpoint_id="terminal-browser")
-        return lab.calls.get_session(call_id)
+        return await lab.calls.start_ring_group_from_ha(group, endpoint_id="terminal-browser")
 
     prepare = ring_group_orchestrator.async_prepare_group_candidates
 

@@ -9,121 +9,15 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .call_projection import publish_bridge_projection, publish_phone_projection
-from .counterpart_display import counterpart_display
+from .call_projection import project_session_termination
 from .pbx_runtime import SipEndpointRuntime
-from .endpoint_session import (
-    EndpointCallSession,
-    LegKind,
-    SipTerminationDisposition,
-    TerminationInitiator,
-    TerminationIntent,
-)
-from .fsm import TerminalReason
 from .runtime_data import (
     require_runtime_data,
-    runtime_data,
 )
 from .session_cleanup import async_wait_for_cleanup
 
 _LOGGER = logging.getLogger(__name__)
 
-
-def project_session_termination(
-    hass: HomeAssistant,
-    session: EndpointCallSession,
-    intent: TerminationIntent,
-) -> None:
-    """Project one terminal session without taking lifecycle ownership."""
-
-    metadata = session.metadata
-    runtime = runtime_data(hass)
-    directory = runtime.directory if runtime is not None else None
-    phone_endpoint_ids = {
-        str(metadata.get("endpoint_id") or "").strip(),
-        *(
-            str(value or "").strip()
-            for value in (metadata.get("ring_endpoint_ids") or ())
-        ),
-        *(
-            leg.endpoint_id
-            for leg in session.legs.values()
-            if leg.endpoint_id and leg.kind is LegKind.BROWSER
-        ),
-    }
-    staged_phone = dict(metadata.get("terminal_phone_projections") or {})
-    phone_endpoint_ids.update(str(value).strip() for value in staged_phone)
-    phone_endpoint_ids.discard("")
-    remote = intent.initiator is TerminationInitiator.REMOTE_PEER
-    event = (
-        "SIP_RESPONSE"
-        if intent.sip_disposition is SipTerminationDisposition.FINAL_RESPONSE
-        else "CANCEL"
-        if intent.reason == TerminalReason.CANCELLED.value
-        else "BYE"
-    )
-    common = {
-        "call_id": session.call_id,
-        "reason": intent.reason,
-        "origin": "remote" if remote else "self",
-        "last_sip_event": event,
-    }
-    for key in ("connected_party", "connected_uri", "connected_display_name", "caller_name", "target_device_id", "sip_uri"):
-        if value := str(metadata.get(key) or ""):
-            common[key] = value
-    if intent.response_status:
-        common["sip_status_code"] = intent.response_status
-    phone_projected = False
-    for endpoint_id in phone_endpoint_ids:
-        details = dict(staged_phone.get(endpoint_id) or {})
-        peer_name = counterpart_display(
-            details.pop("peer_name", "")
-            or (
-                (metadata.get("connected_party") or session.callee)
-                if endpoint_id == metadata.get("source_endpoint_id")
-                else session.caller
-                if endpoint_id == metadata.get("dest_endpoint_id")
-                else session.caller
-                if str(details.get("direction") or metadata.get("direction") or "")
-                == "incoming"
-                else session.caller
-                if remote
-                else session.callee
-            ),
-            fallback=session.callee if endpoint_id == metadata.get("source_endpoint_id") else session.caller,
-            directory=directory,
-            updated=bool(metadata.get("connected_uri") and endpoint_id == metadata.get("source_endpoint_id")),
-            display_name=metadata.get("connected_display_name" if endpoint_id == metadata.get("source_endpoint_id") else "caller_name", ""),
-        )
-        direction = str(
-            details.pop("direction", "") or metadata.get("direction") or ""
-        )
-        phone_projected = publish_phone_projection(
-            hass,
-            session,
-            endpoint_id,
-            intent=intent,
-            peer_name=peer_name,
-            direction=direction or ("incoming" if remote else ""),
-            **(common | details),
-        ) or phone_projected
-    # A phone already handed to another call cannot carry this old terminal.
-    # Keep that occurrence on the existing call event path without its cache.
-    if metadata.get("bridge_dest_call_id") or (
-        not phone_projected and session.route_kind
-    ):
-        publish_bridge_projection(
-            hass,
-            session,
-            intent=intent,
-            peer_name=counterpart_display(metadata.get("connected_party"), fallback=session.callee,
-                                          directory=directory, updated=bool(metadata.get("connected_uri")),
-                                          display_name=metadata.get("connected_display_name", "")),
-            target=session.callee,
-            terminal_reason=intent.reason,
-            route_kind=session.route_kind,
-            **common,
-        )
 
 
 def create_runtime_task(hass: HomeAssistant, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:

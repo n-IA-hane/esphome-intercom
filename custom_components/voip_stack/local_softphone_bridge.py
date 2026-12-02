@@ -9,6 +9,8 @@ call state into the PBX registry.
 
 from __future__ import annotations
 
+from .fsm import TerminalReason
+
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -24,6 +26,7 @@ from .endpoint_session import (
 from .fsm import CallState
 from .media_leg import MediaConnection, MediaPort
 from .queue_utils import put_drop_oldest
+from .routing_selection import DestinationSelection
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -466,6 +469,7 @@ class PreparedLocalRedirect:
     previous: object
     target_media: _EndpointMedia
     owns_target_media: bool
+    selection: DestinationSelection | None = None
     committed: bool = False
     settled: bool = False
     handoff: SessionHandoff | None = field(default=None, init=False)
@@ -478,7 +482,7 @@ class PreparedLocalRedirect:
         leg = self.candidate.callee_leg
         self.target_leg = self.original.session.legs.get(leg.leg_id)
         self.target_frame = leg.frame_transport
-        self.target_identity = (leg.state, leg.phase, leg.media_client_id,
+        self.target_identity = (leg.state, leg.phase, leg.media_client_id, leg.selection,
             self.target_media.lease, self.target_media.attachment,
             self.target_media.connection_generation, self.target_media.media_generation)
 
@@ -499,7 +503,7 @@ class PreparedLocalRedirect:
                     or leg.frame_transport is not self.target_frame
                     or leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}
                     or self.target_media.closed or self.target_media.quiesced
-                    or (leg.state, leg.phase, leg.media_client_id,
+                    or (leg.state, leg.phase, leg.media_client_id, leg.selection,
                         self.target_media.lease, self.target_media.attachment,
                         self.target_media.connection_generation,
                         self.target_media.media_generation) != self.target_identity):
@@ -521,8 +525,14 @@ class PreparedLocalRedirect:
                 with self.handoff:
                     if preserve_handoff is not None:
                         preserve_handoff(self.handoff)
+                    # Preserve the admitted account restrictions before the
+                    # predecessor's claim and topology identity are replaced.
+                    permissions = self.original.session.routing_permissions
+                    self.original.session.update_metadata(**permissions.as_metadata())
                     if commit_owner is not None:
                         commit_owner()
+                    if self.selection is not None:
+                        self.candidate.callee_leg.selection = self.selection
                     self.candidate.callee_leg.frame_transport = self.target_media
                     self.bridge._sessions.claim_endpoint(self.original.call_id,
                         self.candidate.callee_endpoint_id, role="destination")
@@ -779,6 +789,7 @@ class LocalSoftphoneBridge:
         preserve_handoff=None,
         commit_owner=None,
         publish=None,
+        selection: DestinationSelection | None = None,
     ) -> LocalCallSnapshot:
         """Claim two idle endpoints and create calling/ringing logical legs.
 
@@ -845,6 +856,8 @@ class LocalSoftphoneBridge:
                     callee_video_send=bool(video_enabled and request_video
                         and answered_owner_id is not None and enable_callee_video_send),
                 )
+                if selection is not None:
+                    call.callee_leg.selection = selection
                 transports = tuple((transport, transport.lease)
                     for transport in (call.caller_media, call.callee_media))
                 owner = str(caller_owner_id or "").strip()
@@ -895,13 +908,15 @@ class LocalSoftphoneBridge:
         call = self.connection_for(call_id)
         return call.snapshot() if call is not None else None
 
-    def redirect_ringing(self, call_id: object, endpoint_id: object, *, retained_endpoint_id: str = "") -> LocalCallSnapshot:
+    def redirect_ringing(self, call_id: object, endpoint_id: object, *, retained_endpoint_id: str = "",
+                         selection: DestinationSelection | None = None) -> LocalCallSnapshot:
         """Retarget one local call while preserving the retained phone's lease.
 
         An explicit retained participant permits an established-call transfer.
         Target validation and acquisition precede any destructive media change.
         """
-        prepared = self.prepare_redirect(call_id, endpoint_id, retained_endpoint_id=retained_endpoint_id)
+        prepared = self.prepare_redirect(call_id, endpoint_id,
+            retained_endpoint_id=retained_endpoint_id, selection=selection)
         if prepared.previous_endpoint_id == prepared.candidate.callee_endpoint_id:
             return prepared.original.snapshot()
         try:
@@ -912,7 +927,8 @@ class LocalSoftphoneBridge:
             prepared.rollback()
             raise
 
-    def prepare_redirect(self, call_id: object, endpoint_id: object, *, retained_endpoint_id: str = "") -> PreparedLocalRedirect:
+    def prepare_redirect(self, call_id: object, endpoint_id: object, *, retained_endpoint_id: str = "",
+                         selection: DestinationSelection | None = None) -> PreparedLocalRedirect:
         """Prepare a receiver change whose answer/publication can still fail."""
         call = self._require_internal(call_id)
         established = bool(retained_endpoint_id)
@@ -956,7 +972,8 @@ class LocalSoftphoneBridge:
             callee_video_send=False, caller_video_receive=retained_video_receive,
             video_requested=requested, video_enabled=enabled,
             caller_video_send=bool(retained_video_send and enabled))
-        return PreparedLocalRedirect(self, call, candidate, previous, call.snapshot(), media, owns_media)
+        return PreparedLocalRedirect(self, call, candidate, previous, call.snapshot(), media, owns_media,
+            selection=selection)
 
     def require_call(self, call_id: object) -> LocalCallSnapshot:
         """Return an active call snapshot or raise a typed error."""
@@ -1581,33 +1598,50 @@ class LocalSoftphoneBridge:
     def _finish(
         self, call: BrowserMediaConnection, reason: LocalCallEndReason
     ) -> LocalCallSnapshot:
-        with self._sessions.state_operation():
-            for leg in (call.caller_leg, call.callee_leg):
-                self._sessions.observe_leg(call.call_id, leg.leg_id,
-                    role=leg.role, endpoint_id=leg.endpoint_id, state="idle",
-                    generation=call.session.generation)
-                self._sessions.release_endpoint_claim(call.call_id, leg.endpoint_id)
-            self._remove_connection(call)
-            self._close_connection(call)
-        snapshot = call.snapshot(end_reason=reason)
-        self._emit(LocalBridgeEvent(LocalBridgeEventType.ENDED, snapshot))
-        terminal_reason = ("declined" if reason is LocalCallEndReason.DECLINED else
-                           "shutdown" if reason is LocalCallEndReason.SHUTDOWN else "local_hangup")
-        intent = TerminationIntent(terminal_reason, TerminationInitiator.LOCAL_USER)
+        terminal_reason = (TerminalReason.DECLINED if reason is LocalCallEndReason.DECLINED else
+                           TerminalReason.RUNTIME_SHUTDOWN if reason is LocalCallEndReason.SHUTDOWN
+                           else TerminalReason.LOCAL_HANGUP)
+        intent = TerminationIntent(terminal_reason, TerminationInitiator.LOCAL_USER,
+                                   detail="shutdown" if reason is LocalCallEndReason.SHUTDOWN else "")
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            # The canonical runtime also supports its I/O-free model outside
-            # an event loop. There are no transports or async tasks in it.
             if self._sessions.active:
                 raise
-            self._sessions._discard_dark_session(call.call_id, intent)
+            running = False
         else:
-            self._sessions.request_termination(call.call_id, intent,
-                generation=call.session.generation)
+            running = True
+        with self._sessions.state_operation():
+            call.session.update_metadata(termination_endpoint_id=(
+                call.caller_endpoint_id if reason is LocalCallEndReason.CALLER_HANGUP else
+                call.callee_endpoint_id if reason in {
+                    LocalCallEndReason.CALLEE_HANGUP, LocalCallEndReason.DECLINED} else ""))
+            if running:
+                # The canonical terminal decision precedes transport cleanup.
+                # Releasing both participants as live topology edits would
+                # publish a spurious "forwarded" before the actual hangup.
+                self._sessions.request_termination(call.call_id, intent,
+                    generation=call.session.generation)
+            else:
+                # The I/O-free model has no event loop to drain resources.
+                for leg in (call.caller_leg, call.callee_leg):
+                    self._sessions.observe_leg(call.call_id, leg.leg_id,
+                        role=leg.role, endpoint_id=leg.endpoint_id, state="idle",
+                        generation=call.session.generation)
+                self._remove_connection(call)
+                self._sessions._discard_dark_session(call.call_id, intent)
+            self._close_connection(call)
+        snapshot = replace(call.snapshot(end_reason=reason),
+            caller_state=LocalCallState.IDLE, callee_state=LocalCallState.IDLE)
+        self._emit(LocalBridgeEvent(LocalBridgeEventType.ENDED, snapshot))
         return snapshot
 
     def _emit(self, event: LocalBridgeEvent) -> None:
+        # A local media capability change is an owned fact even when the call
+        # phase is unchanged. The ordinary state projector observes it.
+        session = self._sessions.get_session(event.call.call_id)
+        if session is not None and session.live:
+            session.state_changed()
         def publish():
             for listener in tuple(self._listeners):
                 try:

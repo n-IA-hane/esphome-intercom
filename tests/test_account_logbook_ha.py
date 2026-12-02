@@ -1,5 +1,8 @@
 """Native Logbook delivery uses account phases and the existing terminal owner."""
 
+from custom_components.voip_stack.fsm import TerminalReason
+
+
 from homeassistant.core import Context
 from homeassistant.helpers import entity_registry as er
 from unittest.mock import Mock
@@ -129,6 +132,7 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
     from custom_components.voip_stack.endpoint_lifecycle import call_registry
     from custom_components.voip_stack.endpoint_session import TerminationIntent
     from custom_components.voip_stack.phone_config import _add_phone_subentry, sip_account_phone_data, sync_registry_from_entry
+    from custom_components.voip_stack.phone_endpoint import EndpointKind, PhoneEndpoint
 
     lab = phone_lab
     accounts = [("test", "Test"), ("other", "Other"), ("desk", "Desk")]
@@ -137,6 +141,8 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
             "display_name": name}, endpoint_id=identity)
         _add_phone_subentry(lab.hass, lab.entry, data=data, title=name)
     sync_registry_from_entry(lab.hass, lab.entry)
+    lab.runtime.endpoints.upsert(PhoneEndpoint(endpoint_id="esp:p4",
+        name="Waveshare P4 Touch", kind=EndpointKind.ESPHOME))
     entities = er.async_get(lab.hass)
     devices = dr.async_get(lab.hass)
     pbx = devices.async_get_or_create(config_entry_id=lab.entry.entry_id,
@@ -170,13 +176,28 @@ async def test_pbx_call_activity_is_selected_by_real_recorder_and_local_accounts
     ]
     for call_id, source_id, caller, dest_id, callee, connected in cases:
         context = Context()
-        session = registry.upsert(call_id, state="in_call", owner="ha_softphone",
-            caller=caller, callee=callee, endpoint_id=source_id, source_endpoint_id=source_id,
-            dest_endpoint_id=dest_id, connected_party=connected, direction="outgoing", ha_context=context)
-        task = registry.request_termination(call_id, TerminationIntent.bye("local_hangup"), generation=session.generation)
+        # Identity metadata describes this admitted conversation; it cannot
+        # substitute for the live participants captured by terminal cleanup.
+        with registry.state_operation():
+            session = registry.upsert(call_id, state="in_call", owner="ha_softphone",
+                caller=caller, callee=callee, endpoint_id=source_id, source_endpoint_id=source_id,
+                dest_endpoint_id=dest_id, connected_party=connected, direction="outgoing", ha_context=context)
+            assert registry.claim_endpoint(call_id, source_id, role="source")
+            assert registry.claim_endpoint(call_id, dest_id, role="destination")
+            assert registry.observe_leg(call_id, f"browser:{source_id}", role="ha_softphone",
+                endpoint_id=source_id, state="in_call", generation=session.generation)
+            assert registry.observe_leg(call_id, f"{call_id}:destination", role="callee",
+                endpoint_id=dest_id, state="in_call", generation=session.generation)
+        assert session.browser_participant(source_id) is not None
+        assert set(session.endpoint_claims) == {source_id, dest_id}
+        task = registry.request_termination(call_id, TerminationIntent.bye(TerminalReason.LOCAL_HANGUP), generation=session.generation)
         assert task is not None
         await task
         await lab.hass.async_block_till_done()
+        assert session.termination_participants == frozenset({source_id, dest_id})
+        assert registry.get_session(call_id) is None
+        assert all(not lab.runtime.endpoints.get(identity).active_call_id
+            for identity in (source_id, dest_id))
     await recorder_mock.async_block_till_done()
     end = dt_util.utcnow() + timedelta(seconds=1)
 

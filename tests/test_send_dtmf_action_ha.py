@@ -1,5 +1,8 @@
 """Public HA action sends through the real relay and browser RTP owners."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 
@@ -95,6 +98,8 @@ async def test_authenticated_user_still_needs_native_control_permission(lab, has
 async def test_browser_and_service_share_one_sender_and_teardown_retires_the_command(lab, monkeypatch):
     await voip_stack._async_register_services(lab.hass)
     endpoint, session = active_call(lab)
+    lab.calls.observe_leg(session.call_id, f"browser:{endpoint.endpoint_id}", role="ha_softphone",
+                          endpoint_id=endpoint.endpoint_id, state="in_call")
     _set_ha_softphone_call_state(lab.hass, "in_call", call_id=session.call_id,
         endpoint_id=endpoint.endpoint_id, direction="outgoing")
     peer, bound = udp_socket(), udp_socket()
@@ -201,7 +206,7 @@ async def test_call_termination_cancels_the_owned_sequence_before_another_digit(
         action = asyncio.create_task(call_action(lab, endpoint, digits="12", duration_ms=80, gap_ms=500))
         first = rtp.parse_packet(await receive_datagram(right))
         assert first.payload[0] == 1
-        await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
         with pytest.raises(ServiceValidationError, match="call ended"):
             await action
         assert not relay._dtmf_tasks
@@ -443,7 +448,7 @@ async def test_incoming_automation_trigger_answers_and_sends_without_phone_selec
     finally:
         if binding is not None:
             current_execution.reset(binding)
-        await lab.calls.terminate_call_wait(call_id, reason="test_done")
+        await lab.calls.terminate_call_wait(call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         transport.close()
         peer_audio.close()
 

@@ -1,5 +1,8 @@
 """Stopping application output releases blocked PCM work, retaining its leg."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from contextlib import aclosing
 import socket
@@ -75,6 +78,6 @@ async def test_stop_releases_blocked_pcm_producer_and_drain_without_closing_sip_
             if task is not None:
                 task.cancel()
         await asyncio.gather(*(task for task in (producer, drainer) if task is not None), return_exceptions=True)
-        await lab.calls.terminate_call_wait(contract.call_id, reason="test_finished")
+        await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_finished"))
         peer.close()
         assert not lab.runtime.rtp_port_pool["used"]

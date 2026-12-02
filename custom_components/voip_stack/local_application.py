@@ -11,7 +11,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
 from .browser_playback import BrowserPlayback
-from .call_projection import publish_bridge_projection
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CleanupStage, EndpointCallSession, SessionHandoff, TerminationIntent
 from .inbound_answer import async_commit_runtime_answer
@@ -37,6 +36,7 @@ class LocalCallApplication:
     """Use the session's media resources; application subclasses own policy."""
 
     owner: ClassVar[str] = "application"
+    resource_prefix: ClassVar[str] = ""
     cleanup_stage: ClassVar[CleanupStage] = CleanupStage.MEDIA
     hass: HomeAssistant
     session: EndpointCallSession
@@ -52,6 +52,27 @@ class LocalCallApplication:
     resource_key: str = ""
     _answer_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
 
+    async def before_route(self):
+        """Suspend application output, if this application produces any."""
+
+    async def retire_for_route(self, *, pending_browser=False):
+        await self.close("forwarded")
+        call_registry(self.hass).release_resource(self.session.call_id,
+            self.resource_name, value=self)
+
+    def authorizes_browser_answer(self, session, endpoint_id):
+        return False
+
+    async def reenter_route(self, decision, invite, local_ip):
+        """Return a reused successor only when this application owns reentry."""
+        return None
+
+    def queue_admission(self, manager, queue_id):
+        return manager.admission_rejection(queue_id)
+
+    def record_queue_continuation(self, destination):
+        """An application without a queue ticket has no queue departure to edit."""
+
     @property
     def ref(self):
         return ApplicationRef(self.owner, str(self.contact.metadata.get("queue_id")
@@ -59,7 +80,7 @@ class LocalCallApplication:
 
     @property
     def resource_name(self):
-        kind = "assist_application" if self.owner == "assist" else self.owner
+        kind = self.resource_prefix or self.owner
         return self.resource_key or f"{kind}:{self.session.call_id}"
 
     def require_current(self, generation: int | None = None) -> None:
@@ -68,7 +89,7 @@ class LocalCallApplication:
             not registry.is_generation_current(
                 self.session.call_id, self.session.generation
             )
-            or self.session.owner != self.owner
+            or self.session.control.application is not self
             or (generation is not None and generation != self.session.generation)
             or (self.resource_key and not any(resource.name == self.resource_name and resource.value is self
                                              for resource in self.session.resources))
@@ -142,10 +163,10 @@ class LocalCallApplication:
         if (self.source_client is None and self.local_source is None
                 and isinstance(preanswered, dict) and preanswered.get("invite") is not None):
             self.invite = preanswered["invite"]
-        async def complete(reason: str) -> None:
+        async def complete(intent: TerminationIntent) -> None:
             registry.request_termination(
                 self.session.call_id,
-                TerminationIntent(reason),
+                intent,
                 generation=self.session.generation,
             )
 
@@ -192,8 +213,6 @@ class LocalCallApplication:
                 await prepared.rollback()
                 raise
             self.local_source.connected(self.contact.display_name, self.owner)
-            publish_bridge_projection(self.hass, self.session, event_type="answered",
-                direction="incoming", route_kind=self.owner)
             return
         else:
             from .audio_media_leg import acquire_client_audio
@@ -299,13 +318,6 @@ class LocalCallApplication:
                 )
             if self.local_source is not None:
                 self.local_source.connected(self.contact.display_name, self.owner)
-            publish_bridge_projection(
-                self.hass,
-                self.session,
-                event_type="answered",
-                direction="incoming",
-                route_kind=self.owner,
-            )
         except BaseException:
             await media.stop()
             raise
@@ -315,8 +327,6 @@ def attach_local_application(application_type, hass, session, invite, contact, l
                              previous=None, local_source=None, **settings):
     """Attach one application capability after its session grants ownership."""
     session.ensure_live()
-    if session.owner != application_type.owner:
-        raise RuntimeError("Local application ownership has not been acquired")
     registry = call_registry(hass)
     preanswered = registry.resource_for(session.call_id, "preanswered")
     source = local_source or (previous.local_source if previous is not None else None)
@@ -347,6 +357,7 @@ def attach_local_application(application_type, hass, session, invite, contact, l
                     generation=session.generation)
         registry.own_resource(session.call_id, application.resource_name, application, application.close,
                               stage=application.cleanup_stage, generation=session.generation)
+        session.control.bind_application(application)
         if application.media is not None:
             application.media.bind_application(application)
         if source is not None:

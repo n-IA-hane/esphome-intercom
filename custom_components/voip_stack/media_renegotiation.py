@@ -9,6 +9,8 @@ re-INVITE fails.
 """
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from dataclasses import replace
@@ -27,9 +29,8 @@ from .media_ports import (
 )
 from .media_session_updates import (
     commit_audio_session_update,
-    committed_video_format_state,
 )
-from .runtime_data import endpoint_directory, require_runtime_data
+from .runtime_data import require_runtime_data
 from .core.sdp import (
     RtpVideoFormat,
     build_answer_directional,
@@ -51,8 +52,7 @@ from .sip_listener import SipInvite, SipInviteResult
 from .sip_client import SipDialog
 from .sip_rtp_bridge import discard_peer_reconfiguration
 from .session_cleanup import async_wait_for_cleanup
-from .call_events import fire_call_event as _fire_call_event
-from .browser_phone_data import _ha_softphone_store
+from .browser_media_descriptor import record_browser_media_observation
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -583,7 +583,7 @@ async def _prepare_bridge_video_contract_change(
                             return
                         from .endpoint_session import TerminationIntent
                         registry.request_termination(source_call_id,
-                            TerminationIntent("media_contract_restore_failed"), generation=call_generation)
+                            TerminationIntent(TerminalReason.MEDIA_ERROR, detail='media_contract_restore_failed'), generation=call_generation)
                         raise RuntimeError("SIP destination could not compensate its accepted media contract")
                     await apply_restored_contract(restored)
                 else:
@@ -659,7 +659,8 @@ async def _prepare_route_media_update(
         from .sip_rtp_bridge import SipRtpRelay
         if method == "LOCAL_OFFER" and isinstance(registry.resource_for(updated.call_id, "relay"), SipRtpRelay):
             from .media_leg_updates import prepare_accepted_leg_update
-            prepared = await prepare_accepted_leg_update(hass, updated.call_id, previous, updated)
+            prepared = await prepare_accepted_leg_update(hass, updated.call_id, previous, updated,
+                validate_owner=validate_owner)
             return SipInviteResult(200, "OK", media_contract=updated,
                 commit=prepared.commit, rollback=prepared.rollback,
                 on_committed=prepared.on_committed, validate=prepared.validate)
@@ -756,7 +757,7 @@ async def _async_prepare_media_update(
         if session is None:
             return SipInviteResult(481, "Call/Transaction Does Not Exist")
         call_generation = session.generation
-        preparation_owner = session.owner
+        preparation_control = session.control
         previous_video = previous.video_format
         updated_video = updated.video_format
         video_offer = validate_direct_video_reoffer(
@@ -832,7 +833,7 @@ async def _async_prepare_media_update(
                     "SIP pre-answer media update belongs to a terminated call"
                 )
             current = registry.resource_for(call_id, "preanswered")
-            if (current is not preanswered or session.owner != preparation_owner
+            if (current is not preanswered or session.control is not preparation_control
                     or registry.resource_for(call_id, "relay") is not None
                     or registry.resource_for(call_id, "softphone_media") is not None):
                 raise RuntimeError("SIP pre-answer media owner changed")
@@ -944,8 +945,6 @@ async def _async_prepare_media_update(
         ).strip()
         if not media_endpoint_id:
             return SipInviteResult(481, "Call/Transaction Does Not Exist")
-        media_endpoint = endpoint_directory(hass).get(media_endpoint_id)
-        media_device_id = str(getattr(media_endpoint, "device_id", ""))
         local_rtp_port = int(media.get("local_rtp_port") or 0)
         if not local_rtp_port:
             return SipInviteResult(488, "Not Acceptable Here")
@@ -1116,46 +1115,15 @@ async def _async_prepare_media_update(
                 _release_video_media_reservation(media)
                 media["local_video_rtp_port"] = 0
             media["video_failure_reason"] = ""
-            store = _ha_softphone_store(hass, media_endpoint_id)
-            if str(store.get("call_id") or "") == call_id:
-                store.update(
-                    {
-                        "audio_direction": updated.local_audio_direction,
-                        "audio_connection_held": updated.remote_audio_connection_held,
-                        "video_active": bool(
-                            updated_video is not None
-                            and video_direction != "inactive"
-                        ),
-                        "video_requested": bool(updated_video is not None),
-                        "video_negotiated": bool(updated_video is not None),
-                        "video_status": (
-                            "active"
-                            if updated_video is not None
-                            and video_direction != "inactive"
-                            else "inactive"
-                        ),
-                        "video_failure_reason": "",
-                        **committed_video_format_state(updated),
-                        "video_direction": video_direction,
-                        "video_connection_held": updated.remote_video_connection_held,
-                        "last_sip_event": method,
-                        "media_renegotiations": int(
-                            store.get("media_renegotiations") or 0
-                        )
-                        + 1,
-                    }
-                )
-                _fire_call_event(
-                    hass,
-                    dict(
-                        store,
-                        endpoint_id=media_endpoint_id,
-                        device_id=media_device_id,
-                    ),
-                    "session",
-                )
             if video_update is not None:
                 await video_update.finalize()
+
+        def _published_softphone_update(actual):
+            if (registry.get_session(call_id, generation=call_generation) is session
+                    and registry.resource_for(call_id, "softphone_media") is media
+                    and media.get("invite") is actual):
+                record_browser_media_observation(registry, session, media_endpoint_id,
+                    method=method, video_requested=actual.video_format is not None, accepted=True)
 
         async def _rollback_softphone_update() -> None:
             if video_update is not None:
@@ -1169,6 +1137,7 @@ async def _async_prepare_media_update(
             answer_sdp=answer, media_contract=updated,
             commit=audio_update.guarded(_commit_softphone_update),
             rollback=_rollback_softphone_update,
+            on_committed=_published_softphone_update,
             validate=_validate_softphone_update,
         )
 

@@ -214,7 +214,8 @@ async def test_conference_accepts_alternate_codec_into_existing_mixer_fifo(media
     audio = media_owners.own(make_memory_audio_leg(contract))
     permanent = _owner_state(audio)
     room = conference.ConferenceRoom(media_owners.hass, name="Test", local_ip="127.0.0.1")
-    leg = conference._ConferenceLeg("call", "Door", "sip", media=audio)
+    leg = conference._ConferenceLeg("call", "Door", "sip", media=audio,
+        control=media_owners.registry.get_session("call").control)
     room.legs["call"] = leg
     leg.attachment = audio.connect_pcm(
         leg, lambda frame, _format: room._receive_pcm(leg, frame),
@@ -222,19 +223,19 @@ async def test_conference_accepts_alternate_codec_into_existing_mixer_fifo(media
         on_discontinuity=lambda: room._clear_input(leg),
     )
     fifo = leg.in_fifo
-    room.handle_rtp("call", _packet(), (audio.remote_host, audio.remote_port))
+    audio.stream.receive(_packet(), (audio.remote_host, audio.remote_port))
     assert leg.rx_packets == 1
     assert len(fifo) == 1
     _assert_signal(fifo[0])
     for sequence in (2, 3, 4):
-        room.handle_rtp("call", _packet(sequence=sequence), (audio.remote_host, audio.remote_port))
+        audio.stream.receive(_packet(sequence=sequence), (audio.remote_host, audio.remote_port))
     assert leg.rx_packets == 4
     assert leg.in_fifo is fifo and len(fifo) == 3
     assert leg.dropped_frames == 1
     for frame in fifo:
         _assert_signal(frame)
     previous = tuple(fifo)
-    room.handle_rtp("call", _packet(pt=111, sequence=5), (audio.remote_host, audio.remote_port))
+    audio.stream.receive(_packet(pt=111, sequence=5), (audio.remote_host, audio.remote_port))
     assert leg.rx_packets == 4
     assert audio.counters["drop_payload"] == 1
     assert tuple(fifo) == previous

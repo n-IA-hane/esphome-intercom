@@ -1,6 +1,8 @@
 """Committed media updates for outbound SIP bridge dialogs."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 from .media_signaling import MediaStrategy, media_strategy_is_current
 
@@ -169,7 +171,7 @@ async def compensate_source_media(hass, call_id, prepared, *, owner_guard):
             if (session is not None and owner_guard()
                     and (current() is compensation.previous or current() is compensation.candidate)):
                 registry.request_termination(session_id,
-                    TerminationIntent("video_handoff_restore_failed"), generation=session.generation)
+                    TerminationIntent(TerminalReason.MEDIA_ERROR, detail='video_handoff_restore_failed'), generation=session.generation)
         raise
 
 
@@ -202,7 +204,7 @@ async def prepare_owned_video_generation(registry, session, video, *, left, righ
     def terminate_restore_failure():
         if owns_video():
             registry.request_termination(session.call_id,
-                TerminationIntent("video_converter_restore_failed"), generation=generation)
+                TerminationIntent(TerminalReason.MEDIA_ERROR, detail='video_converter_restore_failed'), generation=generation)
 
     async def apply(operation):
         try:
@@ -294,7 +296,7 @@ async def prepare_retained_video_handoff(hass, session, video, source, destinati
     def terminate_failed_restore():
         if owns_source():
             registry.request_termination(session.call_id,
-                TerminationIntent("video_handoff_restore_failed"), generation=source_generation)
+                TerminationIntent(TerminalReason.MEDIA_ERROR, detail='video_handoff_restore_failed'), generation=source_generation)
 
     if (source_capability is not None or owner_guard is not None) and not owns_source():
         raise error_type("The retained video owner changed before preparation")
@@ -517,11 +519,13 @@ class BridgeMediaUpdateBinder:
             session = registry.get_session(source_call_id)
             if session is None or not session.live or client.dialog is not previous:
                 return None
-            token = session.token
+            token, control = session.token, session.control
             audio = getattr(relay, f"{side}_media")
             owner = registry.get_leg_media(source_call_id, previous.call_id)
 
             def validate_source():
+                if session.control is not control:
+                    raise RuntimeError("The source media owner changed during preparation")
                 if (not session.owns(token) or registry.get_session(source_call_id) is not session
                         or registry.resource_for(source_call_id, "relay") is not relay
                         or registry.get_leg_media(source_call_id, previous.call_id) is not owner
@@ -547,12 +551,10 @@ class BridgeMediaUpdateBinder:
                 return None
 
             def published(actual):
-                if (session.owns(token) and media_strategy_is_current(client, prepare)
+                if (session.owns(token) and session.control is control and media_strategy_is_current(client, prepare)
                         and client.dialog is actual
                         and registry.resource_for(source_call_id, "relay") is relay):
                     session.state_changed()
-                    from .call_projection import publish_bridge_projection
-                    publish_bridge_projection(self.hass, session, event_type="state_changed")
 
             return PreparedDialogMediaUpdate(result.commit, result.rollback,
                 on_committed=published, validate=result.validate,
@@ -573,7 +575,6 @@ class BridgeMediaUpdateBinder:
         self, client, relay, *, source_call_id, source_client, media_callback,
     ) -> Callable[[], None] | None:
         """Relay accepted peer identity through the same call and dialog owners."""
-        from .call_projection import publish_bridge_projection
         from .counterpart_display import connected_display_name
 
         registry = call_registry(self.hass)
@@ -633,9 +634,6 @@ class BridgeMediaUpdateBinder:
             name = connected_display_name(client)
             session.update_metadata(connected_party=connected_party, connected_uri=uri,
                                     connected_display_name=name)
-            publish_bridge_projection(self.hass, session, event_type="state_changed",
-                                      connected_party=connected_party, remote_uri=uri,
-                                      last_sip_event="UPDATE")
             if source_client is None and source_key is None and endpoint is not None:
                 source_key = endpoint.dialog_key(source_call_id)
             if source_dialog is None and source_key is None:

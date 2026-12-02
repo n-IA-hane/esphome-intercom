@@ -5,14 +5,13 @@ from __future__ import annotations
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
-from .call_scope import endpoint_call_ids, pending_routes, take_pending_route
+from .call_scope import live_browser_sessions, pending_routes, take_pending_route
 from .endpoint_lifecycle import call_registry
 from .endpoint_termination import EndpointTerminationHandler
 from .endpoint_session import TerminationInitiator, TerminationIntent
 from .fsm import TerminalReason
 from .route_decisions import set_pending_route_decision
 from .softphone_commands import BrowserCallCommand
-from .browser_phone_data import _ha_softphone_store
 
 
 async def async_terminate_sip_bridge_session(
@@ -21,7 +20,8 @@ async def async_terminate_sip_bridge_session(
     *,
     endpoint_id: str = "",
     session_device_id: str = "",
-    terminal_reason: str = TerminalReason.LOCAL_HANGUP.value,
+    terminal_reason: TerminalReason = TerminalReason.LOCAL_HANGUP,
+    terminal_detail: str = "",
     expected_generation: int | None = None,
 ) -> tuple[bool, str, str, bool, bool]:
     """Terminate one B2BUA bridge through the authoritative session owner."""
@@ -42,7 +42,7 @@ async def async_terminate_sip_bridge_session(
     client_present = bool(dest_call_id and registry.sip_client_for(dest_call_id))
     terminated = await EndpointTerminationHandler(hass).terminate(
         source_call_id,
-        TerminationIntent.bye(terminal_reason),
+        TerminationIntent.bye(terminal_reason, detail=terminal_detail),
     )
     return True, source_call_id, dest_call_id, client_present, terminated
 
@@ -56,6 +56,13 @@ async def async_hangup_browser_call(
     endpoint_id = command.endpoint_id
     call_id = command.call_id
     registry = command.registry
+    if not call_id:
+        sessions = live_browser_sessions(registry, endpoint_id)
+        if len(sessions) > 1:
+            raise ServiceValidationError("Choose one current call for this phone")
+        call_id = sessions[0].call_id if sessions else ""
+    if not call_id:
+        return
 
     from .local_softphone_bridge import LocalBridgeError
     from .local_softphone_runtime import local_softphone_bridge
@@ -76,7 +83,7 @@ async def async_hangup_browser_call(
                 and session.endpoint_claims.get(endpoint_id) == "source"):
             await EndpointTerminationHandler(hass).terminate(
                 call_id,
-                TerminationIntent(TerminalReason.LOCAL_HANGUP.value,
+                TerminationIntent(TerminalReason.LOCAL_HANGUP,
                                   initiator=TerminationInitiator.LOCAL_USER),
             )
             return
@@ -96,34 +103,8 @@ async def async_hangup_browser_call(
             )
             return
 
-    clients = dict(registry.sip_client_items())
     pending = dict(registry.artifact_items("pending_invite"))
-    media_sessions = dict(registry.resource_items("softphone_media"))
-    softphone_store = _ha_softphone_store(hass, endpoint_id)
-    endpoint_bridge_calls = endpoint_call_ids(
-        registry,
-        dict(registry.bridge_link_items()),
-        endpoint_id,
-    )
-    endpoint_clients = endpoint_call_ids(registry, clients, endpoint_id)
-    endpoint_pending = endpoint_call_ids(registry, pending, endpoint_id)
-    endpoint_media = endpoint_call_ids(registry, media_sessions, endpoint_id)
-    if not call_id and len(endpoint_bridge_calls) == 1:
-        call_id = endpoint_bridge_calls[0]
-    if not call_id and len(endpoint_clients) == 1:
-        call_id = endpoint_clients[0]
-    if not call_id and len(endpoint_pending) == 1:
-        call_id = endpoint_pending[0]
-    if not call_id and len(endpoint_media) == 1:
-        call_id = endpoint_media[0]
-    if not call_id:
-        call_id = str(softphone_store.get("call_id") or "").strip()
-
-    pending_ids = (
-        [call_id]
-        if call_id and call_id in pending
-        else ([] if call_id else endpoint_pending)
-    )
+    pending_ids = [call_id] if call_id in pending else []
     terminated_ids: set[str] = set()
     terminator = EndpointTerminationHandler(hass)
     for pending_call_id in pending_ids:
@@ -134,10 +115,10 @@ async def async_hangup_browser_call(
         await terminator.terminate(
             pending_call_id,
             (
-                TerminationIntent.bye(TerminalReason.LOCAL_HANGUP.value)
+                TerminationIntent.bye(TerminalReason.LOCAL_HANGUP)
                 if preanswered_item is not None
                 else TerminationIntent.final_response(
-                    TerminalReason.LOCAL_HANGUP.value,
+                    TerminalReason.LOCAL_HANGUP,
                     487,
                     TerminationInitiator.LOCAL_USER,
                 )
@@ -149,7 +130,7 @@ async def async_hangup_browser_call(
         await terminator.terminate(
             call_id,
             TerminationIntent(
-                TerminalReason.LOCAL_HANGUP.value,
+                TerminalReason.LOCAL_HANGUP,
                 initiator=TerminationInitiator.LOCAL_USER,
             ),
         )

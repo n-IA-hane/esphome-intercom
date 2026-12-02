@@ -1,5 +1,8 @@
 """Configured HA clients remain declared without cards or media connections."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -333,7 +336,7 @@ async def test_ended_native_call_cannot_survive_as_active_public_account_cache(h
     phones.endpoints.update("kitchen", kind=EndpointKind.SIP_ACCOUNT, username="kitchen")
     session = phones.calls.upsert("ended-native", state="in_call", owner="bridge", caller="Office", callee="Kitchen")
     phones.calls.claim_endpoint(session.call_id, "kitchen", role="destination")
-    await phones.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+    await phones.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(phones.calls.terminate_call_wait, "remote_hangup"))
     cache = websocket_api._ha_softphone_store(hass, "kitchen")
     cache.update(call_id=session.call_id, state="in_call", sip_state="in_call")
     snapshot = websocket_api._ha_softphone_state(hass, "kitchen")
@@ -370,7 +373,7 @@ async def test_native_caller_idle_stream_carries_ended_generation_without_cache_
         await hass.async_block_till_done()
         assert connection.events[-1]["state"] == "in_call"
         assert connection.events[-1]["call_id"] == session.call_id
-        await phones.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+        await phones.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(phones.calls.terminate_call_wait, "remote_hangup"))
         await hass.async_block_till_done()
         assert connection.events[-1]["state"] == "idle"
         assert connection.events[-1]["call_id"] == session.call_id

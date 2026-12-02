@@ -14,7 +14,7 @@ from .automation_routing import deadline_is_current
 from .call_registry import TERMINAL_STATES
 from .endpoint_lifecycle import call_registry
 from .service_errors import service_error as _service_error
-from .call_events import fire_call_event as _fire_call_event
+from .call_events import fire_call_occurrence
 
 
 class CallDeadline:
@@ -153,19 +153,14 @@ async def async_set_call_deadline(hass: HomeAssistant, data: dict) -> None:
             armed_sequence=armed_sequence,
         ):
             return
-        _fire_call_event(
-            hass,
-            {
-                "event_type": f"{phase}_timeout_requested",
-                "state": current.state,
-                "scope": "automation_deadline",
-                "call_id": call_id,
+        fire_call_occurrence(
+            hass, f"{phase}_timeout_requested", scope="automation_deadline", call_id=call_id,
+            details={
                 "phase": phase,
                 "timeout": timeout,
                 "armed_state": armed_state,
                 "armed_sequence": armed_sequence,
             },
-            "sip",
         )
 
     if session is None or not session.live:

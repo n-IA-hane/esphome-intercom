@@ -1,5 +1,8 @@
 """A native authenticated Chromium document adopts C2 into retained C1."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from array import array
 import json
@@ -181,7 +184,7 @@ async def test_real_card_adopts_original_call_after_replaces_with_duplex_media(
             task.cancel()
         await asyncio.gather(*pumps, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         for peer in (original_peer, consultation_peer, replacement_peer):
             await peer.close()
         for task in observers:

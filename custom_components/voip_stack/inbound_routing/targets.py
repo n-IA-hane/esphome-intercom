@@ -113,7 +113,11 @@ def resolve_phone_target(
         target_endpoint = endpoint_registry.get(forward_target)
         if target_endpoint is not None:
             forward_target = target_endpoint.username
-        decision = route_resolver(forward_target, roster_entries)
+        from dataclasses import replace
+        from ..routing_selection import DestinationSelection
+
+        decision = replace(route_resolver(forward_target, roster_entries),
+                           selection=DestinationSelection.configured(forward_target))
         trace_call(
             _LOGGER, call_id,
             "Phone %s redirects to %s: %s policy, route=%s",
@@ -133,50 +137,9 @@ def validate_target_endpoint(
     invite: SipInvite,
     endpoint: PhoneEndpoint | None,
 ) -> SipInviteResult | None:
-    """Reject DND, busy, disabled and offline physical endpoints."""
-
-    if endpoint is None:
-        return None
-    if endpoint.dnd:
-        trace_call(_LOGGER, invite.call_id, "Phone %s rejects the call: do not disturb enabled", endpoint.name)
-        return SipInviteResult(
-            486,
-            "Busy Here",
-            to_tag="",
-            decline_reason="dnd",
-        )
-    if endpoint.active_call_id and endpoint.active_call_id != invite.call_id:
-        trace_call(_LOGGER, invite.call_id, "Phone %s rejects the call: already busy", endpoint.name)
-        return SipInviteResult(
-            486,
-            "Busy Here",
-            to_tag="",
-            decline_reason=TerminalReason.BUSY.value,
-        )
-    if endpoint.availability is EndpointAvailability.UNAVAILABLE:
-        trace_call(_LOGGER, invite.call_id, "Phone %s rejects the call: disabled or unavailable", endpoint.name)
-        return SipInviteResult(
-            480,
-            "Temporarily Unavailable",
-            to_tag="",
-            decline_reason=RouteReason.TARGET_DISABLED.value,
-        )
-    if (
-        endpoint.availability is EndpointAvailability.OFFLINE
-        and not endpoint.kind.is_softphone
-    ):
-        trace_call(_LOGGER, invite.call_id, "Phone %s rejects the call: offline with no registered contact", endpoint.name)
-        # Registrar devices persist while offline, but a missing Contact
-        # cannot receive a standards-based SIP dialog.
-        return SipInviteResult(
-            480,
-            "Temporarily Unavailable",
-            to_tag="",
-            decline_reason=RouteReason.TARGET_UNREACHABLE.value,
-        )
-    # A browser card is a media attachment, not the logical phone. An offline
-    # browser remains ringable for automations and missed-call handling.
-    return None
+    """Ask the selected transport to admit this phone's incoming offer."""
+    from ..endpoint_admission import inbound_phone_rejection
+    return inbound_phone_rejection(endpoint, invite.call_id)
 
 
 def reject_route_decision(

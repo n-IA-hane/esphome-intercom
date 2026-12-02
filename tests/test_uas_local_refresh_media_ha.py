@@ -105,7 +105,7 @@ async def test_uas_refresh_and_compensation_apply_actual_contract_without_rebind
         lab.calls.observe_leg(call_id, call_id, role="caller", state="in_call", sip_call_id=call_id)
         source = await acquire_incoming_endpoint(lab.hass, call_id, invite)
         async def completed(reason):
-            lab.calls.request_termination(call_id, TerminationIntent(reason))
+            lab.calls.request_termination(call_id, TerminationIntent.from_external(reason))
         media = await connect_source_application(source, completed)
         lab.calls.attach_relay(call_id, media)
         state.media, state.source = media, source
@@ -113,7 +113,7 @@ async def test_uas_refresh_and_compensation_apply_actual_contract_without_rebind
             media_contract=invite)
 
     async def on_terminated(identity, reason):
-        await lab.calls.request_termination(identity, TerminationIntent(reason))
+        await lab.calls.request_termination(identity, TerminationIntent.from_external(reason))
 
     async def prepare(previous, candidate, method):
         session = lab.calls.get_session(call_id)

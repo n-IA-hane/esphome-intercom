@@ -1,5 +1,8 @@
 """Real Replaces handoff retains one route observer for its retained SIP leg."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
@@ -16,7 +19,7 @@ pytestmark = pytest.mark.ha
 
 @pytest.fixture
 async def replacement_route(lab, monkeypatch):
-    from custom_components.voip_stack import call_projection, call_transfer, device_resolver, esphome_actions
+    from custom_components.voip_stack import call_projection, device_resolver, esphome_actions
     from custom_components.voip_stack.core import sdp
 
     hass, calls = lab.hass, lab.calls
@@ -45,7 +48,8 @@ async def replacement_route(lab, monkeypatch):
         old = calls.get_session(source_peer.dialog_ids.call_id)
         assert old is not None and old.live and old.answer_committed
         replaces, previous = reference(lab, old)
-        server, _uri = call_transfer._inbound_server(lab.runtime, old.call_id)
+        from custom_components.voip_stack.sip_leg_control import inbound_server
+        server, _uri = inbound_server(lab.runtime, old.call_id)
         assert server.invite_for_call(old.call_id) is previous
         inbound_key = server.dialog_key(old.call_id)
         assert inbound_key is not None
@@ -102,7 +106,7 @@ async def replacement_route(lab, monkeypatch):
             sequence=0, hass=hass)
     finally:
         for session in tuple(calls.sessions.values()):
-            await calls.terminate_call_wait(session.call_id, reason="test_done")
+            await calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(calls.terminate_call_wait, "test_done"))
         await source_peer.close()
         if observer is not None:
             if not observer.done():
@@ -191,7 +195,7 @@ async def test_replaces_rebinds_exact_successor_and_retained_wire_call_id(hass, 
         assert relay.on_media_route_changed is callback
     lab.sink.assert_not_awaited()
     assert lab.client.dialog_ids.call_id == lab.retained_wire_id
-    await successor.terminate(TerminationIntent("test_done"))
+    await successor.terminate(TerminationIntent.from_external("test_done"))
     assert successor.terminated.is_set()
     assert relay.on_media_route_changed is None
     callback("ha_transcoding")
@@ -285,7 +289,7 @@ async def test_replaces_suppresses_queued_old_route_and_stale_generation(hass, r
         assert lab.client.dialog_ids.call_id == lab.retained_wire_id
         stale_callback = successor_relay.on_media_route_changed
         old_generation = successor.generation
-        await successor.terminate(TerminationIntent("test_done"))
+        await successor.terminate(TerminationIntent.from_external("test_done"))
         assert successor.terminated.is_set() and lab.calls.get_session(successor.call_id) is None
         reused = lab.calls.upsert(successor.call_id, state="in_call", owner="bridge",
             source_endpoint_id="local-origin", dest_endpoint_id="bedroom1")
@@ -303,7 +307,7 @@ async def test_replaces_suppresses_queued_old_route_and_stale_generation(hass, r
         assert fresh.on_media_route_changed is current_callback
         assert lab.sink.await_count == before
         assert reused.metadata["committed_media_route"] == fresh.media_route
-        await reused.terminate(TerminationIntent("test_done"))
+        await reused.terminate(TerminationIntent.from_external("test_done"))
         assert fresh.on_media_route_changed is None
         await close_relay(fresh)
         assert not lab.calls.sessions and not lab.calls.endpoint_claims_snapshot()

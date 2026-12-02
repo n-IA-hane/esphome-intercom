@@ -1,6 +1,8 @@
 """Transactional ownership boundary for final inbound SIP answers."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from collections.abc import Callable
@@ -61,6 +63,11 @@ class AnswerCommitResult:
     committed: bool
     response_sent: bool
     reason: str = ""
+
+    @property
+    def terminal_reason(self) -> TerminalReason:
+        return (TerminalReason.TRANSFER_FAILED if self.reason == "resource_transfer_failed"
+                else TerminalReason.PROTOCOL_ERROR)
 
 
 class AnswerTransaction:
@@ -206,7 +213,7 @@ class AnswerTransaction:
                 self.session.release_resource(resource.name, value=resource.value)
             self._prepared.extend(prepared)
             await self.rollback("resource_transfer_failed")
-            await self.session.terminate(TerminationIntent("resource_transfer_failed"))
+            await self.session.terminate(TerminationIntent(TerminalReason.TRANSFER_FAILED, detail='resource_transfer_failed'))
             return AnswerCommitResult(False, False, "resource_transfer_failed")
         self._finished = True
         if response_already_sent:
@@ -224,7 +231,7 @@ class AnswerTransaction:
         if response_sent:
             return AnswerCommitResult(True, True)
 
-        await self.session.terminate(TerminationIntent("final_response_failed"))
+        await self.session.terminate(TerminationIntent(TerminalReason.PROTOCOL_ERROR, detail='final_response_failed'))
         return AnswerCommitResult(False, False, "final_response_failed")
 
 

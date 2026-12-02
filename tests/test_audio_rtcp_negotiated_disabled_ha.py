@@ -1,4 +1,7 @@
 """Negotiated RFC 3556 silence preserves audio and the existing socket owner."""
+
+from tests.terminal_test_inputs import legacy_intent_for
+
 import asyncio
 from contextlib import suppress
 import socket
@@ -128,7 +131,7 @@ async def test_negotiated_disabled_initially_keeps_pcm_and_no_control_packets(la
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(lab.hass.loop.sock_recvfrom(control, 4096), .05)
         if owner_kind == "local":
-            await lab.calls.terminate_call_wait(contract.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(contract.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         else:
             await close_relay(media)
         reservation.release()

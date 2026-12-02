@@ -586,7 +586,7 @@ async def test_registered_sip_caller_receives_default_trunk_early_media(trunks, 
             with pytest.raises(TimeoutError):
                 await asyncio.wait_for(lab.hass.loop.sock_recv(audio, 2048), .1)
     finally:
-        barrier = lab.calls.request_termination(ids.call_id, TerminationIntent("test_done"))
+        barrier = lab.calls.request_termination(ids.call_id, TerminationIntent.from_external("test_done"))
         if barrier is not None:
             await barrier
         for task in media_tasks:
@@ -1133,7 +1133,7 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
             assert after.ssrc == packet.ssrc and after.sequence == rtp.next_sequence(packet.sequence)
             assert any(request.method == "ACK" for request in provider.requests)
     finally:
-        barrier = lab.calls.request_termination(ids.call_id, TerminationIntent("test_done"))
+        barrier = lab.calls.request_termination(ids.call_id, TerminationIntent.from_external("test_done"))
         if barrier is not None:
             await barrier
         if browser_task is not None:

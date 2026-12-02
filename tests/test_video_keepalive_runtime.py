@@ -24,7 +24,7 @@ async def test_reoffer_wakes_video_nat_refresh_without_waiting_for_period(monkey
     monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
     monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a: (ended, lambda: None))
+    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None))
     monkeypatch.setattr(view, "_SYMMETRIC_RTP_KEEPALIVE_ATTEMPTS", 2)
     monkeypatch.setattr(view, "_SYMMETRIC_RTP_KEEPALIVE_INTERVAL", .01)
     monkeypatch.setattr(view, "_SYMMETRIC_RTP_REFRESH_INTERVAL", 10)
@@ -113,7 +113,7 @@ async def test_parameter_only_h264_packets_are_cached_without_becoming_browser_f
     monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
     monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a: (ended, lambda: None))
+    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None))
 
     class WebSocket:
         def __init__(self):

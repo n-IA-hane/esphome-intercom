@@ -1114,6 +1114,12 @@ stateless occurrences for every HA-owned call:
 - `calling_timeout_requested`, `ringing_timeout_requested`
 - `dtmf`
 - `ended`, `missed`, `failed`, `state_changed`
+- `application_occurrence`
+
+Conference room and membership events use `application_occurrence`, with the
+specific name such as `conference_participant_joined` in `type`. A member event
+includes its committed call state; a room event without a Call-ID does not.
+These events do not produce another answered or ended call occurrence.
 
 Existing `event.received` automations remain supported. For new rules, use the
 native VoIP triggers shown at the beginning of this guide.

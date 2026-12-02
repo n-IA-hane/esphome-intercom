@@ -1,5 +1,8 @@
 """Native group flows preserve ordered canonical membership and HA ownership."""
 
+from custom_components.voip_stack.fsm import TerminalReason
+
+
 import pytest
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.helpers import device_registry as dr
@@ -235,7 +238,7 @@ async def test_native_application_entities_follow_existing_owners_without_pollin
         session = lab.runtime.sip.upsert("native-active-counter", state="ringing", owner="router")
         await lab.hass.async_block_till_done()
         assert pbx_counts["active_calls"].native_value == 1
-        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, TerminationIntent.bye("local_hangup"))
+        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, TerminationIntent.bye(TerminalReason.LOCAL_HANGUP))
         await lab.hass.async_block_till_done()
         assert pbx_counts["active_calls"].native_value == 0
         lab.registrar.enabled = True

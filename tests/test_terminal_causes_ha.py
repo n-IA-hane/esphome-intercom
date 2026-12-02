@@ -4,7 +4,6 @@ import asyncio
 
 import pytest
 
-from custom_components.voip_stack.call_projection import stage_phone_termination_projection
 from custom_components.voip_stack.const import CALL_EVENT
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.endpoint_session import TerminationIntent
@@ -88,15 +87,17 @@ async def test_remote_final_response_keeps_original_wire_result(browser_lab, mon
     ("video_handoff_restore_failed", "media_error", "video_handoff_restore_failed"),
     ("unexpected worker diagnostic", "protocol_error", "unexpected worker diagnostic"),
 ])
-async def test_authoritative_cause_overrides_staged_detail_and_releases_candidate(browser_lab, raw, reason, detail):
+async def test_authoritative_cause_ignores_stale_phone_view_and_releases_candidate(browser_lab, raw, reason, detail):
     lab = browser_lab
     lab.phones[0].auto_answer = False
     events, remove = observe(lab)
     try:
         session = await originate(lab)
-        stage_phone_termination_projection(session, "browser", reason="stale feature diagnostic",
-                                           terminal_reason="stale feature diagnostic")
-        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, TerminationIntent(raw))
+        # Features can no longer stage a competing terminal payload. A stale
+        # delivered view must likewise never replace the owner's final cause.
+        lab.runtime.softphones["browser"].update(reason="stale feature diagnostic",
+            terminal_reason="stale feature diagnostic", terminal_detail="stale feature diagnostic")
+        await EndpointTerminationHandler(lab.hass).terminate(session.call_id, TerminationIntent.from_external(raw))
         await finished(lab, session, events, reason, detail=detail)
         assert any(request.method == "CANCEL" for request in lab.phones[0].requests)
     finally:

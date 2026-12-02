@@ -164,7 +164,7 @@ async def test_local_paging_group_does_not_offer_the_call_back_to_its_browser_ca
     finally:
         remove()
         for session in tuple(lab.calls.sessions.values()):
-            barrier = lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
             if barrier is not None:
                 await barrier
         await manager.close()
@@ -231,7 +231,7 @@ async def test_paging_audio_readiness_close_uses_its_call_owner(browser_lab, mon
                 await real_stop(reason)
 
             monkeypatch.setattr(application.media, "stop", paused_stop)
-            barrier = lab.calls.request_termination(owner.call_id, TerminationIntent("test_hangup"))
+            barrier = lab.calls.request_termination(owner.call_id, TerminationIntent.from_external("test_hangup"))
             await asyncio.wait_for(stopping.wait(), 2)
             await asyncio.wait_for(worker_finalizing.wait(), 2)
             assert owner.termination_started.is_set() and not owner.live
@@ -248,7 +248,7 @@ async def test_paging_audio_readiness_close_uses_its_call_owner(browser_lab, mon
     finally:
         release_stop.set()
         if owner.live:
-            barrier = lab.calls.request_termination(owner.call_id, TerminationIntent("test_done"))
+            barrier = lab.calls.request_termination(owner.call_id, TerminationIntent.from_external("test_done"))
         if barrier is not None:
             await barrier
         browser.force_close()
@@ -276,7 +276,7 @@ async def test_paging_audio_unexpected_write_error_survives_terminal_decision(br
         await asyncio.wait_for(originate, 2)
         # This is the real synchronous terminal decision; resource cleanup has
         # not started yet, so the actual output task still observes the write.
-        assert owner.claim_termination(TerminationIntent("test_hangup"))
+        assert owner.claim_termination(TerminationIntent.from_external("test_hangup"))
         assert owner.termination_started.is_set() and not application.media.closed.is_set()
 
         async def frame():
@@ -288,7 +288,7 @@ async def test_paging_audio_unexpected_write_error_survives_terminal_decision(br
         assert application.media.counters["tx_error"] == 1
         assert browser.closed
     finally:
-        await lab.calls.request_termination(owner.call_id, TerminationIntent("test_hangup"))
+        await lab.calls.request_termination(owner.call_id, TerminationIntent.from_external("test_hangup"))
         browser.force_close()
         await asyncio.gather(originate, worker, return_exceptions=True)
         assert_call_resources_released(lab)

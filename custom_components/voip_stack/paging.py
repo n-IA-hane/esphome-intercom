@@ -1,6 +1,8 @@
 """Paging through shared account offers and native finite audio replay."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from collections import OrderedDict
@@ -156,7 +158,7 @@ class PagingJob:
         registry = call_registry(self.manager.hass)
         session = registry.get_session(token["call_id"], generation=token["generation"])
         if session is not None:
-            await registry.terminate_call_wait(session.call_id, intent=TerminationIntent("paging_complete", public_state="idle"))
+            await registry.terminate_call_wait(session.call_id, intent=TerminationIntent(TerminalReason.COMPLETED, public_state="idle", detail='paging_complete'))
 
     async def _admit(self, endpoint):
         """Offer one canonical account through the common call admission path."""
@@ -199,6 +201,7 @@ class PagingJob:
                 outgoing=True, controller=self.call.context.id)
             registry.own_resource(call_id, f"automation:{call_id}", application, application.close,
                 stage=CleanupStage.MEDIA, generation=child.generation)
+            child.control.bind_application(application)
             resolver = EndpointRouteResolver(hass, self.preparation.local_ip,
                 int(runtime.transport_config["sip_port"]))
             dialer = EndpointDialer(hass, self.preparation.local_ip, runtime.transport_config,
@@ -236,7 +239,8 @@ class PagingJob:
                     lambda _reason, ports=attempt.ports: ports.release(),
                     stage=CleanupStage.RESERVATION, generation=child.generation)
                 registry.add_leg(call_id, wire_id, role="callee", state="calling")
-                registry.attach_sip_client(call_id, wire_id, attempt.client, role="callee", state="calling")
+                registry.attach_sip_client(call_id, wire_id, attempt.client, role="callee", state="calling",
+                    endpoint_id=attempt.endpoint_id, selection=attempt.selection)
                 self.clients[identity][attempt.candidate_id] = {"id": attempt.candidate_id,
                     "transport": "sip", "status": "pending"}
 
@@ -347,7 +351,7 @@ class PagingJob:
         finally:
             if not any(key[0] == identity for key in self.outputs):
                 if child is not None:
-                    await registry.terminate_call_wait(child.call_id, reason="paging_no_ready_output")
+                    await registry.terminate_call_wait(child.call_id, reason=TerminalReason.UNAVAILABLE, detail='paging_no_ready_output')
                 await asyncio.gather(*(async_close_outbound_leg(attempt, bye_or_cancel=True)
                     for attempt in candidates.attempts))
                 self.calls.pop(identity, None)
@@ -654,9 +658,9 @@ class PagingJob:
                 if self.session.live:
                     self.terminating_parent = True
                     if self.live_application is not None and not self.live_application.answered:
-                        await registry.request_termination(self.session.call_id, TerminationIntent.final_response("paging_ended", 480))
+                        await registry.request_termination(self.session.call_id, TerminationIntent.final_response(TerminalReason.UNAVAILABLE, 480, detail='paging_ended'))
                     else:
-                        await registry.terminate_call_wait(self.session.call_id, intent=TerminationIntent("paging_complete", public_state="idle"))
+                        await registry.terminate_call_wait(self.session.call_id, intent=TerminationIntent(TerminalReason.COMPLETED, public_state="idle", detail='paging_complete'))
             await async_wait_for_cleanup(asyncio.create_task(cleanup(), name=f"voip-page-cleanup-{self.identity}"))
             self._finish_results()
             self.manager.finished(self)
@@ -764,6 +768,12 @@ async def async_stop_announcement(call):
 class PagingCall(LocalCallApplication):
     owner = "paging"
     job: PagingJob | None = None
+
+    async def reenter_route(self, decision, invite, local_ip):
+        from .router import RouteAction
+        if decision.action is RouteAction.PAGING:
+            raise RuntimeError("A call cannot re-enter the same paging application")
+        return None
 
     async def close(self, reason):
         if self.job is not None:

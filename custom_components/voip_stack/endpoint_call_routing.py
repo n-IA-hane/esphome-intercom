@@ -109,7 +109,7 @@ class EndpointCallRouting:
         except (OSError, RuntimeError):
             await EndpointTerminationHandler(hass).terminate_reason(
                 initial.call_id,
-                TerminalReason.TRANSPORT_UNREACHABLE.value,
+                TerminalReason.TRANSPORT_UNREACHABLE,
                 TerminationInitiator.MEDIA,
             )
             return None
@@ -128,7 +128,7 @@ class EndpointCallRouting:
         except sip_sdp.SdpError:
             await EndpointTerminationHandler(hass).terminate_reason(
                 initial.call_id,
-                TerminalReason.MEDIA_INCOMPATIBLE.value,
+                TerminalReason.MEDIA_INCOMPATIBLE,
                 TerminationInitiator.MEDIA,
             )
             return None
@@ -138,7 +138,7 @@ class EndpointCallRouting:
                 return
             await EndpointTerminationHandler(hass).terminate_reason(
                 initial.call_id,
-                TerminalReason.MEDIA_INCOMPATIBLE.value,
+                TerminalReason.MEDIA_INCOMPATIBLE,
                 TerminationInitiator.MEDIA,
             )
 
@@ -215,7 +215,6 @@ class EndpointCallRouting:
 
         def published(actual):
             from .core.sip_dialog import notify_media_commit
-            from .call_projection import publish_bridge_projection
 
             notify_media_commit(prior_notification, actual)
             manager = sip_endpoint_manager(hass)
@@ -227,7 +226,6 @@ class EndpointCallRouting:
                 and manager.invite_for_call(actual.call_id) is actual
             ):
                 session.state_changed()
-                publish_bridge_projection(hass, session, event_type="state_changed")
 
         return replace(result, on_committed=published, _is_obsolete=obsolete)
 

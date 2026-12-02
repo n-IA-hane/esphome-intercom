@@ -76,33 +76,37 @@ class _EntityPermissions:
 
 
 class _Registry:
-    """Spy for the session lookup and sticky controller storage contract."""
+    """Real registry with a spy only around accepted controller bindings."""
 
     def __init__(self, controller_user_id=""):
-        self.session = types.SimpleNamespace(metadata={"controller_user_id": controller_user_id})
-        self.sessions = {"call-1": self.session}
+        from .voip_phase1_support import _load_intercom_module
+        self.owner = _load_intercom_module("pbx_runtime").SipEndpointRuntime(allow_dark_sessions=True)
+        self.endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
+        self.phone_type = _load_intercom_module("phone_endpoint").PhoneEndpoint
+        self.owner.bind_endpoint_registry(self.endpoints)
+        self.session = self.owner.upsert("call-1", state="in_call", owner="ha_softphone",
+            controller_user_id=controller_user_id)
         self.bound = []
+        self.admit("kitchen")
 
-    def resolve_session_id(self, call_id):
-        return call_id
+    def __getattr__(self, name):
+        return getattr(self.owner, name)
+
+    def admit(self, endpoint_id):
+        self.endpoints.register(self.phone_type(endpoint_id=endpoint_id, name=endpoint_id, kind="browser"))
+        self.owner.claim_endpoint("call-1", endpoint_id, role="source")
+        self.owner.observe_leg("call-1", f"browser:{endpoint_id}", role="ha_softphone",
+            state="in_call", endpoint_id=endpoint_id)
 
     def bind_controller(self, call_id, *, user_id, endpoint_id=""):
-        metadata = self.sessions[call_id].metadata
-        if endpoint_id:
-            controllers = metadata.setdefault("controller_user_ids", {})
-            if controllers.get(endpoint_id) not in {None, "", user_id}:
-                raise ValueError("Controller is already bound")
-            controllers[endpoint_id] = user_id
-        else:
-            if metadata.get("controller_user_id") not in {None, "", user_id}:
-                raise ValueError("Controller is already bound")
-            metadata["controller_user_id"] = user_id
+        self.owner.bind_controller(call_id, user_id=user_id, endpoint_id=endpoint_id)
         self.bound.append(f"{endpoint_id}:{user_id}" if endpoint_id else user_id)
 
 
 class _ScopedRegistry(_Registry):
     def __init__(self, controllers):
         super().__init__()
+        self.admit("office")
         self.session.metadata.update(local_bridge=True, controller_user_ids=dict(controllers))
 
 

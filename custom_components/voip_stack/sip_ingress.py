@@ -38,10 +38,13 @@ def owned_local_call_source(
         return None
     identity = str(session.metadata.get("source_endpoint_id") or "")
     leg = calls.client_leg_for(client, call_id=session.call_id)
+    browser = session.browser_participant(identity)
     source = endpoints.get(identity) if identity else None
     if (source is not None and source.supports_ha_client and source.active_call_id == session.call_id
             and session.endpoint_claims.get(identity) == "source"
-            and leg is not None and leg.dialog is client and leg.role == "ha_softphone"
+            and browser is not None
+            and browser.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
+            and leg is not None and leg.dialog is client
             and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
             and calls.get_session(session.call_id, generation=session.generation) is session
             and client.matches_local_invite_source(

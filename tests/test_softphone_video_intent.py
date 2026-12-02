@@ -14,6 +14,51 @@ pytestmark = pytest.mark.ha
 FORMAT_KEYS = ("video_format", "video_send_format", "video_receive_format")
 
 
+@pytest.mark.parametrize("outgoing", [True, False])
+async def test_projector_keeps_accepted_video_when_audio_has_its_own_contract(
+        hass, socket_enabled, monkeypatch, outgoing):
+    from custom_components.voip_stack.local_call_media import LocalAudioContract
+    from custom_components.voip_stack.browser_media_descriptor import record_browser_media_observation
+
+    async with camera_context(hass, monkeypatch, outgoing=outgoing) as lab:
+        contract = lab.current
+        owner = lab.registry.get_leg_media(lab.call_id, lab.call_id)
+        # Audio's accepted contract does not carry video fields. This is the
+        # same normalization used by the browser's remote re-offer owner.
+        update = owner.audio.prepare_media_update(LocalAudioContract.from_negotiated(contract))
+        update.commit(notify=False)
+        update.finish()
+        assert record_browser_media_observation(lab.registry, lab.session, "phone",
+            method="INVITE", video_requested=True, accepted=True)
+        await hass.async_block_till_done(wait_background_tasks=False)
+        assert lab.store["selected_tx_rtp_format"] == owner.audio.contract.send_format.wire_token()
+        assert lab.store["selected_rx_rtp_format"] == owner.audio.contract.recv_format.wire_token()
+        assert lab.store["video_negotiated"]
+        assert lab.store["video_format"] == contract.video_format.wire_token()
+        assert lab.store["video_send_format"] == contract.send_video_format.wire_token()
+        assert lab.store["video_receive_format"] == contract.recv_video_format.wire_token()
+
+
+async def test_remote_video_withdrawal_clears_formats_in_store_and_public_event(hass, socket_enabled, monkeypatch):
+    async with camera_context(hass, monkeypatch) as lab:
+        snapshot = owner_snapshot(lab)
+        assert all(lab.store[key] for key in FORMAT_KEYS)
+        response = await lab.peer.offer(lab, video=False)
+        assert response.status_code == 200 and lab.current.video_format is None
+        await hass.async_block_till_done(wait_background_tasks=False)
+        assert {key: lab.store[key] for key in FORMAT_KEYS} == dict.fromkeys(FORMAT_KEYS, "")
+        assert not lab.store["video_negotiated"] and not lab.store["video_active"]
+        events = [call.args[0] for call in lab.events.call_args_list]
+        assert {key: events[-1][key] for key in FORMAT_KEYS} == dict.fromkeys(FORMAT_KEYS, "")
+        phone_events = [event for event in events if event["scope"] == "session"]
+        assert phone_events
+        assert {key: phone_events[-1][key] for key in FORMAT_KEYS} == dict.fromkeys(FORMAT_KEYS, "")
+        assert lab.session.live and lab.store["state"] == "in_call"
+        assert lab.store["media_renegotiations"] == 1
+        assert_owner(lab, snapshot)
+        await lab.duplex_audio()
+
+
 def owner_snapshot(lab):
     owner = lab.registry.get_leg_media(lab.call_id, lab.call_id)
     streams = tuple(stream for stream in (owner.audio.stream, owner.video) if stream is not None)
@@ -241,35 +286,45 @@ async def test_uncommitted_camera_intent_preserves_format_metadata(hass, socket_
 
 @pytest.mark.parametrize("outgoing", [False, True])
 @pytest.mark.parametrize("accepted", [False, True])
-@pytest.mark.parametrize("stale", ["generation", "replacement_call", "hangup"])
+@pytest.mark.parametrize("stale", ["generation", "replacement_call", "participant_departure"])
 async def test_late_camera_intent_never_publishes_to_stale_call(hass, socket_enabled, monkeypatch, outgoing, accepted, stale):
+    from custom_components.voip_stack.local_call_media import ApplicationCallSource
+
     async with camera_context(hass, monkeypatch, outgoing=outgoing) as lab:
         assert await lab.choose(False)
         snapshot = owner_snapshot(lab)
-        expected = dict(video_format="replacement", video_send_format="replacement-send",
-                        video_receive_format="replacement-receive")
-        lab.store.update(expected)
-        lab.events.reset_mock()
-        generation, state, call_id = lab.session.generation, lab.store["state"], lab.store["call_id"]
+        generation = lab.session.generation
         task = await pending_choice(lab, True,
             answer={"video_framerate": 5} if accepted else {"status": 488})
         try:
             if stale == "generation":
                 lab.session.generation += 1
             elif stale == "replacement_call":
-                lab.store["call_id"] = "replacement-call"
+                contract = lab.current
+                replacement = ApplicationCallSource("replacement-call", "127.0.0.1", 42000,
+                    contract.send_format, contract.recv_format)
+                with lab.registry.state_operation():
+                    lab.registry.upsert("replacement-call", owner="ha_softphone", state="in_call",
+                        endpoint_id="phone", source_endpoint_id="phone")
+                    lab.registry.transfer_endpoint_claim(lab.call_id, "replacement-call", "phone")
+                    lab.registry.observe_leg("replacement-call", "browser:phone", role="ha_softphone",
+                        endpoint_id="phone", state="in_call")
+                    lab.registry.attach_media("replacement-call", {"endpoint_id": "phone", "invite": replacement})
             else:
-                lab.store["state"] = "idle"
+                assert lab.registry.release_endpoint_claim(lab.call_id, "phone")
+            await hass.async_block_till_done(wait_background_tasks=False)
+            expected = {key: lab.store.get(key) for key in (*FORMAT_KEYS, "call_id", "state")}
+            lab.events.reset_mock()
             lab.peer.release()
             assert not await asyncio.wait_for(task, 3)
-            assert {key: lab.store[key] for key in FORMAT_KEYS} == expected
+            await hass.async_block_till_done(wait_background_tasks=False)
+            assert {key: lab.store.get(key) for key in expected} == expected
             assert_owner(lab, snapshot)
             assert not lab.video.camera_send_enabled
             assert not any(message.method == "BYE" for message in lab.peer.messages)
             lab.events.assert_not_called()
         finally:
             lab.session.generation = generation
-            lab.store.update(state=state, call_id=call_id)
             lab.peer.release()
             await asyncio.gather(task, return_exceptions=True)
 

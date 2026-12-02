@@ -1,5 +1,8 @@
 """Call tools bind HA context, relay identity and generation without model IDs."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 from types import SimpleNamespace
 import asyncio
 
@@ -32,7 +35,7 @@ async def test_only_this_live_call_context_receives_current_call_tools(lab):
     assert (await status.async_call(lab.hass, ToolInput(status.name, {}), other_context))["error"] == "call_context_expired"
     stranger = LLMContext(platform="conversation", context=Context(), language="en", assistant="conversation", device_id=None)
     assert async_get_tools(lab.hass, stranger, LLM_API_ASSIST) is None
-    await lab.calls.terminate_call_wait(first.call_id, reason="test_done")
+    await lab.calls.terminate_call_wait(first.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
     assert (await status.async_call(lab.hass, ToolInput(status.name, {}), context))["error"] == "call_context_expired"
     assert other.live
 
@@ -90,7 +93,7 @@ async def test_transfer_result_after_hangup_does_not_mutate_ended_or_successor_c
         ToolInput(transfer.name, {"destination": "bedroom0"}), context))
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
         successor = None
         if replace_call:
             successor, _next_media, _next_context = add_assist(lab, session.call_id)

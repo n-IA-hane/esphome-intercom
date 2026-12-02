@@ -1,5 +1,8 @@
 """Independent registered SIP phones exercise consultation and transfers."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import math
 import os
@@ -859,7 +862,7 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
         grant.release()
         if lab.calls.get_session(invite.call_id) is not None:
             from custom_components.voip_stack.endpoint_session import TerminationIntent, SipTerminationDisposition
-            await lab.calls.terminate_call_wait(invite.call_id, intent=TerminationIntent(
+            await lab.calls.terminate_call_wait(invite.call_id, intent=TerminationIntent.from_external(
                 "test_cleanup", sip_disposition=SipTerminationDisposition.NONE))
 
 
@@ -913,7 +916,7 @@ async def test_replaces_accepts_the_media_commit_identity(registered_phones, tru
         assert lab.calls.sip_client_for(destination_id) is client
         await result.rollback()
         assert lab.calls.get_session(original) is replacement
-        await lab.calls.terminate_call_wait(original, reason="test_complete")
+        await lab.calls.terminate_call_wait(original, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_complete"))
     finally:
         if result is not None:
             await result.rollback()
@@ -1050,7 +1053,7 @@ async def test_outside_refer_target_dialog_with_baresip_and_duplex_audio(registe
             assert found, f"missing independent peer tone in {name}"
     finally:
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

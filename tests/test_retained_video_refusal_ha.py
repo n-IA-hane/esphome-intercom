@@ -204,7 +204,7 @@ async def test_refused_optional_video_cannot_revive_a_connection_after_local_bye
         # the terminal session intent; the listener never invents one.
         from custom_components.voip_stack.endpoint_session import TerminationIntent
         assert retained_dialog(state) is None
-        await state.lab.calls.request_termination(state.call_id, TerminationIntent("local_hangup"))
+        await state.lab.calls.request_termination(state.call_id, TerminationIntent.from_external("local_hangup"))
     await wait_until(lambda: not state.lab.calls.sessions)
     assert not state.lab.runtime.rtp_port_pool["used"]
 

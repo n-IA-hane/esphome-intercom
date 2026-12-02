@@ -104,12 +104,11 @@ def build_ring_group_fork(
 ) -> tuple[
     list[DialCandidate],
     dict[str, ForkPayload],
-    dict[str, Any],
+    asyncio.Future,
 ]:
     """Adapt prepared branches to the common deterministic fork controller."""
 
     candidate_payloads: dict[str, ForkPayload] = {}
-    browser_decision: dict[str, Any] = {}
     ringing_published = False
 
     async def _wait_browser() -> tuple[str, BrowserLeg | dict]:
@@ -120,11 +119,11 @@ def build_ring_group_fork(
             )
         except asyncio.TimeoutError:
             return "timeout", {"member": "__browser__", "browser": True}
-        action = str((decision or {}).get("action") or "").strip().lower()
-        browser_decision.update(decision or {})
-        selected_endpoint_id = str(
-            (decision or {}).get("endpoint_id") or ""
-        ).strip()
+        from .routing_selection import RouteChoice
+
+        decision = RouteChoice.from_payload(decision)
+        action = decision.action
+        selected_endpoint_id = decision.endpoint_id
         selected = next(
             (
                 leg
@@ -141,7 +140,7 @@ def build_ring_group_fork(
                 }
             return "in_call_browser", selected
         if action in {"forward", "bridge"}:
-            return "reroute", dict(decision or {})
+            return "reroute", decision
         if action == "busy":
             return "busy", selected or {
                 "member": "__browser__",
@@ -249,12 +248,11 @@ def build_ring_group_fork(
             keeps_offer_open=bool(browser_legs),
         )
     )
-    return fork_candidates, candidate_payloads, browser_decision
+    return fork_candidates, candidate_payloads, route_future
 
 
-def group_leg_observer(hass, registry, session):
+def group_leg_observer(hass, registry, session, *, selection=None):
     """Project fork branches through the authoritative call session."""
-    from .call_projection import publish_bridge_projection
 
     token = session.token
 
@@ -283,6 +281,7 @@ def group_leg_observer(hass, registry, session):
             role="callee",
             state=state,
             endpoint_id=outbound.endpoint_id,
+            selection=outbound.selection or selection,
         )
         registry.observe_leg(
             token.call_id,
@@ -294,7 +293,6 @@ def group_leg_observer(hass, registry, session):
             closer=close,
             generation=token.generation,
         )
-        publish_bridge_projection(hass, session, event_type="state_changed")
 
     return observe
 

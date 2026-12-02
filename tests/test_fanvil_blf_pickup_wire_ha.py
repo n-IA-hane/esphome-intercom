@@ -210,4 +210,4 @@ async def test_rendered_casa_blf_pickup_retains_p4_caller_duplex_voice_and_clean
             await bindings.async_set_popup_binding(hass_admin_user.id, 'fanvil-casa-fixture', casa.endpoint_id, False)
         if original is not None and original.live:
             from custom_components.voip_stack.endpoint_session import TerminationIntent
-            await lab.calls.request_termination(original.call_id, TerminationIntent('test_done'))
+            await lab.calls.request_termination(original.call_id, TerminationIntent.from_external('test_done'))

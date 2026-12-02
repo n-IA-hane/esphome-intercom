@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from custom_components.voip_stack.fsm import TerminalReason
+
+
 import asyncio
 import socket
 from dataclasses import replace
@@ -53,6 +56,8 @@ async def application(hass, monkeypatch, socket_enabled):
     configured.runtime_data = VoipStackRuntime(transport_config=entry_transport_config(configured),
         assist_config={}, trunk_config={}, endpoints=endpoints,
         phones=PhoneAdapterRegistry(hass, endpoints), sip=registry)
+    from custom_components.voip_stack.call_projection import bind_state_publisher
+    bind_state_publisher(hass, registry)
     peer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     peer.bind(("127.0.0.1", 0))
     peer.setblocking(False)
@@ -76,8 +81,6 @@ async def application(hass, monkeypatch, socket_enabled):
         reservation if not reservation.released else allocate(_h)))
     monkeypatch.setattr(module, "call_registry", lambda _h: registry)
     monkeypatch.setattr(local_application, "call_registry", lambda _h: registry)
-    monkeypatch.setattr(local_application, "publish_bridge_projection", Mock())
-    monkeypatch.setattr(module, "publish_bridge_projection", Mock())
     monkeypatch.setattr(local_application, "send_final_response", Mock(return_value=True))
     monkeypatch.setattr(module, "call_runtime_artifacts", lambda _h: registry)
     fmt = sdp.RtpPcmFormat(96, "L16", 16000, 1, 20)
@@ -106,10 +109,7 @@ async def application(hass, monkeypatch, socket_enabled):
         invite.call_id, state="ringing", owner="automation", callee="Welcome"
     )
     registry.set_pending_invite(invite.call_id, invite)
-    app = module.AutomationCall(hass, session, invite, contact, "127.0.0.1")
-    registry.own_resource(
-        invite.call_id, f"automation:{invite.call_id}", app, app.close
-    )
+    app = module.attach_automation_application(hass, session, invite, contact, "127.0.0.1")
     try:
         yield app, registry, peer, released
     finally:
@@ -152,19 +152,29 @@ async def test_announcement_answers_once_and_sends_complete_pcm(
     app, registry, peer, released = application
     binding = None
     if phone_takeover:
-        from custom_components.voip_stack import automation_context, peer_snapshot, browser_phone_runtime
+        from custom_components.voip_stack import automation_context, peer_snapshot
+        from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+        from custom_components.voip_stack.runtime_data import require_runtime_data
         from custom_components.voip_stack.call_scope import call_belongs_to_endpoint
         registry.release_resource(app.session.call_id, f"automation:{app.session.call_id}", value=app)
         registry.transition(app.session.call_id, owner="ha_softphone", state="ringing")
         app.session.metadata.update(endpoint_id="old-phone", source_endpoint_id="sip-caller",
                                     dest_endpoint_id="old-phone", target_endpoint_id="old-phone")
+        endpoints = require_runtime_data(app.hass).endpoints
+        endpoints.register(PhoneEndpoint(endpoint_id="old-phone", name="Old phone", kind="browser"))
+        endpoints.register(PhoneEndpoint(endpoint_id="sip-caller", name="SIP caller", kind="sip_account",
+                                         username="sip-caller"))
+        registry.bind_endpoint_registry(endpoints)
+        registry.claim_endpoint(app.session.call_id, "old-phone", role="callee")
+        registry.claim_endpoint(app.session.call_id, "sip-caller", role="source")
+        registry.observe_leg(app.session.call_id, "browser:old-phone", role="ha_softphone",
+                             endpoint_id="old-phone", state="ringing")
         fields = registry.event_fields(app.session.call_id, "ringing")
         execution = automation_context.CallExecution(app.session.token, {
             **fields, "automation_control": "routable",
         }, ringing_guard=(fields["sequence"], app.session.callee))
         binding = module.current_execution.set(execution)
         monkeypatch.setattr(peer_snapshot, "async_advertise_host", AsyncMock(return_value="127.0.0.1"))
-        monkeypatch.setattr(browser_phone_runtime, "_release_ha_softphone_claim", Mock())
         original_token = app.session.token
         app, _ = await module.resolve_application_action(service(app))
         assert app.session.token == original_token
@@ -207,7 +217,7 @@ async def test_announcement_answers_once_and_sends_complete_pcm(
         assert app.media._consumer_task is None
     finally:
         await registry.request_termination(
-            app.session.call_id, TerminationIntent("test_done")
+            app.session.call_id, TerminationIntent.from_external("test_done")
         )
         if binding is not None:
             module.current_execution.reset(binding)
@@ -225,7 +235,7 @@ async def test_call_id_alone_cannot_take_over_a_ringing_phone(application):
         assert app.session.owner == "ha_softphone"
         assert registry.resource_for(app.session.call_id, "automation") is None
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 @pytest.mark.parametrize("answered", [False, True])
@@ -266,7 +276,7 @@ async def test_phone_takeover_rechecks_call_after_address_resolution(application
         elif changed == "owner":
             registry.transition(app.session.call_id, owner="router")
         elif changed == "ended":
-            await registry.request_termination(app.session.call_id, TerminationIntent("remote_hangup"))
+            await registry.request_termination(app.session.call_id, TerminationIntent.from_external("remote_hangup"))
         return "127.0.0.1"
 
     monkeypatch.setattr(peer_snapshot, "async_advertise_host", resolve_host)
@@ -277,7 +287,7 @@ async def test_phone_takeover_rechecks_call_after_address_resolution(application
         assert app.session.owner != "automation"
     finally:
         module.current_execution.reset(binding)
-        barrier = registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        barrier = registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
         if barrier is not None:
             await barrier
 
@@ -300,7 +310,7 @@ async def test_native_automation_can_hangup_implicitly_after_speaking(applicatio
         assert app.media.transport is None
     finally:
         module.current_execution.reset(binding)
-        barrier = registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        barrier = registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
         if barrier is not None:
             await barrier
 
@@ -340,7 +350,7 @@ async def test_browser_announcement_waits_for_current_connection(application, mo
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 @pytest.mark.parametrize("caller_budget", [30.0, 120.0])
@@ -412,7 +422,7 @@ async def test_wait_for_digits_ignores_other_call_and_generation(application):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 @pytest.mark.parametrize("finish", ["gap", "total", "hangup"])
@@ -447,7 +457,7 @@ async def test_dtmf_inter_digit_deadline_resets_and_releases(application, monkey
         await asyncio.sleep(0.12)
         assert not task.done(), "The second digit must renew the inter-digit deadline"
         if finish == "hangup":
-            await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+            await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
             await asyncio.gather(task, return_exceptions=True)
         else:
             # A continuing stream cannot extend the original total limit.
@@ -463,7 +473,7 @@ async def test_dtmf_inter_digit_deadline_resets_and_releases(application, monkey
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         if (remaining := registry.get_session(app.session.call_id)) is not None and remaining.live:
-            await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+            await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 @pytest.mark.parametrize("digits", ["1", "111"])
@@ -493,7 +503,7 @@ async def test_ivr_selection_finishes_on_digit_gap_without_end_key(application, 
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 @pytest.mark.parametrize("failure_stage", ["source", "readiness"])
@@ -515,7 +525,6 @@ async def test_browser_forward_preparation_failure_preserves_original_playback(a
     browser_owners = {}
     monkeypatch.setattr(handoff, "require_runtime_data", lambda _h: SimpleNamespace(
         media=SimpleNamespace(owners_for=lambda _kind: browser_owners, sessions_for=lambda _kind: {})))
-    monkeypatch.setattr(handoff, "publish_phone_projection", Mock())
     if failure_stage == "source":
         released = asyncio.Event()
         browser_owners[f"{target.endpoint_id}|{app.session.call_id}"] = SimpleNamespace(
@@ -535,7 +544,7 @@ async def test_browser_forward_preparation_failure_preserves_original_playback(a
         assert app.media is not None and not app.media.closed.is_set()
         assert app.session.live
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 async def test_local_announcement_decodes_negotiated_rtp_dtmf_once(application):
@@ -559,7 +568,7 @@ async def test_local_announcement_decodes_negotiated_rtp_dtmf_once(application):
         assert received == [("left", "1", "rtp_event")]
         assert app.media.counters["drop_payload"] == 0
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 async def test_competing_automation_and_stale_generation_are_rejected(application):
@@ -572,7 +581,7 @@ async def test_competing_automation_and_stale_generation_are_rejected(applicatio
     with pytest.raises(ServiceValidationError, match="ended or changed"):
         app.claim(service(app, expected_generation=app.session.generation + 1))
     await registry.request_termination(
-        app.session.call_id, TerminationIntent("test_done")
+        app.session.call_id, TerminationIntent.from_external("test_done")
     )
 
 
@@ -595,7 +604,7 @@ async def test_hangup_cancels_blocked_tts_provider(application, monkeypatch):
     task = asyncio.create_task(app.say(service(app)))
     await asyncio.wait_for(entered.wait(), 2)
     await registry.request_termination(
-        app.session.call_id, TerminationIntent("remote_hangup")
+        app.session.call_id, TerminationIntent.from_external("remote_hangup")
     )
     result = await asyncio.gather(task, return_exceptions=True)
     assert isinstance(result[0], asyncio.CancelledError)
@@ -621,11 +630,11 @@ async def test_provider_error_allows_same_automation_to_forward(
         registry.forward_call = AsyncMock()
         await app.forward("Assist")
         registry.forward_call.assert_awaited_once_with(
-            call_id=app.session.call_id, destination="Assist", on_failure="resume"
+            call_id=app.session.call_id, destination="Assist", on_failure="resume", selection=None
         )
     finally:
         await registry.request_termination(
-            app.session.call_id, TerminationIntent("test_done")
+            app.session.call_id, TerminationIntent.from_external("test_done")
         )
 
 
@@ -653,7 +662,7 @@ async def test_confirmed_call_handoff_changes_owner_without_second_answer(applic
         sender.assert_not_called()
     finally:
         await registry.request_termination(
-            app.session.call_id, TerminationIntent("test_done")
+            app.session.call_id, TerminationIntent.from_external("test_done")
         )
     assert len(released) == 1
 
@@ -674,9 +683,10 @@ async def test_forward_to_another_automation_reuses_media_and_releases_old_contr
     )
     next_contact = RosterEntry("Next", extension="777", metadata={"virtual_endpoint": "automation", "automation_timeout": 30})
     requested = asyncio.Event()
-    monkeypatch.setattr(module, "publish_bridge_projection", lambda *_args, **kwargs: (
-        requested.set() if kwargs.get("event_type") == "automation_requested" else None
-    ))
+    from custom_components.voip_stack.const import CALL_EVENT
+    unsubscribe = app.hass.bus.async_listen(CALL_EVENT, lambda event: (
+        requested.set() if event.data.get("event_type") == "automation_requested"
+        and event.data.get("call_id") == app.session.call_id else None))
     monkeypatch.setattr(call_forwarder, "_call_registry", lambda _h: registry)
     monkeypatch.setattr(call_forwarder, "_async_build_peer_snapshot", AsyncMock(return_value=[]))
     monkeypatch.setattr(call_forwarder, "_roster_from_peers", lambda *_args: [next_contact])
@@ -722,14 +732,15 @@ async def test_forward_to_another_automation_reuses_media_and_releases_old_contr
                     assert packet.payload == b"\x00\x11" * 320
                     break
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        unsubscribe()
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
     assert len(released) == 1
 
 
 async def test_inactivity_without_fallback_terminates_call(application):
     app, registry, _peer, _released = application
     await app.expire()
-    await app.session.terminate(TerminationIntent("test_done"))
+    await app.session.terminate(TerminationIntent.from_external("test_done"))
     assert not registry.is_generation_current(
         app.session.call_id, app.session.generation
     )
@@ -747,7 +758,7 @@ async def test_invalid_fallback_does_not_rearm_forever(application):
         side_effect=ServiceValidationError("unknown target")
     )
     await app.expire()
-    await app.session.terminate(TerminationIntent("test_done"))
+    await app.session.terminate(TerminationIntent.from_external("test_done"))
     assert app.deadline is None
     assert app.session.termination_intent.reason == "route_failed"
     assert app.session.termination_intent.detail == "fallback_failed"
@@ -786,6 +797,11 @@ async def test_browser_result_does_not_reclaim_local_application(application, ow
     )
 
     app, registry, _peer, _released = application
+    native_leg = registry.observe_leg(app.session.call_id, app.session.call_id, role="caller",
+        state="in_call", endpoint_id="native-caller")
+    assert native_leg
+    registry.transition(app.session.call_id, state="in_call", owner="ha_softphone")
+    captured = app.session.control
     registry.transition(
         app.session.call_id, state="in_call", owner=owner, callee="Application"
     )
@@ -793,6 +809,7 @@ async def test_browser_result_does_not_reclaim_local_application(application, ow
         registry,
         app.session.call_id,
         state="in_call",
+        control=captured,
         caller="Browser",
         callee="Old dialed name",
         route_kind="direct",
@@ -801,9 +818,12 @@ async def test_browser_result_does_not_reclaim_local_application(application, ow
     assert result is app.session
     assert result.owner == owner
     assert result.callee == "Application"
-    assert result.legs[app.session.call_id].endpoint_id == "caller-browser"
+    # This application has an incoming SIP leg, no surviving outgoing client.
+    # A late browser observation cannot fabricate a participant for that leg.
+    assert result.browser_participant("caller-browser") is None
+    assert result.legs[app.session.call_id].endpoint_id == "native-caller"
     await registry.request_termination(
-        app.session.call_id, TerminationIntent("test_done")
+        app.session.call_id, TerminationIntent.from_external("test_done")
     )
 
 
@@ -865,20 +885,27 @@ async def test_tts_confirms_existing_trunk_early_media(application):
         assert local_application.send_final_response.call_count == 1
     finally:
         await registry.request_termination(
-            app.session.call_id, TerminationIntent("test_done")
+            app.session.call_id, TerminationIntent.from_external("test_done")
         )
 
 
-async def test_resuming_application_does_not_publish_another_received_call(application, monkeypatch):
+async def test_resuming_unchanged_application_emits_no_call_or_state_event(application):
     app, registry, _peer, _released = application
+    from custom_components.voip_stack.const import CALL_EVENT
+    await asyncio.sleep(0)
     events = []
-    monkeypatch.setattr(module, "publish_bridge_projection", lambda _hass, _session, **fields: events.append(fields))
+    unsubscribe = app.hass.bus.async_listen(CALL_EVENT, lambda event: events.append(event.data))
+    before = app.session.committed_state
     try:
         await app.resume()
-        assert len(events) == 1
-        assert events[0]["event_type"] == "state_changed"
+        await asyncio.sleep(0)
+        assert events == []
+        assert app.session.committed_state == before
+        assert app.session.call_activities == before.activities
+        assert registry.resource_for(app.session.call_id, "deadline:automation") is app.deadline
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        unsubscribe()
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 async def test_announcement_handoff_keeps_the_same_rtp_sender_state(application):
@@ -892,7 +919,7 @@ async def test_announcement_handoff_keeps_the_same_rtp_sender_state(application)
         assert app.media is None
         assert provisional["audio_rtp_source"] is source
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 async def test_wait_unanswered_keeps_ringing_without_answer_or_media(application):
@@ -909,7 +936,7 @@ async def test_wait_unanswered_keeps_ringing_without_answer_or_media(application
         assert released == []
         assert app.operation is None and not app.lock.locked()
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent('test_done'))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external('test_done'))
     assert app.deadline is None
 
 
@@ -919,12 +946,61 @@ async def test_caller_cancel_interrupts_unanswered_wait(application):
     async with asyncio.timeout(2):
         while app.operation is None:
             await asyncio.sleep(0)
-    await registry.request_termination(app.session.call_id, TerminationIntent('remote_cancelled'))
+    await registry.request_termination(app.session.call_id, TerminationIntent.from_external('remote_cancelled'))
     result, = await asyncio.gather(task, return_exceptions=True)
     assert isinstance(result, asyncio.CancelledError)
     assert app.operation is None and app.deadline is None
     assert not app.answered and app.media is None and released == []
     local_application.send_final_response.assert_not_called()
+
+
+@pytest.mark.parametrize("termination", [True, False])
+async def test_unanswered_wait_resumption_distinguishes_call_cancel_from_control_revocation(
+    application, monkeypatch, termination,
+):
+    app, registry, _peer, released = application
+    sleeping, resume = asyncio.Event(), asyncio.Event()
+    real_sleep = asyncio.sleep
+
+    async def controlled_sleep(delay, *args, **kwargs):
+        if delay == 60:
+            sleeping.set()
+            await resume.wait()
+            return None
+        return await real_sleep(delay, *args, **kwargs)
+
+    monkeypatch.setattr(module.asyncio, "sleep", controlled_sleep)
+    task = asyncio.create_task(app.wait_unanswered(service(app, duration=60)))
+    await asyncio.wait_for(sleeping.wait(), 1)
+    # Queue the operation's resumption before the cleanup task, while making
+    # the terminal decision synchronously before either task can run.
+    resume.set()
+    if termination:
+        cleanup = registry.request_termination(app.session.call_id,
+            TerminationIntent(TerminalReason.CANCELLED, detail="remote_cancelled"))
+    else:
+        registry.transition(app.session.call_id, owner="router", state="ringing")
+        cleanup = None
+    result, = await asyncio.gather(task, return_exceptions=True)
+    if cleanup is not None:
+        await cleanup
+    assert isinstance(result, asyncio.CancelledError if termination else ServiceValidationError)
+    assert app.session.live is not termination
+    assert app.operation is None and app.deadline is None and not app.lock.locked()
+    assert not app.answered and app.media is None and released == []
+    local_application.send_final_response.assert_not_called()
+
+
+async def test_terminal_call_rejects_a_new_automation_action_instead_of_cancelling_it(application):
+    app, registry, _peer, released = application
+    await registry.request_termination(app.session.call_id,
+        TerminationIntent(TerminalReason.CANCELLED, detail="remote_cancelled"))
+    operation = AsyncMock()
+    with pytest.raises(ServiceValidationError, match="ended or changed owner"):
+        await app.run_operation(service(app), operation, timeout=None)
+    operation.assert_not_called()
+    assert app.operation is None and not app.lock.locked()
+    assert not app.answered and app.media is None and released == []
 
 
 async def test_unanswered_wait_rejects_an_already_answered_call(application):
@@ -936,7 +1012,7 @@ async def test_unanswered_wait_rejects_an_already_answered_call(application):
         assert not app.controller
         assert app.operation is None
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent('test_done'))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external('test_done'))
 
 
 async def test_wait_then_forward_does_not_answer_early(application):
@@ -946,20 +1022,38 @@ async def test_wait_then_forward_does_not_answer_early(application):
         await app.wait_unanswered(service(app, duration=1))
         await app.forward('Reception')
         registry.forward_call.assert_awaited_once_with(
-            call_id=app.session.call_id, destination='Reception', on_failure='resume',
+            call_id=app.session.call_id, destination='Reception', on_failure='resume', selection=None,
         )
         assert not app.answered and app.media is None
         local_application.send_final_response.assert_not_called()
     finally:
-        await registry.request_termination(app.session.call_id, TerminationIntent('test_done'))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external('test_done'))
 
 
-async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(application, monkeypatch):
+@pytest.mark.parametrize("source_kind", ["browser", "sip_account"])
+async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(application, monkeypatch, source_kind):
     from homeassistant.helpers.script import Script
     from homeassistant.helpers.trigger import TriggerConfig
     from custom_components.voip_stack import automation_context, trigger, services
+    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
+    from custom_components.voip_stack.runtime_data import require_runtime_data
 
     app, registry, _peer, _released = application
+    directory = require_runtime_data(app.hass).endpoints
+    directory.register(PhoneEndpoint("caller-account", "Caller account", kind=source_kind,
+        username="caller-account", availability="available"))
+    registry.bind_endpoint_registry(directory)
+    with registry.state_operation():
+        app.session.update_metadata(source_endpoint_id="caller-account", ingress="extension", origin="extension")
+        registry.claim_endpoint(app.session.call_id, "caller-account", role="source")
+        registry.observe_leg(app.session.call_id,
+            "browser:caller-account" if source_kind == "browser" else app.session.call_id,
+            role="ha_softphone" if source_kind == "browser" else "caller",
+            endpoint_id="caller-account", state="ringing")
+    origin, permissions = app.session.routing_origin, app.session.routing_permissions
+    requests = []
+    unsubscribe = app.hass.bus.async_listen(trigger.CALL_EVENT, lambda event:
+        requests.append(event.data) if event.data.get("event_type") == "automation_requested" else None)
     monkeypatch.setattr(automation_context, 'call_registry', lambda _: registry)
     monkeypatch.setattr(trigger, 'call_registry', lambda _: registry)
     await services.async_register_services(app.hass, {'wait_unanswered': module.async_wait_unanswered})
@@ -971,7 +1065,8 @@ async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(a
         tasks.append(task)
         task.add_done_callback(lambda _: finished.set())
         return task
-    subject = trigger.VoipCallTrigger(app.hass, TriggerConfig('voip_stack.call_received',options={'destination':'Welcome'}))
+    subject = trigger.VoipCallTrigger(app.hass, TriggerConfig('voip_stack.call_received',
+        options={'destination':'Welcome', 'ingress': 'extension'}))
     detach = await subject.async_attach_runner(runner)
     terminate = registry.request_termination
     captured = []
@@ -980,19 +1075,24 @@ async def test_native_ha_script_waits_without_call_id_then_finishes_unanswered(a
         return terminate(call_id, intent, **kwargs)
     monkeypatch.setattr(registry, 'request_termination', capture)
     try:
-        app.hass.bus.async_fire(trigger.CALL_EVENT, {
-            'event_type':'automation_requested','call_id':app.session.call_id,
-            'generation':app.session.generation,'callee':'Welcome',
-        })
+        module.queue_automation_request(app)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(requests) == 1
+        assert requests[0]["direction"] == "incoming"
+        assert requests[0]["call_id"] == app.session.call_id
+        assert requests[0]["generation"] == app.session.generation
+        assert (app.session.routing_origin, app.session.routing_permissions) == (origin, permissions)
         await asyncio.wait_for(finished.wait(),3)
         await app.hass.async_block_till_done()
         assert len(captured)==1
-        assert captured[0] == TerminationIntent.final_response('timeout',480)
+        assert captured[0] == TerminationIntent.final_response(TerminalReason.TIMEOUT,480)
         assert app.controller and not app.answered and app.media is None
         local_application.send_final_response.assert_not_called()
     finally:
+        unsubscribe()
         detach()
-        await terminate(app.session.call_id, TerminationIntent('test_done'))
+        await terminate(app.session.call_id, TerminationIntent.from_external('test_done'))
 
 
 async def test_new_input_wait_clears_previous_digits_even_when_cancelled(application):
@@ -1018,7 +1118,7 @@ async def test_new_input_wait_clears_previous_digits_even_when_cancelled(applica
         async with asyncio.timeout(2):
             while execution.dtmf_result is not None:
                 await asyncio.sleep(0)
-        await registry.request_termination(app.session.call_id, TerminationIntent('test_done'))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external('test_done'))
         await asyncio.gather(second, return_exceptions=True)
         assert execution.dtmf_result is None
     finally:

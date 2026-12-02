@@ -1,6 +1,24 @@
 """Resolve one browser's media identity inside a shared call session."""
 
 
+def record_browser_media_observation(registry, session, endpoint_id, *, method,
+                                     video_requested=None, failure_detail="", accepted=False):
+    """Commit an operation fact on the exact current participant, without UI writes."""
+    from .endpoint_session import MediaObservation
+
+    if (registry.get_session(session.call_id, generation=session.generation) is not session
+            or not session.live or endpoint_id not in session.endpoint_claims):
+        return False
+    leg = session.browser_participant(endpoint_id)
+    if leg is None:
+        return False
+    previous = leg.media_observation
+    leg.media_observation = MediaObservation(str(method), video_requested, str(failure_detail),
+        (previous.revision if previous is not None else 0) + int(accepted))
+    session.state_changed()
+    return True
+
+
 def browser_media_descriptor(registry, call_id, endpoint_id=""):
     """Select an exact endpoint; an unnamed descriptor is not a wildcard."""
     if not call_id:

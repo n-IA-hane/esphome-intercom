@@ -461,6 +461,12 @@ Public occurrence types are:
 - `calling_timeout_requested`, `ringing_timeout_requested`
 - `dtmf`
 - `ended`, `missed`, `failed`, `state_changed`
+- `application_occurrence`
+
+Room and membership facts use `application_occurrence`; `type` identifies the
+specific fact, such as `conference_participant_joined`. An associated call state
+is read from the committed participant. A room event without a Call-ID has no
+call state or terminal cause and is independent of call lifecycle occurrences.
 
 The payload includes the canonical SIP fields when available: `state`,
 `sip_state`, `type`, `call_id`, `sequence`, `previous_state`, `route_history`,

@@ -55,7 +55,7 @@ async def test_rtp_dtmf_interrupts_prompt_without_losing_digit_or_ending_call(ap
         assert app.session.live and not app.media.closed.is_set()
     finally:
         await ivr.close()
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))
 
 
 async def test_prequeued_selection_survives_prompt_and_uses_explicit_terminator(application):
@@ -79,4 +79,4 @@ async def test_prequeued_selection_survives_prompt_and_uses_explicit_terminator(
         assert await ivr.next_digit(timeout=1) == "2"
     finally:
         await ivr.close()
-        await registry.request_termination(app.session.call_id, TerminationIntent("test_done"))
+        await registry.request_termination(app.session.call_id, TerminationIntent.from_external("test_done"))

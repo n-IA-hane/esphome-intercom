@@ -15,7 +15,6 @@ from .endpoint_lifecycle import call_registry
 from .counterpart_display import counterpart_display
 from .fsm import (
     CallState,
-    TerminalReason,
     sip_public_state as _sip_public_state,
 )
 from .phone_config import (
@@ -59,6 +58,15 @@ from .browser_phone_projection import _ha_softphone_state
 
 _LOGGER = logging.getLogger(f"{__package__}.websocket_api")
 
+# An accepted contract may withdraw a media format. Empty values are an
+# explicit replacement, so both the cached view and the event must clear it.
+_CLEARABLE_PROJECTION_TEXT_FIELDS = frozenset({
+    "video_failure_reason", "target_device_id", "target_endpoint_id",
+    "connected_display_name", "caller_name", "video_format",
+    "video_send_format", "video_receive_format", "selected_tx_format",
+    "selected_rx_format", "selected_tx_rtp_format", "selected_rx_rtp_format",
+})
+
 
 @callback
 def _update_browser_presence(
@@ -79,42 +87,6 @@ def _update_browser_presence(
 
     if previous != current and publish:
         _publish_ha_softphone_state(hass, endpoint_id=endpoint_id)
-
-
-def _release_ha_softphone_claim(
-    hass: HomeAssistant,
-    call_id: str,
-    *,
-    destination: str = "",
-    endpoint_id: str,
-) -> bool:
-    """Release HA's ringing ownership when the same call is routed elsewhere."""
-    endpoint_id = _endpoint_store_id(endpoint_id)
-    store = _ha_softphone_store(hass, endpoint_id)
-    if str(store.get("call_id") or "") != str(call_id or ""):
-        return False
-    registry = call_registry(hass)
-    session_id = registry.resolve_session_id(str(call_id or "").strip())
-    session = registry.sessions.get(session_id)
-    if session is None or not registry.release_endpoint_claim(call_id, endpoint_id):
-        return False
-    from .call_projection import observe_phone_leg_projection
-
-    return observe_phone_leg_projection(
-        hass,
-        registry,
-        session,
-        endpoint_id,
-        CallState.CANCELLED.value,
-        leg_id=f"browser:{endpoint_id}",
-        peer_name=str(store.get("peer_name") or ""),
-        direction=str(store.get("direction") or "incoming"),
-        reason=TerminalReason.FORWARDED.value,
-        terminal_reason=TerminalReason.FORWARDED.value,
-        dialed_target=destination,
-        origin="automation",
-        last_sip_event="ROUTE_FORWARD",
-    )
 
 
 async def async_set_ha_softphone_settings(
@@ -445,7 +417,7 @@ def _set_ha_softphone_call_state(
         store["terminal_reason"] = ""
         store["terminal_detail"] = ""
         for key, value in extra.items():
-            if key in {"video_failure_reason", "target_device_id", "target_endpoint_id", "connected_display_name", "caller_name"}:
+            if key in _CLEARABLE_PROJECTION_TEXT_FIELDS:
                 store[key] = str(value or "")
             elif value not in (None, ""):
                 store[key] = value
@@ -457,9 +429,9 @@ def _set_ha_softphone_call_state(
     }
     payload.update(canonical)
     payload.update({
-        key: str(value or "") if key in {"target_device_id", "target_endpoint_id"} else value
+        key: str(value or "") if key in _CLEARABLE_PROJECTION_TEXT_FIELDS else value
         for key, value in extra.items()
-        if value not in (None, "") or key in {"target_device_id", "target_endpoint_id"}
+        if value not in (None, "") or key in _CLEARABLE_PROJECTION_TEXT_FIELDS
     })
     if state == CallState.IN_CALL.value and session is not None and session.live:
         payload["connected_at"] = session.event_context.connected_at_epoch
@@ -531,7 +503,11 @@ def _set_sip_bridge_call_state(
         "target": target or callee,
         "terminal_reason": extra.get("terminal_reason") or extra.get("reason") or "",
     }
-    payload.update({k: v for k, v in extra.items() if v not in (None, "")})
+    payload.update({
+        key: str(value or "") if key in _CLEARABLE_PROJECTION_TEXT_FIELDS else value
+        for key, value in extra.items()
+        if value not in (None, "") or key in _CLEARABLE_PROJECTION_TEXT_FIELDS
+    })
     _LOGGER.info(
         "SIP bridge state=%s call_id=%s dest_call_id=%s caller=%s callee=%s target=%s reason=%s event=%s",
         state,

@@ -220,7 +220,7 @@ async def source_call(lab, monkeypatch, tmp_path, request):
             "call_id": request.header("Call-ID"), "cseq": request.header("CSeq")} for request in peer.phone.requests]}
         (tmp_path / "owned-video-hold-wire.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -296,6 +296,15 @@ async def test_parking_publishes_idle_only_after_same_phone_can_retrieve_slot(so
 
     state = source_call
     registry = state.lab.calls
+    session = registry.get_session(state.call_id)
+    token = session.token
+    owner = registry.get_leg_media(state.call_id, state.client.dialog_ids.call_id)
+    audio, video = owner.audio, owner.video
+    audio_identity = (audio, audio.stream.rtp_transport, audio.stream.rtcp_transport,
+        audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno(), audio.stream.lease)
+    video_identity = (video, video.rtp_transport, video.rtcp_transport,
+        video.rtp_socket.fileno(), video.rtcp_socket.fileno(), video.lease)
+    await verify_pcm_only(state)
     entered, release, idle = asyncio.Event(), asyncio.Event(), asyncio.Event()
     native_retire = OwnedSipSource._retire_browser_connection
     pickups, observations = [], []
@@ -315,7 +324,7 @@ async def test_parking_publishes_idle_only_after_same_phone_can_retrieve_slot(so
             await wait_until(lambda: pending.done() or registry.resource_for(state.call_id,
                 f'softphone_media_endpoint:{state.endpoint.endpoint_id}') is not None)
             if not pending.done():
-                _audio, state.boundary = await attach_recipient_audio(
+                state.audio, state.boundary = await attach_recipient_audio(
                     state, state.endpoint, client_id='sequence-browser-owner')
             await pending
         finally:
@@ -329,8 +338,11 @@ async def test_parking_publishes_idle_only_after_same_phone_can_retrieve_slot(so
                 or event.data.get('state') != 'idle' or idle.is_set()):
             return
         application = registry.resource_for(state.call_id, 'parking')
-        observations.append((application, registry.resource_for(state.call_id, 'relay'),
-            state.endpoint.endpoint_id in registry.get_session(state.call_id).endpoint_claims))
+        media = registry.resource_for(state.call_id, 'relay')
+        observations.append((application, media,
+            state.endpoint.endpoint_id in registry.get_session(state.call_id).endpoint_claims,
+            _ha_softphone_state(state.lab.hass, state.endpoint.endpoint_id)['state'],
+            bool(application and media is application.media and media.video_hold.current)))
         # Start from the native idle event without waiting for the park RPC.
         pickups.append(asyncio.create_task(resume_from_idle()))
         idle.set()
@@ -342,22 +354,28 @@ async def test_parking_publishes_idle_only_after_same_phone_can_retrieve_slot(so
     try:
         await asyncio.wait_for(entered.wait(), 2)
         assert not park.done()
-        assert _ha_softphone_state(state.lab.hass, state.endpoint.endpoint_id)['state'] == 'in_call'
-        assert state.endpoint.endpoint_id in registry.get_session(state.call_id).endpoint_claims
-        assert not idle.is_set()
-        application = registry.resource_for(state.call_id, 'parking')
-        assert application is not None
-        assert registry.resource_for(state.call_id, 'relay') is application.media
-        assert application.media.video_hold.current
-        release.set()
         await asyncio.wait_for(idle.wait(), 2)
-        await asyncio.wait_for(pickups[0], 3)
-        assert (await park)['slot'] == '701'
-        application, media, old_claim = observations[0]
+        application, media, old_claim, visible_state, hold_current = observations[0]
         assert application is not None and media is not None
-        assert not old_claim
+        assert not old_claim and visible_state == 'idle' and hold_current
+        # Idle means the same card can already recover the slot. Complete that
+        # public call and prove PCM while the old park RPC is still suspended.
+        await asyncio.wait_for(pickups[0], 3)
+        assert not park.done() and not release.is_set()
         assert registry.get_session(state.call_id).owner == 'ha_softphone'
         assert not get_parking_lot(state.lab.hass).calls
+        assert registry.get_session(state.call_id) is session and session.token == token
+        assert state.endpoint.endpoint_id in session.endpoint_claims
+        assert (audio, audio.stream.rtp_transport, audio.stream.rtcp_transport,
+            audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno(), audio.stream.lease) == audio_identity
+        assert (video, video.rtp_transport, video.rtcp_transport,
+            video.rtp_socket.fileno(), video.rtcp_socket.fileno(), video.lease) == video_identity
+        assert not audio.stream.lease.released and not video.lease.released
+        await verify_pcm_only(state)
+        release.set()
+        assert (await park)['slot'] == '701'
+        assert registry.get_session(state.call_id) is session and session.token == token
+        await verify_pcm_only(state)
         await state.lab.hass.services.async_call('voip_stack', 'hangup',
             {'device_id': state.endpoint.device_id}, blocking=True)
         await wait_until(lambda: not registry.sessions)

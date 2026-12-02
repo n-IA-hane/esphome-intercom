@@ -307,17 +307,34 @@ async def test_public_sip_source_browser_transfer_answer_negotiates_video(source
                 assert reply.status_code == 491
             finally:
                 original_session.video_intent_lock.release()
-            store = _ha_softphone_store(state.lab.hass, recipient.endpoint_id)
-            store["call_id"] = "newer-browser-call"
-            snapshot = dict(store)
-            descriptor["gateway_video"].publish()
-            assert store == snapshot
-            store["call_id"] = state.call_id
             await verify_pcm_only(state)
         await state.lab.hass.services.async_call("voip_stack", "hangup", {
             "device_id": recipient.device_id, "call_id": state.call_id}, blocking=True)
         await wait_until(lambda: not registry.sessions)
         assert not runtime.rtp_port_pool["used"]
+        if both_off:
+            # A stale gateway must not modify the next actual participation.
+            # The HA cache is a renderer, so assigning a fake call_id there
+            # cannot create the authority that this assertion is exercising.
+            from custom_components.voip_stack.fsm import TerminalReason
+            with registry.state_operation():
+                newer = registry.upsert("newer-browser-call", state="in_call",
+                    owner="ha_softphone", caller="New caller", callee=recipient.name,
+                    endpoint_id=recipient.endpoint_id, source_endpoint_id=recipient.endpoint_id)
+                registry.claim_endpoint(newer.call_id, recipient.endpoint_id, role="source")
+                registry.observe_leg(newer.call_id, f"browser:{recipient.endpoint_id}",
+                    role="ha_softphone", endpoint_id=recipient.endpoint_id,
+                    state="in_call", generation=newer.generation)
+            try:
+                store = _ha_softphone_store(state.lab.hass, recipient.endpoint_id)
+                assert store["call_id"] == newer.call_id
+                assert newer.browser_participant(recipient.endpoint_id) is not None
+                snapshot = dict(store)
+                descriptor["gateway_video"].publish()
+                assert store == snapshot
+            finally:
+                await registry.terminate_call_wait(newer.call_id,
+                    reason=TerminalReason.COMPLETED, generation=newer.generation)
     finally:
         source_dialogs = []
         if state.role == "UAS":
@@ -490,8 +507,10 @@ async def test_failed_gateway_transfer_restores_original_wire_media_and_budget(s
 
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG")], indirect=True)
 async def test_obsolete_gateway_answer_preserves_replacement_owner(source_call, monkeypatch, tmp_path):
-    from unittest.mock import AsyncMock
+    from custom_components.voip_stack.endpoint_session import SessionHandoff
+    from custom_components.voip_stack.fsm import TerminalReason
     from custom_components.voip_stack.media_connections import DirectBrowserConnection
+    from custom_components.voip_stack.participant_control import release_browser_participant
 
     state = source_call
     registry, session = state.lab.calls, state.lab.calls.get_session(state.call_id)
@@ -513,17 +532,37 @@ async def test_obsolete_gateway_answer_preserves_replacement_owner(source_call, 
         f"softphone_media_endpoint:{recipient.endpoint_id}") is not None)
     await attach_recipient_audio(state, recipient)
     await asyncio.wait_for(entered.wait(), 2)
-    source_media = registry.take_media(state.call_id) or {
+    source_media = registry.resource_for(state.call_id, "softphone_media") or {
         "invite": state.owned.invite, "rtp_reservation": state.owned.reservation}
     successor_media = dict(source_media)
-    registry.attach_media(state.call_id, successor_media)
-    successor = SimpleNamespace(stop=AsyncMock(), video_relay=None)
+    successor = DirectBrowserConnection(state.lab.hass, state.owned.audio_leg,
+        session_call_id=state.call_id, endpoint_id=state.endpoint.endpoint_id,
+        active_session=state.audio)
+    await native_prepare(successor)
     previous_connection = registry.resource_for(state.call_id, "relay")
-    if previous_connection is not None:
-        registry.release_resource(state.call_id, f"relay:{state.call_id}", value=previous_connection)
-    registry.attach_relay(state.call_id, successor)
-    registry.transition(state.call_id, owner="successor", state="in_call", callee="Successor")
-    session.update_metadata(endpoint_id="successor-endpoint", marker="preserve")
+    previous_control = session.control
+
+    def publish_successor(_connection):
+        registry.take_media(state.call_id)
+        registry.attach_media(state.call_id, successor_media)
+        if previous_connection is not None:
+            registry.release_resource(state.call_id, f"relay:{state.call_id}", value=previous_connection)
+        registry.transition(state.call_id, owner="successor", state="in_call", callee="Successor")
+        session.update_metadata(endpoint_id=state.endpoint.endpoint_id, marker="preserve")
+        # The new control chooses its participants. The obsolete preparation
+        # is forbidden from releasing a claim after that cutover.
+        assert release_browser_participant(state.lab.hass, session,
+            endpoint_id=recipient.endpoint_id, cause=TerminalReason.CANCELLED)
+        registry.attach_relay(state.call_id, successor)
+
+    with SessionHandoff(registry, session):
+        successor.commit(commit_owner=publish_successor)
+    successor_control = session.control
+    assert successor_control is not previous_control
+    assert recipient.endpoint_id not in session.endpoint_claims
+    retained_audio = state.owned.audio_leg
+    identity = (retained_audio, retained_audio.sender, retained_audio.encoder,
+        retained_audio.receiver, retained_audio.attachment, retained_audio.stream.rtp_socket.fileno())
     wire_before = len(state.peer.phone.invites)
     release.set()
     result = await asyncio.wait_for(transfer, 3)
@@ -535,9 +574,13 @@ async def test_obsolete_gateway_answer_preserves_replacement_owner(source_call, 
     assert session.live and session.owner == "successor" and session.callee == "Successor"
     assert registry.resource_for(state.call_id, "relay") is successor
     assert registry.resource_for(state.call_id, "softphone_media") is successor_media
-    assert session.metadata["endpoint_id"] == "successor-endpoint" and session.metadata["marker"] == "preserve"
-    assert not successor.stop.called
+    assert session.control is successor_control
+    assert session.metadata["endpoint_id"] == state.endpoint.endpoint_id and session.metadata["marker"] == "preserve"
+    assert successor.connected
+    assert (retained_audio, retained_audio.sender, retained_audio.encoder,
+        retained_audio.receiver, retained_audio.attachment, retained_audio.stream.rtp_socket.fileno()) == identity
     assert recipient.endpoint_id not in session.endpoint_claims
+    await verify_pcm_only(state)
 
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG")], indirect=True)
 async def test_local_gateway_camera_offer_adopts_accepted_audio_endpoint(source_call, monkeypatch, tmp_path):

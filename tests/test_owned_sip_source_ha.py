@@ -1,5 +1,8 @@
 """Real RTP codec continuity and the card's existing SIP source acquisition."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 import math
@@ -32,18 +35,24 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("control", ["", "source", "ambiguous"], ids=["no-card", "legacy-control", "ambiguous"])
+@pytest.mark.parametrize("control", ["", "source", "ambiguous", "claims-only"], ids=["no-card", "legacy-control", "ambiguous", "claims-only"])
 async def test_source_capture_requires_an_actual_card_claim(queue_lab, control):
     runtime = queue_lab
     session = runtime.calls.upsert("capture-admission", owner="ha_softphone", state="in_call")
     try:
-        if control == "ambiguous":
+        if control in {"ambiguous", "claims-only"}:
             for identity in ("capture-card-a", "capture-card-b"):
                 runtime.runtime.endpoints.register(PhoneEndpoint(endpoint_id=identity,
                     name=identity, kind=EndpointKind.BROWSER, availability="available"))
                 runtime.calls.claim_endpoint(session.call_id, identity, role="destination")
-            with pytest.raises(RuntimeError, match="no unique card owner"):
-                OwnedSipSource.capture(runtime.hass, session)
+                if control == "ambiguous":
+                    runtime.calls.observe_leg(session.call_id, f"browser:{identity}",
+                        role="ha_softphone", endpoint_id=identity, state="in_call")
+            if control == "ambiguous":
+                with pytest.raises(RuntimeError, match="no unique card owner"):
+                    OwnedSipSource.capture(runtime.hass, session)
+            else:
+                assert OwnedSipSource.capture(runtime.hass, session) is None
         else:
             if control:
                 # This admission-only control models a legacy physical phone,
@@ -53,7 +62,7 @@ async def test_source_capture_requires_an_actual_card_claim(queue_lab, control):
             assert OwnedSipSource.capture(runtime.hass, session, control) is None
         assert runtime.calls.resource_for(session.call_id, "owned_sip_source") is None
     finally:
-        await runtime.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+        await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
 
 
 def tone(fmt, *, offset=0):
@@ -127,7 +136,7 @@ async def test_connection_preserves_actual_stateful_codecs_and_retargets_only_pc
         assert receiver._decoders[fmt.payload_type] is native_decoder and encoder._codec is native_encoder
     finally:
         await media.stop()
-        await lab.calls.terminate_call_wait(session.call_id, reason="test_cleanup")
+        await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_cleanup"))
         assert owner.stream.closed
         remote.close()
         reference.close()
@@ -248,7 +257,7 @@ async def test_owned_source_stages_connections_on_same_udp_leg_and_closes_once(q
                     break
         assert received.payload_type == target.send_format.payload_type
         assert session.live and len([item for item in session.resources if item.name.startswith("relay:")]) == 1
-        await runtime.calls.request_termination(call_id, TerminationIntent("test_complete"))
+        await runtime.calls.request_termination(call_id, TerminationIntent.from_external("test_complete"))
         await wait_until(lambda: not runtime.calls.sessions)
         assert not runtime.runtime.rtp_port_pool.get("used")
     finally:
@@ -259,7 +268,7 @@ async def test_owned_source_stages_connections_on_same_udp_leg_and_closes_once(q
             await asyncio.gather(worker, return_exceptions=True)
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
-                await runtime.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+                await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         destination.close()
 
 
@@ -473,4 +482,4 @@ async def test_public_uac_transfer_to_browser_keeps_real_sip_peer_and_duplex_aud
         await asyncio.gather(*(task for task in (transfer, worker) if task is not None), return_exceptions=True)
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
-                await runtime.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+                await runtime.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))

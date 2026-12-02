@@ -22,12 +22,12 @@ async def test_parking_never_arms_a_default_residence_when_policy_is_missing(has
     parked = lot.reserve(session)
     subject = parking.ParkingCall(hass, session, None, parking._parking_contact(parked.slot),
         "127.0.0.1", settings=settings, lot=lot, parked=parked)
+    session.control.bind_application(subject)
     registry.own_resource(session.call_id, f"parking:{session.call_id}", subject, lambda _reason: None)
     monkeypatch.setattr(parking.ParkingCall, "answer", AsyncMock())
     monkeypatch.setattr(lot, "arm_return", Mock(wraps=lot.arm_return))
     monkeypatch.setattr(registry, "request_termination", Mock(wraps=registry.request_termination))
     monkeypatch.setattr(parking, "call_registry", lambda _hass: registry)
-    monkeypatch.setattr(parking, "publish_bridge_projection", Mock())
     try:
         await subject.run()
         if settings:

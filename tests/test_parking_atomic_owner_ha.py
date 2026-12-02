@@ -72,7 +72,7 @@ async def test_failed_parking_preserves_native_dialog_and_exact_media(
                 fail()
             scoped.setattr(MediaConnection, "flush", failing_flush)
         with pytest.raises(RuntimeError, match="injected parking owner failure"):
-            await parking.park_established_sip_call(runtime.hass, original.call_id, parker)
+            await parking.park_call(runtime.hass, original.call_id, parker)
 
     assert set(runtime.calls.sessions) == {original.call_id}
     assert original.live and original.owner == "bridge" and original.state == "in_call"

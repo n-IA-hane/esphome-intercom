@@ -34,11 +34,6 @@ def termination(monkeypatch):
     monkeypatch.setitem(sys.modules, "homeassistant.core", core)
     monkeypatch.setitem(sys.modules, "homeassistant.exceptions", exceptions)
 
-    call_state = SimpleNamespace(IDLE=SimpleNamespace(value="idle"))
-    terminal_reason = SimpleNamespace(
-        LOCAL_HANGUP=SimpleNamespace(value="local_hangup"),
-        REMOTE_HANGUP=SimpleNamespace(value="remote_hangup"),
-    )
     terminate = AsyncMock(return_value=True)
 
     class EndpointTerminationHandler:
@@ -49,6 +44,7 @@ def termination(monkeypatch):
         "bridge_manager": {"async_terminate_sip_bridge": AsyncMock()},
         "call_scope": {
             "endpoint_call_ids": Mock(return_value=[]),
+            "live_browser_sessions": Mock(return_value=()),
             "pending_routes": Mock(return_value={}),
             "take_pending_route": Mock(),
         },
@@ -56,39 +52,9 @@ def termination(monkeypatch):
             "DOMAIN": "voip_stack",
             "HA_SOFTPHONE_DEVICE_ID": "ha-device",
         },
-        "endpoint_session": {
-            "SipTerminationDisposition": SimpleNamespace(
-                BYE="bye",
-                FINAL_RESPONSE="final_response",
-            ),
-            "TerminationInitiator": SimpleNamespace(LOCAL_USER="local_user"),
-            "TerminationIntent": type(
-                "TerminationIntent",
-                (),
-                {
-                    "__init__": lambda self, reason, **values: (
-                        setattr(self, "reason", reason),
-                        self.__dict__.update(values),
-                    )[-1],
-                    **{
-                        name: classmethod(
-                            lambda cls, reason, *_args, **values: SimpleNamespace(
-                                reason=reason, **values
-                            )
-                        )
-                        for name in ("bye", "final_response")
-                    },
-                },
-            ),
-        },
         "endpoint_lifecycle": {"call_registry": Mock()},
         "endpoint_termination": {
             "EndpointTerminationHandler": EndpointTerminationHandler,
-        },
-        "fsm": {
-            "CallState": call_state,
-            "TerminalReason": terminal_reason,
-            "sip_public_state": Mock(return_value="idle"),
         },
         "media_ports": {"release_media_reservation": Mock()},
         "phone_endpoint": {"DEFAULT_ENDPOINT_ID": "default"},
@@ -97,7 +63,6 @@ def termination(monkeypatch):
             "conference_component": Mock(return_value=None),
         },
         "route_decisions": {"set_pending_route_decision": Mock()},
-        "session_cleanup": {"async_cleanup_sip_runtime": AsyncMock()},
         "sip_runtime": {
             "send_bye": Mock(return_value=True),
             "send_final_response": Mock(return_value=True),
@@ -183,9 +148,6 @@ def test_outbound_hangup_delegates_to_session_cleanup_owner(termination) -> None
         device_id="device-kitchen",
         call_id="call-1",
         registry=registry,
-    )
-    termination._ha_softphone_store = Mock(
-        return_value={"call_id": "call-1", "direction": "outgoing"}
     )
     asyncio.run(termination.async_hangup_browser_call(hass, command))
 

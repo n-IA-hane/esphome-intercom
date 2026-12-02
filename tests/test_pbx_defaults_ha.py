@@ -155,7 +155,7 @@ async def test_parking_edit_preserves_current_call_and_transport(lab, custom_int
         assert lot.calls["701"] is parked and session.live
         assert lot.slots == ("701", "702")
     finally:
-        await lab.calls.request_termination(session.call_id, TerminationIntent("test_complete"))
+        await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_complete"))
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)

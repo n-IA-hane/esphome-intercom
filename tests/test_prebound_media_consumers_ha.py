@@ -1,4 +1,7 @@
 """First RTP survives existing public automation, conference and pickup owners."""
+
+from tests.terminal_test_inputs import legacy_intent_for
+
 import asyncio
 from dataclasses import asdict
 from fractions import Fraction
@@ -50,7 +53,7 @@ async def wait_for(predicate):
 
 async def terminate_calls(lab):
     for session in tuple(lab.calls.sessions.values()):
-        barrier = lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+        barrier = lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         if barrier is not None:
             await barrier
 
@@ -132,7 +135,7 @@ async def test_public_automation_reads_first_peer_packet_once_on_reserved_fd(lab
         # receive quantum tied to the actual SDP, independently of wire ptime.
         assert media.decoder.selected_format.audio_format.nominal_frame_bytes == captured["receive_bytes"]
         assert media.audio_leg.attachment.converter.src.nominal_frame_bytes == captured["receive_bytes"]
-        await lab.calls.terminate_call_wait(result["call_id"], reason="test_done")
+        await lab.calls.terminate_call_wait(result["call_id"], intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         assert captured["socket"].fileno() < 0
         assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.get("used")
         assert not lab.calls.endpoint_claims_snapshot()
@@ -335,7 +338,19 @@ async def test_public_pickup_preserves_preanswered_source_and_immediate_picker_p
         await asyncio.wait_for(lab.phones[0].invited.wait(), 3)
         assert captured["source_socket"].recv(4096, socket.MSG_PEEK) == captured["source_raw"]
         source_id = caller.dialog_ids.call_id
+        from custom_components.voip_stack.routing_selection import DestinationSelection
+        session = lab.calls.get_session(source_id)
+        selected = DestinationSelection.collected("bedroom0")
+        original_offer = next(leg for leg in session.legs.values()
+            if leg.endpoint_id == "bedroom0" and leg.role == "callee")
+        original_offer.selection = selected
+        original_origin, original_permissions = session.routing_origin, session.routing_permissions
         assert await picker.invite(target="pickup.bedroom0", remote_host="127.0.0.1", remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=3) == "in_call"
+        picked_leg = session.legs[picker.dialog_ids.call_id]
+        assert picked_leg.selection.destination == "reservation-picker"
+        assert picked_leg.selection.source is selected.source and picked_leg.selection.scope is selected.scope
+        assert session.routing_origin == original_origin
+        assert set(original_permissions.endpoint_ids) <= set(session.routing_permissions.endpoint_ids)
         assert "picker_raw" in captured
         await wait_for(lambda: lab.calls.resource_for(source_id, "relay") is not None)
         adopted_relay = lab.calls.resource_for(source_id, "relay")

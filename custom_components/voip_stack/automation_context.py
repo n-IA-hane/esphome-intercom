@@ -181,25 +181,6 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
             )
     data = dict(call.data)
     data["call_id"] = execution.token.call_id
-    if call.service == "forward" and data.pop("use_collected_digits", False):
-        if data.get("destination"):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="forward_destination_conflict",
-            )
-        result = execution.dtmf_result
-        digits = result.get("digits") if isinstance(result, dict) else None
-        if (not isinstance(digits, str) or not 1 <= len(digits) <= 32
-                or any(digit not in "0123456789*#ABCD" for digit in digits)
-                or result.get("status") not in {"received", "timeout"}):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN,
-                translation_key="collected_input_unavailable",
-            )
-        data["destination"] = digits
-        # This marker is created only after the public service schema and
-        # execution binding. It must follow the same destination to admission.
-        data["_collected_local_only"] = not data.pop("allow_external_numbers", False)
     if call.service == "pickup":
         if not data.get("target_device_id") and not data.get("slot"):
             data["target_device_id"] = str(execution.snapshot.get("device_id") or execution.snapshot.get("endpoint_id") or "")
@@ -243,3 +224,31 @@ def bind_call_action(call: ServiceCall) -> ServiceCall:
         context=call.context,
         return_response=call.return_response,
     )
+
+
+def bind_forward_selection(call: ServiceCall):
+    """Translate public keypad options once into an operation-owned selection."""
+    from .routing_selection import DestinationSelection
+
+    data = dict(call.data)
+    if not data.pop("use_collected_digits", False):
+        return call, DestinationSelection(data.get("destination", ""))
+    execution = current_execution.get()
+    if execution is None or not execution.active:
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="collected_input_requires_call")
+    if data.get("destination"):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="forward_destination_conflict")
+    result = execution.dtmf_result
+    digits = result.get("digits") if isinstance(result, dict) else None
+    if (not isinstance(digits, str) or not 1 <= len(digits) <= 32
+            or any(digit not in "0123456789*#ABCD" for digit in digits)
+            or result.get("status") not in {"received", "timeout"}):
+        raise ServiceValidationError(
+            translation_domain=DOMAIN, translation_key="collected_input_unavailable")
+    selection = DestinationSelection.collected(
+        digits, allow_external_numbers=data.pop("allow_external_numbers", False))
+    data["destination"] = selection.destination
+    return ServiceCall(call.hass, call.domain, call.service, data,
+                       context=call.context, return_response=call.return_response), selection

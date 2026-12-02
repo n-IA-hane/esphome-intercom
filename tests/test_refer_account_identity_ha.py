@@ -202,7 +202,7 @@ async def exercise(order, *, revoke=False, logical_leg=False, end_before_final=F
         return 603 if end_before_final else 200
 
     async def ended(call_id, _reason):
-        await calls.get_session(call_id).terminate(TerminationIntent("remote_hangup"))
+        await calls.get_session(call_id).terminate(TerminationIntent.from_external("remote_hangup"))
         terminated.set()
 
     endpoint = sip_listener.SipUdpEndpoint(
@@ -775,7 +775,7 @@ def test_verified_trunk_ingress_ignores_a_local_directory_name_collision():
             scene.address = ("127.0.0.2", 5060)
             bound = scene.app.bind_dialog_credentials("wire-owned", scene.address, "UDP")
             assert bound().username == "trunk-user"
-            await scene.session.terminate(TerminationIntent("remote_hangup"))
+            await scene.session.terminate(TerminationIntent.from_external("remote_hangup"))
             assert bound().username == "trunk-user"
             trunk.ready = False
             assert bound() is None

@@ -18,9 +18,12 @@ rtp = _load_intercom_module("rtp")
 
 def attach_runtime(hass, registry):
     """Use the real entry runtime and port pool in isolated socket tests."""
+    endpoints = getattr(registry, "_endpoint_registry", None)
+    if endpoints is None:
+        endpoints = _load_intercom_module("endpoint_registry").EndpointRegistry()
     runtime = _load_intercom_module("runtime_data").VoipStackRuntime(
         transport_config={}, assist_config={}, trunk_config={},
-        endpoints=_load_intercom_module("endpoint_registry").EndpointRegistry(),
+        endpoints=endpoints,
         phones=None, sip=registry,
     )
     entry = SimpleNamespace(runtime_data=runtime)

@@ -1,5 +1,8 @@
 """Atomic local transfer publication failure preserves both existing calls."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import struct
 from types import SimpleNamespace
@@ -147,7 +150,7 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
                 task.cancel()
         await asyncio.gather(*(task for task in (digit, transfer) if task is not None), return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         for connection in connections:
             await connection.stop()
         for peer in peers:
@@ -228,7 +231,7 @@ async def test_transfer_keeps_original_identity_both_media_legs_and_rejects_stal
             transaction.cancel()
             await asyncio.gather(transaction, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_done"))
         for connection in connections:
             await connection.stop()
         for peer in peers:

@@ -1,5 +1,8 @@
 """The canonical RFC scenarios against independent SIPp without raw sockets."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 import json
 from pathlib import Path
@@ -56,5 +59,5 @@ async def test_canonical_RFC_scenario_with_independent_loopback_SIPp(
                             peer_exit=peer.returncode, peer_pid=peer.pid)
     finally:
         for session in list(runtime.calls.sessions.values()):
-            await runtime.calls.terminate_call_wait(session.call_id, reason="test_done")
+            await runtime.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(runtime.calls.terminate_call_wait, "test_done"))
         (tmp_path / f"SIPP_{name.upper()}.json").write_text(json.dumps(evidence, indent=2) + "\n")

@@ -1,5 +1,8 @@
 """Configured DID selection routes directly without a HA routing automation."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 import re
@@ -124,4 +127,4 @@ async def test_direct_did_policy_and_fallback_reach_real_registered_peers(trunks
         signal.close()
         media.close()
         for call_id in tuple(registry.sessions):
-            await registry.terminate_call_wait(call_id, reason="local_hangup")
+            await registry.terminate_call_wait(call_id, intent=legacy_intent_for(registry.terminate_call_wait, "local_hangup"))

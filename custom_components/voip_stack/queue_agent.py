@@ -1,4 +1,6 @@
 """Authenticated self-service queue keys and their existing BLF projection."""
+from .fsm import TerminalReason
+
 
 from dataclasses import dataclass
 from typing import ClassVar
@@ -69,7 +71,7 @@ class QueueAgentCall(LocalCallApplication):
                 "available" if previous == "paused" else "paused")
             manager.set_agent_state(queue_id, endpoint_id, state)
         finally:
-            registry.request_termination(self.session.call_id, TerminationIntent("queue_agent_complete"),
+            registry.request_termination(self.session.call_id, TerminationIntent(TerminalReason.COMPLETED, detail='queue_agent_complete'),
                                          generation=self.session.generation)
 
 

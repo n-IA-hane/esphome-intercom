@@ -1,0 +1,54 @@
+"""Committed operation facts that cannot be inferred from a call's phase.
+
+These are domain occurrences, not requests to render a phone or publish a
+particular state. The session owns them, so an aborted handoff cannot announce
+a transfer and adapters cannot substitute a state for the accepted outcome.
+"""
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from .fsm import TerminalReason
+
+
+class CallActivityKind(StrEnum):
+    FORWARDING = "forwarding"
+    TRANSFERRED = "transferred"
+    PICKED_UP = "picked_up"
+    PARKED = "parked"
+    AUTOMATION_REQUESTED = "automation_requested"
+    ROUTE_REQUESTED = "route_requested"
+    VOICEMAIL_RECORDING = "voicemail_recording"
+    VOICEMAIL_MENU_READY = "voicemail_menu_ready"
+    PARTICIPANT_RELEASED = "participant_released"
+
+
+@dataclass(frozen=True, slots=True)
+class CallActivity:
+    sequence: int
+    kind: CallActivityKind
+    destination: str = ""
+    source: str = ""
+    endpoint_id: str = ""
+    slot: str = ""
+    called_extension: str = ""
+    caller_route: str = ""
+    target_route: str = ""
+    dialed_target: str = ""
+    target: str = ""
+    default_destination: str = ""
+    fallback_destination: str = ""
+    source_host: str = ""
+    source_account_username: str = ""
+    dest_account_username: str = ""
+    source_extension: str = ""
+    dest_extension: str = ""
+    deadline: float = 0.0
+    timeout_ms: int = 0
+    cause: TerminalReason | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.kind, CallActivityKind):
+            raise TypeError("An operation occurrence requires a CallActivityKind")
+        if self.cause is not None and not isinstance(self.cause, TerminalReason):
+            raise TypeError("A participant outcome requires a canonical TerminalReason")

@@ -45,7 +45,7 @@ async def parkable_call(lab, tmp_path):
             {"method": request.method, "call_id": request.header("Call-ID"), "cseq": request.header("CSeq")}
             for request in lab.phones[0].requests], indent=2) + "\n")
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         await caller.close()
         if watcher is not None:
             watcher.cancel()

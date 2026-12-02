@@ -149,7 +149,7 @@ async def test_bridge_retains_first_rtp_after_ack_before_media_commit(trunks, mo
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         target.rtp_socket.setsockopt(socket.IPPROTO_IP, ip_recverr, original_recverr)
         audio.close()
 
@@ -272,10 +272,15 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
         lambda: SipDatagramQueueProtocol(caller.queue), local_addr=("127.0.0.2", 0))
     caller.local_sip_port = caller.transport.get_extra_info("sockname")[1]
 
+    # A silent destination starts its 8s route timeout followed by Timer F.
+    # Keep the caller's API deadline inside the existing 12s test watchdog;
+    # two equal deadlines can cancel the caller before it reports its timeout.
+    caller_timeout = 10 if failure == "timeout" else 3
+
     async def dial():
         result = await caller.invite(target="bedroom0", remote_host="127.0.0.1",
-            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=12 if failure == "timeout" else 3)
-        return await caller.wait_for_final(timeout=12 if failure == "timeout" else 3) if result == "ringing" else result
+            remote_sip_port=lab.runtime.transport_config["sip_port"], timeout=caller_timeout)
+        return await caller.wait_for_final(timeout=caller_timeout) if result == "ringing" else result
 
     task = asyncio.create_task(dial())
     try:
@@ -287,6 +292,25 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
         # A completely silent SIP destination has not admitted CANCEL. After
         # the route's initial deadline, close retains the allocation for its
         # Timer F fallback; the caller's shorter API deadline cannot release it.
+        if failure == "timeout":
+            assert caller.dialog is None
+            session = lab.calls.get_session(caller.dialog_ids.call_id)
+            assert session is None or session.state != "in_call"
+            # Inspect the actual media-close barrier, not a minimum elapsed
+            # time: a completed cleanup is allowed to have released its ports.
+            media_pending = session is not None and any(
+                isinstance(leg.dialog, SipCallClient)
+                and not leg.dialog._media_closed.is_set()
+                for leg in session.legs.values()
+            )
+            if media_pending:
+                for owner, sockets in owners:
+                    assert owner._audio_sockets is sockets
+                    assert all(sock.fileno() >= 0 for sock in sockets)
+                    for port in owner.ports:
+                        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                            with pytest.raises(OSError, match="Address already in use"):
+                                probe.bind(("0.0.0.0", port))
         async with asyncio.timeout(35 if failure == "timeout" else 3):
             while (lab.calls.sessions or lab.runtime.rtp_port_pool.get("used")
                    or any(sock.fileno() >= 0 for _owner, sockets in owners for sock in sockets)):
@@ -303,5 +327,5 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_done"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_done"))
         audio.close()

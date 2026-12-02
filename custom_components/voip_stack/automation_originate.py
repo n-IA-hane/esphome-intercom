@@ -1,6 +1,8 @@
 """Originate an application-owned SIP call for a normal HA automation."""
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from dataclasses import dataclass, replace
@@ -8,10 +10,10 @@ from dataclasses import dataclass, replace
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
+from .call_activity import CallActivityKind
 from .authorization import async_require_service_admin
 from .automation_call import AutomationCall, application_idle_duration
 from .automation_context import current_execution
-from .call_projection import publish_bridge_projection
 from .dial_fork import DialCandidate, DialDisposition, DialForkController, DialOutcome
 from .endpoint_dialing import EndpointDialer, OutboundLegPolicy
 from .endpoint_lifecycle import call_registry
@@ -53,23 +55,8 @@ async def async_prepare_application_calls(hass):
 
 def _application_call_routes(hass, preparation):
     """Rejoin shared declarations with current Contact and endpoint owners."""
-    from .directory_runtime import routing_snapshot
-
-    runtime = require_runtime_data(hass)
-    directory = runtime.directory
-    entries = (routing_snapshot(runtime, entries=preparation.entries)
-               if directory is not None and not directory.closed else list(preparation.entries))
-    phone_kinds = {"sip_account", "esphome", "browser", "ha_softphone"}
-    retired = {entry.id.casefold() for entry in preparation.entries
-               if entry.metadata.get("endpoint_kind") in phone_kinds
-               and runtime.endpoints.get(entry.metadata.get("endpoint_id", "")) is None}
-    entries = [entry for entry in entries if entry.id.casefold() not in retired
-               and (entry.metadata.get("endpoint_kind") not in phone_kinds
-                    or runtime.endpoints.get(entry.metadata.get("endpoint_id", "")) is not None)]
-    # Physical peers are discovery inputs, not a Contact cache. Their current
-    # routes and capabilities now come from the registrar overlay above.
-    peers = [peer for peer in preparation.peers if peer.endpoint_kind not in phone_kinds]
-    return peers, entries
+    from .directory_runtime import application_routing_snapshot
+    return application_routing_snapshot(require_runtime_data(hass), preparation.peers, preparation.entries)
 
 
 async def _bind_outgoing_application_media(hass, registry, session, application, client, media, *, started=False):
@@ -95,6 +82,7 @@ async def _bind_outgoing_application_media(hass, registry, session, application,
 async def _dial_attempt(hass, registry, session, attempt, destination, timeout, *, answer_mode="", audio_direction="sendrecv", transition_call=True):
     """Arbitrate an outgoing leg and route decisions with the existing fork."""
     client = attempt.client
+    control = session.control
     decision = hass.loop.create_future()
     if not answer_mode:
         registry.set_pending_route(session.call_id, {"future": decision, "outgoing_automation": True})
@@ -109,11 +97,9 @@ async def _dial_attempt(hass, registry, session, attempt, destination, timeout, 
             def state_changed(state):
                 if state != "remote_ringing":
                     return
-                if transition_call:
+                if transition_call and session.control is control:
                     registry.transition(session.call_id, state=CallState.REMOTE_RINGING.value,
                                         expected_generation=session.generation)
-                    publish_bridge_projection(hass, session, event_type="remote_ringing",
-                                              direction="outgoing", route_kind="automation")
                 else:
                     registry.observe_leg(session.call_id, client.dialog_ids.call_id, role="callee",
                         state="remote_ringing", generation=session.generation)
@@ -122,7 +108,7 @@ async def _dial_attempt(hass, registry, session, attempt, destination, timeout, 
                 display_name=destination, ringing_timeout=timeout if answer_mode else None,
                 deadline_from_invite=bool(answer_mode), answer_mode=answer_mode,
                 audio_direction=audio_direction, on_state=state_changed)
-            if outcome.answered and session.owner == "automation":
+            if outcome.answered and session.control is control:
                 registry.transition(session.call_id, state=CallState.IN_CALL.value,
                                     expected_generation=session.generation)
             if not outcome.answered and not decision.done():
@@ -136,8 +122,10 @@ async def _dial_attempt(hass, registry, session, attempt, destination, timeout, 
             raise
 
     async def reroute():
-        route = await decision
-        return DialOutcome(DialDisposition.REROUTE if route.get("action") == "forward"
+        from .routing_selection import RouteChoice
+
+        route = RouteChoice.from_payload(await decision)
+        return DialOutcome(DialDisposition.REROUTE if route.action == "forward"
                            else DialDisposition.UNAVAILABLE)
 
     async def close(_mode):
@@ -156,7 +144,7 @@ async def _dial_attempt(hass, registry, session, attempt, destination, timeout, 
         DialCandidate("route-control", reroute, close_control, control=True),
     ), overall_timeout=float("inf"))
     try:
-        result = await fork.run(lambda _candidate, _outcome: session.live and session.owner == "automation")
+        result = await fork.run(lambda _candidate, _outcome: session.live and session.control is control)
         return result.outcome, decision.result() if decision.done() and not decision.cancelled() else None
     finally:
         registry.take_pending_route(session.call_id)
@@ -203,9 +191,9 @@ async def _async_originate_application_call(
     explicit_route = False
     from .automation_routing import RouteRequest, has_native_route_window
 
+    from .phone_directory import directory_account_username, directory_from_user
     identity = RouteRequest("", source.display_name, destination,
-        source_account_username=(source.id if source.metadata.get("endpoint_kind") in {"sip_account", "esphome", "browser", "ha_softphone"}
-                                 and not source.metadata.get("virtual_endpoint") else ""),
+        source_account_username=directory_account_username(source),
         source_extension=source.extension,
         caller_number=source.extension or source.id, caller_name=source.display_name,
         called_number=str(getattr(initial_route.entry, "number", "") or destination),
@@ -236,9 +224,7 @@ async def _async_originate_application_call(
             explicit_route = True
         peers, entries = _application_call_routes(hass, preparation)
         initial_route = replace(resolve_route(destination, entries), ringing_timeout=override.ringing_timeout)
-        from .collected_forward_policy import validate_collected_route
-
-        validate_collected_route(hass, initial_route, local_only=override.collected_local_only)
+        initial_route = override.selection.admit(hass, initial_route)
         routing_call_id = routing_session.call_id
     resolved = resolve_phone_target(
         decision=initial_route, endpoint_registry=runtime.endpoints,
@@ -298,7 +284,7 @@ async def _async_originate_application_call(
             roster_entry_override=contact.roster_entry if contact is not None else None,
             policy=OutboundLegPolicy(
                 call_id=routing_call_id if initial and routing_call_id else "",
-                local_uri_user=source.id if use_trunk and source.metadata.get("endpoint_kind") == "sip_account" else source.extension or source.id,
+                local_uri_user=directory_from_user(source, trunk=use_trunk),
                 username=cfg.get("trunk_username", "") if use_trunk else "",
                 auth_username=cfg.get("trunk_auth_username", "") if use_trunk else "",
                 password=cfg.get("trunk_password", "") if use_trunk else "",
@@ -314,6 +300,7 @@ async def _async_originate_application_call(
 
     try:
         attempt = prepare(destination, initial=True)
+        attempt.selection = resolved.decision.selection or initial_route.selection
     except OSError as error:
         raise ServiceValidationError("The destination RTP port is unavailable") from error
     client = attempt.client
@@ -337,7 +324,8 @@ async def _async_originate_application_call(
             generation=session.generation,
         )
         registry.attach_sip_client(call_id, call_id, client, role='callee', state=CallState.CALLING.value,
-                                   trunk_id=attempt.trunk_id)
+                                   endpoint_id=attempt.endpoint_id,
+                                   trunk_id=attempt.trunk_id, selection=attempt.selection)
         if attempt.endpoint_id:
             registry.claim_endpoint(call_id, attempt.endpoint_id, role='destination')
         application = AutomationCall(
@@ -348,21 +336,27 @@ async def _async_originate_application_call(
             call_id, f'automation:{call_id}', application, application.close,
             stage=CleanupStage.MEDIA, generation=session.generation,
         )
-        async def install_attempt(target, selection):
+        session.control.bind_application(application)
+        async def install_attempt(target, selection, destination_selection=None):
             nonlocal attempt, client, destination, trunk_selection, peers, entries
-            session.ensure_live()
+            application.require_current()
+            control = session.control
             if registry.resource_for(call_id, "automation") is not application:
                 raise ServiceValidationError("The outgoing call changed application")
             trunk_selection = selection
             peers, entries = _application_call_routes(hass, preparation)
+            decision = resolve_route(target, entries)
+            if destination_selection is not None:
+                decision = destination_selection.require_destination(target).admit(hass, decision)
             rerouted = resolve_phone_target(
-                decision=resolve_route(target, entries), endpoint_registry=runtime.endpoints,
+                decision=decision, endpoint_registry=runtime.endpoints,
                 roster_entries=entries, route_resolver=resolve_route, call_id=call_id,
             )
             if rerouted.failure is not None:
                 raise ServiceValidationError(f"Phone routing failed: {rerouted.failure.decline_reason}")
             target = rerouted.decision.target or target
             candidate = prepare(target)
+            candidate.selection = rerouted.decision.selection
             candidate_id = candidate.client.dialog_ids.call_id
             try:
                 if candidate.endpoint_id:
@@ -374,10 +368,12 @@ async def _async_originate_application_call(
                 )
                 registry.add_leg(call_id, candidate_id, role='callee', state='calling')
                 registry.attach_sip_client(call_id, candidate_id, candidate.client, role='callee', state='calling',
-                                           trunk_id=candidate.trunk_id)
-                registry.transition(call_id, owner='automation', state=CallState.CALLING.value,
+                                           endpoint_id=candidate.endpoint_id,
+                                           trunk_id=candidate.trunk_id, selection=rerouted.decision.selection)
+                registry.transition(call_id, state=CallState.CALLING.value,
                                     callee=target, dest_endpoint_id=candidate.endpoint_id,
-                                    outbound_trunk_id=candidate.trunk_id)
+                                    outbound_trunk_id=candidate.trunk_id,
+                                    expected_generation=session.generation, expected_control=control)
                 session.update_metadata(policy_endpoint_ids=tuple(dict.fromkeys((
                     *session.metadata.get("policy_endpoint_ids", ()), *rerouted.forwarded_endpoint_ids,
                 ))))
@@ -398,10 +394,10 @@ async def _async_originate_application_call(
         fallback = None
         failure_policy = 'terminate'
 
-        async def abort_forward(reason):
+        async def abort_forward(reason, detail=""):
             return await async_abort_route(fallback, RouteAbortIntent(
-                'busy' if failure_policy == 'busy' else reason, failure_policy,
-                486 if failure_policy == 'busy' else 0,
+                TerminalReason.BUSY if failure_policy == 'busy' else reason, failure_policy,
+                486 if failure_policy == 'busy' else 0, detail=detail,
             ))
 
         # Paging owns admission, while ordinary calls use the session policy.
@@ -419,32 +415,36 @@ async def _async_originate_application_call(
             if outcome.disposition is not DialDisposition.REROUTE:
                 if fallback is not None:
                     release_attempt_claim()
-                    if await abort_forward(outcome.reason or 'forward_failed'):
+                    if await abort_forward(outcome.terminal_reason or TerminalReason.PROTOCOL_ERROR, outcome.detail):
                         fallback = None
                         continue
                 break
+            from .routing_selection import RouteChoice
+
+            route = RouteChoice.from_payload(route)
             session.ensure_live()
             previous_destination, previous_trunk = destination, trunk_selection.identity
 
-            async def resume(target=previous_destination, identity=previous_trunk):
-                await install_attempt(target, select_call_trunk(hass, requested=identity))
-                publish_bridge_projection(hass, session, event_type='forwarding',
-                                          direction='outgoing', route_kind='automation',
-                                          last_sip_event='ROUTE_RESUME')
+            async def resume(target=previous_destination, identity=previous_trunk,
+                             selected_by=attempt.selection):
+                await install_attempt(target, select_call_trunk(hass, requested=identity),
+                                      selected_by.redirected(target) if selected_by is not None else None)
+                session.record_activity(CallActivityKind.FORWARDING, destination=session.callee, source='automation')
 
             fallback = RouteAbortContext(
                 hass, registry, call_id, transition_resume=True, resume_owner='automation',
+                resume_control=session.control,
                 resume_state=CallState.CALLING.value, resume_callee=previous_destination,
                 resume_route_kind='automation', publish_resume=resume,
             )
-            failure_policy = route.get('on_failure', 'terminate')
+            failure_policy = route.on_failure or 'terminate'
             release_attempt_claim()
             try:
-                selection = select_call_trunk(hass, requested=route.get('trunk_id') or previous_trunk)
-                session.update_metadata(route_ringing_timeout=route.get("ringing_timeout"))
-                await install_attempt(route['destination'], selection)
+                selection = select_call_trunk(hass, requested=route.trunk_id or previous_trunk)
+                session.update_metadata(route_ringing_timeout=route.ringing_timeout)
+                await install_attempt(route.destination, selection, route.selection)
             except Exception as err:
-                if await abort_forward(str(err)):
+                if await abort_forward(TerminalReason.PROTOCOL_ERROR, str(err)):
                     fallback = None
                     continue
                 raise
@@ -455,8 +455,8 @@ async def _async_originate_application_call(
         # needs another event-loop turn. TTS still waits for media.start().
         registry.transition(call_id, state=CallState.IN_CALL.value, expected_generation=session.generation)
 
-        async def complete(reason):
-            registry.request_termination(call_id, TerminationIntent(reason), generation=session.generation)
+        async def complete(intent: TerminationIntent):
+            registry.request_termination(call_id, intent, generation=session.generation)
 
         from .audio_media_leg import acquire_client_audio
         audio = acquire_client_audio(hass, client, call_id=call_id, reservation=attempt.ports)
@@ -472,13 +472,12 @@ async def _async_originate_application_call(
 
 
         application.arm_deadline()
-        publish_bridge_projection(hass, session, event_type='answered', direction='outgoing', route_kind='automation')
         return {'call_id': call_id, 'generation': session.generation}
     except BaseException as err:
         if session is None:
             await async_close_outbound_leg(attempt, bye_or_cancel=True)
         else:
-            await registry.terminate_call_wait(call_id, reason='automation_originate_failed')
+            await registry.terminate_call_wait(call_id, reason=TerminalReason.APPLICATION_FAILED, detail='automation_originate_failed')
         if isinstance(err, EndpointBusyError):
             raise ServiceValidationError("The destination is already in another call") from err
         if isinstance(err, TimeoutError):
@@ -497,5 +496,5 @@ async def async_originate_application_call(call, *, source=None, answer_mode="",
     except BaseException:
         session = routing_scope.get("session")
         if session is not None and session.live:
-            await call_registry(call.hass).request_termination(session.call_id, TerminationIntent("cancelled"))
+            await call_registry(call.hass).request_termination(session.call_id, TerminationIntent(TerminalReason.CANCELLED))
         raise

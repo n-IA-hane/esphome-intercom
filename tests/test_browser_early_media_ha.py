@@ -69,6 +69,10 @@ async def test_browser_183_keeps_media_owner_and_releases(lab, monkeypatch, fina
         assert state.get('early_media') is True, state
         assert state['can_attach_media'] is True
         assert state['connected_elapsed'] == 0.0
+        # A delayed/replayed HA view must not revoke the actual selected 183
+        # participant or alter the first audio negotiation sent over the WS.
+        lab.runtime.softphones[source.endpoint_id].update(
+            call_id='stale-rendered-call', state='idle', early_media=False)
         media=audio_ws_view._active_softphone_media_session(lab.hass,source.endpoint_id)
         assert media is not None, 'Actual provisional SDP must resolve the same browser RTP owner'
         assert media.remote_rtp_port==phone.rtp_socket.getsockname()[1]

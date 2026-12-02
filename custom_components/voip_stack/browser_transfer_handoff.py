@@ -1,10 +1,12 @@
 """Adopt a consultation by connecting its existing legs to the retained browser."""
+from .fsm import TerminalReason
+
 
 import asyncio
 
+from .call_activity import CallActivityKind
 from .bridge_manager import async_watch_owned_sip_dialog
 from .browser_media_connection import reserve_retained_browser_connection
-from .call_projection import publish_bridge_projection
 from .core.sip_transfer import SipTransferResult
 from .endpoint_session import LegKind, TerminationIntent
 
@@ -119,7 +121,7 @@ async def adopt_consultation(hass, runtime, source, grant):
             if not committed:
                 await connection.rollback()
             elif original.live:
-                calls.request_termination(original.call_id, TerminationIntent("media_handoff_failed"),
+                calls.request_termination(original.call_id, TerminationIntent(TerminalReason.MEDIA_ERROR, detail='media_handoff_failed'),
                     generation=original.generation)
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
@@ -127,13 +129,13 @@ async def adopt_consultation(hass, runtime, source, grant):
         calls.cancel_task(consultation.call_id, f"client_watcher:{destination_id}")
         ready.set()
         source.connected(consultation.callee, consultation.route_kind)
-        publish_bridge_projection(hass, original, event_type="transferred", last_sip_event="REFER")
+        original.record_activity(CallActivityKind.TRANSFERRED, source='REFER')
 
     async def retire():
         try:
             await source.close_referrer()
         finally:
-            barrier = calls.request_termination(consultation.call_id, TerminationIntent("forwarded"),
+            barrier = calls.request_termination(consultation.call_id, TerminationIntent(TerminalReason.FORWARDED),
                                                 generation=consultation.generation)
             if barrier is not None:
                 await barrier

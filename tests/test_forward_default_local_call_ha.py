@@ -10,7 +10,7 @@ from .test_automation_originate_ha import lab as lab
 pytestmark = pytest.mark.ha
 
 
-@pytest.mark.parametrize("case", ["current", "stale_generation", "foreign_call", "ambiguous_pending", "denied"])
+@pytest.mark.parametrize("case", ["current", "stale_generation", "foreign_call", "ambiguous_pending", "unclaimed_pending", "denied"])
 async def test_forward_default_local_call_uses_shared_owned_command(lab, hass_read_only_user, case):
     from custom_components.voip_stack.account_runtime import recompute_account_availability
     from custom_components.voip_stack.directory_runtime import compose_directory_entries
@@ -54,14 +54,24 @@ async def test_forward_default_local_call_uses_shared_owned_command(lab, hass_re
         data["expected_generation"] = token.generation + 1
     elif case == "foreign_call":
         data["call_id"] = parallel.call_id
-    elif case == "ambiguous_pending":
+    elif case in {"ambiguous_pending", "unclaimed_pending"}:
+        if case == "ambiguous_pending":
+            # A native account may originate consultation dialogs while its
+            # established conversation keeps the selected busy projection.
+            # These are actual claims, not historical endpoint labels.
+            bridge.answer(original.call_id, phone.endpoint_id, "callee-owner")
+            assert session.state == "in_call"
         for identity in ("pending-one", "pending-two"):
             lab.calls.upsert(identity, state="connecting", owner="router", endpoint_id=phone.endpoint_id)
+            if case == "ambiguous_pending":
+                assert lab.calls.claim_endpoint(identity, phone.endpoint_id, role="source")
+                lab.calls.observe_leg(identity, identity + "-source", role="caller",
+                    endpoint_id=phone.endpoint_id, state="connecting")
             lab.calls.set_pending_route(identity, {"future": lab.hass.loop.create_future()})
     context = Context(user_id=hass_read_only_user.id) if case == "denied" else Context()
     try:
         action = lab.hass.services.async_call("voip_stack", "forward", data, blocking=True, context=context)
-        if case == "current":
+        if case in {"current", "unclaimed_pending"}:
             await action
             redirected = bridge.get_call(original.call_id)
             assert redirected.callee_endpoint_id == "default-a" and redirected.callee_state.value == "ringing"
@@ -80,7 +90,7 @@ async def test_forward_default_local_call_uses_shared_owned_command(lab, hass_re
         assert bridge.get_call(parallel.call_id).callee_endpoint_id == "parallel-right"
     finally:
         for current in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(current.call_id, TerminationIntent("test_done"), generation=current.generation)
+            await lab.calls.request_termination(current.call_id, TerminationIntent.from_external("test_done"), generation=current.generation)
         async_shutdown_local_softphone_bridge(lab.hass)
         await bindings.async_close()
         lab.runtime.ha_bindings = None

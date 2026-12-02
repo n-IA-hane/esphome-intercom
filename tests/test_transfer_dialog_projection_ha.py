@@ -286,7 +286,7 @@ async def test_pending_card_transfer_projects_existing_retained_dialog(
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
                 await runtime.calls.request_termination(
-                    session.call_id, TerminationIntent("test_cleanup")
+                    session.call_id, TerminationIntent.from_external("test_cleanup")
                 )
 
 
@@ -348,5 +348,5 @@ async def test_parked_retained_sip_peer_projects_current_parking_application(
         for session in tuple(runtime.calls.sessions.values()):
             if session.live:
                 await runtime.calls.request_termination(
-                    session.call_id, TerminationIntent("test_cleanup")
+                    session.call_id, TerminationIntent.from_external("test_cleanup")
                 )

@@ -119,7 +119,7 @@ async def verify_video_exchange(lab, video, left_socket, right_socket):
     ("repark_reject", None), ("repark_other_wire", None),
 ])
 async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
-    lab, monkeypatch, tmp_path, pickup_method, pickup_failure,
+    lab, monkeypatch, tmp_path, pickup_method, pickup_failure, *, selected_destination=None,
 ):
     from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
 
@@ -238,6 +238,9 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         operator_leg = next(leg for leg in session.legs.values()
             if leg.media is not None and leg.media.audio is initial.right_media)
         assert operator_leg.media.video is initial_video.right_stream
+        if selected_destination is not None:
+            operator_leg.selection = selected_destination
+            admission_before = session.routing_origin, session.routing_permissions
         audio_leg, video_stream = initial.left_media, initial_video.left_stream
         accepted_source = source.dialog
         def retained_identity():
@@ -354,6 +357,34 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         assert lab.calls.get_session(source_id) is session and relay.left_media is audio_leg
         assert retained_identity() == identity
         destination_client = picker if native_pickup else lab.calls.sip_client_for(lab.calls.bridge_link_for(source_id))
+        if selected_destination is not None:
+            picked_leg = next(leg for leg in session.legs.values()
+                if leg.media is not None and leg.media.audio is relay.right_media)
+            assert picked_leg.selection is not None, "Parking pickup lost the retired destination selection"
+            assert picked_leg.selection.source is selected_destination.source
+            assert picked_leg.selection.scope is selected_destination.scope
+            picked_endpoint = lab.runtime.endpoints.require(picked_leg.endpoint_id)
+            assert picked_leg.selection.destination == (picked_endpoint.username if pickup_method == "service"
+                                                        else picked_leg.endpoint_id)
+            assert session.routing_origin == admission_before[0]
+            assert set(admission_before[1].endpoint_ids) <= set(session.routing_permissions.endpoint_ids)
+            from custom_components.voip_stack.routing_selection import DestinationScope
+            if selected_destination.scope is DestinationScope.LOCAL_DESTINATIONS:
+                from custom_components.voip_stack.call_transfer import async_transfer_target
+                from custom_components.voip_stack.core.sip_transfer import SipReferTarget
+                from custom_components.voip_stack.endpoint_routing import EndpointRouteResolver
+                from custom_components.voip_stack.router import RouteAction, RouteDecision
+                # The actual admitted picker must reject a later provider REFER
+                # before changing its audio connection or inviting a new target.
+                with monkeypatch.context() as routing:
+                    routing.setattr(EndpointRouteResolver, "route", lambda *_args:
+                        RouteDecision(RouteAction.TRUNK, target="12025550123"))
+                    result = await async_transfer_target(lab.runtime, picked_leg.sip_call_id or picked_leg.leg_id,
+                        SipReferTarget("sip:12025550123@provider.example"),
+                        source_client=picked_leg.dialog, hass=lab.hass)
+                assert not result.accepted and result.status == 403
+                assert result.state == "collected_external_destination_denied"
+                assert lab.calls.resource_for(source_id, "relay") is relay and session.live
         assert (destination_client.dialog.video_format is not None) == (pickup_method == "sip_video")
         if pickup_method == "service":
             assert not destination_client.video_offer_formats
@@ -453,7 +484,7 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         route_filters.pop(route_key, None)
         (tmp_path / "video-park-audio-pickup.json").write_text(json.dumps(evidence, indent=2) + "\n")
         for call in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(call.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(call.call_id, TerminationIntent.from_external("test_cleanup"))
         for client in (picker, source):
             await client.close()
         for task in watchers:
@@ -475,3 +506,15 @@ async def verify_video_held(lab, video, source_video, operator_video):
             ("127.0.0.1", port))
     await wait_for(lambda: video.dropped >= video_counts[2] + 2)
     assert (video.left_tx_packets, video.right_tx_packets) == video_counts[:2]
+
+
+@pytest.mark.parametrize(("pickup_method", "pickup_failure", "external_allowed"), [
+    ("sip", None, False), ("service", None, False),
+    ("sip", None, True), ("service", None, True), ("sip", "commit", False),
+])
+async def test_parking_pickup_inherits_the_retired_destination_selection(
+        lab, monkeypatch, tmp_path, pickup_method, pickup_failure, external_allowed):
+    from custom_components.voip_stack.routing_selection import DestinationSelection
+    selected = DestinationSelection.collected("bedroom0", allow_external_numbers=external_allowed)
+    await test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
+        lab, monkeypatch, tmp_path, pickup_method, pickup_failure, selected_destination=selected)

@@ -5,6 +5,8 @@ permanent CallLeg; attaching an application or peer replaces consumers only.
 """
 
 from __future__ import annotations
+from .fsm import TerminalReason
+
 
 import asyncio
 from dataclasses import dataclass, replace
@@ -44,6 +46,7 @@ class OwnedSipSource:
     retire_task: object = None
     source_preanswered: object = None
     retired_preanswered: object = None
+    retired_media_owners: tuple = ()
     descriptor_resource: str = ""
     client_leg: object = None
 
@@ -78,7 +81,7 @@ class OwnedSipSource:
                     value=existing, generation=existing.generation)
             else:
                 return existing
-        if session.owner != "ha_softphone" or session.state != "in_call":
+        if session.control.application is not None or session.state != "in_call":
             return None
         # A physical SIP peer also supports HA as an account capability. The
         # committed phone identity, not that capability, selects this card.
@@ -88,6 +91,8 @@ class OwnedSipSource:
         if not endpoint_id:
             candidates = [key for key in session.endpoint_claims
                 if (not card_owner or key == card_owner)
+                and (session.browser_participant(key) is not None
+                    or browser_media_descriptor(registry, session.call_id, key) is not None)
                 and (endpoint := runtime.endpoints.get(key)) is not None and endpoint.supports_ha_client]
             if not candidates:
                 return None
@@ -96,10 +101,13 @@ class OwnedSipSource:
             endpoint_id = candidates[0]
         if endpoint_id not in session.endpoint_claims:
             raise RuntimeError("The card no longer owns this SIP call")
-        from .call_transfer import _inbound_dialog
+        if (session.browser_participant(endpoint_id) is None
+                and browser_media_descriptor(registry, session.call_id, endpoint_id) is None):
+            return None
+        from .sip_leg_control import inbound_sip_dialog
 
         client = registry.source_sip_client_for(session.call_id) or registry.sip_client_for(session.call_id)
-        server, inbound_wire_id, _ = _inbound_dialog(runtime, session.call_id)
+        server, inbound_wire_id, _ = inbound_sip_dialog(runtime, session.call_id)
         descriptor = browser_media_descriptor(registry, session.call_id, endpoint_id)
         active = runtime.media.sessions_for("audio").get((session.call_id, endpoint_id))
         ws_owner = runtime.media.owners_for("audio").get(f"{endpoint_id}|{session.call_id}")
@@ -175,7 +183,13 @@ class OwnedSipSource:
 
     def _commit_resources(self):
         """Publish routing metadata without reassigning any RTP resource."""
-        registry = require_runtime_data(self.hass).sip
+        runtime = require_runtime_data(self.hass)
+        registry = runtime.sip
+        # A successor may readmit this endpoint after the synchronous cutover.
+        # Retirement owns these exact documents, never a later owner found by
+        # the same endpoint/call key when its worker finally gets to run.
+        self.retired_media_owners = tuple(owner for kind in ("audio", "video")
+            if (owner := runtime.media.owners_for(kind).get(f"{self.endpoint_id}|{self.session.call_id}")) is not None)
         self.previous_connection = self.source_connection
         self.retired_descriptor = self.descriptor
         if self.descriptor is not None:
@@ -217,8 +231,7 @@ class OwnedSipSource:
         previous_watcher, self.previous_watcher = self.previous_watcher, None
         if previous_watcher is not None and not previous_watcher.done():
             previous_watcher.cancel()
-        owners = [runtime.media.owners_for(kind).get(f"{self.endpoint_id}|{self.session.call_id}")
-                  for kind in ("audio", "video")]
+        owners, self.retired_media_owners = self.retired_media_owners, ()
         try:
             for owner in owners:
                 if owner is not None:
@@ -261,7 +274,7 @@ class OwnedSipSource:
                     publish(media)
             with SessionHandoff(registry, self.session) as handoff:
                 handoff.preserve(self, "previous_watcher", "previous_connection", "retired_descriptor",
-                    "retired_preanswered")
+                    "retired_preanswered", "retired_media_owners")
                 media = prepared.commit(publish=publish_connection)
             self.adopted, self.successor = True, media
             await self._retire_browser_connection()
@@ -279,7 +292,7 @@ class OwnedSipSource:
                 finally:
                     if self.adopted:
                         require_runtime_data(self.hass).sip.request_termination(self.session.call_id,
-                            TerminationIntent("source_connection_failed"), generation=self.generation)
+                            TerminationIntent(TerminalReason.MEDIA_ERROR, detail='source_connection_failed'), generation=self.generation)
                     else:
                         registry.release_resource(self.session.call_id,
                             f"owned_sip_source:{self.session.call_id}", value=self, generation=self.generation)
@@ -303,9 +316,10 @@ class OwnedSipSource:
                 f"owned_sip_source:{self.session.call_id}", value=self, generation=self.generation):
             raise RuntimeError("The SIP routing capability changed before release")
         self.successor = None
-        from .browser_phone_runtime import _release_ha_softphone_claim
-        _release_ha_softphone_claim(self.hass, self.session.call_id,
-            endpoint_id=self.endpoint_id, destination=connected_party or self.session.callee)
+        from .participant_control import release_browser_participant
+        release_browser_participant(self.hass, self.session,
+            endpoint_id=self.endpoint_id, cause=TerminalReason.FORWARDED,
+            destination=connected_party or self.session.callee)
         registry.release_endpoint_claim(self.session.call_id, self.endpoint_id)
 
     async def close(self, _reason):

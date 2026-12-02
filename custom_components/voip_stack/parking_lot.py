@@ -1,4 +1,6 @@
 """Parking slots are reservations owned by existing call sessions."""
+from .fsm import TerminalReason
+
 
 import asyncio
 import logging
@@ -152,10 +154,10 @@ class ParkingLot:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                await parked.session.terminate(TerminationIntent("parking_return_failed"))
+                await parked.session.terminate(TerminationIntent(TerminalReason.ROUTE_FAILED, detail='parking_return_failed'))
                 raise
         parked.timer = parked.session.create_task(expire(), name=f"voip-parking-return-{parked.slot}-{id(parked):x}")
 
     async def close(self):
-        await asyncio.gather(*(item.session.terminate(TerminationIntent("parking_stopped"))
+        await asyncio.gather(*(item.session.terminate(TerminationIntent(TerminalReason.RUNTIME_SHUTDOWN, detail='parking_stopped'))
                                for item in tuple(self.calls.values())))

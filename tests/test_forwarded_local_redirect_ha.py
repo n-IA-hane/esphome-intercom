@@ -1,5 +1,8 @@
 """A forwarded local 302 stays inside the existing call and fork owner."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 
 import pytest
@@ -118,6 +121,83 @@ async def test_forwarded_redirect_can_be_answered_by_the_target_ha_adapter(lab, 
         audio.close()
 
 
+@pytest.mark.parametrize("route", ["browser-account", "browser-group", "redirect-account", "redirect-group"])
+async def test_selected_browser_offer_keeps_scope_through_sip_pickup(lab, monkeypatch, route):
+    from custom_components.voip_stack.account_runtime import recompute_account_availability
+    from custom_components.voip_stack.directory_runtime import compose_directory_entries
+    from custom_components.voip_stack.routing_selection import DestinationSelection
+
+    await initial_ha_account(lab)
+    target = lab.runtime.endpoints.require("bedroom1")
+    await lab.runtime.ha_bindings.async_set_popup_binding(
+        "fixture-user", "selected-browser", target.endpoint_id, True)
+    registrar = lab.calls.component("registrar")
+    for contact in registrar.registered_contacts(target.username):
+        assert registrar.remove_contact(contact.flow_key)
+    recompute_account_availability(lab.hass)
+    lab.roster[:] = compose_directory_entries(lab.hass, [], registrar.registered_roster_entries())
+    lab.runtime.directory.replace(lab.roster)
+    port = lab.runtime.transport_config["sip_port"]
+    if route.startswith("redirect"):
+        _redirect_phone(monkeypatch, lab.phones[0], [f"<sip:bedroom1@127.0.0.1:{port}>"])
+    if route.endswith("group"):
+        _add_group(lab, ["bedroom1" if route == "browser-group" else "bedroom0"])
+    destination = ("Redirect team" if route.endswith("group") else
+        "bedroom1" if route == "browser-account" else "bedroom0")
+    selected = DestinationSelection.collected(destination)
+    caller, audio = await _source(lab)
+    picker, picker_audio = await _source(lab, "selected-picker")
+    task = None
+    try:
+        assert await caller.invite(target="default", remote_host="127.0.0.1",
+            remote_sip_port=port, timeout=3) == "ringing"
+        call_id = caller.dialog_ids.call_id
+        session = lab.calls.get_session(call_id)
+        origin, permissions = session.routing_origin, session.routing_permissions
+        task = await lab.calls.forward_call(call_id=call_id, destination=destination,
+            on_failure="terminate", selection=selected)
+        async with asyncio.timeout(3):
+            while (session.browser_participant(target.endpoint_id) is None
+                    or session.browser_participant(target.endpoint_id).state != "ringing"):
+                await asyncio.sleep(.005)
+        offered = session.browser_participant(target.endpoint_id)
+        assert offered.selection is not None, "The selected HA offer lost its destination authority"
+        assert offered.selection.scope is selected.scope
+        assert offered.selection.source is selected.source
+        assert offered.selection.destination == (target.endpoint_id if route.startswith("redirect") else destination)
+        result = await picker.invite(target="pickup.bedroom1", remote_host="127.0.0.1",
+            remote_sip_port=port, timeout=3)
+        if result == "ringing":
+            result = await picker.wait_for_final(timeout=3)
+        assert result == "in_call"
+        assert await caller.wait_for_final(timeout=3) == "in_call"
+        await asyncio.gather(task, return_exceptions=True)
+        replacement = session.legs[picker.dialog_ids.call_id]
+        assert replacement.selection.scope is selected.scope
+        assert replacement.selection.source is selected.source
+        assert replacement.selection.destination == "selected-picker"
+        assert lab.calls.get_session(call_id) is session and session.live
+        assert session.routing_origin == origin
+        assert session.routing_permissions.endpoint_ids >= permissions.endpoint_ids
+        assert not target.active_call_id
+        assert not lab.phones[1].invites
+        await caller.terminate(timeout=1)
+        async with asyncio.timeout(3):
+            while lab.calls.sessions:
+                await asyncio.sleep(.005)
+        assert_call_resources_released(lab)
+    finally:
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await caller.terminate(timeout=1)
+        await picker.terminate(timeout=1)
+        await caller.close()
+        await picker.close()
+        audio.close()
+        picker_audio.close()
+
+
 @pytest.mark.parametrize("redirect", [False, True], ids=["direct", "redirect"])
 async def test_failed_forward_reclaims_original_account_before_resuming(lab, monkeypatch, redirect):
     initial = await initial_ha_account(lab)
@@ -184,7 +264,7 @@ async def test_failed_forward_does_not_resume_an_ineligible_original_receiver(la
             assert not lab.runtime.endpoints.require(initial.endpoint_id).active_call_id
     finally:
         if competing is not None:
-            await lab.calls.terminate_call_wait(competing.call_id, reason="test_complete")
+            await lab.calls.terminate_call_wait(competing.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "test_complete"))
         await caller.terminate(timeout=1)
         await caller.close()
         audio.close()

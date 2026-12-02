@@ -231,7 +231,7 @@ async def retained_source_call(lab, monkeypatch, request):
             tasks=tasks, media_sequence=100, encoding=encoding, role=role, native_caller=caller)
     finally:
         for session in tuple(lab.calls.sessions.values()):
-            await lab.calls.request_termination(session.call_id, TerminationIntent("test_cleanup"))
+            await lab.calls.request_termination(session.call_id, TerminationIntent.from_external("test_cleanup"))
         for task in tasks:
             if not task.done():
                 task.cancel()

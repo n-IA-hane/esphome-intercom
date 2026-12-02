@@ -1,5 +1,8 @@
 """A registered SIP participant records its call through the other HA owner."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from dataclasses import replace
 import math
@@ -151,10 +154,14 @@ async def test_browser_descriptor_retains_generation_across_prepare_await(lab, m
     from unittest.mock import AsyncMock
     from custom_components.voip_stack import audio_ws_view
     from custom_components.voip_stack.core.sdp import RtpPcmFormat as RtpPcmFormat
-    from custom_components.voip_stack.media_call_lifetime import ActiveMediaCall
+    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint
 
     session = lab.calls.upsert("reused-recording-id", state="in_call", owner="ha_softphone",
         endpoint_id="test-browser", source_endpoint_id="bedroom0")
+    lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="test-browser", name="Browser", kind="browser"))
+    lab.calls.claim_endpoint(session.call_id, "test-browser", role="destination")
+    lab.calls.observe_leg(session.call_id, "browser:test-browser", role="ha_softphone",
+        state="in_call", endpoint_id="test-browser")
     from custom_components.voip_stack.audio_media_leg import acquire_audio_leg
     from custom_components.voip_stack.media_ports import RtpPortReservation, attach_leg_media
     from .test_rtp_ownership_stress_ha import _invite
@@ -167,11 +174,9 @@ async def test_browser_descriptor_retains_generation_across_prepare_await(lab, m
     await audio.start()
     rtp_socket, rtcp_socket = audio.stream.rtp_socket, audio.stream.rtcp_socket
     lab.calls.attach_media(session.call_id, {"endpoint_id": "test-browser", "audio_leg": audio})
-    monkeypatch.setattr(audio_ws_view, "active_media_call",
-        lambda *_args: ActiveMediaCall(session.call_id, {}, lab.calls))
     media = audio_ws_view._active_softphone_media_session(lab.hass, "test-browser")
     assert media.call_token == session.token
-    await lab.calls.terminate_call_wait(session.call_id, reason="remote_hangup")
+    await lab.calls.terminate_call_wait(session.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "remote_hangup"))
     assert audio.closed and rtp_socket.fileno() == rtcp_socket.fileno() == -1
     replacement = lab.calls.upsert(session.call_id, state="in_call", owner="ha_softphone",
         endpoint_id="test-browser", source_endpoint_id="bedroom0")
@@ -183,4 +188,4 @@ async def test_browser_descriptor_retains_generation_across_prepare_await(lab, m
     assert media.call_token == session.token and media.observe_audio is None
     open_audio.assert_not_called()
     assert not lab.runtime.media.sessions_for("audio")
-    await lab.calls.terminate_call_wait(replacement.call_id, reason="local_hangup")
+    await lab.calls.terminate_call_wait(replacement.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))

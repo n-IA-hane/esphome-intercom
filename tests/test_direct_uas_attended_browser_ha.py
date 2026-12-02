@@ -170,7 +170,7 @@ async def test_two_real_cards_follow_direct_uas_attended_handoff(
         (tmp_path / 'DIRECT-UAS-TWO-CARDS.json').write_text(json.dumps(evidence, indent=2))
         from custom_components.voip_stack.endpoint_session import TerminationIntent
         for session in list(state.calls.sessions.values()):
-            barrier = state.calls.request_termination(session.call_id, TerminationIntent('test_cleanup'), generation=session.generation)
+            barrier = state.calls.request_termination(session.call_id, TerminationIntent.from_external('test_cleanup'), generation=session.generation)
             if barrier is not None:
                 await barrier
         for peer in registered_phones:

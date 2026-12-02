@@ -1,4 +1,6 @@
 """Private mailbox configuration and the call-owned media archive boundary."""
+from .fsm import TerminalReason
+
 
 from pathlib import Path
 import asyncio
@@ -235,7 +237,7 @@ async def _remove_mailbox(hass, endpoint_id):
             # finishing. Mark every affected deposit before awaiting any one.
             if isinstance(application, VoicemailCall):
                 application.removed = True
-            barrier = owner.request_termination(session.call_id, TerminationIntent("phone_removed"), generation=session.generation)
+            barrier = owner.request_termination(session.call_id, TerminationIntent(TerminalReason.PHONE_REMOVED), generation=session.generation)
             if barrier is not None:
                 barriers.append(barrier)
     if barriers:

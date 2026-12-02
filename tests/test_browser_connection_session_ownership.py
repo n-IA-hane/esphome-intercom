@@ -32,7 +32,7 @@ class BrowserConnectionSessionOwnershipTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         for session in tuple(self.calls.sessions.values()):
             if session.live:
-                await session.terminate(session_module.TerminationIntent("shutdown"))
+                await session.terminate(session_module.TerminationIntent.from_external("shutdown"))
 
     async def test_event_observer_sees_already_committed_participants(self):
         observed = []
@@ -80,7 +80,7 @@ class BrowserConnectionSessionOwnershipTest(unittest.IsolatedAsyncioTestCase):
         ))
         await asyncio.sleep(0)
         session = self.calls.get_session("conversation")
-        await session.terminate(session_module.TerminationIntent("remote_hangup"))
+        await session.terminate(session_module.TerminationIntent.from_external("remote_hangup"))
         with self.assertRaises((bridge_module.LocalCallNotFoundError,
                                bridge_module.LocalMediaLeaseError)):
             await waiter
@@ -400,7 +400,7 @@ class BrowserConnectionSessionOwnershipTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(frames.lease.lease.token, previous_lease.lease.token)
         self.assertTrue(previous_lease.released.is_set())
         successor_lease = frames.lease
-        await consultation.terminate(session_module.TerminationIntent("forwarded"))
+        await consultation.terminate(session_module.TerminationIntent.from_external("forwarded"))
         self.assertFalse(frames.closed)
         self.assertIs(frames.lease, successor_lease)
         self.assertFalse(successor_lease.released.is_set())
@@ -427,6 +427,6 @@ class BrowserConnectionSessionOwnershipTest(unittest.IsolatedAsyncioTestCase):
         self.start()
         prepared = self.bridge.prepare_detach("conversation", "alice")
         session = self.calls.get_session("conversation")
-        await session.terminate(session_module.TerminationIntent("remote_hangup"))
+        await session.terminate(session_module.TerminationIntent.from_external("remote_hangup"))
         self.assertFalse(prepared.rollback())
         self.assertIsNone(self.bridge.get_call("conversation"))

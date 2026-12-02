@@ -11,6 +11,7 @@ from custom_components.voip_stack.conference import ConferenceRoom
 from custom_components.voip_stack.core import rtp, sdp, sip
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.endpoint_session import TerminationIntent
+from custom_components.voip_stack.fsm import TerminalReason
 from custom_components.voip_stack.paging import PagingCall, async_setup_paging
 from custom_components.voip_stack.paging_config import paging_group_entries
 from custom_components.voip_stack.trunk_runtime import async_stop_sip_trunk
@@ -176,7 +177,7 @@ async def test_paging_actual_fanout_keeps_nat_source_guards(queue_lab, monkeypat
     finally:
         await caller.terminate()
         if call_id:
-            barrier = runtime.calls.request_termination(call_id, TerminationIntent("nat_test_cleanup"))
+            barrier = runtime.calls.request_termination(call_id, TerminationIntent.from_external("nat_test_cleanup"))
             if barrier is not None:
                 await barrier
         if watcher is not None:
@@ -211,7 +212,7 @@ async def test_conference_actual_mixer_keeps_nat_source_guards(queue_lab, monkey
         received = await nonzero(recipient, lambda: {"rx": leg.rx_packets, "host": leg.media.remote_host})
         assert received.payload == struct.pack("!320h", *([2300] * 320))
         def endpoint():
-            return leg.media.remote_host, leg.remote_port
+            return leg.media.remote_host, leg.media.remote_port
         assert endpoint() == nat.getsockname()
         await negative_packets(fmt, nat, wrong, leg.media.local_port, processed, endpoint)
         for sequence in range(1, 7):
@@ -220,6 +221,6 @@ async def test_conference_actual_mixer_keeps_nat_source_guards(queue_lab, monkey
         # The mixer return path must reach .2, not merely accept input from it.
         await nonzero(nat, lambda: {"rx": other.rx_packets, "return_host": leg.media.remote_host})
     finally:
-        await room.close("nat_test_cleanup")
+        await room.close(TerminalReason.COMPLETED)
         for sock in (nat, declared, wrong, recipient):
             sock.close()

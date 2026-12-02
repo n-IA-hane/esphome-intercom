@@ -563,6 +563,11 @@ async def async_register_services(hass: HomeAssistant, handlers: dict[str, objec
                     if identity and registry.absorbed_into_call_id(identity):
                         raise service_error("The consultation was absorbed into another call",
                             "call_changed_during_operation", call_id=identity)
+            if name == "forward":
+                from .automation_context import bind_forward_selection
+
+                call, selection = bind_forward_selection(call)
+                return await handlers[name](call, selection=selection)
             return await handlers[name](call)
 
         return _handle

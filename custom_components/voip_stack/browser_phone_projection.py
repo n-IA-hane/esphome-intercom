@@ -408,8 +408,9 @@ def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
             }
         )
     session = registry.sessions.get(registry.resolve_session_id(str(call_id or "")))
-    paging = bool(session is not None and session.live and session.owner == "paging"
-                  and session.metadata.get("application") == "browser_paging"
+    paging = bool(session is not None and session.live
+                  and session.control.application is not None
+                  and registry.resource_for(session.call_id, "browser_paging") is session.control.application
                   and session.metadata.get("endpoint_id") == endpoint_id
                   and str(store.get("call_id") or "") == session.call_id)
     can_attach_media = _account_browser_media(entry_runtime, registry, endpoint_id, str(call_id or "")) if entry_runtime is not None else False
@@ -502,7 +503,8 @@ def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
         "parking": {"enabled": bool(parking.get("enabled")),
                     "unavailable_reason": parking.get("unavailable_reason", ""),
                     "video_supported": bool(session is not None and session.live
-                                            and session.owner in {"ha_softphone", "bridge", "local_bridge"})},
+                                            and session.state == "in_call"
+                                            and session.control.application is None)},
         "recording": {"active": recording_active,
                       "finishing": recording is not None and recording.stopped.is_set(),
                       "owned": recording_active and recording.endpoint.endpoint_id == endpoint_id},

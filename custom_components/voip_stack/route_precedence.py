@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from .routing_selection import RouteChoice
+
 
 def _number(value):
     value = str(value).strip().removeprefix("+")
@@ -49,7 +51,7 @@ def route_precedence(options: Mapping) -> tuple[int, ...]:
 
 @dataclass(frozen=True, slots=True)
 class _Proposal:
-    choice: dict
+    choice: RouteChoice
     commit: Callable[[], None]
 
 
@@ -71,15 +73,16 @@ class RouteProposalWindow:
         self._ambiguous = ambiguous
         self.closed = False
 
-    def submit(self, actor: object, choice: dict, commit: Callable[[], None]) -> None:
+    def submit(self, actor: object, choice: RouteChoice, commit: Callable[[], None]) -> None:
         if actor not in self._scores:
             raise ValueError("The routing execution does not belong to this decision window")
         if self.closed or not self._valid():
             return
+        choice = RouteChoice.from_payload(choice)
         previous = self._proposals.get(actor)
         if previous is not None and previous.choice != choice:
             raise ValueError("One routing execution may submit only one destination choice")
-        self._proposals.setdefault(actor, _Proposal(dict(choice), commit))
+        self._proposals.setdefault(actor, _Proposal(choice, commit))
         self._settle()
 
     def complete(self, actor: object) -> None:

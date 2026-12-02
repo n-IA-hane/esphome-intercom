@@ -551,7 +551,7 @@ async def test_uas_public_call_park_browser701_keeps_current_local_receiver_limi
     finally:
         for session in tuple(state.calls.sessions.values()):
             await state.calls.request_termination(
-                session.call_id, held.TerminationIntent("uas_test_cleanup")
+                session.call_id, held.TerminationIntent.from_external("uas_test_cleanup")
             )
         for task in tasks:
             if not task.done():

@@ -540,7 +540,7 @@ class DialForkControllerTest(unittest.IsolatedAsyncioTestCase):
         await loser.close_started.wait()
 
         termination = asyncio.create_task(
-            session.terminate(endpoint_session.TerminationIntent("cancelled"))
+            session.terminate(endpoint_session.TerminationIntent.from_external("cancelled"))
         )
         await asyncio.sleep(0)
         release_cleanup.set()

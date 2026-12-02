@@ -1,5 +1,8 @@
 """Account announcements deliver complete speech to every available adapter."""
 
+from tests.terminal_test_inputs import legacy_intent_for
+
+
 import asyncio
 from contextlib import aclosing
 from io import BytesIO
@@ -476,7 +479,7 @@ async def test_ending_one_account_during_pending_sip_does_not_stop_another_accou
         other_id = lab.runtime.endpoints.require("bedroom1").active_call_id
         assert other_id != child.call_id
         assert lab.calls.resolve_session_id(lab.phones[1].invites[0].header("Call-ID")) == other_id
-        await lab.calls.terminate_call_wait(child.call_id, reason="local_hangup")
+        await lab.calls.terminate_call_wait(child.call_id, intent=legacy_intent_for(lab.calls.terminate_call_wait, "local_hangup"))
         report = await _finished(account, result)
         await asyncio.wait_for(worker, 2)
         assert _sip_pcm(lab.phones[1]) == native_speech.pcm

@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 
-from .call_projection import publish_phone_projection
 from .const import HA_PEER_FALLBACK_NAME
 from .endpoint_lifecycle import call_registry
-from .counterpart_display import connected_display_name, counterpart_display
+from .counterpart_display import connected_display_name
 from .endpoint_termination import EndpointTerminationHandler
 from .endpoint_session import (
+    LegPhase,
     SipTerminationDisposition,
     TerminationInitiator,
     TerminationIntent,
@@ -26,7 +27,9 @@ from .fsm import (
 )
 from .runtime_data import call_runtime_artifacts, endpoint_directory
 from .phone_policy_runtime import dispatch_phone_failure, phone_failure_destination
-from .browser_phone_data import _ha_softphone_store
+
+if TYPE_CHECKING:
+    from .outbound_dial import OutboundDial
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,34 +57,25 @@ def attach_outbound_connected_identity_state(
         registry = call_registry(hass)
         if registry.sip_client_for(call_id) is not client:
             return
-        store = _ha_softphone_store(hass, endpoint_id)
-        if (
-            str(store.get("call_id") or "") != call_id
-            or str(store.get("state") or "") != CallState.IN_CALL.value
-        ):
+        session = registry.control_session(call_id)
+        participant = session.browser_participant(endpoint_id) if session is not None else None
+        endpoint = endpoint_directory(hass).get(endpoint_id)
+        if (session is None or not session.live or endpoint_id not in session.endpoint_claims
+                or participant is None or participant.state != CallState.IN_CALL.value
+                or endpoint is None or registry.control_session(endpoint.active_call_id) is not session):
             return
-        session_id = registry.resolve_session_id(call_id)
-        session = registry.sessions.get(session_id)
-        if session is not None:
-            session = registry.upsert(
-                session_id,
-                state=session.state,
-                owner=session.owner,
-                caller=session.caller,
-                callee=session.callee,
-                route_kind=session.route_kind,
-                connected_party=connected_party,
-                connected_uri=connected_uri,
-                connected_display_name=connected_display_name(client),
-            )
-            session.update_metadata(connected_display_name=connected_display_name(client))
-            publish_phone_projection(
-                hass, session, endpoint_id, peer_name=connected_party,
-                    connected_party=connected_party,
-                    direction=str(store.get("direction") or "outgoing"),
-                    target_device_id=str(store.get("target_device_id") or ""),
-                    remote_uri=connected_uri, last_sip_event="UPDATE",
-            )
+        from .browser_media_descriptor import record_browser_media_observation
+
+        previous = participant.media_observation
+        with registry.state_operation():
+            session.update_metadata(connected_party=connected_party, connected_uri=connected_uri,
+                connected_display_name=connected_display_name(client))
+            # RFC 4916 accepts an UPDATE without necessarily changing SDP. The
+            # accepted identity and its signaling observation are one commit;
+            # it neither renegotiates media nor clears its existing diagnosis.
+            record_browser_media_observation(registry, session, endpoint_id, method="UPDATE",
+                video_requested=previous.video_requested if previous is not None else None,
+                failure_detail=previous.failure_detail if previous is not None else "")
 
     from .media_signaling import ensure_leg_signaling
     ensure_leg_signaling(hass, client).identity_observer = _update
@@ -92,17 +86,17 @@ def _ha_peer_name(hass: HomeAssistant) -> str:
     return (hass.config.location_name or "").strip() or HA_PEER_FALLBACK_NAME
 
 
-def observe_outbound_call_result(registry, call_id: str, *, state: str, **metadata):
+def observe_outbound_call_result(registry, call_id: str, *, state: str, control, **metadata):
     """Observe the caller leg without reclaiming a local application's call."""
     session = registry.get_session(call_id)
-    if session is not None and session.owner != "ha_softphone":
+    if session is not control.session or not session.live:
+        return None
+    if session.control is not control:
         client = registry.sip_client_for(call_id)
         leg = registry.client_leg_for(client) if client is not None else None
-        registry.observe_leg(
-            call_id, leg.leg_id if leg is not None else call_id, role="ha_softphone", state=state,
-            endpoint_id=str(metadata.get("endpoint_id") or ""),
-            generation=session.generation,
-        )
+        if leg is not None:
+            registry.observe_leg(call_id, leg.leg_id, role=leg.role, state=state,
+                generation=session.generation)
         return session
     if state == CallState.IN_CALL.value:
         client = registry.sip_client_for(call_id)
@@ -115,8 +109,7 @@ def observe_outbound_call_result(registry, call_id: str, *, state: str, **metada
 async def async_track_outbound_sip_client(
     hass: HomeAssistant,
     *,
-    client,
-    result: str,
+    dial: OutboundDial,
     target: str,
     sip_uri: str = "",
     endpoint_id: str,
@@ -125,91 +118,78 @@ async def async_track_outbound_sip_client(
     target_device_id: str = "",
     video_requested: bool = False,
     video_failure_reason: str = "",
+    control,
 ) -> None:
-    """Keep an outbound SIP client alive and complete early-dialog INVITEs."""
+    """Observe the shared attempt, then own its established call lifecycle."""
+    client, result = dial.client, dial.initial_result
     registry = call_registry(hass)
     terminator = EndpointTerminationHandler(hass)
+    session = registry.get_session(client.dialog_ids.call_id)
+    if session is not control.session or not session.live:
+        return
+    client_leg = registry.client_leg_for(client, call_id=session.call_id)
+    if client_leg is None:
+        return
+
+    def current_dialog_owner():
+        if (registry.client_leg_for(client) is not client_leg
+                or client_leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}):
+            return None
+        current = registry.get_session(registry.resolve_session_id(client_leg.leg_id))
+        return current if current is not None and current.live else None
+
     attach_outbound_connected_identity_state(
         hass,
         client,
         endpoint_id=endpoint_id,
     )
     local_name = local_name or _ha_peer_name(hass)
-    session = registry.get_session(client.dialog_ids.call_id)
     target_endpoint = endpoint_directory(hass).get(str(session.metadata.get("target_endpoint_id") or "")) if session else None
     def dispatch_failure(final):
         status = client.last_sip_status_code if client.last_sip_status_code >= 300 else sip_failure_response(final)[0]
         return dispatch_phone_failure(hass, registry.get_session(client.dialog_ids.call_id), target_endpoint,
                                       phone_failure_destination(target_endpoint, status))
     if result not in {"ringing", "in_call"}:
+        outcome = await dial.wait()
+        if current_dialog_owner() is not session:
+            return
         if dispatch_failure(result):
             return
         await terminator.terminate(
             client.dialog_ids.call_id,
-            TerminationIntent(result, response_status=client.last_sip_status_code,
-                              response_reason=getattr(client, "last_sip_reason", "")),
+            TerminationIntent(outcome.terminal_reason, detail=outcome.detail,
+                              response_status=outcome.status,
+                              response_reason=outcome.response_reason),
         )
         return
 
-    observe_outbound_call_result(
-        registry, client.dialog_ids.call_id,
-        state=CallState.REMOTE_RINGING.value
-        if result == "ringing"
-        else CallState.IN_CALL.value,
-        caller=local_name,
-        callee=target,
-        route_kind="direct",
-        endpoint_id=endpoint_id,
-        session_device_id=session_device_id,
-        target_device_id=target_device_id,
-        sip_uri=sip_uri,
-    )
-    client_leg = registry.client_leg_for(client)
-    registry.add_leg(
-        client.dialog_ids.call_id,
-        client_leg.leg_id if client_leg is not None else client.dialog_ids.call_id,
-        role="ha_softphone",
-        state=result,
-        sip_call_id=client.dialog_ids.call_id,
-    )
-    registry.attach_sip_client(
-        client.dialog_ids.call_id,
-        client.dialog_ids.call_id,
-        client,
-        role="ha_softphone",
-        state=result,
-    )
-    client_leg = registry.client_leg_for(client)
+    # A final SDP is not an admitted media attachment yet. In particular an
+    # immediate 200 must not expose in_call to camera/WS consumers before the
+    # permanent audio owner exists. Provisional progress remains synchronous;
+    # its eventual final answer is still observed by the detached watcher.
+    if session.control is control:
+        session.update_metadata(caller=local_name, callee=target, route_kind="direct",
+            endpoint_id=endpoint_id, session_device_id=session_device_id,
+            target_device_id=target_device_id, sip_uri=sip_uri)
+    if result == "ringing":
+        with registry.state_operation():
+            observe_outbound_call_result(registry, client.dialog_ids.call_id,
+                control=control, state=CallState.REMOTE_RINGING.value)
+            registry.observe_leg(session.call_id, client_leg.leg_id,
+                role=client_leg.role, state=CallState.REMOTE_RINGING.value,
+                generation=session.generation)
 
-    async def _watch_sip_lifecycle() -> None:
-        try:
-            final = "in_call" if result == "in_call" else await client.wait_for_final()
-        except asyncio.CancelledError:
-            raise
-        except asyncio.TimeoutError:
-            final = "timeout"
-        except Exception as err:  # noqa: BLE001 - keep detached watcher failures contained.
-            _LOGGER.warning(
-                "SIP final watcher failed for call_id=%s target=%s: %s",
-                client.dialog_ids.call_id,
-                target,
-                err,
-            )
-            final = "error"
+    async def _complete_attempt() -> bool:
+        outcome = await dial.wait()
+        final = outcome.reason
         public_final = sip_public_state(final)
-        connected_party = counterpart_display(
-            getattr(client, "connected_party", ""), fallback=target, endpoint=target_endpoint,
-            display_name=connected_display_name(client),
-        )
-        if registry.sip_client_for(client.dialog_ids.call_id) is not client:
+        current_session = current_dialog_owner()
+        if current_session is None:
             # Hangup/replacement already revoked this watcher. A queued final
             # response must never resurrect a detached call in the HA store.
-            return
+            return False
         if public_final == CallState.IN_CALL.value and client.dialog is not None:
             from .media_leg_updates import prepare_initial_client_media
-            current_session = registry.get_session(client.dialog_ids.call_id)
-            if current_session is None or not current_session.live:
-                return
             prepared_media = None
             applied = False
             accepted = client.dialog
@@ -235,94 +215,37 @@ async def async_track_outbound_sip_client(
                         and registry.sip_client_for(client.dialog_ids.call_id) is client
                         and client.dialog is accepted):
                     await terminator.terminate(client.dialog_ids.call_id,
-                        TerminationIntent.bye("media_update_failed"))
-                return
-            video_active = bool(
-                client.dialog.video_format is not None
-                and client.dialog.local_video_direction != "inactive"
-            )
-            video_status = (
-                "degraded"
-                if video_failure_reason
-                else "active"
-                if video_active
-                else "rejected"
-                if video_requested
-                else "inactive"
-            )
-            final_video_failure_reason = video_failure_reason or (
-                "remote_video_rejected"
-                if video_requested and not video_active
-                else ""
-            )
-            session = observe_outbound_call_result(
-                registry, client.dialog_ids.call_id,
-                state=CallState.IN_CALL.value,
-                caller=local_name,
-                callee=target,
-                route_kind="direct",
-                endpoint_id=endpoint_id,
-            )
-            registry.add_leg(
-                client.dialog_ids.call_id,
-                client_leg.leg_id,
-                role="ha_softphone",
-                state=CallState.IN_CALL.value,
-                sip_call_id=client.dialog_ids.call_id,
-            )
-            publish_phone_projection(
-                hass,
-                session,
-                endpoint_id, peer_name=connected_party,
-                connected_party=connected_party, direction="outgoing",
-                target_device_id=target_device_id,
-                selected_tx_format=client.dialog.send_format.audio_format.wire_token(),
-                selected_rx_format=client.dialog.recv_format.audio_format.wire_token(),
-                selected_tx_rtp_format=client.dialog.send_format.wire_token(),
-                selected_rx_rtp_format=client.dialog.recv_format.wire_token(),
-                audio_direction=client.dialog.local_audio_direction,
-                audio_connection_held=client.dialog.remote_audio_connection_held,
-                video_active=video_active,
-                video_requested=video_requested,
-                video_negotiated=video_active,
-                video_status=video_status,
-                video_failure_reason=final_video_failure_reason,
-                video_format=(
-                    client.dialog.video_format.wire_token()
-                    if client.dialog.video_format is not None
-                    else ""
-                ),
-                video_send_format=(
-                    client.dialog.send_video_format.wire_token()
-                    if client.dialog.send_video_format is not None
-                    else ""
-                ),
-                video_receive_format=(
-                    client.dialog.recv_video_format.wire_token()
-                    if client.dialog.recv_video_format is not None
-                    else ""
-                ),
-                video_direction=client.dialog.local_video_direction,
-                sip_status_code=200,
-                last_sip_event="SIP_RESPONSE",
-                sip_uri=sip_uri,
-            )
+                        TerminationIntent.bye(TerminalReason.MEDIA_ERROR, detail='media_update_failed'))
+                return False
+            if current_dialog_owner() is not current_session:
+                return False
+            with registry.state_operation():
+                observe_outbound_call_result(registry, client.dialog_ids.call_id,
+                    control=control, state=CallState.IN_CALL.value,
+                    caller=local_name, callee=target, route_kind="direct", endpoint_id=endpoint_id)
+                registry.observe_leg(current_session.call_id, client_leg.leg_id,
+                    role=client_leg.role, state=CallState.IN_CALL.value,
+                    generation=current_session.generation)
         elif public_final not in {
             CallState.RINGING.value,
             CallState.IN_CALL.value,
         }:
             if dispatch_failure(final):
-                return
+                return False
             await terminator.terminate(
                 client.dialog_ids.call_id,
                 TerminationIntent(
-                    final,
-                    response_status=client.last_sip_status_code,
-                    response_reason=getattr(client, "last_sip_reason", ""),
+                    outcome.terminal_reason,
+                    detail=outcome.detail,
+                    response_status=outcome.status,
+                    response_reason=outcome.response_reason,
                 ),
             )
-            return
-        if final == "in_call":
+            return False
+        return final == "in_call"
+
+    async def _watch_sip_lifecycle(*, answer_committed=False) -> None:
+        if answer_committed or await _complete_attempt():
             try:
                 terminal = await client.wait_for_dialog_termination()
             except asyncio.CancelledError:
@@ -335,9 +258,15 @@ async def async_track_outbound_sip_client(
                     err,
                 )
                 terminal = "error"
+            # A dialog can be retired or reparented while its transport waits
+            # for BYE. Follow the exact surviving participant, never a reused
+            # wire Call-ID or a replacement client attached to that identifier.
+            current_session = current_dialog_owner()
+            if current_session is None:
+                return
             await terminator.terminate(
-                client.dialog_ids.call_id,
-                TerminationIntent(
+                current_session.call_id,
+                TerminationIntent.from_external(
                     terminal,
                     initiator=(
                         TerminationInitiator.REMOTE_PEER
@@ -354,7 +283,13 @@ async def async_track_outbound_sip_client(
                 ),
             )
 
-    task = hass.async_create_task(_watch_sip_lifecycle())
+    # This branch already has a final response. Complete only its local media
+    # admission before returning the originate action; never wait here for a
+    # ringing peer to answer or for browser READY.
+    answer_committed = result == "in_call"
+    if answer_committed and not await _complete_attempt():
+        return
+    task = hass.async_create_task(_watch_sip_lifecycle(answer_committed=answer_committed))
     registry.attach_client_watcher(client.dialog_ids.call_id, task)
 
 
@@ -369,8 +304,10 @@ async def async_prepare_ha_outbound_call(
     )
     async with start_lock:
         registry = call_registry(hass)
-        store = _ha_softphone_store(hass, endpoint_id)
-        if str(store.get("state") or "").strip().lower() in HA_SOFTPHONE_ACTIVE_STATES:
+        endpoint = endpoint_directory(hass).get(endpoint_id)
+        active = registry.control_session(endpoint.active_call_id) if endpoint is not None else None
+        if (active is not None and active.live and endpoint_id in active.endpoint_claims
+                and active.state in HA_SOFTPHONE_ACTIVE_STATES):
             raise ServiceValidationError("HA softphone already has an active SIP call")
 
         for call_id, _client in list(registry.sip_client_items()):
@@ -381,10 +318,15 @@ async def async_prepare_ha_outbound_call(
             )
             if session_endpoint_id != endpoint_id:
                 continue
+            # A transferred conversation may retain this browser's original
+            # identity while its peers continue. Only abandoned, inactive
+            # sessions with no live endpoint claims are stale transports.
+            if session.live and (session.endpoint_claims or session.state in HA_SOFTPHONE_ACTIVE_STATES):
+                continue
             try:
                 await EndpointTerminationHandler(hass).terminate_reason(
                     call_id,
-                    TerminalReason.LOCAL_HANGUP.value,
+                    TerminalReason.LOCAL_HANGUP,
                     TerminationInitiator.RUNTIME,
                 )
             except Exception:

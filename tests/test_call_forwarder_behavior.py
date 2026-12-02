@@ -179,6 +179,7 @@ async def test_forward_rejects_concurrent_owner_without_replacing_it() -> None:
 async def test_forbidden_external_forward_preserves_current_call(monkeypatch, direct_uri, collected):
     from unittest.mock import AsyncMock
     from custom_components.voip_stack.router import RouteAction, RouteDecision
+    from custom_components.voip_stack.routing_selection import DestinationSelection
 
     invite = object()
     registry = _registry(invite=invite)
@@ -202,7 +203,7 @@ async def test_forbidden_external_forward_preserves_current_call(monkeypatch, di
     with pytest.raises(ServiceValidationError) as caught:
         await call_forwarder.async_forward_existing_call(
             runtime, call_id="call-1", destination="441234567890",
-            _collected_local_only=collected,
+            selection=(DestinationSelection.collected("441234567890") if collected else None),
         )
     assert caught.value.translation_key == (
         "collected_external_destination_denied" if collected else "external_calls_disabled")

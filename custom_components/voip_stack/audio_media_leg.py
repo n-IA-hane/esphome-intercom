@@ -374,6 +374,22 @@ class AudioMediaLeg:
             and self.contract.local_audio_direction in {"sendrecv", "sendonly"}
             and not self.contract.remote_audio_connection_held)
 
+    @property
+    def rx_packets(self):
+        return self.counters["rtp_rx"]
+
+    @property
+    def tx_packets(self):
+        return self.counters["rtp_tx"]
+
+    @property
+    def rx_suppressed(self):
+        return self.counters["drop_direction"]
+
+    @property
+    def connection_held(self):
+        return self.contract.remote_audio_connection_held
+
     @staticmethod
     def _new_dtmf(contract, receiver):
         from .dtmf import RtpDtmfDecoder
@@ -473,6 +489,13 @@ class AudioMediaLeg:
         return PreparedAudioAttachment(self, previous,
             self.connection_generation, self.media_generation, attachment,
             media_update=media_update, rollback_converter=rollback_converter)
+
+    def prepare_application_consumer(self, owner, *, hass, call_id, **kwargs):
+        """Keep SIP application offer handling inside the RTP audio adapter."""
+        from .media_signaling import prepare_application_strategy
+        prepared = self.prepare_consumer(owner, **kwargs)
+        prepared.attachment.signaling = prepare_application_strategy(hass, call_id, self)
+        return prepared
 
     def connect_pcm(self, owner, on_pcm, pcm_format=None, on_dtmf=None, on_discontinuity=None):
         """Connect a PCM consumer; callbacks receive (bytes, AudioFormat)."""

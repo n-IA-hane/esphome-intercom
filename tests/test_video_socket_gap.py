@@ -86,7 +86,7 @@ async def test_sps_pps_sent_in_websocket_gap_survive_to_next_reader(
     monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *a, **k: None)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
     monkeypatch.setattr(
-        view, "listen_for_media_call_end", lambda *a: (ended, lambda: None)
+        view, "listen_for_media_call_end", lambda *a, **_kwargs: (ended, lambda: None)
     )
 
     class WebSocket:
@@ -339,7 +339,7 @@ async def test_live_video_ws_retargets_both_directions_without_moving_either_leg
     monkeypatch.setattr(view, "_ha_softphone_store", lambda *_: store)
     monkeypatch.setattr(view, "_publish_ha_softphone_state", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(view, "debug_mode", lambda _: False)
-    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *_: (ended, lambda: None))
+    monkeypatch.setattr(view, "listen_for_media_call_end", lambda *_, **_kwargs: (ended, lambda: None))
 
     class WebSocket:
         def __init__(self):
