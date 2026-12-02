@@ -193,6 +193,7 @@ ha_tests=(
   tests/test_pbx_device_ha.py
   tests/test_pickup_preliminary_session_ha.py
   tests/test_incoming_pickup_cleanup_ha.py
+  tests/test_incoming_pickup_finalize_ha.py
   tests/test_absorbed_dtmf_commands_ha.py
   tests/test_pbx_media_diagnostics.py
   tests/test_sip_client_remote_video_nat_ha.py

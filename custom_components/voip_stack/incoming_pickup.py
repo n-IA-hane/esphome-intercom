@@ -290,7 +290,10 @@ async def prepare_incoming_pickup(hass, session, incoming, local_ip, *, target_e
         if retirement is not None:
             retirement.finalize()
         if previous_forward is not None:
-            registry.cancel_task(session.call_id, "forward")
+            if registry.task_for(session.call_id, "forward") is previous_forward:
+                registry.cancel_task(session.call_id, "forward")
+            elif not previous_forward.done():
+                previous_forward.cancel()
             retired = RetiredForward(target_endpoint.endpoint_id if target_endpoint is not None else "", previous_forward)
             name = f"retired_destination:forward:{incoming.call_id}"
 
