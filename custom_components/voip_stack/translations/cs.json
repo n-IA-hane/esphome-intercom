@@ -21,7 +21,7 @@
           "max_dialog_subscription_expires": "Maximální platnost předplatného BLF"
         },
         "data_description": {
-          "sip_port": "Naslouchací port pro SIP koncový bod HA. HA na tomto portu ambientně přijímá SIP signalizaci přes UDP i TCP.",
+          "sip_port": "Naslouchací port pro SIP koncový bod HA. HA na tomto portu automaticky přijímá SIP signalizaci přes UDP i TCP.",
           "rtp_port": "Základní RTP UDP port pro média a přenosy HA.",
           "advertise_host": "Volitelné přepsání adresy zveřejňované v telefonních seznamech ESP. Použijte v případě, že se HA nachází za směrovačem, NAT, LXC, VPN nebo ve více podsítích a automaticky oznámená adresa není pro zařízení ESP dostupná.",
           "assist_intents": "Registrovat volitelné obslužné rutiny Assist pro volání, ukončení hovoru, přijetí a odmítnutí (např. \"Hey Jarvis, call Kitchen\"). Vyslovená jména kontaktů se dynamicky vyhodnocují oproti aktuálnímu telefonnímu seznamu VoIP.",
@@ -120,7 +120,7 @@
           "trunk_username": "Uživatelské jméno trunku",
           "trunk_auth_username": "Uživatelské jméno pro autorizaci",
           "trunk_password": "Heslo",
-          "trunk_register_expires": "Platnost REGISTER vyprší",
+          "trunk_register_expires": "Doba platnosti registrace (REGISTER)",
           "trunk_outbound_proxy": "Odchozí proxy",
           "trunk_inbound_default_target": "Cíl příchozích hovorů",
           "automation_routing_enabled": "Povolit automatizacím vybrat příchozí cíl",
@@ -162,7 +162,7 @@
           "trunk_caller_id": "Společné číslo používané pouze pro identitu trunku. Prázdná hodnota použije uživatelské jméno trunku. Nemění ověřování ani volané číslo.",
           "trunk_caller_name": "Společné zobrazované jméno pro identitu trunku. Prázdná hodnota použije jeho číslo volajícího.",
           "trunk_inbound_account": "Existující povolený místní účet pro ověření příchozích INVITE vzdálené ústředny a prezentaci jejích volajících linek. Digest je vyžadován i pro známou zdrojovou IP. Jeden povolený trunk na účet.",
-          "trunk_inbound_default_target": "Select the receiving phone by name, or enter a group, extension or Automation contact. This destination receives calls when the called number has no phonebook match. A routing automation can override the selected destination.",
+          "trunk_inbound_default_target": "Vyberte přijímající telefon podle názvu nebo zadejte skupinu, klapku či kontakt typu Automatizace. Na tento cíl směřují hovory, pro jejichž volané číslo není v telefonním seznamu žádná shoda. Směrovací automatizace může vybraný cíl změnit.",
           "automation_routing_enabled": "Allow a routing automation to override the selected called number or configured destination before ringing. For an interactive keypad menu, select an Automation contact as the incoming destination."
         },
         "sections": {
@@ -185,7 +185,7 @@
         }
       },
       "voicemail": {
-        "title": "Hlas hlasové schránky",
+        "title": "Hlasová schránka (TTS)",
         "description": "Vyberte entitu TTS v Home Assistantu pro společné telefonní menu.",
         "data": {
           "tts_entity_id": "Entita TTS"
@@ -666,7 +666,7 @@
       "step": {
         "user": {
           "title": "SIP trunk",
-          "description": "Pojmenujte tuto linku a zvolte, zda poskytovatel vyžaduje registraci.",
+          "description": "Pojmenujte tento trunk a zvolte, zda poskytovatel vyžaduje registraci.",
           "data": {
             "name": "Jméno",
             "trunk_enabled": "Povolit tento trunk",
@@ -674,7 +674,7 @@
             "make_default": "Použít jako výchozí odchozí trunk"
           },
           "data_description": {
-            "make_default": "Použije se, pokud trunk nevybere akce volání ani volající telefon. Pokud je zvolený trunk nedostupný, nikdy se automaticky nepřepne na jinou linku."
+            "make_default": "Použije se, pokud trunk nevybere akce volání ani volající telefon. Pokud je zvolený trunk nedostupný, nikdy se automaticky nepřepne na jiný trunk."
           }
         },
         "trunk": {
@@ -688,7 +688,7 @@
             "trunk_username": "Uživatelské jméno trunku",
             "trunk_auth_username": "Uživatelské jméno pro autorizaci",
             "trunk_password": "Heslo",
-            "trunk_register_expires": "Platnost REGISTER vyprší",
+            "trunk_register_expires": "Doba platnosti registrace (REGISTER)",
             "trunk_outbound_proxy": "Odchozí proxy",
             "trunk_inbound_default_target": "Cíl příchozích hovorů",
             "automation_routing_enabled": "Povolit automatizacím vybrat příchozí cíl",
@@ -730,7 +730,7 @@
             "trunk_caller_id": "Společné číslo používané pouze pro identitu trunku. Prázdná hodnota použije uživatelské jméno trunku. Nemění ověřování ani volané číslo.",
             "trunk_caller_name": "Společné zobrazované jméno pro identitu trunku. Prázdná hodnota použije jeho číslo volajícího.",
             "trunk_inbound_account": "Existující povolený místní účet pro ověření příchozích INVITE vzdálené ústředny a prezentaci jejích volajících linek. Digest je vyžadován i pro známou zdrojovou IP. Jeden povolený trunk na účet.",
-            "trunk_inbound_default_target": "Select the receiving phone by name, or enter a group, extension or Automation contact. This destination receives calls when the called number has no phonebook match. A routing automation can override the selected destination.",
+            "trunk_inbound_default_target": "Vyberte přijímající telefon podle názvu nebo zadejte skupinu, klapku či kontakt typu Automatizace. Na tento cíl směřují hovory, pro jejichž volané číslo není v telefonním seznamu žádná shoda. Směrovací automatizace může vybraný cíl změnit.",
             "automation_routing_enabled": "Allow a routing automation to override the selected called number or configured destination before ringing. For an interactive keypad menu, select an Automation contact as the incoming destination."
           },
           "sections": {
@@ -1411,7 +1411,7 @@
     },
     "default_trunk_missing": {
       "title": "Vyberte výchozí odchozí SIP trunk",
-      "description": "Žádný existující trunk není vybrán jako výchozí. Otevřete VoIP Stack, upravte požadovanou linku a zapněte \"Použít jako výchozí odchozí trunk\". Linku můžete také vybrat v možnostech telefonu nebo v akci volání. Odstranění linky nikdy bez upozornění nevybere jiného poskytovatele."
+      "description": "Žádný existující trunk není vybrán jako výchozí. Otevřete VoIP Stack, upravte požadovaný trunk a zapněte \"Použít jako výchozí odchozí trunk\". Trunk můžete také vybrat v možnostech telefonu nebo v akci volání. Odstranění trunku nikdy bez upozornění nevybere jiného poskytovatele."
     },
     "duplicate_extensions": {
       "title": "Duplicitní telefonní klapky",
@@ -1683,7 +1683,7 @@
       "message": "Hovor {call_id} je neznámý nebo byl ukončen."
     },
     "conference_full": {
-      "message": "Konference {conference} is plná."
+      "message": "Konference {conference} je plná."
     },
     "conference_phone_mismatch": {
       "message": "Konferenční hovor {call_id} nepatří k telefonu {phone}."
@@ -1782,7 +1782,7 @@
       "message": "Externí hovory jsou pro tento telefon zakázány."
     },
     "outgoing_trunk_not_selected": {
-      "message": "Není vybrán odchozí SIP trunk. Vyberte linku v možnostech telefonu nebo nastavte výchozí trunk."
+      "message": "Není vybrán odchozí SIP trunk. Vyberte trunk v možnostech telefonu nebo nastavte výchozí trunk."
     },
     "outgoing_trunk_unavailable": {
       "message": "Vybraný SIP trunk není dostupný. Zkontrolujte jeho senzor Připraveno."
