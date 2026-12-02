@@ -321,14 +321,17 @@ def _media_controller_user_id(
     call_id: str,
     endpoint_id: str = "",
 ) -> str:
-    """Return the sticky HA user controlling one call or local phone leg."""
+    """Return the sticky HA user controlling a call or retained phone leg."""
 
     session_id = registry.resolve_session_id(str(call_id or "").strip())
     session = registry.sessions.get(session_id)
     if session is None:
         return ""
     requested_endpoint_id = str(endpoint_id or "").strip()
-    if requested_endpoint_id and session.metadata.get("local_bridge"):
+    if requested_endpoint_id and (
+        session.metadata.get("local_bridge")
+        or "controller_user_ids" in session.metadata
+    ):
         return str(
             (session.metadata.get("controller_user_ids") or {}).get(
                 requested_endpoint_id
@@ -394,7 +397,10 @@ async def async_require_media_controller(
             raise Unauthorized(user_id=user_id)
         requested_endpoint_id = str(endpoint_id or "").strip()
         scoped = bool(
-            requested_endpoint_id and session.metadata.get("local_bridge")
+            requested_endpoint_id and (
+                session.metadata.get("local_bridge")
+                or "controller_user_ids" in session.metadata
+            )
         )
         controller_user_id = _media_controller_user_id(
             registry,

@@ -35,6 +35,8 @@ class CallStateSnapshot:
     media_contracts: tuple[tuple[str, tuple[str, ...]], ...]
     revision: int = field(compare=False)
     sequence: int = field(compare=False)
+    absorbed_into_call_id: str = ""
+    absorbed_call_ids: tuple[str, ...] = ()
 
     @classmethod
     def capture(cls, session: "EndpointCallSession", media_contracts=()) -> "CallStateSnapshot":
@@ -51,6 +53,7 @@ class CallStateSnapshot:
             )),
             tuple(media_contracts),
             session.revision, session.event_context.sequence,
+            session.absorbed_into_call_id, session.absorbed_call_ids,
         )
 
 
@@ -70,6 +73,7 @@ class CallPrecondition:
 
     def matches(self, session: "EndpointCallSession | None") -> bool:
         return bool(session is not None and session.live
+                    and not session.absorbed_into_call_id
                     and session.call_id == self.call_id
                     and session.generation == self.generation
                     and session.owner == self.owner
@@ -81,7 +85,10 @@ def validate_call_snapshot(registry, call_id, *, expected_state="",
     """Translate legacy event guards once, retaining strict operation ownership."""
     from .service_errors import service_error
 
-    session = registry.get_session(registry.resolve_session_id(call_id))
+    if registry.absorbed_into_call_id(call_id):
+        raise service_error("The consultation was absorbed into another call",
+                            "call_changed_during_operation", call_id=call_id)
+    session = registry.control_session(call_id)
     context = registry.event_context(call_id)
     if precondition is not None and not precondition.matches(session):
         raise service_error("The call changed during the operation",

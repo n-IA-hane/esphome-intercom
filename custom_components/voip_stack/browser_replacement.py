@@ -1,4 +1,4 @@
-"""RFC 3891 successor admission for an already answered browser destination."""
+"""RFC 3891 participant admission for an already answered browser destination."""
 
 import asyncio
 
@@ -6,7 +6,6 @@ from .call_projection import publish_phone_projection
 from .core.sdp import build_answer_directional, browser_video_send_supported, constrained_video_direction
 from .core.video_rtp import RtpSenderState
 from .const import CONF_VIDEO_CAMERA_SEND
-from .endpoint_session import CleanupStage as CleanupStage, LegKind, SessionHandoff, SipTerminationDisposition, TerminationIntent
 from .media_ports import allocate_sip_rtp_port, reserve_sip_video_media
 from .media_reservation import release_media_reservation
 from .sip_listener import SipInviteResult
@@ -26,24 +25,52 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
     if old.state not in {"in_call", "held"} or endpoint_id not in old.endpoint_claims:
         grant.release()
         return SipInviteResult(488, "Not Acceptable Here")
-    new = None
+    try:
+        browser_leg = old.browser_participant(endpoint_id)
+    except RuntimeError:
+        grant.release()
+        return SipInviteResult(488, "Not Acceptable Here")
+    if browser_leg is None:
+        grant.release()
+        return SipInviteResult(488, "Not Acceptable Here")
+    from .call_replaces import ReplacementParticipants
+    participants = None
+    connection = None
     committed = False
     descriptor = None
     audio = None
+    rollback_task = None
+
+    async def cleanup():
+        try:
+            if connection is not None:
+                try:
+                    await connection.rollback()
+                finally:
+                    calls.release_resource(grant.original.call_id, connection.staging_key,
+                        value=connection.descriptor)
+        finally:
+            try:
+                release_media_reservation(descriptor)
+            finally:
+                if participants is not None:
+                    await participants.rollback()
+                else:
+                    grant.pending_call_id = ""
+                    grant.release()
 
     async def rollback():
+        nonlocal rollback_task
         if committed:
             return
-        release_media_reservation(descriptor)
-        grant.pending_call_id = ""
-        grant.release()
-        if new is not None:
-            barrier = calls.request_termination(new.call_id, TerminationIntent("replacement_failed",
-                sip_disposition=SipTerminationDisposition.NONE), generation=new.generation)
-            if barrier is not None:
-                await async_wait_for_cleanup(barrier)
+        if rollback_task is None:
+            rollback_task = asyncio.create_task(cleanup(), name=f"voip-browser-replacement-rollback-{invite.call_id}")
+        await async_wait_for_cleanup(rollback_task)
 
     try:
+        participants = ReplacementParticipants(hass, runtime, invite, grant, browser_leg)
+        participants.stage()
+        goal = participants.goal
         video_port, video_direction = 0, "inactive"
         descriptor = {"invite": invite, "endpoint_id": endpoint_id,
             "media_client_id": str(media.get("media_client_id") or ""),
@@ -74,18 +101,9 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
         from .sip_server_state import answered_media_contract
         accepted = answered_media_contract(invite, answer)
         descriptor["invite"] = accepted
-        policies = tuple(sorted(set((*old.endpoint_claims, *grant.original.endpoint_claims,
-            *(old.metadata.get("policy_endpoint_ids") or ()),
-            *(grant.original.metadata.get("policy_endpoint_ids") or ())))))
-        # Capture the exact successor before batched observers can fail.
-        with calls.state_operation():
-            new = calls.upsert(invite.call_id, state="connecting", owner="ha_softphone", caller=invite.caller,
-                callee=old.callee, route_kind=old.route_kind, source_endpoint_id=grant.endpoint_id,
-                dest_endpoint_id=endpoint_id, target_endpoint_id=endpoint_id, endpoint_id=endpoint_id,
-                inbound_trunk_id=invite.trunk_id, policy_endpoint_ids=policies)
-        grant.pending_call_id = new.call_id
         from .sip_bridge import acquire_leg_audio
-        audio = acquire_leg_audio(hass, invite, local_port,
+        audio = acquire_leg_audio(hass, accepted, local_port,
+            call_id=goal.call_id, leg_id=invite.call_id,
             reservation=descriptor.get("rtp_reservation"))
         descriptor["audio_leg"], descriptor["audio_rtp_source"] = audio, audio.sender
         if video_port:
@@ -95,54 +113,64 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
             stream = acquire_media_stream(hass, video_port,
                 reservation=descriptor.get("rtp_reservation"),
                 rtp_socket=descriptor["video_rtp_socket"], rtcp_socket=descriptor["video_rtcp_socket"])
-            attach_leg_media(hass, new.call_id, invite.call_id, "video", stream)
+            attach_leg_media(hass, goal.call_id, invite.call_id, "video", stream)
             descriptor.update(video_stream=stream, video_leg_id=invite.call_id)
             video_leg(stream, invite_video_rtp_peer(accepted))
         await audio.start(reporting=False)
+        from .browser_media_connection import reserve_browser_connection
+        from .media_connections import acquire_incoming_endpoint
+        source = await acquire_incoming_endpoint(hass, goal.call_id, accepted,
+            source_leg_id=participants.source.leg_id)
+        connection = await reserve_browser_connection(hass, goal, source,
+            endpoint_id=endpoint_id, media_client_id=descriptor["media_client_id"],
+            camera_send=descriptor["camera_send_authorized"], reuse_browser=True)
+        connection.descriptor.update(descriptor)
+        descriptor = connection.descriptor
+        connection.stage_descriptor()
+        await connection.prepare(allow_detached=True)
     except BaseException:
         await rollback()
         raise
 
     def validate():
-        if (not new.live or not old.live or not grant.original.live or not grant.current()
-                or calls.get_session(new.call_id, generation=new.generation) is not new
-                or calls.get_session(old.call_id, generation=old.generation) is not old
+        participants.validate()
+        connection.validate()
+        if (rollback_task is not None
                 or calls.resource_for(old.call_id, "softphone_media") is not media
                 or runtime.endpoints.require(endpoint_id).active_call_id != old.call_id
-                or endpoint_id not in old.endpoint_claims or new.answer_committed):
+                or endpoint_id not in old.endpoint_claims):
             raise RuntimeError("browser replacement owner changed")
 
     async def commit():
         nonlocal committed
         validate()
-        with SessionHandoff(calls, old, new):
-            calls.claim_endpoint(new.call_id, grant.endpoint_id, role="source")
-            calls.transfer_endpoint_claim(old.call_id, new.call_id, endpoint_id)
-            # The predecessor's terminal projection must not end the browser
-            # leg now owned by this successor or erase its media descriptor.
-            for leg in tuple(old.legs.values()):
-                if leg.endpoint_id == endpoint_id and leg.kind is LegKind.BROWSER:
-                    calls.remove_leg(old.call_id, leg.leg_id)
-            if old.metadata.get("endpoint_id") == endpoint_id:
+        def publish(_connection):
+            previous_endpoint = str(goal.metadata.get("endpoint_id")
+                or goal.metadata.get("source_endpoint_id") or endpoint_id)
+            participants.commit()
+            if old is not goal and old.metadata.get("endpoint_id") == endpoint_id:
                 old.metadata.pop("endpoint_id")
-            calls.attach_media(new.call_id, descriptor)
-            controller = str((old.metadata.get("controller_user_ids") or {}).get(endpoint_id)
-                             or old.metadata.get("controller_user_id") or "")
+            controllers = old.metadata.get("controller_user_ids")
+            controller = str((controllers.get(endpoint_id) if controllers is not None
+                else old.metadata.get("controller_user_id")) or "")
             if controller:
-                calls.bind_controller(new.call_id, user_id=controller, endpoint_id=endpoint_id)
-            calls.observe_leg(new.call_id, f"browser:{endpoint_id}", role="ha_softphone",
-                endpoint_id=endpoint_id, state="in_call", generation=new.generation)
-            calls.remember_invite_identity(new.call_id, invite)
-            if not new.claim_answer(new.token, lambda: True):
-                raise RuntimeError("browser replacement answer changed")
-            calls.transition(new.call_id, state="in_call", owner="ha_softphone",
-                media_client_id=descriptor["media_client_id"], session_device_id=endpoint.device_id)
+                calls.scope_controllers_by_endpoint(goal.call_id, previous_endpoint)
+                calls.bind_controller(goal.call_id, user_id=controller, endpoint_id=endpoint_id)
+            calls.transition(goal.call_id, state="in_call", owner="ha_softphone",
+                endpoint_id=endpoint_id, media_client_id=descriptor["media_client_id"],
+                session_device_id=endpoint.device_id)
+        connection.commit(publish=publish, ownership_sessions=(old,),
+            preserve_handoff=participants.preserve_handoff)
         committed = True
         audio.enable_reports()
-        grant.release()
+        participants.retire_signaling()
+        await async_wait_for_cleanup(asyncio.create_task(participants.retire_connections(),
+            name="voip-browser-replacement-retire-connections"))
+        await async_wait_for_cleanup(asyncio.create_task(connection.finalize(),
+            name="voip-browser-replacement-finalize"))
         from .core.media.bridge import plan_browser_audio
         browser_audio = plan_browser_audio(invite.send_format, invite.recv_format)
-        publish_phone_projection(hass, new, endpoint_id, peer_name=invite.caller, direction="incoming",
+        publish_phone_projection(hass, goal, endpoint_id, peer_name=invite.caller, direction="incoming",
             event_type="transferred", last_sip_event="REPLACES",
             audio_direction=invite.local_audio_direction,
             audio_connection_held=invite.remote_audio_connection_held,
@@ -157,15 +185,6 @@ async def prepare_browser_replacement(hass, runtime, invite, local_ip, old, gran
             video_send_format=invite.send_video_format.wire_token() if video_port and invite.send_video_format else "",
             video_receive_format=invite.recv_video_format.wire_token() if video_port and invite.recv_video_format else "",
             video_direction=video_direction)
-        def retire(_transaction=None):
-            calls.request_termination(old.call_id, TerminationIntent("forwarded"), generation=old.generation)
-        transactions = [getattr(leg.dialog, "_incoming_refer_task", None)
-                        for leg in grant.original.legs.values() if leg.dialog is not None]
-        transaction = next((task for task in transactions if task is not None and not task.done()), None)
-        if transaction is not None:
-            transaction.add_done_callback(retire)
-        else:
-            retire()
 
-    return SipInviteResult(200, "OK", answer_sdp=answer, commit=commit, rollback=rollback,
+    return SipInviteResult(200, "OK", answer_sdp=answer, commit=commit, rollback=rollback, validate=validate,
                            media_contract=invite)

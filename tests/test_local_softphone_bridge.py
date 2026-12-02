@@ -63,6 +63,7 @@ def _load_runtime_module():
     call_projection = types.ModuleType(f"{package_name}.call_projection")
 
     call_projection.publish_phone_projection = lambda *_args, **_kwargs: True
+    call_projection.publish_phone_departure = lambda *_args, **_kwargs: True
     call_projection.observe_phone_leg_projection = lambda *_args, **_kwargs: True
     call_projection.stage_phone_termination_projection = (
         lambda *_args, **_kwargs: None
@@ -220,7 +221,7 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
         caller, callee = self.connect()
         self.bridge.send_audio("call-1", "office", caller.token, b"accepted-audio")
         self.bridge.send_video("call-1", "office", caller.token, b"accepted-video")
-        original = self.bridge._calls["call-1"]
+        original = self.bridge.connection_for("call-1")
         released = original.callee_media.lease.released
         prepared = self.bridge.prepare_redirect("call-1", "hall", retained_endpoint_id="office")
         prepared.commit()
@@ -228,7 +229,7 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
         candidate_release = prepared.candidate.callee_media.lease.released
         self.assertFalse(released.is_set())
         self.assertTrue(prepared.rollback())
-        self.assertIs(self.bridge._calls["call-1"], original)
+        self.assertIs(self.bridge.connection_for("call-1"), original)
         self.assertFalse(released.is_set())
         self.assertTrue(candidate_release.is_set())
         self.assertTrue(self.bridge.validate_media_lease("call-1", "office", caller.token))
@@ -241,14 +242,14 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
 
     def test_prepared_same_receiver_answer_rollback_preserves_its_waiting_media(self) -> None:
         self.start(caller_owner_id="caller-card", request_video=True)
-        original = self.bridge._calls["call-1"]
+        original = self.bridge.connection_for("call-1")
         original.callee_media.audio.put_nowait(b"queued-before-answer")
         prepared = self.bridge.prepare_redirect("call-1", "kitchen")
         prepared.commit()
         self.bridge.answer("call-1", "kitchen", "kitchen-card")
         candidate_release = prepared.candidate.callee_media.lease.released
         self.assertTrue(prepared.rollback())
-        self.assertIs(self.bridge._calls["call-1"], original)
+        self.assertIs(self.bridge.connection_for("call-1"), original)
         self.assertIsNone(original.callee_media.lease)
         self.assertTrue(candidate_release.is_set())
         self.assertEqual(original.callee_media.audio.get_nowait(), b"queued-before-answer")
@@ -434,7 +435,9 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
         self.assertFalse(
             self.bridge.validate_media_lease("call-1", "office", caller.token)
         )
-        replacement = self.bridge.acquire_media("call-1", "office", "second-card")
+        with self.assertRaises(bridge_module.LocalMediaLeaseBusyError):
+            self.bridge.acquire_media("call-1", "office", "second-card")
+        replacement = self.bridge.acquire_media("call-1", "office", caller.owner_id)
         self.assertNotEqual(replacement.token, caller.token)
 
     def test_answered_callee_can_reclaim_media_after_document_disconnect(self) -> None:
@@ -444,7 +447,7 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
             self.bridge.release_media("call-1", "kitchen", callee.token)
         )
         replacement = self.bridge.acquire_media(
-            "call-1", "kitchen", "reloaded-kitchen-card"
+            "call-1", "kitchen", callee.owner_id
         )
 
         self.assertEqual(
@@ -453,29 +456,9 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
         )
         self.assertEqual(
             self.bridge.get_call("call-1").answer_owner_id,
-            "reloaded-kitchen-card",
+            callee.owner_id,
         )
         self.assertNotEqual(replacement.token, callee.token)
-
-    def test_authorized_adapter_can_atomically_rebind_stale_local_lease(self) -> None:
-        _caller, callee = self.connect()
-
-        replacement = self.bridge.rebind_media_owner(
-            "call-1", "kitchen", "replacement-document"
-        )
-
-        self.assertFalse(
-            self.bridge.validate_media_lease("call-1", "kitchen", callee.token)
-        )
-        self.assertTrue(
-            self.bridge.validate_media_lease(
-                "call-1", "kitchen", replacement.token
-            )
-        )
-        self.assertEqual(
-            self.bridge.get_call("call-1").answer_owner_id,
-            "replacement-document",
-        )
 
     def test_release_discards_audio_and_video_queued_for_reloaded_card(self) -> None:
         caller, callee = self.connect()
@@ -488,7 +471,7 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
             self.bridge.release_media("call-1", "kitchen", callee.token)
         )
         replacement = self.bridge.acquire_media(
-            "call-1", "kitchen", "reloaded-kitchen-card"
+            "call-1", "kitchen", callee.owner_id
         )
 
         with self.assertRaises(asyncio.QueueEmpty):
@@ -569,7 +552,7 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
         self.assertEqual(stats.video_dropped, 1)
 
         replacement = self.bridge.acquire_media(
-            "call-1", "kitchen", "replacement-kitchen-card"
+            "call-1", "kitchen", callee.owner_id
         )
         with self.assertRaises(asyncio.QueueEmpty):
             self.bridge.receive_audio_nowait(
@@ -722,6 +705,7 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
         self.registry.register(endpoint("bedroom"))
         self.start()
         self.bridge.start_call("hall", "bedroom", call_id="call-2")
+        sessions = tuple(self.bridge._sessions.sessions.values())
 
         ended = self.bridge.close()
         self.assertEqual(len(ended), 2)
@@ -735,6 +719,9 @@ class LocalSoftphoneBridgeTest(unittest.TestCase):
         self.assertTrue(
             all(not item.active_call_id for item in self.registry.endpoints)
         )
+        self.assertTrue(all(session.terminal_reason == "runtime_shutdown"
+                            and session.outcome == "runtime_shutdown"
+                            for session in sessions))
 
     def test_constructor_rejects_unbounded_or_invalid_queues(self) -> None:
         for kwargs in (

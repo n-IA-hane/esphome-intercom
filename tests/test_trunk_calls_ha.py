@@ -599,7 +599,7 @@ async def test_registered_sip_caller_receives_default_trunk_early_media(trunks, 
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("mode", ["cancel", "final", "bodyless", "changed", "late-reliable", "late-queued-final", "forward", "forward-bare", "forward-group", "forward-late", "forward-cancel", "forward-resume", "forward-denied", "forward-stage-failure", "forward-queue", "forward-browser"])
+@pytest.mark.parametrize("mode", ["cancel", "final", "bodyless", "changed", "late-reliable", "late-queued-final", "forward", "forward-bare", "forward-group", "forward-late", "forward-cancel", "forward-resume", "forward-denied", "forward-stage-failure", "forward-queue", "forward-browser", "guard-stale"])
 async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(trunks, monkeypatch, mode):
     """A provider behind symmetric RTP withholds its announcement until HA sends."""
     from dataclasses import replace
@@ -802,6 +802,41 @@ async def test_registered_trunk_early_media_primes_nat_and_retains_one_relay(tru
             source_media.stream.lease, source_media.stream.rtp_socket.fileno(),
             source_media.stream.rtcp_socket.fileno()) if source_media is not None else None
         generation = session.generation
+        if mode == "guard-stale":
+            from custom_components.voip_stack.connection_negotiation import retained_signaling_guard
+            from custom_components.voip_stack.endpoint_session import LegPhase
+
+            # Capture the actual 183 candidate and permanent leg admitted by
+            # the native SIP path. Each race invalidates the captured guard;
+            # none may change the existing relay, contract or transport.
+            leg = lab.calls.client_leg_for(client)
+            candidate = client.early_dialogs["bedroom"]
+            validate = retained_signaling_guard(lab.hass, leg.leg_id,
+                client=client, provisional_candidate=candidate)
+            validate()
+            with pytest.raises(RuntimeError, match="closing or changed"):
+                retained_signaling_guard(lab.hass, leg.leg_id, client=client)
+            changes = (
+                lambda edit: edit.setitem(client.early_dialogs, candidate.remote_tag, replace(candidate)),
+                lambda edit: edit.delitem(client.early_dialogs, candidate.remote_tag),
+                lambda edit: edit.setattr(client, "dialog", candidate),
+                lambda edit: edit.setitem(session.legs, leg.leg_id, replace(leg)),
+                lambda edit: edit.setattr(leg, "dialog", None),
+                lambda edit: edit.setattr(session, "generation", generation + 1),
+                lambda edit: edit.setattr(leg, "phase", LegPhase.CLOSING),
+                lambda edit: edit.setattr(client, "_closing", True),
+                lambda edit: edit.setattr(client, "_dialog_termination_task", object()),
+            )
+            for change in changes:
+                with monkeypatch.context() as race:
+                    change(race)
+                    with pytest.raises(RuntimeError, match="closing or changed"):
+                        validate()
+                validate()
+                assert lab.calls.resource_for(ids.call_id, "relay") is relay
+                assert source_identity == (source_media.sender, source_media.encoder, source_media.receiver,
+                    source_media.stream.lease, source_media.stream.rtp_socket.fileno(),
+                    source_media.stream.rtcp_socket.fileno())
         if mode == "cancel":
             cancel = [(name, value if name != "CSeq" else f"{ids.cseq} CANCEL") for name, value in invite_headers
                 if name in {"Via", "From", "To", "Call-ID", "CSeq", "Max-Forwards"}]

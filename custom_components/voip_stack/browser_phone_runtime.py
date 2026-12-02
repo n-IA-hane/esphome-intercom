@@ -394,9 +394,13 @@ def _set_ha_softphone_call_state(
             elif extra.get("video_requested"):
                 extra["video_status"] = "requested"
     if terminal:
-        store["terminal_reason"] = (
-            extra.get("reason") or extra.get("terminal_reason") or state
-        )
+        from .fsm import terminal_reason_fields
+
+        extra.update(terminal_reason_fields(extra.get("reason") or extra.get("terminal_reason") or state,
+            detail=extra.get("terminal_detail", ""),
+            sip_status=extra.get("code") or extra.get("sip_status_code") or 0))
+        store["terminal_reason"] = extra["terminal_reason"]
+        store["terminal_detail"] = extra["terminal_detail"]
         store["sip_status_code"] = (
             extra.get("code")
             or extra.get("sip_status_code")
@@ -439,6 +443,7 @@ def _set_ha_softphone_call_state(
         store["state"] = state
         store["sip_state"] = state
         store["terminal_reason"] = ""
+        store["terminal_detail"] = ""
         for key, value in extra.items():
             if key in {"video_failure_reason", "target_device_id", "target_endpoint_id", "connected_display_name", "caller_name"}:
                 store[key] = str(value or "")

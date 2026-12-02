@@ -2177,7 +2177,7 @@ class VoipStackCard extends HTMLElement {
     els.card.classList.toggle("settings-open", showSettingsPanel);
     els.card.classList.toggle("dashboard-inline-options", !!this._dashboardEmbedded && showSettingsPanel);
     const activeControls = showRuntimeOptions && ["in_call", "held"].includes(espState);
-    els.card.classList.toggle("dashboard-inline-controls", !!this._dashboardEmbedded && activeControls &&
+    els.card.classList.toggle("dashboard-inline-controls", !!this._dashboardEmbedded && !this._incomingPopupMode && activeControls &&
       !visualMediaVisible && !showSettingsPanel && !keypadOpen && !transferring);
     const canUseKeypad = transferring || softphoneMode || !!this._startCallService;
     els.runtimeControls.hidden = !showRuntimeOptions;

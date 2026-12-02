@@ -543,13 +543,29 @@ async def test_caller_can_park_answered_outgoing_peer_and_keep_its_dialog(regist
     await wait_for(lambda: any(s.state=='in_call' for s in runtime.calls.sessions.values()))
     original=next(iter(runtime.calls.sessions.values()))
     client=runtime.calls.sip_client_for(runtime.calls.bridge_link_for(original.call_id))
+    retained_leg = runtime.calls.client_leg_for(client, call_id=original.call_id)
+    retained_audio = retained_leg.media.audio
+    retained_identity = (retained_audio, retained_audio.contract, retained_audio.receiver,
+        retained_audio.encoder, retained_audio.sender, retained_audio.stream.rtp_transport,
+        retained_audio.stream.rtcp_transport, retained_audio.stream.rtp_socket.fileno(),
+        retained_audio.stream.rtcp_socket.fileno(), retained_audio.stream.lease)
     transport=runtime.calls.resource_for(original.call_id,'relay').right_transport
     source_address=transport.get_extra_info('sockname')
     await asyncio.to_thread(operator.command,f'/transfer sip:700@127.0.0.1:{runtime.runtime.transport_config["sip_port"]}')
     lot=get_parking_lot(runtime.hass)
     await wait_for(lambda: '701' in lot.calls and not runtime.runtime.endpoints.get('transfer_a').active_call_id)
     current=lot.calls['701'].session
-    assert current is not original and current.state=='in_call'
+    assert current is original and current.state=='in_call'
+    assert set(runtime.calls.sessions) == {original.call_id}
+    assert current.legs[retained_leg.leg_id] is retained_leg
+    assert original.call_id in current.retired_signaling_ids
+    assert (retained_audio, retained_audio.contract, retained_audio.receiver,
+        retained_audio.encoder, retained_audio.sender, retained_audio.stream.rtp_transport,
+        retained_audio.stream.rtcp_transport, retained_audio.stream.rtp_socket.fileno(),
+        retained_audio.stream.rtcp_socket.fileno(), retained_audio.stream.lease) == retained_identity
+    from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
+    await EndpointTerminationHandler(runtime.hass).handle(original.call_id, 'remote_hangup')
+    assert original.live and lot.calls['701'].session is original
     assert runtime.calls.sip_client_for(client.dialog_ids.call_id) is client
     media=runtime.calls.resource_for(current.call_id,'relay')
     assert media.transport is transport and remaining.read().count('Call established')==1

@@ -174,7 +174,7 @@ async def _accepted_endpoint_ports(registry, data, allocations):
 async def _commit_retained_browser_outbound(hass, registry, data, policy, source, session):
     """Publish an answered destination and the retained browser in one cutover."""
     from .inbound_answer import claim_runtime_answer
-    from .media_connections import PreparedBrowserConnection
+    from .media_connections import PreparedBrowserConnection, publish_browser_participant
 
     invite, winner = data.invite, data.winner
     client, call_id = winner.client, invite.call_id
@@ -214,10 +214,12 @@ async def _commit_retained_browser_outbound(hass, registry, data, policy, source
                 raise RuntimeError("The source connection changed before bridge publication")
             if registry.resource_for(call_id, "softphone_media") is not previous_descriptor:
                 raise RuntimeError("The browser descriptor changed before bridge publication")
+            source_leg = publish_browser_participant(source, session)
             registered = registry.register_bridge(source_call_id=call_id, dest_call_id=dest_id,
                 client=client, lifecycle_task=watcher, state=policy.bridge_state,
                 caller=policy.caller, callee=policy.callee, route_kind=policy.route_kind,
-                ingress=policy.ingress, origin=policy.origin, source_role=policy.source_role,
+                ingress=policy.ingress, origin=policy.origin, source_role=source_leg.role,
+                source_leg_id=source_leg.leg_id,
                 source_state=policy.source_state, dest_state=CallState.IN_CALL.value,
                 expected_generation=token.generation)
             if registered is not session:
@@ -243,7 +245,7 @@ async def _commit_retained_browser_outbound(hass, registry, data, policy, source
                 raise RuntimeError("The browser destination answer claim was rejected")
             registry.observe_leg(call_id, dest_id, role="callee", state=CallState.IN_CALL.value,
                 endpoint_id=policy.dest_endpoint_id or winner.endpoint_id, generation=token.generation)
-            registry.observe_leg(call_id, call_id, role=policy.source_role, state=CallState.IN_CALL.value,
+            registry.observe_leg(call_id, source_leg.leg_id, role=source_leg.role, state=CallState.IN_CALL.value,
                 endpoint_id=policy.source_endpoint_id, generation=token.generation)
 
         relay = prepared.commit(commit_owner=publish)
@@ -299,6 +301,24 @@ async def async_commit_outbound_bridge(
     winner = data.winner
     client = winner.client
     dest_call_id = client.dialog_ids.call_id
+    source_leg_id = ""
+    if data.prepared_media is not None:
+        source_leg_id = str(getattr(data.prepared_media.media, "owner_leg_id", "") or "")
+    if not source_leg_id and data.retained_media is not None:
+        source_leg_id = data.retained_media.owner_leg_id
+    if not source_leg_id and data.source_client is not None:
+        source_leg = registry.client_leg_for(data.source_client, call_id=invite.call_id)
+        if source_leg is None:
+            raise RuntimeError("The retained bridge source participant changed")
+        source_leg_id = source_leg.leg_id
+    current_source = registry.get_session(invite.call_id)
+    if (source_leg_id == invite.call_id and current_source is not None
+            and source_leg_id not in current_source.legs
+            and source_leg_id not in current_source.retired_signaling_ids):
+        # An answered incoming source can already own permanent media while
+        # its CallLeg is first published by register_bridge. An explicit
+        # retained-leg selector is only valid for an existing participant.
+        source_leg_id = ""
     watcher_ready: asyncio.Event | None = None
     watcher: asyncio.Task[None] | None = None
 
@@ -324,22 +344,27 @@ async def async_commit_outbound_bridge(
             _watch_destination(),
             name=f"voip-bridge-destination-{dest_call_id}",
         )
-        session = registry.register_bridge(
-            source_call_id=invite.call_id,
-            dest_call_id=dest_call_id,
-            client=client,
-            lifecycle_task=watcher,
-            state=policy.bridge_state,
-            caller=policy.caller,
-            callee=policy.callee,
-            route_kind=policy.route_kind,
-            ingress=policy.ingress,
-            origin=policy.origin,
-            source_role=policy.source_role,
-            source_state=policy.source_state,
-            dest_state=policy.dest_state,
-            expected_generation=policy.expected_generation,
-        )
+        try:
+            session = registry.register_bridge(
+                source_call_id=invite.call_id,
+                dest_call_id=dest_call_id,
+                client=client,
+                lifecycle_task=watcher,
+                state=policy.bridge_state,
+                caller=policy.caller,
+                callee=policy.callee,
+                route_kind=policy.route_kind,
+                ingress=policy.ingress,
+                origin=policy.origin,
+                source_role=policy.source_role,
+                source_leg_id=source_leg_id,
+                source_state=policy.source_state,
+                dest_state=policy.dest_state,
+                expected_generation=policy.expected_generation,
+            )
+        except BaseException:
+            await _cancel_watcher()
+            raise
         if session is None:
             await _cancel_watcher()
             return None
@@ -586,7 +611,7 @@ async def async_commit_outbound_bridge(
         registry.observe_leg(invite.call_id, dest_call_id, role="callee",
                              state=CallState.IN_CALL.value,
                              endpoint_id=policy.dest_endpoint_id or winner.endpoint_id, generation=generation)
-        registry.observe_leg(invite.call_id, invite.call_id, role=policy.source_role,
+        registry.observe_leg(invite.call_id, source_leg_id or invite.call_id, role=policy.source_role,
                              state=CallState.IN_CALL.value,
                              endpoint_id=policy.source_endpoint_id, generation=generation)
         if request_video_keyframe:

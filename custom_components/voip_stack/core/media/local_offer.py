@@ -25,6 +25,18 @@ class LocalOfferStatus(StrEnum):
     SUPERSEDED = "superseded"
 
 
+class LocalOfferBlock(StrEnum):
+    """Why no offer reached the wire; not an accepted or refused contract."""
+
+    NO_DIALOG = "no_dialog"
+    BUSY = "busy"
+    CLOSING = "closing"
+    INVALID_OFFER = "invalid_offer"
+    NO_CHANGE = "no_change"
+    MEDIA_UNAVAILABLE = "media_unavailable"
+    TRANSPORT_UNAVAILABLE = "transport_unavailable"
+
+
 @dataclass(frozen=True, slots=True)
 class LocalOfferOutcome(Generic[Contract]):
     """An accepted candidate is complete, staged, and not yet media-ready.
@@ -43,6 +55,7 @@ class LocalOfferOutcome(Generic[Contract]):
     sip_status: int = 0
     reason: str = ""
     sent: bool = False
+    blocked_by: LocalOfferBlock | None = None
 
 
 @dataclass(slots=True)
@@ -56,6 +69,7 @@ class LocalOfferExchange(Generic[Contract]):
     reason: str = ""
     accepted_answer: bool = False
     outcome: LocalOfferOutcome[Contract] | None = None
+    blocked_by: LocalOfferBlock | None = None
 
     def mark_sent(self) -> None:
         self.sent = True
@@ -96,5 +110,7 @@ class LocalOfferExchange(Generic[Contract]):
             status, self.previous,
             self.candidate if status is LocalOfferStatus.ACCEPTED else None,
             self.sip_status, self.reason, self.sent,
+            (LocalOfferBlock.NO_DIALOG if self.previous is None else self.blocked_by)
+                if status is LocalOfferStatus.NOT_SENT else None,
         )
         return self.outcome

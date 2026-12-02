@@ -2,7 +2,8 @@
 
 Routing alone never emits an offer. A source that adds/removes video or cannot
 use the retained video contract prepares an ordinary in-dialog offer. Its full
-accepted audio revision joins the same consumer transaction as video.
+accepted audio revision is always applied: staged with an unpublished connection,
+or to the current permanent owner after an audio handoff already committed.
 """
 
 from __future__ import annotations
@@ -36,6 +37,65 @@ def _video_compatible(source, target):
 def _destination_invite(dialog, session_call_id):
     return ApplicationCallSource.from_peer_dialog(dialog, call_id=dialog.call_id,
         caller=dialog.remote_uri, target=session_call_id, allow_video=True)
+
+
+def retained_signaling_guard(hass, wire_id, *, client=None, provisional_candidate=None):
+    """Capture a live SIP revision independently of optional negotiation.
+
+    A pending BYE can retain the dialog object and sockets until its response.
+    Neither identity alone authorizes a new media connection during that gap.
+    Early media instead requires an explicit, still-current candidate owned by
+    the exact pending UAC leg and live session; a missing final dialog alone
+    never authorizes it.
+    Pending incoming offers and local WS participants have no retained SIP
+    dialog; their existing answer/session guards remain responsible for them.
+    """
+    from .runtime_data import sip_endpoint_manager
+
+    calls = require_runtime_data(hass).sip
+    client = client or calls.sip_client_for(wire_id)
+    if client is not None:
+        previous = client.dialog
+        early_leg = (calls.client_leg_for(client)
+            if provisional_candidate is not None else None)
+        early_session = (calls.get_session(calls.resolve_session_id(early_leg.leg_id))
+            if early_leg is not None else None)
+        early_token = early_session.token if early_session is not None else None
+
+        def validate():
+            current = previous is not None and client.dialog is previous
+            if provisional_candidate is not None:
+                current = (previous is None and client.dialog is None
+                    and provisional_candidate.call_id == client.dialog_ids.call_id
+                    and wire_id in {provisional_candidate.call_id,
+                        early_leg.leg_id if early_leg is not None else ""}
+                    and client.early_dialogs.get(provisional_candidate.remote_tag) is provisional_candidate
+                    and early_session is not None and early_session.owns(early_token)
+                    and calls.get_session(early_session.call_id) is early_session
+                    and early_session.legs.get(early_leg.leg_id) is early_leg
+                    and calls.client_leg_for(client) is early_leg
+                    and early_leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED})
+            if (not current or getattr(client, "_closing", False) or getattr(client, "_closed", False)
+                    or getattr(client, "_dialog_termination_task", None) is not None):
+                raise RuntimeError("The retained SIP participant is closing or changed")
+        validate()
+        return validate
+    if provisional_candidate is not None:
+        raise RuntimeError("The provisional SIP participant has no current client")
+    manager = sip_endpoint_manager(hass)
+    endpoint = next((item for item in manager._dialog_endpoints()
+        if wire_id in item.active_dialogs), None) if manager is not None else None
+    if endpoint is None:
+        return None
+    active = endpoint.active_dialogs[wire_id]
+    previous = active.invite
+
+    def validate():
+        if (endpoint.active_dialogs.get(wire_id) is not active or active.invite is not previous
+                or active.termination_task is not None):
+            raise RuntimeError("The retained SIP participant is closing or changed")
+    validate()
+    return validate
 
 
 def source_video_offer_direction(hass, invite, *, call_id):
@@ -111,13 +171,19 @@ class PreparedLegNegotiation:
             if leg is None or leg.closed or leg.media is not self.owner or self.client.dialog is None:
                 return False
             leg_id = leg.leg_id
-            signaling_current = True
+            signaling_current = not (getattr(self.client, "_closing", False)
+                or getattr(self.client, "_closed", False)
+                or getattr(self.client, "_dialog_termination_task", None) is not None)
         else:
             leg_id = self.wire_id
-            signaling_current = self.endpoint.active_dialogs.get(self.wire_id) is not None
+            active = self.endpoint.active_dialogs.get(self.wire_id)
+            signaling_current = active is not None and active.termination_task is None
+            parent = calls.get_session(calls.resolve_session_id(self.wire_id))
+            leg = parent.legs.get(self.wire_id) if parent is not None else None
         return (not self.owner.closed and self.owner.audio is not None and not self.owner.audio.closed
             and calls.get_leg_media(self.session_call_id, leg_id) is self.owner
-            and signaling_current)
+            and signaling_current and leg is not None
+            and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED})
 
     def validate(self):
         expected = self.candidate_dialog if self.committed else self.previous_dialog
@@ -127,18 +193,6 @@ class PreparedLegNegotiation:
             audio, contract = self.refused_audio
             if self.owner.audio is not audio or audio.contract is not contract:
                 raise RuntimeError("The retained audio changed after video refusal")
-            calls = require_runtime_data(self.hass).sip
-            if self.client is not None:
-                leg = calls.client_leg_for(self.client)
-                closing = (self.client._closing or self.client._closed
-                    or self.client._dialog_termination_task is not None)
-            else:
-                active = self.endpoint.active_dialogs.get(self.wire_id)
-                closing = active is None or active.termination_task is not None
-                parent = calls.get_session(calls.resolve_session_id(self.wire_id))
-                leg = parent.legs.get(self.wire_id) if parent is not None else None
-            if closing or leg is None or leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}:
-                raise RuntimeError("The retained SIP leg is closing after video refusal")
         if self.audio_update is not None and not self.audio_update.applied:
             self.audio_update.validate()
 
@@ -183,7 +237,8 @@ class PreparedLegNegotiation:
             self.validate()
             return
         if outcome.status is not LocalOfferStatus.ACCEPTED or outcome.candidate is None:
-            raise RuntimeError("The retained SIP leg could not negotiate its video contract")
+            detail = outcome.blocked_by or outcome.status
+            raise RuntimeError(f"The retained SIP leg could not negotiate its video contract: {detail}")
         previous_video = sdp.parse_video_sdp(previous_sdp) if previous_sdp else None
         self.prepared_sip = PreparedEndpointVideoReinvite(
             self.client if self.client is not None else self.endpoint,
@@ -283,8 +338,96 @@ class PreparedLegNegotiation:
         await async_wait_for_cleanup(asyncio.create_task(restore(),
             name="voip-restore-retained-destination"))
 
+    async def accept_on_current_owner(self):
+        """Apply a complete answer after the audio connection already committed.
 
-async def prepare_retained_destination(hass, source_invite, target_client, *, session_call_id):
+        The peer has accepted this revision. A later optional video failure is
+        not a reason to compensate it or restore a preceding route. Resolve the
+        permanent leg's current consumer: a route that changed while the offer
+        was on the wire must receive the accepted audio too, without regaining
+        any of this operation's old attachment tokens.
+        """
+        if self.prepared_sip is None:
+            self.validate()
+            return
+        from .media_leg_updates import prepare_accepted_leg_update
+
+        calls = require_runtime_data(self.hass).sip
+        leg = calls.client_leg_for(self.client) if self.client is not None else None
+        leg_id = leg.leg_id if leg is not None else self.wire_id
+        session_id = calls.resolve_session_id(leg_id)
+        accepted = self.prepared_sip
+        applied = None
+        if self.audio_update is not None:
+            self.audio_update.discard()
+            self.audio_update = None
+
+        def validate():
+            accepted.validate()
+            if (calls.get_leg_media(session_id, leg_id) is not self.owner
+                    or self.owner.closed or self.owner.audio is None):
+                raise RuntimeError("The accepted retained media leg changed")
+
+        try:
+            validate()
+            applied = await prepare_accepted_leg_update(self.hass, session_id,
+                self.previous_dialog, self.candidate_dialog,
+                validate_owner=validate, before_commit=accepted.commit)
+            await applied.commit()
+            self.committed = self.finalized = True
+            self.session_call_id = session_id
+            self.publish_source()
+            if applied.on_committed is not None:
+                applied.on_committed(self.candidate_dialog)
+        except BaseException:
+            if applied is not None:
+                await applied.rollback()
+            # abort() is fenced by this exact staged SIP answer. It cannot
+            # terminate a newer dialog or undo a successor's attachment.
+            accepted.abort()
+            raise
+
+
+async def _finish_retained_offer(result, *, apply_to_current, **offer):
+    """Settle a sent offer under its owner, including waiter cancellation.
+
+    Before the audio handoff, the staged answer belongs to that transaction.
+    Once audio is committed, the complete accepted revision belongs to the
+    permanent leg's current consumer, even if the initiating route changed.
+    """
+    async def negotiate():
+        try:
+            await result.prepare_video_offer(**offer)
+            if apply_to_current:
+                await result.accept_on_current_owner()
+        except BaseException:
+            if apply_to_current and result.prepared_sip is not None and not result.finalized:
+                if result.audio_update is not None:
+                    result.audio_update.discard()
+                result.prepared_sip.abort()
+            raise
+
+    try:
+        # A terminal dialog can cancel the caller while this owned exchange
+        # is settling. Drain an outcome, rather than an exceptional shielded
+        # future: Python's shield reports the latter as an abandoned exception
+        # even when a subsequent cleanup wait retrieves it.
+        settled = await async_wait_for_cleanup(asyncio.gather(
+            asyncio.create_task(negotiate(), name="voip-negotiate-retained-leg"),
+            return_exceptions=True))
+        if isinstance(settled[0], BaseException):
+            raise settled[0]
+        if not apply_to_current:
+            result.validate()
+        return result
+    except BaseException:
+        if not apply_to_current:
+            await result.rollback()
+        raise
+
+
+async def prepare_retained_destination(hass, source_invite, target_client, *, session_call_id,
+                                      apply_to_current=False):
     """Return a fully staged contract while keeping the existing dialog live."""
     from .config import transport_config
     from .const import CONF_VIDEO_TRANSCODING
@@ -303,6 +446,12 @@ async def prepare_retained_destination(hass, source_invite, target_client, *, se
     result.validate()
     source_video = source_invite.video_format is not None
     target_video = previous.video_format is not None
+    if source_video and not target_video and not target_client.video_offer_formats:
+        # A different consumer cannot grant video which this destination leg
+        # never admitted (for example, its account has video disabled). A peer
+        # that merely answered with port zero keeps its admission formats and
+        # may still receive the ordinary optional recovery offer below.
+        return result
     transcoding = bool(transport_config(hass).get(CONF_VIDEO_TRANSCODING, False))
     direction = _source_target_direction(source_invite) if source_video else "inactive"
     wants_send = direction in {"sendonly", "sendrecv"}
@@ -327,20 +476,10 @@ async def prepare_retained_destination(hass, source_invite, target_client, *, se
     if not formats:
         raise ValueError("The retained destination has no admissible video offer")
 
-    async def negotiate():
-        await result.prepare_video_offer(
-            local_video_rtp_port=port, video_formats=tuple(formats), video_direction=direction,
-            media_sockets={"video": stream.rtp_socket, "video_rtcp": stream.rtcp_socket}
-                if stream is not None and "video" not in target_client.media_endpoints else None)
-
-    try:
-        await async_wait_for_cleanup(asyncio.create_task(negotiate(),
-            name="voip-negotiate-retained-destination"))
-        result.validate()
-        return result
-    except BaseException:
-        await result.rollback()
-        raise
+    return await _finish_retained_offer(result, apply_to_current=apply_to_current,
+        local_video_rtp_port=port, video_formats=tuple(formats), video_direction=direction,
+        media_sockets={"video": stream.rtp_socket, "video_rtcp": stream.rtcp_socket}
+            if stream is not None and "video" not in target_client.media_endpoints else None)
 
 
 def _project_source(accepted, template, *, uac):
@@ -353,7 +492,7 @@ def _project_source(accepted, template, *, uac):
         outbound_trunk_id=getattr(template, "outbound_trunk_id", ""))
 
 
-async def prepare_retained_source(hass, media, destination):
+async def prepare_retained_source(hass, media, destination, *, apply_to_current=False):
     """Recover a peer's admitted capability when a new consumer needs it.
 
     A browser's camera OFF can have limited the previous local answer. An
@@ -409,14 +548,5 @@ async def prepare_retained_source(hass, media, destination):
     formats = video_bridge_offer_formats(destination.send_video_format,
         source_receive=destination.recv_video_format, enable_transcoding=transcoding)
 
-    async def negotiate():
-        await result.prepare_video_offer(
-            local_video_rtp_port=owner.video.local_port, video_formats=tuple(formats), video_direction=direction)
-
-    try:
-        await async_wait_for_cleanup(asyncio.create_task(negotiate(), name="voip-negotiate-retained-source"))
-        result.validate()
-        return result
-    except BaseException:
-        await result.rollback()
-        raise
+    return await _finish_retained_offer(result, apply_to_current=apply_to_current,
+        local_video_rtp_port=owner.video.local_port, video_formats=tuple(formats), video_direction=direction)

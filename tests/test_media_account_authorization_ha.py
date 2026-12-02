@@ -32,7 +32,7 @@ async def media_account(hass, phones, socket_enabled):
     revoked_permissions, handlers = set(), []
     user = SimpleNamespace(id="media-user", is_active=True, is_admin=True,
         permissions=SimpleNamespace(check_entity=lambda entity, policy: entity in allowed and (entity, policy) not in revoked_permissions))
-    bridge = phones.runtime.local_bridge = LocalSoftphoneBridge(phones.endpoints)
+    bridge = phones.runtime.local_bridge = LocalSoftphoneBridge(phones.endpoints, call_registry=phones.calls)
     bridge.start_call("office", "kitchen", call_id="account-call", request_video=True,
         enable_caller_video_send=True, caller_owner_id="office-document-1234")
     bridge.answer("account-call", "kitchen", "kitchen-document-1234", enable_video_send=True)

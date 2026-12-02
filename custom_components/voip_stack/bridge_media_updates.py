@@ -47,14 +47,15 @@ def _source_video_offer_kwargs(kwargs, local_sdp):
 async def _prepare_source_video_update(hass, call_id, *, source_client=None, **kwargs):
     """Prepare one offer through the retained SIP dialog's existing owner."""
     if source_client is None:
-        endpoint = sip_endpoint_manager(hass)
+        from .sip_leg_control import inbound_sip_dialog
+        endpoint, wire_id, _uri = inbound_sip_dialog(require_runtime_data(hass), call_id)
         if endpoint is None:
             return None
-        prepared = await endpoint.async_prepare_video_reinvite(call_id,
-            **_source_video_offer_kwargs(kwargs, endpoint.local_sdp_for_call(call_id)))
+        prepared = await endpoint.async_prepare_video_reinvite(wire_id,
+            **_source_video_offer_kwargs(kwargs, endpoint.local_sdp_for_call(wire_id)))
         if prepared is not None:
             prepared.video_offer_formats_for_restore = lambda formats: _source_video_offer_kwargs(
-                {"video_formats": formats}, endpoint.local_sdp_for_call(call_id))["video_formats"]
+                {"video_formats": formats}, endpoint.local_sdp_for_call(wire_id))["video_formats"]
         return prepared
     from .sip_endpoint import PreparedEndpointVideoReinvite
 
@@ -75,10 +76,13 @@ async def prepare_source_video_update(hass, call_id, *, source_client=None, loca
     """Negotiate a changed contract on the signaling leg's existing port."""
     if local_source is not None:
         return await local_source.prepare_video_update(**kwargs)
-    manager = sip_endpoint_manager(hass) if source_client is None else None
+    manager, wire_id = None, call_id
+    if source_client is None:
+        from .sip_leg_control import inbound_sip_dialog
+        manager, wire_id, _uri = inbound_sip_dialog(require_runtime_data(hass), call_id)
     previous = source_client.dialog if source_client is not None else None
     local_sdp = (previous.local_sdp_body if source_client is not None and previous is not None
-                 else manager.local_sdp_for_call(call_id) if manager else "")
+                 else manager.local_sdp_for_call(wire_id) if manager else "")
     video = sdp.parse_video_sdp(local_sdp) if local_sdp else None
     target_port = int(kwargs.get("local_video_rtp_port") or 0)
     if video is not None and int(video["media_port"]) > 0 and target_port > 0 and int(video["media_port"]) != target_port:

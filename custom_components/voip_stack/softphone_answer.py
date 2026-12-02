@@ -252,8 +252,18 @@ async def async_answer_browser_call(
         )
         if claimed is None:
             return False
+        source_id = prepared.source.owner_leg_id
+        if source_id not in claimed.legs:
+            if source_id in claimed.retired_signaling_ids:
+                raise RuntimeError("The answered SIP participant has already retired")
+            # The incoming media can be prepared before its CallLeg exists.
+            # Promote that exact SIP participant with the accepted answer;
+            # the selected browser remains a separate participant.
+            source_leg = registry.add_leg(claimed.call_id, source_id,
+                role="caller", state=CallState.IN_CALL.value, sip_call_id=source_id)
+            source_leg.endpoint_id = str(claimed.metadata.get("source_endpoint_id") or "")
         from .inbound_answer import confirm_existing_caller_leg
-        confirm_existing_caller_leg(registry, claimed, invite.call_id)
+        confirm_existing_caller_leg(registry, claimed, source_id)
         registry.take_pending_invite(call_id)
         return True
 

@@ -749,7 +749,8 @@ async def test_invalid_fallback_does_not_rearm_forever(application):
     await app.expire()
     await app.session.terminate(TerminationIntent("test_done"))
     assert app.deadline is None
-    assert app.session.termination_intent.reason == "fallback_failed"
+    assert app.session.termination_intent.reason == "route_failed"
+    assert app.session.termination_intent.detail == "fallback_failed"
 
 
 async def test_named_contact_without_extension_can_be_selected():

@@ -253,7 +253,7 @@ def matches_call(payload: dict, options: dict, *, hass=None) -> bool:
                     return False
                 options[field] = username
     for key, wanted in options.items():
-        if key == "for" or key.endswith(("_match", "_range_end")):
+        if key in {"for", "priority"} or key.endswith(("_match", "_range_end")):
             continue
         if not str(wanted).strip():
             continue

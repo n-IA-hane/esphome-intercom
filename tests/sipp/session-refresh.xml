@@ -10,6 +10,7 @@
     [last_Call-ID:]
     [last_CSeq:]
     Contact: <sip:timer@[local_ip]:[local_port]>
+    Allow: INVITE, ACK, BYE, UPDATE
     Require: timer
     Session-Expires: 4;refresher=uac
     Content-Type: application/sdp

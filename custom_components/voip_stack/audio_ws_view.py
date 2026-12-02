@@ -495,13 +495,19 @@ def _active_softphone_media_session(hass, endpoint_id):
         from .dtmf_events import publish_dtmf_event
         publish_dtmf_event(hass, call_id=call_id, dest_call_id="", caller=owner_session.caller,
             callee=owner_session.callee, side="right" if client else "left", digit=digit, transport="rtp_event")
+    async def inbound_info(digit, *, duration_ms):
+        from .sip_leg_control import send_inbound_dtmf
+        if not owner_session.owns(owner_session.token):
+            return False
+        return await send_inbound_dtmf(require_runtime_data(hass),
+            str(getattr(source, "call_id", "") or call_id), digit, duration_ms=duration_ms)
     return _SoftphoneMediaSession(call_id=call_id, call_token=owner_session.token,
         local_rtp_port=media.local_port, audio_leg=media, rtp_source=media.sender,
         signaling_host=contract.source_host, on_dtmf=dtmf,
         send_dtmf_payload_type=outgoing.payload_type if outgoing else None,
         send_dtmf_clock_rate=outgoing.sample_rate if outgoing else 8000,
         send_dtmf_events=outgoing.events if outgoing else frozenset(),
-        send_dtmf_info=client.send_dtmf_info if client is not None else None,
+        send_dtmf_info=client.send_dtmf_info if client is not None else inbound_info,
         defer_attachment=bool(item.get("defer_audio_commit")), **fields)
 
 

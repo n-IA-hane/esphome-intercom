@@ -753,22 +753,28 @@ class SipVideoRelayTests(unittest.TestCase):
 
 class SipVideoRelayLifecycleTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
-    def _relay():
+    def _relay(*, left_stream=None, right_stream=None):
         return SipVideoRtpRelay(
             left=VideoRtpPeer("10.0.0.1", 10000, 10001, _format(102)),
             right=VideoRtpPeer("10.0.0.2", 20000, 20001, _format(110)),
-            left_stream=MediaStream(30000), right_stream=MediaStream(30002))
+            left_stream=left_stream if left_stream is not None else MediaStream(30000),
+            right_stream=right_stream if right_stream is not None else MediaStream(30002))
 
     async def test_failed_endpoint_creation_preserves_the_other_leg(self):
         sockets = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(4)]
-        relay = self._relay()
-        for side, pair in (("left", sockets[:2]), ("right", sockets[2:])):
-            stream = relay.media_stream(side)
-            stream.rtp_socket, stream.rtcp_socket = pair
+        # Supply sockets when their permanent owners are created, rather than
+        # replacing those owners' descriptors behind the binding guard.
+        relay = self._relay(
+            left_stream=MediaStream(30000, rtp_socket=sockets[0], rtcp_socket=sockets[1]),
+            right_stream=MediaStream(30002, rtp_socket=sockets[2], rtcp_socket=sockets[3]))
         loop = asyncio.get_running_loop()
-        with mock.patch.object(loop, "create_datagram_endpoint", new=mock.AsyncMock(side_effect=OSError("bind failed"))):
+        create = mock.AsyncMock(side_effect=OSError("bind failed"))
+        with mock.patch.object(loop, "create_datagram_endpoint", new=create):
             with self.assertRaisesRegex(OSError, "bind failed"):
                 await relay.start()
+        create.assert_awaited_once()
+        self.assertIs(create.await_args.kwargs["sock"], sockets[0])
+        self.assertTrue(all(item.fileno() == -1 for item in sockets[:2]))
         self.assertTrue(all(item.fileno() >= 0 for item in sockets[2:]))
         self.assertIsNone(relay.media_stream("right").attachment)
         await _close_legs(relay)

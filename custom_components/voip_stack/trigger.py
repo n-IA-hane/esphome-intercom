@@ -72,6 +72,7 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Optional("digit"): vol.In(list("0123456789*#ABCD")),
         vol.Optional("source_leg"): vol.In(["caller", "callee"]),
         vol.Optional("for"): cv.positive_time_period,
+        vol.Optional("priority"): vol.All(vol.Coerce(int), vol.Range(min=-1000, max=1000)),
     }
 )
 
@@ -136,6 +137,8 @@ class VoipCallTrigger(Trigger):
                 result = None
             finally:
                 execution.active = False
+                if execution.route_window is not None:
+                    execution.route_window.complete(execution.route_actor)
             registry = call_registry(self._hass)
             if not registry.is_generation_current(
                 execution.token.call_id, execution.token.generation
@@ -159,13 +162,15 @@ class VoipCallTrigger(Trigger):
                     generation=execution.token.generation,
                 )
 
-        def dispatch(event, payload):
+        def dispatch(event, payload, route_window=None):
             token = CallToken(
                 str(payload.get("call_id") or ""), int(payload.get("generation") or 0)
             )
             registry = call_registry(self._hass)
             session = registry.get_session(token.call_id)
             if session is not None and session.generation != token.generation:
+                if route_window is not None:
+                    route_window.complete(self)
                 return
             context = registry.event_context(token.call_id)
             if (
@@ -175,6 +180,8 @@ class VoipCallTrigger(Trigger):
                     token.call_id, generation=token.generation
                 )
             ):
+                if route_window is not None:
+                    route_window.complete(self)
                 return
             if (
                 self._kind not in {"dtmf_received", "call_unanswered"}
@@ -185,8 +192,13 @@ class VoipCallTrigger(Trigger):
                     int(payload.get("sequence") or 0),
                     str(payload.get("callee") or ""),
                 ):
+                    if route_window is not None:
+                        route_window.complete(self)
                     return
             execution = CallExecution(token, payload)
+            if route_window is not None:
+                execution.route_actor = self
+                execution.route_window = route_window
             if (
                 self._kind == "call_unanswered"
                 and session is not None
@@ -200,6 +212,10 @@ class VoipCallTrigger(Trigger):
                     f"Call from {payload.get('caller') or 'unknown'} to {payload.get('callee') or 'unknown'}",
                     event.context,
                 )
+            except BaseException:
+                if route_window is not None:
+                    route_window.complete(self)
+                raise
             finally:
                 current_execution.reset(binding)
             observer = self._hass.async_create_task(finish(task, execution))
@@ -231,8 +247,14 @@ class VoipCallTrigger(Trigger):
                 payload, self._options, hass=self._hass
             )
             if self._kind != "call_unanswered":
+                route_window = None
+                if self._kind == "route_requested" and kind == "route_requested":
+                    route = call_registry(self._hass).artifact_for(token.call_id, "pending_route")
+                    route_window = route.get("proposals") if route is not None else None
                 if matched:
-                    dispatch(event, payload)
+                    dispatch(event, payload, route_window)
+                elif route_window is not None:
+                    route_window.complete(self)
                 return
             previous = deadlines.get(token)
             if previous is not None:

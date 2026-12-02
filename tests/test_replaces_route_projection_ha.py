@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tests.test_automation_originate_ha import lab as lab
+from tests.test_local_redirect_ha import _source
+from tests.test_replaces_identity_ha import connect, reference, until
 
 pytestmark = pytest.mark.ha
 
@@ -15,143 +17,182 @@ pytestmark = pytest.mark.ha
 @pytest.fixture
 async def replacement_route(lab, monkeypatch):
     from custom_components.voip_stack import call_projection, call_transfer, device_resolver, esphome_actions
-    from custom_components.voip_stack.audio_media_leg import acquire_audio_leg
-    from custom_components.voip_stack.core import sdp, sip
-    from custom_components.voip_stack.core.sip_transfer import SipReplaces
-    from custom_components.voip_stack.local_call_media import ApplicationCallSource
-    from custom_components.voip_stack.media_ports import RtpPortReservation, attach_leg_media
-    from custom_components.voip_stack.phone_endpoint import PhoneEndpoint, EndpointKind
-    from custom_components.voip_stack.sip_client import SipCallClient, SipDialog
-    from custom_components.voip_stack.sip_listener import SipInvite
-    from custom_components.voip_stack.sip_rtp_bridge import SipRtpRelay
+    from custom_components.voip_stack.core import sdp
 
     hass, calls = lab.hass, lab.calls
-    for name in ("office", "kitchen"):
-        lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id=name, name=name.title(),
-            username=name, device_id=name + "-device", kind=EndpointKind.SIP_ACCOUNT,
-            availability="available"))
     fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
     alternate = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
-    left_peer, right_peer = lab.phones[0], lab.phones[1]
-    peer_port = left_peer.rtp_socket.getsockname()[1]
-    previous = SipInvite(source_host="127.0.0.1", source_port=left_peer.transport.get_extra_info("sockname")[1],
-        request_uri=sip.parse_sip_uri("sip:kitchen@127.0.0.1"),
-        caller_uri=sip.parse_sip_uri("sip:office@127.0.0.1"), target="Kitchen", caller="Office",
-        call_id="replaced-office-wire", cseq="1 INVITE",
-        remote_sdp=sdp.build_answer_directional("127.0.0.1", "127.0.0.1", peer_port,
-            fmt, fmt, recv_formats=(fmt, alternate), send_formats=(fmt,)).encode(),
-        send_format=fmt, recv_format=fmt, recv_formats=(fmt, alternate), send_formats=(fmt,),
-        remote_rtp_host="127.0.0.1", remote_rtp_port=peer_port, identified_source_endpoint_id="office")
-    allocation = RtpPortReservation.allocate(hass)
-    client = SipCallClient(local_ip="127.0.0.1", local_name="Test", local_sip_port=0,
-        local_rtp_port=allocation.ports[1], call_id="retained-kitchen-wire")
-    client.dialog = SipDialog(target="Kitchen", remote_host="127.0.0.1",
-        remote_sip_port=right_peer.transport.get_extra_info("sockname")[1],
-        remote_rtp_host="127.0.0.1", remote_rtp_port=right_peer.rtp_socket.getsockname()[1],
-        local_rtp_port=allocation.ports[1], call_id=client.dialog_ids.call_id,
-        local_uri="sip:HA@127.0.0.1", remote_uri="sip:kitchen@127.0.0.1",
-        send_format=fmt, recv_format=fmt, recv_formats=(fmt,), send_formats=(fmt,))
-    old = calls.upsert(previous.call_id, state="in_call", owner="bridge",
-        caller="Office", callee="Kitchen", source_endpoint_id="office", dest_endpoint_id="kitchen")
-    calls.observe_leg(old.call_id, old.call_id, role="caller", state="in_call")
-    watcher = asyncio.create_task(asyncio.Event().wait())
-    calls.register_bridge(source_call_id=old.call_id, dest_call_id=client.dialog_ids.call_id,
-        client=client, lifecycle_task=watcher, state="in_call", caller="Office", callee="Kitchen")
-    calls.claim_endpoint(old.call_id, "kitchen", role="destination")
-    left_audio = acquire_audio_leg(hass, previous, allocation.ports[0], reservation=allocation)
-    right_audio = acquire_audio_leg(hass, ApplicationCallSource.from_client(client,
-        call_id=client.dialog_ids.call_id, caller="Kitchen"),
-        allocation.ports[1], reservation=allocation)
-    attach_leg_media(hass, old.call_id, old.call_id, "audio", left_audio)
-    destination_owner = attach_leg_media(hass, old.call_id, client.dialog_ids.call_id, "audio", right_audio)
-    client.audio_media = right_audio
-    allocation.release()
-    relay = SipRtpRelay(left_media=left_audio, right_media=right_audio)
-    await relay.start()
-    calls.attach_relay(old.call_id, relay)
-    retained_identity = (destination_owner, right_audio, right_audio.receiver, right_audio.encoder,
-        right_audio.sender, right_audio.stream.rtp_socket, right_audio.stream.rtcp_socket,
-        right_audio.stream.lease)
-    releases = []
-    async def acquire(_key):
-        return previous, lambda: releases.append(True)
-    server = SimpleNamespace(acquire_replacement_dialog=acquire)
-    monkeypatch.setattr(call_transfer, "_inbound_server", lambda *_args: (server, "sip:HA@127.0.0.1"))
-    devices = [{"device_id": "office-device"}, {"device_id": "kitchen-device"}]
-    sink = AsyncMock()
-    monkeypatch.setattr(device_resolver, "get_resolver", lambda _hass: SimpleNamespace(
-        list_devices=AsyncMock(return_value=devices)))
-    monkeypatch.setattr(esphome_actions, "async_call_action", sink)
-    monkeypatch.setattr(esphome_actions, "has_action", lambda *_args: True)
-    call_projection.publish_media_route(hass, old.call_id, relay.media_route)
-    await asyncio.gather(*tuple(task for task in old.tasks if task is not watcher))
-    old_callback = relay.on_media_route_changed
-    assert callable(old_callback)
-    invite = replace(previous, call_id="replacement-office-wire",
-        replaces=SipReplaces(old.call_id, "local-tag", "remote-tag"))
+    source_peer, source_audio = await _source(lab)
+    source_peer.supported_send_rtp_formats = (fmt, alternate)
+    source_peer.supported_recv_rtp_formats = (fmt, alternate)
+    destination = lab.phones[1]
+    observer = None
+    retained_identity = None
+
+    def answer_g711():
+        # The peer emits an actual SIP answer. Production admission and all
+        # relay/decoder decisions remain active, with two source payloads.
+        destination.payload_type = fmt.payload_type
+        body = sdp.build_answer_directional("127.0.0.1", "127.0.0.1",
+            destination.rtp_socket.getsockname()[1], fmt, fmt,
+            recv_formats=(fmt,), send_formats=(fmt,)).encode()
+        destination.respond(destination.last_request, destination.remote, 200, body)
+        destination.answered.set()
+
+    monkeypatch.setattr(destination, "answer", answer_g711)
     try:
+        observer = await connect(lab, source_peer, "bedroom1")
+        old = calls.get_session(source_peer.dialog_ids.call_id)
+        assert old is not None and old.live and old.answer_committed
+        replaces, previous = reference(lab, old)
+        server, _uri = call_transfer._inbound_server(lab.runtime, old.call_id)
+        assert server.invite_for_call(old.call_id) is previous
+        inbound_key = server.dialog_key(old.call_id)
+        assert inbound_key is not None
+        destination_id = calls.bridge_link_for(old.call_id)
+        client = calls.sip_client_for(destination_id)
+        relay = calls.resource_for(old.call_id, "relay")
+        source_leg, destination_leg = old.legs[old.call_id], old.legs[destination_id]
+        right_audio = relay.right_media
+        assert client.dialog.send_format.wire_token() == fmt.wire_token()
+        assert client.dialog.recv_format.wire_token() == fmt.wire_token()
+        assert {fmt.wire_token(), alternate.wire_token()} <= {
+            accepted.wire_token() for accepted in relay.left_media.contract.recv_formats}
+        assert source_leg.media.audio is relay.left_media
+        assert destination_leg.media.audio is right_audio
+        watcher = calls.task_for(old.call_id, f"client_watcher:{destination_id}")
+        assert watcher is not None and not watcher.done()
+        retained_identity = (destination_leg.media, right_audio, right_audio.receiver,
+            right_audio.encoder, right_audio.sender, right_audio.stream.rtp_socket,
+            right_audio.stream.rtcp_socket, right_audio.stream.lease)
+        releases = []
+        acquire = server.acquire_replacement_dialog
+
+        async def observe_acquisition(key):
+            acquired = await acquire(key)
+            assert acquired is not None
+            actual_invite, release = acquired
+
+            def observe_release():
+                releases.append(True)
+                release()
+
+            return actual_invite, observe_release
+
+        monkeypatch.setattr(server, "acquire_replacement_dialog", observe_acquisition)
+        devices = [{"device_id": endpoint.device_id}
+            for endpoint in lab.runtime.endpoints.endpoints if endpoint.device_id]
+        sink = AsyncMock()
+        monkeypatch.setattr(device_resolver, "get_resolver", lambda _hass: SimpleNamespace(
+            list_devices=AsyncMock(return_value=devices)))
+        monkeypatch.setattr(esphome_actions, "async_call_action", sink)
+        monkeypatch.setattr(esphome_actions, "has_action", lambda *_args: True)
+        call_projection.publish_media_route(hass, old.call_id, relay.media_route)
+        await queued_route_callbacks(hass)
+        old_callback = relay.on_media_route_changed
+        assert callable(old_callback)
+        # Invoke the admitted replacement boundary directly to inject a
+        # deterministic commit fault; its previous UAS owner and tags are real.
+        invite = replace(previous, call_id="replacement-office-wire", replaces=replaces)
         yield SimpleNamespace(calls=calls, old=old, client=client, relay=relay, invite=invite,
             sink=sink, old_callback=old_callback, releases=releases, fmt=fmt, alternate=alternate,
-            watcher=watcher, source_peer=left_peer, retained_identity=retained_identity)
+            watcher=watcher, source_audio=source_audio, retained_identity=retained_identity,
+            source_leg=source_leg, destination_leg=destination_leg, source_token=old.token,
+            retained_wire_id=destination_id, server=server, inbound_key=inbound_key,
+            sequence=0, hass=hass)
     finally:
-        await calls.shutdown()
-        await client.close()
-        await relay.stop()
-        assert all(sock.fileno() == -1 for sock in retained_identity[-3:-1])
-        assert retained_identity[-1].released
+        for session in tuple(calls.sessions.values()):
+            await calls.terminate_call_wait(session.call_id, reason="test_done")
+        await source_peer.close()
+        if observer is not None:
+            if not observer.done():
+                observer.cancel()
+            await asyncio.gather(observer, return_exceptions=True)
+        source_audio.close()
+        if retained_identity is not None:
+            assert all(sock.fileno() == -1 for sock in retained_identity[-3:-1])
+            assert retained_identity[-1].released
+
+
+async def queued_route_callbacks(hass):
+    """Drain prior callbacks without joining the live SIP dialog watcher."""
+    ready = asyncio.Event()
+    hass.loop.call_soon(ready.set)
+    await ready.wait()
+
+
+async def assert_route_from_rtp(lab, relay, fmt):
+    """Select the real forwarding/conversion path through a received packet."""
+    from custom_components.voip_stack.core import rtp
+
+    sequence = lab.sequence
+    lab.sequence += 1
+    payload = bytes([0xD5 if fmt.encoding == "PCMA" else 0xFF]) * 160
+    packet = rtp.build_packet(rtp.RtpPacket(payload_type=fmt.payload_type,
+        sequence=sequence, timestamp=160 * sequence, ssrc=1234, payload=payload))
+    before = relay.left_rx_packets
+    await lab.hass.loop.sock_sendto(lab.source_audio, packet, ("127.0.0.1", relay.left_port))
+    async with asyncio.timeout(2):
+        while relay.left_rx_packets == before:
+            await asyncio.sleep(0)
+    await queued_route_callbacks(lab.hass)
+    assert relay.media_route == ("ha_transcoding" if fmt is lab.alternate else "direct")
+    assert lab.old.metadata["committed_media_route"] == relay.media_route
+
+
+def retained_identity(lab, relay):
+    media = relay.right_media
+    return (lab.calls.get_leg_media(lab.old.call_id, lab.retained_wire_id), media,
+        media.receiver, media.encoder, media.sender, media.stream.rtp_socket,
+        media.stream.rtcp_socket, media.stream.lease)
 
 
 async def test_replaces_rebinds_exact_successor_and_retained_wire_call_id(hass, replacement_route):
     from custom_components.voip_stack.call_replaces import prepare_replacement
-    from custom_components.voip_stack.core import rtp
     from custom_components.voip_stack.endpoint_session import TerminationIntent
 
     lab = replacement_route
     result = await prepare_replacement(hass, lab.invite, "127.0.0.1")
     assert result.status == 200
     await result.commit()
-    await hass.async_block_till_done()
-    successor = lab.calls.get_session(lab.invite.call_id)
-    assert successor.live and successor.answer_committed
+    await queued_route_callbacks(hass)
+    successor = lab.calls.get_session(lab.old.call_id)
+    assert successor is lab.old and successor.owns(lab.source_token) and successor.answer_committed
+    assert lab.calls.get_session(lab.invite.call_id) is None
+    assert lab.calls.resolve_session_id(lab.invite.call_id) == successor.call_id
+    assert successor.legs[lab.invite.call_id].sip_call_id == lab.invite.call_id
+    assert successor.legs[lab.retained_wire_id] is lab.destination_leg
     relay = lab.calls.resource_for(successor.call_id, "relay")
     assert relay is not lab.relay and lab.relay._stop_requested
     retained = relay.right_media
-    assert (lab.calls.get_leg_media(successor.call_id, lab.client.dialog_ids.call_id), retained,
-        retained.receiver, retained.encoder, retained.sender, retained.stream.rtp_socket,
-        retained.stream.rtcp_socket, retained.stream.lease) == lab.retained_identity
+    assert retained_identity(lab, relay) == lab.retained_identity
     assert not retained.closed and not retained.stream.lease.released
     assert relay.on_media_route_changed is not lab.old_callback
     callback = relay.on_media_route_changed
     assert callable(callback)
-    assert lab.old.termination_intent.reason == "forwarded"
-    await lab.old.terminate(TerminationIntent("forwarded"))
-    assert lab.old.terminated.is_set()
+    await until(lambda: lab.source_leg.closed)
+    assert lab.old.call_id in successor.retired_signaling_ids
+    assert lab.source_leg.media.audio.closed
+    assert successor.termination_intent is None and not successor.terminated.is_set()
     assert lab.releases == [True]
     assert successor.metadata["committed_media_route"] == relay.media_route
     assert "esp_media_routes" not in successor.metadata
     lab.sink.reset_mock()
-    lab.old_callback("direct")
-    await hass.async_block_till_done()
+    await assert_route_from_rtp(lab, relay, lab.fmt)
+    lab.old_callback("ha_transcoding")
+    await queued_route_callbacks(hass)
     lab.sink.assert_not_awaited()
+    assert successor.metadata["committed_media_route"] == "direct"
 
     # Actual RTP inputs switch the production relay's payload relay/converter
     # decision; no test replaces the route callback or media state machine.
-    for index, fmt in enumerate((lab.fmt, lab.alternate, lab.fmt)):
-        payload = bytes([0xD5 if fmt.encoding == "PCMA" else 0xFF]) * 160
-        packet = rtp.build_packet(rtp.RtpPacket(payload_type=fmt.payload_type,
-            sequence=index, timestamp=160 * index, ssrc=1234, payload=payload))
-        before = relay.left_rx_packets
-        await hass.loop.sock_sendto(lab.source_peer.rtp_socket, packet, ("127.0.0.1", relay.left_port))
-        async with asyncio.timeout(2):
-            while relay.left_rx_packets == before:
-                await asyncio.sleep(0)
-        await hass.async_block_till_done()
-        assert relay.media_route == ("ha_transcoding" if index == 1 else "direct")
-        assert successor.metadata["committed_media_route"] == relay.media_route
+    for fmt in (lab.fmt, lab.alternate, lab.fmt):
+        await assert_route_from_rtp(lab, relay, fmt)
         assert relay.on_media_route_changed is callback
     lab.sink.assert_not_awaited()
-    assert lab.client.dialog_ids.call_id == "retained-kitchen-wire"
+    assert lab.client.dialog_ids.call_id == lab.retained_wire_id
     await successor.terminate(TerminationIntent("test_done"))
+    assert successor.terminated.is_set()
     assert relay.on_media_route_changed is None
     callback("ha_transcoding")
     assert not successor.tasks
@@ -163,8 +204,19 @@ async def test_replaces_route_binding_rolls_back_with_handoff(hass, replacement_
     from custom_components.voip_stack.call_replaces import prepare_replacement
 
     lab = replacement_route
+    legs = dict(lab.old.legs)
+    resources = tuple(lab.old.resources)
+    claims = lab.calls.endpoint_claims_snapshot()
+    metadata = dict(lab.old.metadata)
+    retirements = lab.old.retired_signaling_ids
+    left, right = lab.relay.left_media, lab.relay.right_media
+    attachments = (left.attachment, right.attachment,
+        left.stream.attachment, right.stream.attachment)
+    sockets = tuple((stream.rtp_socket.fileno(), stream.rtcp_socket.fileno())
+        for stream in (left.stream, right.stream))
     publish = call_projection.publish_media_route
     def fail_after_binding(hass, call_id, route):
+        assert call_id == lab.old.call_id
         publish(hass, call_id, route)
         candidate = lab.calls.resource_for(call_id, "relay")
         assert candidate is not lab.relay and candidate.on_media_route_changed is not lab.old_callback
@@ -175,64 +227,79 @@ async def test_replaces_route_binding_rolls_back_with_handoff(hass, replacement_
     with pytest.raises(RuntimeError, match="injected projection"):
         await result.commit()
     await result.rollback()
-    assert lab.old.live and not lab.watcher.done()
+    assert lab.calls.get_session(lab.old.call_id) is lab.old
+    assert lab.old.owns(lab.source_token) and not lab.watcher.done()
+    assert lab.old.termination_intent is None and not lab.source_leg.closed
+    assert lab.old.legs == legs
+    assert len(lab.old.resources) == len(resources)
+    assert all(current is previous for current, previous in zip(lab.old.resources, resources, strict=True))
+    assert lab.old.metadata == metadata
+    assert lab.old.retired_signaling_ids == retirements
     assert lab.calls.resource_for(lab.old.call_id, "relay") is lab.relay
     assert lab.calls.sip_client_for(lab.client.dialog_ids.call_id) is lab.client
     assert lab.relay.on_media_route_changed is lab.old_callback
     assert lab.calls.get_session(lab.invite.call_id) is None
+    assert lab.calls.resolve_session_id(lab.invite.call_id) == lab.invite.call_id
+    assert lab.server.dialog_key(lab.old.call_id) == lab.inbound_key
+    assert retained_identity(lab, lab.relay) == lab.retained_identity
+    assert (left.attachment, right.attachment, left.stream.attachment, right.stream.attachment) == attachments
+    assert tuple((stream.rtp_socket.fileno(), stream.rtcp_socket.fileno())
+        for stream in (left.stream, right.stream)) == sockets
+    assert not left.closed and not right.closed and not lab.relay._stop_requested
+    assert not right.stream.lease.released
     monkeypatch.setattr(call_projection, "publish_media_route", publish)
     before = lab.sink.await_count
-    lab.relay.left_to_right_passthrough = lab.relay.right_to_left_passthrough = True
-    lab.old_callback(lab.relay.media_route)
-    await hass.async_block_till_done()
+    for fmt in (lab.fmt, lab.alternate, lab.fmt):
+        await assert_route_from_rtp(lab, lab.relay, fmt)
+        assert lab.relay.on_media_route_changed is lab.old_callback
     assert lab.sink.await_count == before == 0
     assert lab.old.metadata["committed_media_route"] == "direct"
-    assert lab.calls.endpoint_claims_snapshot() == {lab.old.call_id: {"kitchen": "destination"}}
+    assert lab.calls.endpoint_claims_snapshot() == claims
 
 
 async def test_replaces_suppresses_queued_old_route_and_stale_generation(hass, replacement_route):
     from custom_components.voip_stack import call_projection
     from custom_components.voip_stack.call_replaces import prepare_replacement
-    from custom_components.voip_stack.core import rtp
     from custom_components.voip_stack.endpoint_session import TerminationIntent
     from .permanent_media_support import make_memory_relay, close_relay
 
     lab = replacement_route
     lab.sink.reset_mock()
-    packet = rtp.build_packet(rtp.RtpPacket(payload_type=lab.fmt.payload_type,
-        sequence=1, timestamp=160, ssrc=1234, payload=bytes([0xD5]) * 160))
-    await hass.loop.sock_sendto(lab.source_peer.rtp_socket, packet, ("127.0.0.1", lab.relay.left_port))
-    async with asyncio.timeout(2):
-        while not lab.relay.left_rx_packets:
-            await asyncio.sleep(0)
+    await assert_route_from_rtp(lab, lab.relay, lab.fmt)
     result = await prepare_replacement(hass, lab.invite, "127.0.0.1")
     try:
         assert result.status == 200
         await result.commit()
-        hass.loop.call_soon(lab.old_callback, "ha_transcoding")
-        await lab.old.terminate(TerminationIntent("forwarded"))
-        await hass.async_block_till_done()
-        successor = lab.calls.get_session(lab.invite.call_id)
-        lab.sink.assert_not_awaited()
+        successor = lab.calls.get_session(lab.old.call_id)
+        assert successor is lab.old and successor.owns(lab.source_token)
+        assert lab.calls.get_session(lab.invite.call_id) is None
+        assert lab.calls.resolve_session_id(lab.invite.call_id) == successor.call_id
         successor_relay = lab.calls.resource_for(successor.call_id, "relay")
-        assert successor_relay.right_media is lab.retained_identity[1]
-        assert successor.metadata["committed_media_route"] == successor_relay.media_route
-        assert lab.client.dialog_ids.call_id == "retained-kitchen-wire"
+        await assert_route_from_rtp(lab, successor_relay, lab.fmt)
+        hass.loop.call_soon(lab.old_callback, "ha_transcoding")
+        await queued_route_callbacks(hass)
+        assert successor.live and successor.termination_intent is None
+        lab.sink.assert_not_awaited()
+        assert retained_identity(lab, successor_relay) == lab.retained_identity
+        assert successor.metadata["committed_media_route"] == successor_relay.media_route == "direct"
+        assert lab.client.dialog_ids.call_id == lab.retained_wire_id
         stale_callback = successor_relay.on_media_route_changed
         old_generation = successor.generation
         await successor.terminate(TerminationIntent("test_done"))
+        assert successor.terminated.is_set() and lab.calls.get_session(successor.call_id) is None
         reused = lab.calls.upsert(successor.call_id, state="in_call", owner="bridge",
-            source_endpoint_id="office", dest_endpoint_id="kitchen")
+            source_endpoint_id="local-origin", dest_endpoint_id="bedroom1")
         fresh = make_memory_relay(left=lab.relay.left, right=lab.relay.right, left_port=43000, right_port=43002)
         lab.calls.attach_relay(reused.call_id, fresh)
-        assert reused.generation > old_generation
+        assert reused is not successor and reused.generation > old_generation
+        assert not reused.owns(lab.source_token)
         call_projection.publish_media_route(hass, reused.call_id, fresh.media_route)
-        await hass.async_block_till_done()
+        await queued_route_callbacks(hass)
         current_callback = fresh.on_media_route_changed
         before = lab.sink.await_count
         stale_callback("ha_transcoding")
         lab.old_callback("ha_transcoding")
-        await hass.async_block_till_done()
+        await queued_route_callbacks(hass)
         assert fresh.on_media_route_changed is current_callback
         assert lab.sink.await_count == before
         assert reused.metadata["committed_media_route"] == fresh.media_route

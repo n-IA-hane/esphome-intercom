@@ -155,6 +155,101 @@ async def retained_browser_worker(trunks, monkeypatch):
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
+@pytest.mark.parametrize("target_kind", ["browser", "sip"])
+async def test_initial_uas_browser_answer_retires_only_its_actual_sip_participant(
+    trunks, monkeypatch, target_kind,
+):
+    from custom_components.voip_stack.core.sip_transfer import SipReferTarget
+    from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
+    from types import SimpleNamespace
+    from .test_local_redirect_ha import _source
+    from . import test_udp_outbound_flow_ha as udp_wire
+
+    lab = await browser_call_setup(trunks, monkeypatch)
+    caller, audio = await _source(lab)
+    transfer = None
+    try:
+        port = lab.runtime.transport_config["sip_port"]
+        # This source is a SIP phone exercising authenticated REFER. The
+        # browser participants use only the HA answer service and document ID.
+        async def receive_registration(_method=None, *, status=None):
+            async with asyncio.timeout(2):
+                while True:
+                    raw, address = await caller.queue.get()
+                    message = sip.parse_message(raw)
+                    if message.method == "OPTIONS":
+                        caller._send_response_to_request(message, *address, 200, "OK")
+                    elif message.is_response and (status is None or message.status_code == status):
+                        return message, address
+
+        peer = SimpleNamespace(address=("127.0.0.2", caller.local_sip_port),
+            transport=caller.transport, receive=receive_registration)
+        monkeypatch.setattr(udp_wire, "PASSWORD", caller.password)
+        await udp_wire.register_phone(SimpleNamespace(a=peer, lab=lab,
+            registrar=lab.calls.component("registrar"), listener=("127.0.0.1", port)),
+            username=caller.username, outbound=False, discover=False)
+        assert await caller.invite(target="retained", remote_host="127.0.0.1",
+            remote_sip_port=port, timeout=3) == "ringing"
+        call_id = caller.dialog_ids.call_id
+        session = lab.calls.get_session(call_id)
+        await lab.hass.services.async_call("voip_stack", "answer", {
+            "device_id": "device-retained", "call_id": call_id,
+            "media_client_id": "retained-owner",
+        }, blocking=True)
+        assert await caller.wait_for_final(timeout=3) == "in_call"
+        source = session.legs[call_id]
+        browser = session.legs["browser:retained"]
+        source_media = lab.calls.get_leg_media(call_id, call_id)
+        assert source.dialog is None and source.media is source_media
+        assert source.role == "caller" and source_media.audio is not None
+        token = session.token
+        destination = "destination" if target_kind == "browser" else "bedroom1"
+        lab.phones[1].auto_answer = False
+        transfer = asyncio.create_task(caller.refer(
+            SipReferTarget(f"sip:{destination}@127.0.0.1:{port}"), timeout=5))
+        await wait_for(lambda: transfer.done() or (
+            lab.runtime.endpoints.require(destination).active_call_id == call_id
+            if target_kind == "browser" else lab.phones[1].invited.is_set()))
+        assert not transfer.done(), transfer.result()
+        assert not source.closed and caller.dialog is not None
+        assert session.legs[source.leg_id] is source and session.legs[browser.leg_id] is browser
+        target_participant = session.legs["browser:destination"] if target_kind == "browser" else None
+        if target_kind == "browser":
+            await lab.hass.services.async_call("voip_stack", "answer", {
+                "device_id": "device-destination", "call_id": call_id,
+                "media_client_id": "destination-owner",
+            }, blocking=True)
+        else:
+            lab.phones[1].answer()
+        result = await transfer
+        assert result.accepted and result.status == 200, result
+        await wait_for(lambda: source.closed and caller.dialog is None)
+        assert lab.calls.get_session(call_id) is session and session.owns(token)
+        assert session.call_id in session.retired_signaling_ids
+        assert source.leg_id not in session.legs and source_media.closed
+        assert session.legs[browser.leg_id] is browser and not browser.closed
+        assert browser.media_client_id == "retained-owner"
+        if target_participant is not None:
+            assert session.legs[target_participant.leg_id] is target_participant
+            assert not target_participant.closed and target_participant.media_client_id == "destination-owner"
+        assert lab.runtime.endpoints.require("retained").active_call_id == call_id
+        assert lab.runtime.endpoints.require(destination).active_call_id == call_id
+        await EndpointTerminationHandler(lab.hass).handle(call_id, "remote_hangup")
+        assert session.live
+        await lab.hass.services.async_call("voip_stack", "hangup", {
+            "device_id": "device-retained", "call_id": call_id,
+        }, blocking=True)
+        await wait_for(lambda: not lab.calls.sessions)
+        assert_call_resources_released(lab)
+    finally:
+        if transfer is not None and not transfer.done():
+            transfer.cancel()
+            await asyncio.gather(transfer, return_exceptions=True)
+        await caller.close()
+        audio.close()
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_blind_refer_browser_publication_failure_restores_source_and_local_queue_map(retained_browser_worker, monkeypatch):
     from custom_components.voip_stack.local_softphone_runtime import local_softphone_bridge
 
@@ -171,7 +266,7 @@ async def test_blind_refer_browser_publication_failure_restores_source_and_local
     previous_connection = lab.calls.resource_for(session.call_id, "relay")
     ports = set(lab.runtime.rtp_port_pool["used"])
     bridge = local_softphone_bridge(lab.hass)
-    previous_map = bridge._calls
+    previous_session = lab.calls.get_session(session.call_id)
     receive = lab.phones[0].datagram_received
 
     def acknowledge(raw, address):
@@ -181,18 +276,20 @@ async def test_blind_refer_browser_publication_failure_restores_source_and_local
             lab.phones[0].respond(message, address, 200)
 
     monkeypatch.setattr(lab.phones[0], "datagram_received", acknowledge)
-    start = bridge.start_call
+    snapshot = lab.calls._state_snapshot
     failed = []
 
-    def fail_after_publication(*args, **kwargs):
-        result = start(*args, **kwargs)
-        assert bridge.get_call(session.call_id) is not None
-        failed.append(result)
-        raise RuntimeError("injected local browser publication failure")
+    def fail_publication(candidate):
+        if candidate is session and candidate.owner == "local_bridge":
+            connection = bridge.get_call(session.call_id)
+            assert connection is not None
+            failed.append(connection)
+            raise RuntimeError("injected local browser publication failure")
+        return snapshot(candidate)
 
     target = f"sip:destination@127.0.0.1:{lab.runtime.transport_config['sip_port']}"
     with monkeypatch.context() as fault:
-        fault.setattr(bridge, "start_call", fail_after_publication)
+        fault.setattr(lab.calls, "_state_snapshot", fail_publication)
         send_refer(lab, target)
         await wait_for(lambda: lab.runtime.endpoints.require("destination").active_call_id == session.call_id)
         await lab.hass.services.async_call("voip_stack", "answer", {
@@ -201,7 +298,7 @@ async def test_blind_refer_browser_publication_failure_restores_source_and_local
         }, blocking=True)
         await wait_for(lambda: any(message.method == "NOTIFY" and b"SIP/2.0 480" in message.body
             for message in lab.phones[0].requests) and source._incoming_refer_task is None)
-    assert failed and bridge._calls is previous_map and bridge.get_call(session.call_id) is None
+    assert failed and lab.calls.get_session(session.call_id) is previous_session and bridge.get_call(session.call_id) is None
     assert session.live and session.owner == "ha_softphone" and session.state == "in_call"
     assert source.dialog is original_dialog and not lab.phones[0].bye.is_set()
     assert session.legs[source.dialog_ids.call_id] is original_leg and not original_leg.closed
@@ -349,8 +446,10 @@ async def test_attended_refer_reuses_answered_consultation(registered_phones, tr
             assert remaining is session and remaining.call_id == original_id
             assert lab.runtime.endpoints.require("retained").active_call_id == original_id
         else:
-            assert remaining.call_id not in {original_id, consult_id}
+            assert remaining is session and remaining.call_id == original_id
             assert lab.runtime.endpoints.require("transfer_b").active_call_id == remaining.call_id
+        assert consultation.absorbed_into_call_id == original_id
+        assert consult_id in remaining.absorbed_call_ids
         if target_kind == "sip":
             assert lab.calls.sip_client_for(destination_wire_id) is destination_client
             current_connection = lab.calls.resource_for(remaining.call_id, "relay")
@@ -547,6 +646,12 @@ async def browser_replacement_owner(hass, phones, socket_enabled, request):
         caller="Office", callee="Kitchen", source_endpoint_id="office", dest_endpoint_id="kitchen")
     calls.claim_endpoint(old.call_id, "office", role="source")
     calls.claim_endpoint(old.call_id, "kitchen", role="destination")
+    from .test_ha_call_transfer import _established
+    source = _established(old.call_id, "remote-tag", "office")
+    calls.attach_sip_client(old.call_id, old.call_id, source, role="caller", state=initial)
+    calls.observe_leg(old.call_id, "browser:kitchen", role="ha_softphone",
+        endpoint_id="kitchen", state=initial, generation=old.generation)
+    assert old.claim_answer(old.token, lambda: True)
     media = {"invite": previous, "local_rtp_port": 18000, "local_video_rtp_port": 0,
              "endpoint_id": "kitchen", "media_client_id": "kitchen-owner"}
     calls.attach_media(old.call_id, media)
@@ -554,20 +659,25 @@ async def browser_replacement_owner(hass, phones, socket_enabled, request):
     invite = replace(previous, call_id="browser-successor",
                      replaces=SipReplaces(old.call_id, "local-tag", "remote-tag"))
     return SimpleNamespace(hass=hass, calls=calls, runtime=phones.runtime, old=old,
-                           previous=previous, invite=invite, media=media)
+                           previous=previous, invite=invite, media=media, source=source)
 
 
-@pytest.mark.parametrize("failure", ["owner", "claim", "answer", "upsert", "publish"])
+@pytest.mark.parametrize("failure", ["owner", "claim", "answer", "stage", "publish"])
 async def test_rejected_browser_replacement_releases_automatic_grant_and_allows_retry(browser_replacement_owner, monkeypatch, failure):
     from custom_components.voip_stack import browser_replacement, call_replaces
     from custom_components.voip_stack.core.sip_transfer import SipReferTarget
+    from custom_components.voip_stack.endpoint_session import LegPhase
 
     lab = browser_replacement_owner
     candidate = lab.invite
+    participant = lab.old.browser_participant("kitchen")
+    assert participant is not None and participant.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
     if failure == "claim":
-        lab.calls.release_endpoint_claim(lab.old.call_id, "kitchen")
+        lab.calls.release_endpoint_claim(lab.old.call_id, "kitchen", retain_browser_participant=True)
+        assert "kitchen" not in lab.old.endpoint_claims
+        assert lab.old.browser_participant("kitchen") is participant
     with monkeypatch.context() as inject:
-        if failure in {"answer", "upsert", "publish"}:
+        if failure in {"answer", "stage", "publish"}:
             def fail(*_args, **_kwargs):
                 raise ValueError("injected preparation failure")
             if failure == "publish":
@@ -575,21 +685,32 @@ async def test_rejected_browser_replacement_releases_automatic_grant_and_allows_
                 fired = False
                 def fail_publication(session):
                     nonlocal fired
-                    if session.call_id == lab.invite.call_id and not fired:
+                    if (session is lab.old and lab.old.legs.get(lab.invite.call_id) is not None
+                            and lab.old.legs[lab.invite.call_id].role == "caller" and not fired):
                         fired = True
                         raise ValueError("injected preparation failure")
                     return snapshot(session)
                 inject.setattr(lab.calls, "_state_snapshot", fail_publication)
             else:
-                inject.setattr(browser_replacement if failure == "answer" else lab.calls,
-                               "build_answer_directional" if failure == "answer" else "upsert", fail)
+                inject.setattr(browser_replacement if failure == "answer" else lab.old,
+                               "build_answer_directional" if failure == "answer" else "add_leg", fail)
             with pytest.raises(ValueError, match="injected preparation failure"):
-                await call_replaces._prepare_replacement_locked(lab.hass, candidate, "127.0.0.1", lab.previous)
+                result = await call_replaces._prepare_replacement_locked(lab.hass, candidate, "127.0.0.1", lab.previous)
+                if failure == "publish":
+                    try:
+                        await result.commit()
+                    finally:
+                        await result.rollback()
         else:
             result = await call_replaces._prepare_replacement_locked(lab.hass, candidate, "127.0.0.1", lab.previous)
             assert result.status == 488
     assert lab.calls.resource_for(lab.old.call_id, "replacement_grant") is None
     assert lab.old.live and list(lab.calls.sessions.values()) == [lab.old]
+    assert lab.invite.call_id not in lab.old.legs
+    assert lab.calls.resolve_session_id(lab.invite.call_id) == lab.invite.call_id
+    assert not lab.old.retired_signaling_ids and not lab.old.absorbed_call_ids
+    assert lab.old.browser_participant("kitchen") is participant
+    assert participant.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
     assert lab.calls.resource_for(lab.old.call_id, "softphone_media") is lab.media
     assert not lab.runtime.rtp_port_pool.get("used")
     lab.calls.transition(lab.old.call_id, state="in_call")
@@ -604,27 +725,29 @@ async def test_rejected_browser_replacement_releases_automatic_grant_and_allows_
     assert result.status == 200
     await result.rollback()
     assert lab.old.live and list(lab.calls.sessions.values()) == [lab.old]
+    assert lab.old.browser_participant("kitchen") is participant
+    assert participant.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}
 
 
 async def test_browser_replacement_rollback_cancellation_never_cancels_owned_cleanup(browser_replacement_owner):
     from custom_components.voip_stack.call_replaces import _prepare_replacement_locked
-    from custom_components.voip_stack.endpoint_session import CleanupStage, TerminationIntent
 
     lab = browser_replacement_owner
     result = await _prepare_replacement_locked(lab.hass, lab.invite, "127.0.0.1", lab.previous)
     assert result.status == 200
-    new = lab.calls.get_session(lab.invite.call_id)
+    new = lab.old.legs[lab.invite.call_id]
+    assert lab.calls.get_session(lab.invite.call_id) is None
     entered, release = asyncio.Event(), asyncio.Event()
     closed = []
     async def close(reason):
         closed.append(reason)
         entered.set()
         await release.wait()
-    new.add_resource("blocked-replacement-cleanup", release, close, stage=CleanupStage.MEDIA)
+    new.closer = close
     rollback = asyncio.create_task(result.rollback())
     try:
         await asyncio.wait_for(entered.wait(), 2)
-        barrier = lab.calls.request_termination(new.call_id, TerminationIntent("replacement_failed"))
+        barrier = new._close_task
         rollback.cancel()
         await asyncio.sleep(0)
         rollback.cancel()
@@ -633,7 +756,8 @@ async def test_browser_replacement_rollback_cancellation_never_cancels_owned_cle
         release.set()
         completed = (await asyncio.gather(rollback, return_exceptions=True))[0]
         assert isinstance(completed, asyncio.CancelledError)
-        assert new.terminated.is_set() and closed == ["replacement_failed"]
+        assert new.closed and closed == ["replacement_failed"]
+        assert lab.invite.call_id not in lab.old.legs
         await result.rollback()
         assert lab.old.live and list(lab.calls.sessions.values()) == [lab.old]
         assert lab.calls.resource_for(lab.old.call_id, "softphone_media") is lab.media
@@ -669,12 +793,12 @@ async def test_consecutive_browser_transfer_retirements_keep_distinct_owned_task
                 await gates[index].wait()
             session.legs[wire].closer = close
             source = RetainedBrowserSource(hass, session, client, "127.0.0.1", 5060)
-            source.transaction = None
+            source.retirement.control.transaction = None
             source.commit()
             source.after_refer(source.close_referrer)
             await asyncio.wait_for(entered[index].wait(), 2)
         tasks = tuple(task for name, task in session.named_tasks.items()
-                      if name.startswith("browser-transfer-retirement"))
+                      if name.startswith("sip-leg-retirement:"))
         assert len(tasks) == 2 and len({task.get_name() for task in tasks}) == 2
         teardown = calls.request_termination(session.call_id, TerminationIntent("test_done"))
         await asyncio.sleep(0)
@@ -687,7 +811,7 @@ async def test_consecutive_browser_transfer_retirements_keep_distinct_owned_task
     finally:
         for gate in gates:
             gate.set()
-        leftovers = [task for task in asyncio.all_tasks() if task.get_name().startswith("browser-transfer-retirement")]
+        leftovers = [task for task in asyncio.all_tasks() if task.get_name().startswith("sip-leg-retirement:")]
         if leftovers:
             await asyncio.gather(*leftovers, return_exceptions=True)
         for client in clients:
@@ -739,13 +863,18 @@ async def test_browser_replaces_video_uses_standard_contract_and_owned_reservati
         assert not lab.runtime.rtp_port_pool.get("used")
     else:
         await result.commit()
-        current = lab.calls.get_session(incoming.call_id)
-        descriptor = lab.calls.resource_for(incoming.call_id, "softphone_media")
-        assert current.live and lab.runtime.endpoints.require("kitchen").active_call_id == incoming.call_id
+        current = lab.calls.get_session(lab.old.call_id)
+        descriptor = lab.calls.resource_for(current.call_id, "softphone_media")
+        assert current is lab.old and current.live
+        assert lab.runtime.endpoints.require("kitchen").active_call_id == current.call_id
+        assert lab.calls.get_session(incoming.call_id) is None
+        assert lab.calls.resolve_session_id(incoming.call_id) == current.call_id
+        assert not current.absorbed_call_ids
         assert descriptor["video_direction"] == ("sendrecv" if camera else "recvonly")
         assert descriptor["rtp_reservation"] is not None and not descriptor["rtp_reservation"].released
         assert descriptor["media_handoff"] == {"previous_call_id": lab.old.call_id, "endpoint_id": "kitchen"}
-        assert "browser:kitchen" not in lab.old.legs
+        assert "browser:kitchen" in current.legs
+        assert current.call_id in current.retired_signaling_ids
         await lab.calls.terminate_call_wait(current.call_id, intent=TerminationIntent("test_complete"))
         assert not lab.runtime.rtp_port_pool.get("used")
     if lab.old.live:

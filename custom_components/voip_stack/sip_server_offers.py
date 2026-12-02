@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import replace
 from functools import partial
 from .core.audio_capabilities import HA_AUDIO_CAPABILITIES
-from .core.media.local_offer import LocalOfferExchange, LocalOfferOutcome, LocalOfferStatus
+from .core.media.local_offer import LocalOfferBlock, LocalOfferExchange, LocalOfferOutcome, LocalOfferStatus
 from .core import sdp, sip
 from .core.sip_dialog import apply_remote_offer_media, notify_media_commit
 from .core.sip_transaction import SessionTimerDriver
@@ -92,14 +92,17 @@ class SipServerOffers:
             dialog is None
             or dialog.invite is None
             or (expected_invite is not None and dialog.invite is not expected_invite)
-            or dialog.prepared_video_reinvite is not None
-            or dialog.update_in_progress
-            or dialog.local_offer_in_progress
-            or dialog.termination_task is not None
-            or dialog.media_lock.locked()
-            or (not video_formats and not session_refresh)
-            or int(local_video_rtp_port) < 0
         ):
+            return await settle()
+        if dialog.termination_task is not None:
+            exchange.blocked_by = LocalOfferBlock.CLOSING
+            return await settle()
+        if (dialog.prepared_video_reinvite is not None or dialog.update_in_progress
+                or dialog.local_offer_in_progress or dialog.media_lock.locked()):
+            exchange.blocked_by = LocalOfferBlock.BUSY
+            return await settle()
+        if (not video_formats and not session_refresh) or int(local_video_rtp_port) < 0:
+            exchange.blocked_by = LocalOfferBlock.INVALID_OFFER
             return await settle()
         previous = dialog.invite
         exchange.previous = previous
@@ -122,6 +125,7 @@ class SipServerOffers:
                 current_local_sdp, optional_mappings=legacy_pcm_compatibility(previous.peer_profile == "dahua").optional_mappings,
             ))
             if not current_audio_formats:
+                exchange.blocked_by = LocalOfferBlock.INVALID_OFFER
                 return await settle()
             offer = current_local_sdp if session_refresh else sdp.build_video_reoffer(
                 current_local_sdp, video_port=int(local_video_rtp_port),
@@ -176,6 +180,9 @@ class SipServerOffers:
                     )
             except TimeoutError:
                 response = None
+                exchange.blocked_by = (LocalOfferBlock.BUSY
+                    if not exchange.sent and dialog.update_lock.locked()
+                    else LocalOfferBlock.TRANSPORT_UNAVAILABLE)
             if response is not None:
                 exchange.received(int(response.status_code or 0), response.reason)
                 if (200 <= int(response.status_code or 0) < 300
@@ -187,6 +194,7 @@ class SipServerOffers:
                         dialog.remote_target_uri = remote_target
             else:
                 exchange.reason = "Request Timeout" if exchange.sent else "Offer not sent"
+                exchange.blocked_by = exchange.blocked_by or LocalOfferBlock.TRANSPORT_UNAVAILABLE
             if response_callback is not None:
                 response_callback(response)
             dialog.local_video_reinvite_status = int(
@@ -227,6 +235,7 @@ class SipServerOffers:
                 "SIP local video re-INVITE answer rejected call_id=%s",
                 call_id,
             )
+            exchange.blocked_by = LocalOfferBlock.INVALID_OFFER
             return await settle()
         finally:
             if exchange.outcome is None:

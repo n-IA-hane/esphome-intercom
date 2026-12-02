@@ -25,7 +25,7 @@ class StaleMediaConnection(RuntimeError):
 
 @dataclass(eq=False, slots=True)
 class MediaAttachment:
-    stream: MediaStream
+    stream: MediaPort
     owner: object
     generation: int
     on_rtp: Callable
@@ -56,7 +56,7 @@ class MediaAttachment:
 
 @dataclass(slots=True)
 class PreparedMediaAttachment:
-    stream: MediaStream
+    stream: MediaPort
     previous: MediaAttachment | None
     expected_generation: int
     expected_media_generation: int
@@ -151,13 +151,61 @@ class _MediaProtocol(asyncio.DatagramProtocol):
         self.stream.receive(data, addr, control=self.control)
 
 
-class MediaStream:
+class MediaPort:
+    """One permanent transport boundary with an exact, replaceable consumer.
+
+    RTP streams and browser frame adapters use this same attachment protocol.
+    Socket allocation, codecs and buffering remain in their transport owner.
+    """
+
+    def __init__(self) -> None:
+        self.attachment: MediaAttachment | None = None
+        self.connection_generation = 0
+        self.media_generation = 0
+        self.closed = False
+        self.quiesced = False
+
+    def validate_binding(self, *, require_bound=False) -> None:
+        if self.closed or self.quiesced:
+            raise StaleMediaConnection("The media leg binding has ended")
+
+    def prepare_consumer(self, owner: object, on_rtp: Callable,
+                         on_rtcp: Callable | None = None) -> PreparedMediaAttachment:
+        self.validate_binding()
+        if not callable(on_rtp) or (on_rtcp is not None and not callable(on_rtcp)):
+            raise TypeError("Media consumers must be synchronous packet callbacks")
+        return PreparedMediaAttachment(self, self.attachment,
+            self.connection_generation, self.media_generation, owner, on_rtp, on_rtcp,
+            MediaAttachment(self, owner, self.connection_generation + 1, on_rtp, on_rtcp))
+
+    def prepare_disconnect(self, owner: object) -> PreparedMediaAttachment:
+        """Stage an inactive route with the same exact-token rollback contract."""
+        return self.prepare_consumer(owner, lambda _data, _address: None)
+
+    def dispatch(self, data: bytes, address, *, control=False):
+        attachment = self.attachment
+        if self.closed or self.quiesced or attachment is None:
+            return None
+        callback = attachment.on_rtcp if control else attachment.on_rtp
+        return callback(data, address) if callback is not None else None
+
+    def flush_pending(self) -> None:
+        """A transport without ingress buffering has nothing to flush."""
+
+    def quiesce(self) -> None:
+        self.quiesced = True
+        self.connection_generation += 1
+        self.attachment = None
+
+
+class MediaStream(MediaPort):
     """Permanent RTP/RTCP transport and resources for one leg's media kind."""
 
     def __init__(self, local_port: int, *, lease=None, rtp_socket=None,
                  rtcp_socket=None) -> None:
         if not 0 < int(local_port) < 65535:
             raise ValueError("Invalid RTP/RTCP port pair")
+        super().__init__()
         self.local_port = int(local_port)
         self.lease = lease
         self.rtp_socket, self.rtcp_socket = rtp_socket, rtcp_socket
@@ -166,13 +214,8 @@ class MediaStream:
             if sock is not None:
                 self._socket_bindings[name] = (sock, sock.fileno(), sock.getsockname())
         self.rtp_transport = self.rtcp_transport = None
-        self.attachment: MediaAttachment | None = None
-        self.connection_generation = 0
-        self.media_generation = 0
         self.state: dict[str, Any] = {}
         self.resources: dict[str, tuple[Any, Callable]] = {}
-        self.closed = False
-        self.quiesced = False
         self.dropped_unconnected = 0
         self.consumer_errors = 0
         self._pending: deque = deque(maxlen=32)
@@ -230,20 +273,6 @@ class MediaStream:
             self._close_transports()
             raise
 
-    def prepare_consumer(self, owner: object, on_rtp: Callable,
-                         on_rtcp: Callable | None = None) -> PreparedMediaAttachment:
-        if self.closed or self.quiesced:
-            raise StaleMediaConnection("The media leg has ended")
-        if not callable(on_rtp) or (on_rtcp is not None and not callable(on_rtcp)):
-            raise TypeError("Media consumers must be synchronous packet callbacks")
-        return PreparedMediaAttachment(self, self.attachment,
-            self.connection_generation, self.media_generation, owner, on_rtp, on_rtcp,
-            MediaAttachment(self, owner, self.connection_generation + 1, on_rtp, on_rtcp))
-
-    def prepare_disconnect(self, owner: object) -> PreparedMediaAttachment:
-        """Stage an inactive route with the same exact-token rollback contract."""
-        return self.prepare_consumer(owner, lambda _data, _address: None)
-
     def receive(self, data: bytes, addr, *, control: bool = False) -> None:
         if self.closed or self.quiesced:
             return
@@ -253,14 +282,12 @@ class MediaStream:
                 self.dropped_unconnected += 1
             self._pending.append((data, addr, control))
             return
-        callback = attachment.on_rtcp if control else attachment.on_rtp
-        if callback is not None:
-            try:
-                callback(data, addr)
-            except Exception:
-                self.consumer_errors += 1
-                _LOGGER.debug("Media consumer failed port=%s control=%s",
-                    self.local_port, control, exc_info=True)
+        try:
+            self.dispatch(data, addr, control=control)
+        except Exception:
+            self.consumer_errors += 1
+            _LOGGER.debug("Media consumer failed port=%s control=%s",
+                self.local_port, control, exc_info=True)
 
     def flush_pending(self) -> None:
         while self._pending and self.attachment is not None and not self.closed:
@@ -289,9 +316,7 @@ class MediaStream:
 
     def quiesce(self) -> None:
         """Stop user media while SIP shutdown still owns its reserved ports."""
-        self.quiesced = True
-        self.connection_generation += 1
-        self.attachment = None
+        super().quiesce()
         self._pending.clear()
 
     def discard_unstarted(self) -> None:

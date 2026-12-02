@@ -22,6 +22,19 @@ class ExpectedOutcome(StrEnum):
 
 
 @pytest.mark.parametrize("owner", ["client", "listener"])
+@pytest.mark.parametrize("mode,blocked_by", [
+    ("not_sent", "busy"), ("not_sent_invalid", "invalid_offer"),
+])
+async def test_unsent_offer_exposes_its_specific_blocker_without_changing_the_dialog(owner, mode, blocked_by):
+    observe = observe_client_offer if owner == "client" else observe_listener_offer
+    result = await observe(mode)
+    assert result["outcome"] == "not_sent" and result["blocked_by"] == blocked_by
+    assert not result["sent"] and not result["candidate"] and not result["prepared"]
+    assert result["dialog_retained"] and result["previous_contract_retained"]
+    assert "INVITE" not in result["wire_methods"] and "BYE" not in result["wire_methods"]
+
+
+@pytest.mark.parametrize("owner", ["client", "listener"])
 @pytest.mark.parametrize("response,expected", [
     ("accepted", ExpectedOutcome.STAGED),
     ("rejected488", ExpectedOutcome.UNCHANGED),

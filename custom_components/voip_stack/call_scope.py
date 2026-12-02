@@ -42,8 +42,7 @@ def take_pending_route(hass: HomeAssistant, call_id: str) -> dict | None:
 
 def call_endpoint_id(registry, call_id: str) -> str:
     """Return the primary browser endpoint owning a logical call."""
-    session_id = registry.resolve_session_id(str(call_id or "").strip())
-    session = registry.sessions.get(session_id)
+    session = registry.control_session(call_id)
     return str(
         ((session.metadata if session is not None else {}) or {}).get("endpoint_id")
         or ""
@@ -57,8 +56,7 @@ def call_endpoint_ids(registry, call_id: str) -> frozenset[str]:
     calls and ring groups add the participating endpoint identities so every
     legitimate leg can control and attach media to the same logical call.
     """
-    session_id = registry.resolve_session_id(str(call_id or "").strip())
-    session = registry.sessions.get(session_id)
+    session = registry.control_session(call_id)
     metadata = (session.metadata if session is not None else {}) or {}
     endpoint_ids = {
         str(metadata.get(key) or "").strip()

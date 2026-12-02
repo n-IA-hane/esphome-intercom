@@ -105,51 +105,59 @@ class BrowserConnectionPlan:
             raise StaleMediaConnection("The browser connection has not been prepared")
         self.connection.validate()
 
-    def commit(self, *, publish=None):
+    def commit(self, *, publish=None, ownership_sessions=(), preserve_handoff=None):
         """Publish policy and the complete media inventory before packet flush."""
         self.validate()
         registry, session = self.registry, self.session
-        with SessionHandoff(registry, session) as handoff:
-            capability = self.source_capability
-            if capability is not None:
-                handoff.preserve(capability, "previous_watcher", "previous_connection",
-                    "retired_descriptor", "retired_preanswered", "adopted", "successor")
-            if self.source_client is not None:
-                handoff.preserve(self.source_client, "video_receive_allowed")
-
-            def publish_connection(connection):
+        try:
+            with SessionHandoff(registry, session, *ownership_sessions) as handoff:
+                if preserve_handoff is not None:
+                    preserve_handoff(handoff)
+                handoff.preserve(self, "retired_descriptors")
+                self.retired_descriptors = list(self.retired_descriptors)
+                capability = self.source_capability
                 if capability is not None:
-                    capability._commit_resources()
-                if publish is not None and publish(connection) is False:
-                    raise StaleMediaConnection("The selected browser route changed before publication")
-                # The policy callback may take its exact former descriptor as
-                # part of a participant move. It may not replace it silently.
-                current = registry.resource_for(session.call_id, "softphone_media")
-                if current is not None and current is not self.previous_descriptor:
-                    raise StaleMediaConnection("The browser descriptor changed during publication")
-                if current is not None:
-                    registry.take_media(session.call_id)
-                preanswered = registry.resource_for(session.call_id, "preanswered")
-                if capability is None and preanswered is not self.previous_preanswered:
-                    raise StaleMediaConnection("The source application descriptor changed during publication")
-                if preanswered is not None:
-                    registry.take_media(session.call_id, provisional=True)
-                    self.retired_descriptors.append(preanswered)
-                registry.release_resource(session.call_id, self.staging_key, value=self.descriptor)
-                registry.attach_media(session.call_id, self.descriptor)
-                if self.previous_connection is not None:
-                    registry.release_resource(session.call_id, f"relay:{session.call_id}",
-                        value=self.previous_connection)
-                registry.attach_relay(session.call_id, connection)
-                self.descriptor["defer_audio_commit"] = False
-                if self.gateway is not None:
-                    self.gateway.relay = connection
+                    handoff.preserve(capability, "previous_watcher", "previous_connection",
+                        "retired_descriptor", "retired_preanswered", "adopted", "successor")
                 if self.source_client is not None:
-                    self.source_client.video_receive_allowed = bool(self.descriptor["video_receive_allowed"])
-                if capability is not None:
-                    capability.adopted, capability.successor = True, connection
+                    handoff.preserve(self.source_client, "video_receive_allowed")
 
-            self.connection.commit(commit_owner=publish_connection)
+                def publish_connection(connection):
+                    if capability is not None:
+                        capability._commit_resources()
+                    if publish is not None and publish(connection) is False:
+                        raise StaleMediaConnection("The selected browser route changed before publication")
+                    # The policy callback may take its exact former descriptor as
+                    # part of a participant move. It may not replace it silently.
+                    current = registry.resource_for(session.call_id, "softphone_media")
+                    if current is not None and current is not self.previous_descriptor:
+                        raise StaleMediaConnection("The browser descriptor changed during publication")
+                    if current is not None:
+                        registry.take_media(session.call_id)
+                    preanswered = registry.resource_for(session.call_id, "preanswered")
+                    if capability is None and preanswered is not self.previous_preanswered:
+                        raise StaleMediaConnection("The source application descriptor changed during publication")
+                    if preanswered is not None:
+                        registry.take_media(session.call_id, provisional=True)
+                        self.retired_descriptors.append(preanswered)
+                    registry.release_resource(session.call_id, self.staging_key, value=self.descriptor)
+                    registry.attach_media(session.call_id, self.descriptor)
+                    if self.previous_connection is not None:
+                        registry.release_resource(session.call_id, f"relay:{session.call_id}",
+                            value=self.previous_connection)
+                    registry.attach_relay(session.call_id, connection)
+                    self.descriptor["defer_audio_commit"] = False
+                    if self.gateway is not None:
+                        self.gateway.relay = connection
+                    if self.source_client is not None:
+                        self.source_client.video_receive_allowed = bool(self.descriptor["video_receive_allowed"])
+                    if capability is not None:
+                        capability.adopted, capability.successor = True, connection
+
+                self.connection.commit(commit_owner=publish_connection)
+        except BaseException:
+            self.connection.rollback_activation()
+            raise
         self.committed = True
         return self.connection
 

@@ -72,6 +72,7 @@ class _Client:
         self.terminal = terminal
         self.connected_party = "Kitchen P4"
         self.last_sip_status_code = 200
+        self.last_sip_reason = "Original response"
         self.last_sip_event = "SIP_RESPONSE"
         self.closed = 0
 
@@ -225,11 +226,13 @@ def _load_outbound_lifecycle(
             initiator: str = "internal",
             sip_disposition=endpoint_session.SipTerminationDisposition.AUTO,
             response_status: int = 0,
+            response_reason: str = "",
         ) -> None:
             self.reason = reason
             self.initiator = initiator
             self.sip_disposition = sip_disposition
             self.response_status = response_status
+            self.response_reason = response_reason
             self.public_state = "idle" if reason == "remote_hangup" else reason
 
     endpoint_session.TerminationIntent = TerminationIntent
@@ -415,6 +418,7 @@ class OutboundLifecycleRuntimeTest(unittest.IsolatedAsyncioTestCase):
             if item[0] == "finish" and item[2]["intent"].reason == "remote_hangup"
         )
         self.assertEqual(remote_intent.sip_disposition.value, "none")
+        self.assertEqual(remote_intent.response_reason, "Original response")
 
     async def test_detached_final_watcher_cannot_resurrect_replaced_call(self) -> None:
         release = asyncio.Event()

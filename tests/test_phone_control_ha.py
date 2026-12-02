@@ -303,6 +303,8 @@ async def test_esphome_hangup_terminates_owned_pbx_session(
         endpoint_termination,
         phone_control,
     )
+    from custom_components.voip_stack.endpoint_session import TerminationIntent
+    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
 
     endpoint = _endpoint(
         endpoint_id="esphome:p4",
@@ -318,10 +320,10 @@ async def test_esphome_hangup_terminates_owned_pbx_session(
         "name": endpoint.name,
         "entities": {"decline": "button.p4_hangup"},
     }
-    session = SimpleNamespace(call_id="p4-call", live=True)
-    registry = SimpleNamespace(
-        sessions={"p4-call": session},
-        resolve_session_id=lambda call_id: call_id,
+    registry = SipEndpointRuntime(allow_dark_sessions=True)
+    session = registry.upsert(
+        "p4-call", state="in_call", owner="bridge",
+        source_endpoint_id=endpoint.endpoint_id,
     )
     termination = SimpleNamespace(terminate=AsyncMock(return_value=True))
     invoke = AsyncMock()
@@ -356,7 +358,8 @@ async def test_esphome_hangup_terminates_owned_pbx_session(
     )
 
     assert result.call_id == "p4-call"
-    termination.terminate.assert_awaited_once()
+    termination.terminate.assert_awaited_once_with(
+        session.call_id, TerminationIntent.bye("local_hangup"))
     invoke.assert_not_awaited()
 
 

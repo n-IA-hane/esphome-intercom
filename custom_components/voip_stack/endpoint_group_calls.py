@@ -124,19 +124,14 @@ class EndpointGroupCalls:
             endpoint_id=endpoint_id,
         )
         registry.scope_controllers_by_endpoint(call_id, endpoint_id)
-        origin_leg_id = f"browser-origin:{endpoint_id}"
-        registry.add_leg(
-            call_id,
-            origin_leg_id,
-            role="ha_softphone",
-            state=CallState.REMOTE_RINGING.value,
-            endpoint_id=endpoint_id,
-        )
+        origin_leg = session.browser_participant(endpoint_id)
+        if origin_leg is None:
+            raise RuntimeError("The group caller has no browser participant")
         publish_phone_projection(
             self.hass,
             session,
             endpoint_id,
-            leg_id=origin_leg_id,
+            leg_id=origin_leg.leg_id,
             peer_name=group_name,
             direction="outgoing",
             route_kind=route_kind,

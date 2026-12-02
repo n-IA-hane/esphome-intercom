@@ -6,7 +6,7 @@ from .bridge_manager import async_watch_owned_sip_dialog
 from .browser_media_connection import reserve_retained_browser_connection
 from .call_projection import publish_bridge_projection
 from .core.sip_transfer import SipTransferResult
-from .endpoint_session import LegKind, SessionHandoff, TerminationIntent
+from .endpoint_session import LegKind, TerminationIntent
 
 
 async def adopt_consultation(hass, runtime, source, grant):
@@ -20,20 +20,41 @@ async def adopt_consultation(hass, runtime, source, grant):
         return SipTransferResult(False, 481, "replacement_not_found")
     existing = calls.resource_for(consultation.call_id, "softphone_media")
     if endpoint.supports_ha_client and existing is not None and existing.get("endpoint_id") == target:
-        with SessionHandoff(calls, original, consultation):
+        target_leg = next((leg for leg in consultation.legs.values()
+            if leg.endpoint_id == target and leg.kind is LegKind.BROWSER and not leg.closed), None)
+        if target_leg is None:
+            return SipTransferResult(False, 481, "replacement_not_found")
+        target_media = calls.get_leg_media(consultation.call_id, target_leg.leg_id)
+
+        def move_participant():
+            original.inherit_routing(original, consultation)
             calls.transfer_endpoint_claim(consultation.call_id, original.call_id, target)
-            source.connect_answered_browser(target, str(existing.get("media_client_id") or ""))
+            if calls.remove_leg(consultation.call_id, target_leg.leg_id) is not target_leg:
+                raise RuntimeError("The answered browser participant changed")
+            if target_leg.media is None:
+                target_leg.media = target_media
+
+        def publish_browser(_connection):
+            # The answered participation carries both its document identity
+            # and its HA user. A local media connection does not authorize an
+            # administrator to claim a previously answered private leg.
+            controllers = consultation.metadata.get("controller_user_ids")
+            controller = str((controllers.get(target) if controllers is not None
+                else consultation.metadata.get("controller_user_id")) or "").strip()
+            if controller:
+                calls.bind_controller(original.call_id, user_id=controller, endpoint_id=target)
             # This answered browser now belongs to the retained conversation.
             # Its predecessor must not publish a terminal state for this owner.
-            for leg in tuple(consultation.legs.values()):
-                if leg.endpoint_id == target and leg.kind is LegKind.BROWSER:
-                    calls.remove_leg(consultation.call_id, leg.leg_id)
             if consultation.metadata.get("endpoint_id") == target:
                 consultation.metadata.pop("endpoint_id")
             calls.update_media(original.call_id, media_handoffs={target: {
                 "previous_call_id": consultation.call_id, "endpoint_id": target,
                 "media_client_id": str(existing.get("media_client_id") or ""),
             }})
+            original.absorb_consultation(consultation)
+        source.connect_answered_browser(target, str(existing.get("media_client_id") or ""),
+            callee_leg=target_leg, ownership_sessions=(consultation,),
+            commit_owner=move_participant, publish=publish_browser)
         owner = runtime.media.owners_for("audio").get(f"{target}|{consultation.call_id}")
         if owner is not None:
             owner.revoke()
@@ -63,33 +84,34 @@ async def adopt_consultation(hass, runtime, source, grant):
                     or calls.resource_for(original.call_id, "relay") is not previous_source_connection
                     or calls.resource_for(consultation.call_id, "relay") is not previous_connection):
                 raise RuntimeError("The consultation changed before transfer")
-            with SessionHandoff(calls, original, consultation) as handoff:
+            def preserve(handoff):
                 source.preserve_handoff(handoff)
                 handoff.preserve(client, "on_refer")
-                def publish(_connection):
-                    source.commit()
-                    if calls.remove_leg(consultation.call_id, destination_id) is not destination_leg:
-                        raise RuntimeError("The consultation signaling leg changed")
-                    original.add_leg(destination_leg)
-                    calls.leg_index[destination_id] = original.call_id
-                    calls.forget_bridge_link(consultation.call_id)
-                    if previous_connection is not None:
-                        calls.release_resource(consultation.call_id, f"relay:{consultation.call_id}", value=previous_connection)
-                    client.on_refer = None
-                    calls.attach_sip_client(original.call_id, destination_id, client, state="in_call")
-                    calls.set_bridge_link(original.call_id, destination_id)
-                    calls.attach_client_watcher(destination_id, watcher)
-                    calls.transfer_endpoint_claim(consultation.call_id, original.call_id, target)
-                    original.update_metadata(dest_endpoint_id=target, target_endpoint_id=target,
-                        connected_party=consultation.callee,
-                        outbound_trunk_id=consultation.metadata.get("outbound_trunk_id", ""),
-                        policy_endpoint_ids=tuple(sorted(set((*original.endpoint_claims,
-                            *consultation.endpoint_claims, *(original.metadata.get("policy_endpoint_ids") or ()),
-                            *(consultation.metadata.get("policy_endpoint_ids") or ()))))))
-                    calls.transition(original.call_id, owner="ha_softphone", state="in_call",
-                        callee=consultation.callee, route_kind=consultation.route_kind)
-                connection.commit(publish=publish)
-                committed = True
+
+            def publish(_connection):
+                original.inherit_routing(original, consultation)
+                source.commit()
+                if calls.remove_leg(consultation.call_id, destination_id) is not destination_leg:
+                    raise RuntimeError("The consultation signaling leg changed")
+                original.add_leg(destination_leg)
+                calls.leg_index[destination_id] = original.call_id
+                calls.forget_bridge_link(consultation.call_id)
+                if previous_connection is not None:
+                    calls.release_resource(consultation.call_id, f"relay:{consultation.call_id}", value=previous_connection)
+                client.on_refer = None
+                calls.attach_sip_client(original.call_id, destination_id, client, state="in_call")
+                calls.set_bridge_link(original.call_id, destination_id)
+                calls.attach_client_watcher(destination_id, watcher)
+                calls.transfer_endpoint_claim(consultation.call_id, original.call_id, target)
+                original.update_metadata(dest_endpoint_id=target, target_endpoint_id=target,
+                    connected_party=consultation.callee,
+                    outbound_trunk_id=consultation.metadata.get("outbound_trunk_id", ""))
+                original.absorb_consultation(consultation)
+                calls.transition(original.call_id, owner="ha_softphone", state="in_call",
+                    callee=consultation.callee, route_kind=consultation.route_kind)
+            connection.commit(publish=publish, ownership_sessions=(consultation,),
+                preserve_handoff=preserve)
+            committed = True
             if previous_connection is not None:
                 await previous_connection.stop()
             await connection.finalize()
@@ -108,10 +130,12 @@ async def adopt_consultation(hass, runtime, source, grant):
         publish_bridge_projection(hass, original, event_type="transferred", last_sip_event="REFER")
 
     async def retire():
-        await source.close_referrer()
-        barrier = calls.request_termination(consultation.call_id, TerminationIntent("forwarded"),
-                                            generation=consultation.generation)
-        if barrier is not None:
-            await barrier
+        try:
+            await source.close_referrer()
+        finally:
+            barrier = calls.request_termination(consultation.call_id, TerminationIntent("forwarded"),
+                                                generation=consultation.generation)
+            if barrier is not None:
+                await barrier
     source.after_refer(retire)
     return SipTransferResult(True, 200, "completed", retained_call=True)

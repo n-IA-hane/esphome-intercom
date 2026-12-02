@@ -4,6 +4,7 @@ import importlib
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -15,6 +16,15 @@ def policy(monkeypatch):
     package.__path__ = [str(Path(__file__).parents[1] / "custom_components/voip_stack")]
     monkeypatch.setitem(sys.modules, name, package)
     return importlib.import_module(f"{name}.trunk_policy")
+
+
+def _runtime(policy, sessions, config=None):
+    """Use the real unstarted owner for exact session and protocol leg lookups."""
+    runtime_module = importlib.import_module(f"{policy.__package__}.pbx_runtime")
+    calls = runtime_module.SipEndpointRuntime(allow_dark_sessions=True)
+    for call_id, metadata in sessions.items():
+        calls.upsert(call_id, state="in_call", owner="bridge", **metadata)
+    return SimpleNamespace(transport_config=config or {}, sip=calls)
 
 
 def test_no_restrictions_preserves_default_access(policy):
@@ -77,31 +87,25 @@ def test_display_text_and_sip_headers_are_not_endpoint_permissions(policy, key):
 
 def test_explicit_actor_and_parent_call_restrictions_are_both_checked(policy):
     sessions = {
-        "child": SimpleNamespace(metadata={"source_endpoint_id": "group-phone", "source_call_id": "parent"}),
-        "parent": SimpleNamespace(metadata={"source_endpoint_id": "original-phone"}),
+        "child": {"source_endpoint_id": "group-phone", "source_call_id": "parent"},
+        "parent": {"source_endpoint_id": "original-phone"},
     }
-    lookups = []
-
-    def get_session(call_id):
-        lookups.append(call_id)
-        return sessions.get(call_id)
-
-    runtime = SimpleNamespace(
-        transport_config={policy.EXTERNAL_CALL_BLOCKED_ENDPOINTS: ["original-phone", "acting-phone"]},
-        sip=SimpleNamespace(get_session=get_session),
+    runtime = _runtime(policy, sessions,
+        {policy.EXTERNAL_CALL_BLOCKED_ENDPOINTS: ["original-phone", "acting-phone"]},
     )
-    assert policy.call_external_call_denied(runtime, "child", "acting-phone") == "acting-phone"
-    assert lookups == []
-    assert policy.call_external_call_denied(runtime, "child", "allowed-phone") == "original-phone"
-    assert lookups == ["child", "parent"]
+    with patch.object(runtime.sip, "get_session", wraps=runtime.sip.get_session) as lookup:
+        assert policy.call_external_call_denied(runtime, "child", "acting-phone") == "acting-phone"
+        lookup.assert_not_called()
+        assert policy.call_external_call_denied(runtime, "child", "allowed-phone") == "original-phone"
+    assert [call.args[0] for call in lookup.call_args_list] == ["child", "parent"]
 
 
 def test_parent_cycles_terminate_and_restrictions_are_read_on_every_attempt(policy):
     sessions = {
-        "a": SimpleNamespace(metadata={"source_call_id": "b"}),
-        "b": SimpleNamespace(metadata={"source_call_id": "a", "dest_endpoint_id": "phone"}),
+        "a": {"source_call_id": "b"},
+        "b": {"source_call_id": "a", "dest_endpoint_id": "phone"},
     }
-    runtime = SimpleNamespace(transport_config={}, sip=SimpleNamespace(get_session=sessions.get))
+    runtime = _runtime(policy, sessions)
     assert policy.call_external_call_denied(runtime, "a") == ""
     runtime.transport_config[policy.EXTERNAL_CALL_BLOCKED_ENDPOINTS] = ["phone"]
     assert policy.call_external_call_denied(runtime, "a") == "phone"
@@ -111,21 +115,18 @@ def test_parent_cycles_terminate_and_restrictions_are_read_on_every_attempt(poli
 
 def test_long_forwarding_chain_preserves_original_phone_restriction(policy):
     sessions = {
-        str(index): SimpleNamespace(metadata={"source_call_id": str(index + 1)})
+        str(index): {"source_call_id": str(index + 1)}
         for index in range(12)
     }
-    sessions["12"] = SimpleNamespace(metadata={"source_endpoint_id": "original-phone"})
-    runtime = SimpleNamespace(
-        transport_config={policy.EXTERNAL_CALL_BLOCKED_ENDPOINTS: ["original-phone"]},
-        sip=SimpleNamespace(get_session=sessions.get),
-    )
+    sessions["12"] = {"source_endpoint_id": "original-phone"}
+    runtime = _runtime(policy, sessions, {policy.EXTERNAL_CALL_BLOCKED_ENDPOINTS: ["original-phone"]})
     assert policy.call_external_call_denied(runtime, "0") == "original-phone"
 
 
 def test_forwarded_call_retains_registration_only_origin_without_other_blocked_endpoints(policy):
-    sessions = {"inner": SimpleNamespace(metadata={"source_call_id": "original"}),
-                "original": SimpleNamespace(metadata={"registration_only_caller": "legacy"})}
-    runtime = SimpleNamespace(transport_config={}, sip=SimpleNamespace(get_session=sessions.get))
+    sessions = {"inner": {"source_call_id": "original"},
+                "original": {"registration_only_caller": "legacy"}}
+    runtime = _runtime(policy, sessions)
     assert policy.call_external_call_denied(runtime, "inner") == "legacy"
     assert policy.call_external_call_denied(runtime, "original") == "legacy"
     assert policy.call_external_call_denied(runtime, "unrelated") == ""

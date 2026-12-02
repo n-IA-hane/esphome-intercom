@@ -12,6 +12,9 @@ from playwright.sync_api import sync_playwright
 
 base, wav, output, user_id = sys.argv[1:5]
 device_id = sys.argv[5] if len(sys.argv) > 5 else "browser-casa"
+native_access_token = os.environ.get("VOIP_TEST_NATIVE_HA_ACCESS_TOKEN")
+session_identity = {"userId": user_id, "accessToken": native_access_token,
+                    "isAdmin": os.environ.get("VOIP_TEST_NATIVE_HA_IS_ADMIN", "1") == "1"}
 assert urlsplit(base).hostname in {"127.0.0.1", "localhost"}
 output = Path(output)
 with sync_playwright() as runner:
@@ -36,6 +39,7 @@ with sync_playwright() as runner:
     formats = {}
     audio = {}
     media = set()
+    document_media = set()
     closed_media = set()
     calls = {}
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -51,14 +55,15 @@ with sync_playwright() as runner:
     )
     cdp = context.new_cdp_session(page)
     cdp.send("Network.enable")
-    cdp.on(
-        "Network.webSocketCreated",
-        lambda event: (
+    def created(event):
+        if "/api/voip_stack/ws?" in event["url"]:
             media.add(event["requestId"])
-            if "/api/voip_stack/ws?" in event["url"]
-            else None
-        ),
-    )
+            document_media.add(event["requestId"])
+
+    cdp.on("Network.webSocketCreated", created)
+    # CDP can omit websocketClosed when navigation destroys the old document.
+    # Count the current document here; backend release is asserted separately.
+    page.on("framenavigated", lambda frame: document_media.clear() if frame == page.main_frame else None)
 
     def frame(event, direction):
         request = event["requestId"]
@@ -81,10 +86,20 @@ with sync_playwright() as runner:
     cdp.on("Network.webSocketFrameSent", lambda event: frame(event, "tx"))
     try:
         page.goto(base)
-        page.evaluate(
-            """async (userId) => {
-          const ws=new WebSocket(location.origin.replace('http','ws')+'/control/ws');
-          await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject;});
+        bootstrap = """async ({userId, accessToken, isAdmin}) => {
+          const ws=new WebSocket(location.origin.replace('http','ws')+(accessToken?'/api/websocket':'/control/ws'));
+          window.nativeAuth=[];
+          if (accessToken) {
+            await new Promise((resolve,reject)=>{
+              ws.onerror=()=>reject(Error('Native HA control websocket failed'));
+              ws.onmessage=event=>{
+                const message=JSON.parse(event.data);window.nativeAuth.push(message.type);
+                if(message.type==='auth_required')ws.send(JSON.stringify({type:'auth',access_token:accessToken}));
+                else if(message.type==='auth_ok')resolve();
+                else reject(Error('Native HA authentication rejected: '+message.type));
+              };
+            });
+          } else await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=reject;});
           let nextId=1000;const pending=new Map(),subscriptions=new Map();
           window.controlEvents=[];
           ws.onmessage=event=>{const message=JSON.parse(event.data);window.controlEvents.push(message);
@@ -101,7 +116,7 @@ with sync_playwright() as runner:
               return()=>{subscriptions.delete(id);void call({type:'unsubscribe_events',subscription:id});};},
             subscribeEvents:async(callback,event_type)=>connection.subscribeMessage(callback,{type:'subscribe_events',...(event_type?{event_type}:{})}),
             addEventListener(){},removeEventListener(){}};
-          const hass=window.hass={language:'en',locale:{language:'en'},user:{id:userId,is_admin:true},states:{},
+          const hass=window.hass={language:'en',locale:{language:'en'},user:{id:userId,is_admin:isAdmin},states:{},
             config:{components:['voip_stack'],location_name:'Isolated shared account'},connection,
             callWS:command=>call(command),callService:(domain,service,service_data)=>call({type:'call_service',domain,service,service_data}),localize:key=>key};
           await import('/voip-stack/voip-stack-card.js');
@@ -109,9 +124,8 @@ with sync_playwright() as runner:
           card.setConfig({mode:'ha_softphone',device_id:window.__voipTestDeviceId,name:'Home reception'});
           card.hass=hass;document.getElementById('card').append(card);
           window.engine=(await import('/voip-stack/voip-stack-engine.js?v=dev')).voipStackEngine;
-        }""",
-            user_id,
-        )
+        }"""
+        page.evaluate(bootstrap, session_identity)
         if os.environ.get("VOIP_TEST_ENGINE_TRACE"):
             page.evaluate("""() => {
               let count = 0;
@@ -192,6 +206,33 @@ with sync_playwright() as runner:
                 elif action == "snapshot":
                     result = page.evaluate("""()=>hass.callWS({type:'voip_stack/ha_softphone_state',
                         device_id:window.__voipTestDeviceId,media_client_id:engine.mediaClientId})""")
+                elif action == "reload":
+                    before = page.evaluate("()=>engine.mediaClientId")
+                    page.reload()
+                    page.evaluate(bootstrap, session_identity)
+                    result = {"before": before, "after": page.evaluate("()=>engine.mediaClientId"),
+                              "navigation": page.evaluate("()=>performance.getEntriesByType('navigation')[0].type")}
+                elif action == "add-card":
+                    result = page.evaluate("""() => {
+                      const sibling=document.createElement('voip-stack-card');
+                      sibling.setConfig({mode:'ha_softphone',device_id:window.__voipTestDeviceId,name:'Second view'});
+                      sibling.hass=hass;document.getElementById('card').append(sibling);
+                      window.siblingCard=sibling;
+                      return {mediaClientId:engine.mediaClientId};
+                    }""")
+                    page.wait_for_function("""()=>siblingCard._softphoneSnapshot?.state==='in_call'
+                      && siblingCard._softphoneSnapshot?.call_id===card._softphoneSnapshot?.call_id""", timeout=5000)
+                elif action == "control":
+                    result = page.evaluate("""async command => {
+                      try {return {success:true,result:await hass.callWS(command)};}
+                      catch(error) {return {success:false,error:error.message};}
+                    }""", command["command"])
+                elif action == "signed-fetch":
+                    result = page.evaluate("""async path => {
+                      const signed=await hass.callWS({type:'auth/sign_path',path});
+                      const response=await fetch(signed.path);
+                      return {status:response.status,signed:!!new URL(signed.path,location.origin).searchParams.get('authSig')};
+                    }""", command["path"])
                 elif action == "reset-audio":
                     audio.clear()
                     result = True
@@ -217,8 +258,9 @@ with sync_playwright() as runner:
                         "streams": files,
                         "messages": messages,
                         "errors": errors,
+                        "native_auth": page.evaluate("()=>nativeAuth"),
                         "media_connections": len(media),
-                        "active_media": list(media - closed_media),
+                        "active_media": list(document_media - closed_media),
                         "control_events": page.evaluate(
                             "()=>controlEvents.filter(message=>message.type==='event'||message.success===false)"
                         ),

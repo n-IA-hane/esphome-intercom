@@ -44,7 +44,7 @@ async def test_menu_readiness_budget_and_call_cleanup(lab, monkeypatch, scenario
     original = lab.calls.request_termination
 
     def terminate(call_id, intent, **kwargs):
-        requests.append(intent.reason)
+        requests.append((intent.reason, intent.detail, intent.response_status))
         return original(call_id, intent, **kwargs)
 
     monkeypatch.setattr(lab.calls, "request_termination", terminate)
@@ -63,13 +63,13 @@ async def test_menu_readiness_budget_and_call_cleanup(lab, monkeypatch, scenario
             await asyncio.gather(task, return_exceptions=True)
         await lab.hass.async_block_till_done()
         if scenario in {"never_ready", "answer_stalled"}:
-            assert requests == ["voicemail_menu_timeout"]
+            assert requests == [("timeout", "voicemail_menu_timeout", 0)]
             authorize.assert_not_awaited()
             playback.ready(connection)
             assert not session.live
         elif scenario == "ready_after_six_seconds":
             authorize.assert_awaited_once()
-            assert requests == ["voicemail_menu_complete"]
+            assert requests == [("completed", "voicemail_menu_complete", 0)]
         if menu.ivr is not None:
             assert menu.ivr.closed
         assert menu.ready.is_set()

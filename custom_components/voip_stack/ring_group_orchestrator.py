@@ -519,48 +519,38 @@ async def run_ring_group_call(
                 browser_decision.get("media_client_id") or ""
             ).strip()
             if ha_origin:
-                from .local_softphone_runtime import (
-                    local_softphone_bridge,
-                    start_local_softphone_call,
-                )
+                from .local_softphone_runtime import start_local_softphone_call
 
                 if await _abort_stale_ring_group():
                     return
-                # Transfer the two winning endpoint claims to the local
-                # bridge without terminating and recreating the logical call.
-                # A terminal projection here would make the caller card idle
-                # while the replacement bridge is already established.
-                registry.release_endpoint_claim(
-                    invite.call_id, origin_endpoint_id
-                )
-                registry.release_endpoint_claim(
-                    invite.call_id, winner.endpoint_id
-                )
-                registry.remove_leg(
-                    invite.call_id, f"browser-origin:{origin_endpoint_id}"
-                )
-                registry.remove_leg(
-                    invite.call_id, f"browser:{winner.endpoint_id}"
-                )
-                snapshot = start_local_softphone_call(
+                source_participant = session.browser_participant(origin_endpoint_id)
+                winner_participant = session.browser_participant(winner.endpoint_id)
+                if source_participant is None or winner_participant is None:
+                    raise RuntimeError("The winning group participants have changed")
+
+                def release_claims():
+                    if (session.browser_participant(origin_endpoint_id) is not source_participant
+                            or session.browser_participant(winner.endpoint_id) is not winner_participant):
+                        raise RuntimeError("The winning group participants have changed")
+                    registry.release_endpoint_claim(invite.call_id, origin_endpoint_id,
+                        retain_browser_participant=True)
+                    registry.release_endpoint_claim(invite.call_id, winner.endpoint_id,
+                        retain_browser_participant=True)
+
+                accept_video = bool(browser_decision.get("accept_video", True))
+                start_local_softphone_call(
                     hass,
                     origin_endpoint_id,
                     winner.endpoint_id,
                     call_id=invite.call_id,
-                    request_video=request_video,
-                    enable_caller_video_send=enable_caller_video_send,
+                    request_video=bool(request_video and accept_video),
+                    enable_caller_video_send=bool(enable_caller_video_send and accept_video),
                     caller_owner_id=origin_media_client_id,
                     preserve_controller=True,
-                )
-                bridge = local_softphone_bridge(hass)
-                if bridge is None:
-                    raise RuntimeError("local softphone bridge is unavailable")
-                bridge.answer(
-                    snapshot.call_id,
-                    winner.endpoint_id,
-                    winner_media_client_id,
-                    enable_video_send=bool(browser_decision.get("send_video", False)),
-                    accept_video=bool(browser_decision.get("accept_video", True)),
+                    answered_owner_id=winner_media_client_id,
+                    enable_callee_video_send=bool(browser_decision.get("send_video", False)),
+                    callee_leg=winner_participant,
+                    commit_owner=release_claims,
                 )
                 if winner.pickup:
                     publish_bridge_projection(hass, session, event_type="picked_up", route_kind="pickup")
@@ -725,14 +715,16 @@ async def run_ring_group_call(
             sip_uri=str(winner.uri),
         )
         if ha_origin:
-            origin_leg_id = f"browser-origin:{origin_endpoint_id}"
+            origin_leg = session.browser_participant(origin_endpoint_id)
+            if origin_leg is None:
+                raise RuntimeError("The committed group caller has no browser participant")
             observe_phone_leg_projection(
                 hass,
                 registry,
                 session,
                 origin_endpoint_id,
                 CallState.IN_CALL.value,
-                leg_id=origin_leg_id,
+                leg_id=origin_leg.leg_id,
                 peer_name=connected_party,
                 direction="outgoing",
                 dest_call_id=committed.dest_call_id,

@@ -210,7 +210,7 @@ class SipAccountPhoneAdapter:
             if expected is not None and not registry.is_terminated(call_id, generation=int(expected)):
                 raise ServiceValidationError("The selected call has ended or changed generation")
             return PhoneActionResult(operation=operation, phone=phone, call_id=call_id, state="idle")
-        session = registry.get_session(call_id) if call_id else None
+        session = registry.control_session(call_id) if call_id else None
         if session is None or not session.live:
             raise ServiceValidationError("Select an active PBX call belonging to this phone")
         if expected is not None and session.generation != int(expected):
@@ -277,9 +277,9 @@ class EspHomePhoneAdapter:
             from .endpoint_termination import EndpointTerminationHandler
 
             registry = call_registry(call.hass)
-            session = registry.sessions.get(
-                registry.resolve_session_id(request.call_id)
-            )
+            if registry.absorbed_into_call_id(request.call_id):
+                raise ServiceValidationError("The consultation was absorbed into another call")
+            session = registry.control_session(request.call_id)
             if session is not None and session.live:
                 await EndpointTerminationHandler(call.hass).terminate(
                     session.call_id,

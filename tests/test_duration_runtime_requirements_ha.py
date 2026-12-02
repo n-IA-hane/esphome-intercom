@@ -36,7 +36,9 @@ async def test_parking_never_arms_a_default_residence_when_policy_is_missing(has
         else:
             subject.lot.arm_return.assert_not_called()
             intent = registry.request_termination.call_args.args[1]
-            assert intent.reason == "parking_failed" and intent.response_status == 503
+            assert intent.reason == "route_failed"
+            assert intent.detail == "parking_failed"
+            assert intent.response_status == 503
     finally:
         await lot.close()
         await registry.shutdown()

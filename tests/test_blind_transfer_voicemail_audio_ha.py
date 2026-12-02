@@ -31,9 +31,12 @@ pytestmark = pytest.mark.ha
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("transferor", ["source", "destination"])
-@pytest.mark.parametrize("destination", ["voicemail", "phone"])
+@pytest.mark.parametrize("destination,control", [
+    ("voicemail", "refer"), ("phone", "refer"),
+    ("parking", "refer"), ("parking", "service"),
+])
 async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application(
-    trunks, monkeypatch, tmp_path, transferor, destination,
+    trunks, monkeypatch, tmp_path, transferor, destination, control,
 ):
     lab, registry = trunks, trunks.calls
     registrar = registry.component("registrar")
@@ -58,6 +61,9 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
         update_phone_subentry(lab.hass, entry, mailbox_id, {
             'voicemail': {'enabled': True, 'max_seconds': 5},
             'call_policy': {'always': {'kind': 'voicemail', 'target': mailbox_id}}})
+    elif destination == "parking":
+        lab.hass.config_entries.async_update_entry(entry, data={**entry.data,
+            "parking": {**entry.data["parking"], "enabled": True}})
     recording, accepted = asyncio.Event(), asyncio.Event()
     saved = asyncio.Queue()
 
@@ -150,8 +156,16 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
             retained_socket = media
             retained_target = (caller.dialog.remote_rtp_host, caller.dialog.remote_rtp_port)
             retained_pt = caller.dialog.send_format.payload_type
-        refer_to = f"sip:bedroom1@{listener[0]}:{listener[1]}"
-        if transferor == "source":
+        refer_to = f"sip:{'700' if destination == 'parking' else 'bedroom1'}@{listener[0]}:{listener[1]}"
+        if control == "service":
+            transferor_endpoint = source.endpoint_id if transferor == "source" else "bedroom0"
+            lab.runtime.endpoints.update(transferor_endpoint, device_id="transferor-service")
+            response = await lab.hass.services.async_call("voip_stack", "transfer", {
+                "device_id": "transferor-service", "call_id": original.call_id,
+                "destination": "700",
+            }, blocking=True, return_response=True)
+            assert response["success"] and response["call_id"] == original.call_id
+        elif transferor == "source":
             send_request = caller._send_in_dialog_request
 
             async def send(method, **kwargs):
@@ -173,6 +187,26 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
                 ("Call-ID", invite.header("Call-ID")), ("CSeq", "42 REFER"),
                 ("Refer-To", f"<{refer_to}>"), ("Contact", f"<sip:bedroom0@127.0.0.1:{port}>")]), phone.remote)
             await asyncio.wait_for(accepted.wait(), 3)
+        if destination == "parking":
+            from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
+            from custom_components.voip_stack.parking import get_parking_lot
+
+            lot = get_parking_lot(lab.hass)
+            await until(lambda: "701" in lot.calls)
+            current = lot.calls["701"].session
+            assert current is original and current.call_id == original.call_id
+            parked = registry.resource_for(current.call_id, "parking")
+            await until(lambda: parked.media is not None and parked.answered)
+            assert parked.media.audio_leg is retained_media
+            assert not target.invites
+            retired_wire = original.call_id if transferor == "source" else old_destination
+            assert retired_wire in current.retired_signaling_ids
+            await EndpointTerminationHandler(lab.hass).handle(retired_wire, "remote_hangup")
+            assert current.live and lot.calls["701"].session is current
+            await lab.hass.services.async_call("voip_stack", "pickup", {
+                "device_id": "device-bedroom1", "slot": "701", "answer_timeout": 3,
+            }, blocking=True)
+            assert not lot.calls
         if destination == "voicemail":
             await asyncio.wait_for(recording.wait(), 4)
             current = next(session for session in registry.sessions.values() if session.live and session.owner == "voicemail")
@@ -191,7 +225,8 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
             assert original_relay._stop_requested
         if transfer is not None:
             assert (await asyncio.wait_for(transfer, 4)).accepted
-        assert (current.call_id != original.call_id) is (transferor == "source")
+        assert current is original
+        assert current.call_id == original.call_id
         assert not delegated, "An internal destination must not depend on provider REFER support"
         samples = [round(8000 * math.sin(2 * math.pi * 450 * n / 16000)) for n in range(320)]
         network_pcm, local_pcm = struct.pack(">320h", *samples), struct.pack("<320h", *samples)
@@ -199,7 +234,7 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
             packet = rtp.RtpPacket(retained_pt, 100 + n, 32000 + 320 * n, 0x61626364, network_pcm)
             await lab.hass.loop.sock_sendto(retained_socket, rtp.build_packet(packet), retained_target)
             await asyncio.sleep(.02)
-        if destination == "phone":
+        if destination in {"phone", "parking"}:
             async with asyncio.timeout(3):
                 while True:
                     raw, _ = await target.audio.get()

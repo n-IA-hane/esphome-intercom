@@ -225,27 +225,33 @@ def test_blind_transfer_routes_from_directory_when_sensor_projection_is_absent()
 
 @pytest.mark.parametrize("blocked", [False, True])
 async def test_callee_refer_uses_inbound_dialog_and_shared_trunk_policy(blocked):
-    from .test_trunk_transfer_access import _runtime
+    from .test_trunk_transfer_access import _inbound_runtime
 
-    runtime, source = _runtime(blocked=blocked)
-    session = runtime.sip.get_session("call")
-    session.live = True
-    session.call_id = "inbound"
-    runtime.sip.resolve_session_id = lambda _call_id: "inbound"
+    runtime, source, session = _inbound_runtime(blocked=blocked)
+    runtime.sip.add_leg(session.call_id, "outbound", role="callee", state="in_call")
+    assert runtime.sip.observe_leg(session.call_id, "outbound", role="callee", state="in_call",
+                                   dialog=source, generation=session.generation)
+    assert runtime.sip.resolve_session_id("outbound") == session.call_id
     server = SimpleNamespace(
         remote_uri_for_call=lambda call_id: "sip:caller@192.0.2.20" if call_id == "inbound" else "",
         local_ip="192.0.2.1", port=5060,
         async_refer=AsyncMock(return_value=SipTransferResult(True, 200, "completed")),
     )
-    runtime.sip.component = lambda name: server if name == "udp_listener" else None
+    runtime.sip.attach_component("udp_listener", server)
     target = sip_transfer.SipReferTarget("sip:441234567890@provider.example")
-    result = await call_transfer.async_transfer_target(runtime, "outbound", target, source_client=source)
-    assert result.status == (403 if blocked else 200)
-    source.refer.assert_not_awaited()
-    if blocked:
-        server.async_refer.assert_not_awaited()
-    else:
-        server.async_refer.assert_awaited_once_with("inbound", target)
+    try:
+        result = await call_transfer.async_transfer_target(runtime, "outbound", target, source_client=source)
+        assert result.status == (403 if blocked else 200)
+        source.refer.assert_not_awaited()
+        if blocked:
+            server.async_refer.assert_not_awaited()
+        else:
+            server.async_refer.assert_awaited_once_with("inbound", target)
+        assert session.live and list(runtime.sip.sessions.values()) == [session]
+        assert set(session.legs) == {"inbound", "outbound"}
+        assert session.legs["outbound"].dialog is source
+    finally:
+        await runtime.sip.shutdown()
 
 
 def _established(call_id: str, remote_tag: str, user: str) -> SipCallClient:
@@ -349,6 +355,8 @@ async def test_transfer_service_closes_only_the_successful_current_call(
 
     session = SimpleNamespace(generation=7)
     registry = SimpleNamespace(
+        absorbed_into_call_id=lambda _call_id: "",
+        control_session=lambda _call_id: session,
         resolve_session_id=lambda call_id: call_id,
         get_session=lambda _call_id: session,
         is_generation_current=lambda _call_id, generation: current and generation == 7,

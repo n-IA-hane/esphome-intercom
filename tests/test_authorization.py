@@ -314,10 +314,12 @@ def test_only_admin_can_atomically_bind_media_for_an_internal_call(
     assert registry.bound == ["admin"]
 
 
-def test_local_call_media_authorization_is_scoped_to_each_phone_leg(
-    authorization,
+@pytest.mark.parametrize("local_bridge", [True, False])
+def test_call_media_authorization_stays_scoped_to_each_phone_leg(
+    authorization, local_bridge,
 ) -> None:
     registry = _ScopedRegistry({"kitchen": "user-a", "office": "user-b"})
+    registry.session.metadata["local_bridge"] = local_bridge
     user_a = _User("user-a", allowed={"control"})
     user_b = _User("user-b", allowed={"control"})
     hass = types.SimpleNamespace(data={})
@@ -358,8 +360,10 @@ def test_local_call_media_authorization_is_scoped_to_each_phone_leg(
         )
 
 
-def test_admin_binds_only_the_unowned_local_phone_leg(authorization) -> None:
+@pytest.mark.parametrize("local_bridge", [True, False])
+def test_admin_binds_only_the_unowned_phone_leg(authorization, local_bridge) -> None:
     registry = _ScopedRegistry({"kitchen": "user-a"})
+    registry.session.metadata["local_bridge"] = local_bridge
     admin = _User("admin", allowed={"control"}, admin=True)
     hass = types.SimpleNamespace(data={})
 

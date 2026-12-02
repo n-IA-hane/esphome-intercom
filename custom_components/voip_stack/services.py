@@ -552,6 +552,17 @@ async def async_register_services(hass: HomeAssistant, handlers: dict[str, objec
                 call = ServiceCall(hass, call.domain, call.service, values,
                                    context=call.context, return_response=call.return_response)
             call = bind_call_action(call)
+            selected = tuple(str(call.data.get(field) or "").strip()
+                             for field in ("call_id", "replaces_call_id"))
+            if any(selected):
+                from .endpoint_lifecycle import call_registry
+                from .service_errors import service_error
+
+                registry = call_registry(hass)
+                for identity in selected:
+                    if identity and registry.absorbed_into_call_id(identity):
+                        raise service_error("The consultation was absorbed into another call",
+                            "call_changed_during_operation", call_id=identity)
             return await handlers[name](call)
 
         return _handle

@@ -9,6 +9,7 @@ from functools import wraps
 from typing import Any, Iterable, Iterator, Literal
 
 from .endpoint_session import (
+    LegKind,
     CallEventContext,
     CallLeg,
     CleanupStage,
@@ -306,6 +307,7 @@ class CallRuntimeApi:
         self._remember_terminated(call_id, generation=session.generation)
         context = session.event_context
         context.terminal_identity_fields = self._event_identity_fields(session.metadata, session.endpoint_claims)
+        context.terminal_identity_fields.update(self._correlation_fields(session))
         terminal_endpoints = set(
             self._event_identity_fields(session.metadata, session.endpoint_claims).get(
                 "participant_endpoint_ids", ()
@@ -319,9 +321,9 @@ class CallRuntimeApi:
         context.terminal_endpoint_ids = frozenset(terminal_endpoints)
         self._advance_event_context(context, session.state)
         self.terminated_call_ids[call_id] = (session.generation, context)
-        for leg_id in tuple(session.legs):
-            self.leg_index.pop(leg_id, None)
-        self.leg_index.pop(call_id, None)
+        for leg_id in (*session.legs, call_id):
+            if self.leg_index.get(leg_id) == call_id:
+                self.leg_index.pop(leg_id, None)
 
     def _remember_terminated(
         self,
@@ -344,6 +346,11 @@ class CallRuntimeApi:
 
     def is_terminated_for_endpoint(self, call_id: str, endpoint_id: str) -> bool:
         """Authorize a terminal no-op from the bounded, retired call owner."""
+        terminal = self.terminated_call_ids.get(str(call_id or "").strip())
+        if terminal is not None and terminal[1] is not None:
+            context = terminal[1]
+            if context.terminal_identity_fields.get("absorbed_into_call_id"):
+                return endpoint_id in context.terminal_endpoint_ids
         if not self.is_terminated(call_id):
             return False
         context = self.event_context(call_id)
@@ -473,7 +480,7 @@ class CallRuntimeApi:
                 "previous_state": "",
                 "route_history": [],
             }
-        call_id = self.resolve_session_id(call_id)
+        call_id = self._event_session_id(call_id)
         session = self.sessions.get(call_id)
         terminal = self.terminated_call_ids.get(call_id)
         summary = terminal[1] if terminal is not None else None
@@ -513,12 +520,16 @@ class CallRuntimeApi:
                 session.endpoint_claims if session is not None else context.terminal_endpoint_ids,
             )
         )
+        fields.update(self._correlation_fields(session) if session is not None else {
+            key: metadata[key] for key in ("absorbed_into_call_id", "absorbed_call_ids")
+            if key in metadata
+        })
         return fields
 
     def claim_terminal_summary(self, call_id: str) -> bool:
         """Claim the single Logbook summary emitted for one logical call."""
 
-        call_id = self.resolve_session_id(str(call_id or "").strip())
+        call_id = self._event_session_id(str(call_id or "").strip())
         context = self.event_context(call_id)
         if context is None or context.terminal_summary_claimed:
             return False
@@ -527,7 +538,7 @@ class CallRuntimeApi:
 
     def event_context(self, call_id: str) -> CallEventContext | None:
         """Return the current automation event context for a call or leg."""
-        call_id = self.resolve_session_id(str(call_id or "").strip())
+        call_id = self._event_session_id(str(call_id or "").strip())
         session = self.sessions.get(call_id)
         if session is not None:
             return session.event_context
@@ -625,7 +636,7 @@ class CallRuntimeApi:
 
     def _commit_browser_state(self, session: EndpointCallSession, state: str) -> None:
         """Commit the selected browser leg, retaining an already answered caller."""
-        if not session.live or not state:
+        if not session.live or not state or session.owner == "local_bridge":
             return
         directory = self._endpoint_registry
         endpoint_id = ""
@@ -642,7 +653,31 @@ class CallRuntimeApi:
         if not endpoint_id:
             return
         leg_id = f"browser:{endpoint_id}"
-        leg = session.legs.get(leg_id)
+        previous = session.legs.get(leg_id)
+        leg = previous
+        if leg is not None and leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}:
+            leg = None
+        if leg is None:
+            leg = next((candidate for candidate in session.legs.values()
+                if candidate.kind is LegKind.BROWSER and candidate.dialog is None
+                and candidate.endpoint_id == endpoint_id
+                and candidate.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}), None)
+            if leg is not None:
+                leg_id = leg.leg_id
+            elif previous is not None:
+                # Projecting a new owner cannot revive an earlier attempt.
+                return
+        if leg is not None:
+            connection = self.resource_for(session.call_id, "browser_connection")
+            attachment = getattr(leg.frame_transport, "attachment", None)
+            if (connection is not None and not connection.closed.is_set()
+                    and (leg is connection.caller_leg or leg is connection.callee_leg)
+                    and attachment is not None and attachment.current
+                    and attachment.owner is connection):
+                # Routing/session observations do not answer or re-ring a
+                # participant whose actual frame consumer is still the local
+                # bridge. Its answer/observe_leg boundary owns that state.
+                return
         if session.owner != "ha_softphone":
             # An application may take over the same browser conversation.
             # Its existing participant survives that owner change, while a
@@ -800,7 +835,8 @@ class CallRuntimeApi:
             leg_id,
             generation=session.generation,
         ):
-            self.leg_index.pop(leg_id, None)
+            if self.leg_index.get(leg_id) == session_id:
+                self.leg_index.pop(leg_id, None)
             session.revision += 1
             return leg
         return None
@@ -1014,7 +1050,49 @@ class CallRuntimeApi:
         return True
 
     def resolve_session_id(self, call_id: str) -> str:
+        """Resolve a protocol leg; public control must use control_session."""
         return self.leg_index.get(call_id, call_id)
+
+    @staticmethod
+    def _correlation_fields(session: EndpointCallSession) -> dict[str, Any]:
+        fields = {}
+        if session.absorbed_into_call_id:
+            fields["absorbed_into_call_id"] = session.absorbed_into_call_id
+        if session.absorbed_call_ids:
+            fields["absorbed_call_ids"] = list(session.absorbed_call_ids)
+        return fields
+
+    def _event_session_id(self, call_id: str) -> str:
+        if call_id in self.sessions:
+            return call_id
+        terminal = self.terminated_call_ids.get(call_id)
+        if (terminal is not None and terminal[1] is not None
+                and terminal[1].terminal_identity_fields.get("absorbed_into_call_id")):
+            return call_id
+        return self.resolve_session_id(call_id)
+
+    def absorbed_into_call_id(self, call_id: str) -> str:
+        """Read explicit correlation without redirecting an obsolete command."""
+        call_id = str(call_id or "").strip()
+        direct = self.sessions.get(call_id)
+        if direct is not None:
+            return direct.absorbed_into_call_id
+        terminal = self.terminated_call_ids.get(call_id)
+        if terminal is not None and terminal[1] is not None:
+            retained_id = terminal[1].terminal_identity_fields.get("absorbed_into_call_id")
+            if retained_id:
+                return str(retained_id)
+        retained = self.sessions.get(self.resolve_session_id(call_id))
+        if retained is not None and call_id in retained.absorbed_call_ids:
+            return retained.call_id
+        return ""
+
+    def control_session(self, call_id: str) -> EndpointCallSession | None:
+        """Resolve commands while refusing absorbed public call identities."""
+        call_id = str(call_id or "").strip()
+        if self.absorbed_into_call_id(call_id):
+            return None
+        return self.get_session(self.resolve_session_id(call_id))
 
     def adopt_event_observation(self, provisional_call_id: str, call_id: str) -> bool:
         """Attach an ESP state-only observation to its materialised SIP call."""
@@ -1065,9 +1143,14 @@ class CallRuntimeApi:
             user_id or getattr(context, "user_id", "") or ""
         ).strip()
         requested_endpoint_id = str(endpoint_id or "").strip()
-        scoped = bool(requested_endpoint_id and session.metadata.get("local_bridge"))
+        # A retained browser can leave a local connection for a SIP destination
+        # or application. Its participant user survives that transport change.
+        scoped = bool(requested_endpoint_id and (
+            session.metadata.get("local_bridge")
+            or "controller_user_ids" in session.metadata
+        ))
         if scoped:
-            controllers = session.metadata.setdefault("controller_user_ids", {})
+            controllers = dict(session.metadata.get("controller_user_ids") or {})
             current_user_id = str(controllers.get(requested_endpoint_id) or "").strip()
         else:
             current_user_id = str(
@@ -1087,6 +1170,7 @@ class CallRuntimeApi:
         if requested_user_id and not current_user_id:
             if scoped:
                 controllers[requested_endpoint_id] = requested_user_id
+                session.metadata["controller_user_ids"] = controllers
             else:
                 session.metadata["controller_user_id"] = requested_user_id
             changed = True
@@ -1111,9 +1195,11 @@ class CallRuntimeApi:
         endpoint_id = str(source_endpoint_id or "").strip()
         if not endpoint_id:
             raise ValueError("source_endpoint_id must not be empty")
-        controllers = session.metadata.setdefault("controller_user_ids", {})
+        # Metadata snapshots are shallow. Publish a new ownership map so a
+        # failed SessionHandoff can restore the preceding participants exactly.
+        controllers = dict(session.metadata.get("controller_user_ids") or {})
         controller_user_id = str(
-            session.metadata.pop("controller_user_id", "") or ""
+            session.metadata.get("controller_user_id") or ""
         ).strip()
         current = str(controllers.get(endpoint_id) or "").strip()
         if controller_user_id and current and current != controller_user_id:
@@ -1123,6 +1209,8 @@ class CallRuntimeApi:
             )
         if controller_user_id:
             controllers[endpoint_id] = controller_user_id
+        session.metadata.pop("controller_user_id", None)
+        session.metadata["controller_user_ids"] = controllers
         if not session.metadata.get("local_bridge"):
             session.metadata["local_bridge"] = True
         session.revision += 1
@@ -1215,6 +1303,7 @@ class CallRuntimeApi:
         ingress: str = "",
         origin: str = "",
         source_role: LegRole = "caller",
+        source_leg_id: str = "",
         dest_role: LegRole = "callee",
         source_state: str = "",
         dest_state: str = "",
@@ -1239,6 +1328,19 @@ class CallRuntimeApi:
             return None
         if lifecycle_task is None and self.active:
             raise ValueError("SIP bridge requires a lifecycle task")
+        existing = self.get_session(source_call_id)
+        source_id = source_leg_id or source_call_id
+        if source_leg_id:
+            source_leg = existing.legs.get(source_leg_id) if existing is not None else None
+            if source_leg is None or source_leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}:
+                raise RuntimeError("The retained bridge source leg is unavailable")
+        elif existing is not None and source_call_id in existing.retired_signaling_ids:
+            sources = [leg for leg in existing.legs.values()
+                       if leg.role == source_role and leg.leg_id != dest_call_id
+                       and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}]
+            if len(sources) != 1:
+                raise RuntimeError("The retained bridge source leg is ambiguous")
+            source_id = sources[0].leg_id
         session = self.upsert(
             source_call_id,
             state=state,
@@ -1252,7 +1354,7 @@ class CallRuntimeApi:
         self.set_bridge_link(source_call_id, dest_call_id)
         self.add_leg(
             source_call_id,
-            source_call_id,
+            source_id,
             role=source_role,
             state=source_state or state,
             endpoint_id=str(session.metadata.get("source_endpoint_id") or ""),

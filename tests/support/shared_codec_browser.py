@@ -1,7 +1,10 @@
-"""Native HA test HTTP boundary and external real Chromium owner.
+"""Production HA control/media with a synthetic HTTP identity boundary.
 
 Playwright belongs to the ordinary test environment, not the immutable HA
 runner. The browser talks to production HA websocket commands and media views.
+This helper supplies ``hass_user`` and substitutes path signing. Use
+``native_authenticated_browser`` to witness the normal HA session and signed
+media requests through HA's own HTTP middleware.
 """
 
 import asyncio

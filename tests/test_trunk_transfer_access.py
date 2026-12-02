@@ -9,6 +9,7 @@ import pytest
 from custom_components.voip_stack import call_transfer
 from custom_components.voip_stack.contact_config import materialize_contact_timeout
 from custom_components.voip_stack.phone_directory import PhoneDirectory
+from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
 from custom_components.voip_stack.roster import parse_roster_json
 from custom_components.voip_stack.core.sip_transfer import SipReferTarget
 from custom_components.voip_stack.sip_client import SipCallClient, SipTransferResult
@@ -44,32 +45,87 @@ async def test_disabled_local_transfer_target_is_rejected_before_refer(kind):
     client.refer.assert_not_awaited()
 
 
-def _runtime(*, blocked=True, remote="sip:desk@192.0.2.20", entries=None):
+def _runtime(*, blocked=True, remote="sip:desk@192.0.2.20", entries=None,
+             call_id="call", wire_id="", inbound=False):
     client = Mock(spec=SipCallClient)
     client.dialog = SimpleNamespace(
         local_uri="sip:HA@192.0.2.1:5060", remote_uri=remote
     )
     client.refer = AsyncMock(return_value=SipTransferResult(True, 200, "completed"))
-    session = SimpleNamespace(
-        metadata={"source_endpoint_id": "sip:restricted"}, legs={}
-    )
+    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    session = calls.upsert(call_id, state="in_call", owner="bridge", source_endpoint_id="sip:restricted")
+    leg = calls.add_leg(session.call_id, wire_id or session.call_id,
+                        role="caller" if inbound else "callee", state="in_call")
+    if not inbound:
+        leg.dialog = client
     runtime = SimpleNamespace(
         transport_config={
             "external_call_blocked_endpoints": ["sip:restricted"] if blocked else [],
         },
         trunk_config={"trunk_server": "provider.example", "trunk_port": 5060},
         trunk_configs={}, default_trunk_id="",
-        sip=SimpleNamespace(
-            get_session=lambda _call_id: session,
-            component=lambda _name: None,
-            sip_client_for=lambda call_id: client if call_id == "call" else None,
-        ),
+        sip=calls,
         endpoints=SimpleNamespace(resolve=lambda _value: None),
         directory=PhoneDirectory(parse_roster_json(json.dumps([
             materialize_contact_timeout(entry, 30) for entry in entries or []
         ]))),
     )
     return runtime, client
+
+
+def _inbound_runtime(*, blocked=True, call_id="inbound"):
+    """Use the unstarted PBX owner for incoming dialog identity and policy."""
+    runtime, client = _runtime(blocked=blocked, call_id=call_id, inbound=True)
+    return runtime, client, runtime.sip.get_session(call_id)
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+async def test_public_transfer_through_live_wire_preserves_canonical_permissions(blocked):
+    runtime, client = _runtime(blocked=blocked, call_id="C1", wire_id="surviving-wire")
+    calls = runtime.sip
+    session = calls.get_session("C1")
+    try:
+        assert calls.get_session("surviving-wire") is None
+        assert calls.control_session("surviving-wire") is session
+        result = await call_transfer.async_transfer_call(runtime,
+            call_transfer.CallTransferRequest("surviving-wire", "sip:441234567890@provider.example"),
+            hass=object())
+        assert result.accepted is not blocked
+        assert result.status == (403 if blocked else 200)
+        if blocked:
+            assert result.state == "external_calls_disabled"
+            client.refer.assert_not_awaited()
+        else:
+            client.refer.assert_awaited_once_with(SipReferTarget("sip:441234567890@provider.example"))
+        assert calls.control_session("surviving-wire") is session and session.live
+    finally:
+        await calls.shutdown()
+
+
+async def test_absorbed_consultation_cannot_send_refer_through_its_retained_wire():
+    from custom_components.voip_stack.endpoint_session import SessionHandoff
+
+    runtime, client = _runtime(blocked=False, call_id="C2")
+    calls = runtime.sip
+    consultation = calls.get_session("C2")
+    original = calls.upsert("C1", state="in_call", owner="bridge")
+    leg = consultation.legs["C2"]
+    with SessionHandoff(calls, original, consultation):
+        calls.remove_leg(consultation.call_id, leg.leg_id)
+        original.add_leg(leg)
+        calls.add_leg(original.call_id, leg.leg_id, role="callee", state="in_call")
+        original.absorb_consultation(consultation)
+    try:
+        assert calls.resolve_session_id("C2") == original.call_id
+        assert calls.control_session("C2") is None
+        result = await call_transfer.async_transfer_call(runtime,
+            call_transfer.CallTransferRequest("C2", "sip:441234567890@provider.example"),
+            hass=object())
+        assert not result.accepted and result.status == 481 and result.state == "call_not_found"
+        client.refer.assert_not_awaited()
+        assert original.live and original.legs[leg.leg_id] is leg and not leg.closed
+    finally:
+        await calls.shutdown()
 
 
 @pytest.mark.parametrize("incoming", [False, True])
@@ -135,7 +191,8 @@ async def test_attended_transfer_to_trunk_keeps_both_dialogs_when_denied():
         call_id="consultation", remote_tag="remote", local_tag="local"
     )
     consultation.refer = AsyncMock()
-    runtime.sip.sip_client_for = {"call": source, "consultation": consultation}.get
+    runtime.sip.upsert("consultation", state="in_call", owner="bridge")
+    runtime.sip.add_leg("consultation", "consultation", role="callee", state="in_call").dialog = consultation
     result = await call_transfer.async_transfer_call(
         runtime, call_transfer.CallTransferRequest("call", "", "consultation")
     )
@@ -147,24 +204,30 @@ async def test_attended_transfer_to_trunk_keeps_both_dialogs_when_denied():
 
 
 async def test_inbound_listener_does_not_send_forbidden_refer():
-    runtime, _client = _runtime()
-    runtime.sip.sip_client_for = lambda _call_id: None
+    runtime, client, session = _inbound_runtime(call_id="call")
     server = SimpleNamespace(
-        remote_uri_for_call=lambda _call_id: "sip:desk@192.0.2.20",
+        remote_uri_for_call=lambda call_id: "sip:desk@192.0.2.20" if call_id == session.call_id else "",
         local_ip="192.0.2.1", local_sip_port=5060,
         async_refer=AsyncMock(),
     )
-    runtime.sip.component = lambda name: server if name == "udp_listener" else None
-    result = await call_transfer.async_transfer_call(
-        runtime, call_transfer.CallTransferRequest("call", "sip:441234567890@provider.example")
-    )
-    assert result.status == 403
-    server.async_refer.assert_not_awaited()
+    runtime.sip.attach_component("udp_listener", server)
+    try:
+        result = await call_transfer.async_transfer_call(
+            runtime, call_transfer.CallTransferRequest(session.call_id, "sip:441234567890@provider.example")
+        )
+        assert result.status == 403
+        assert not result.accepted and result.state == "external_calls_disabled"
+        server.async_refer.assert_not_awaited()
+        client.refer.assert_not_awaited()
+        assert session.live and list(runtime.sip.sessions.values()) == [session]
+        assert list(session.legs) == [session.call_id]
+    finally:
+        await runtime.sip.shutdown()
 
 
 async def test_resolved_trunk_address_is_not_a_refer_bypass():
     runtime, client = _runtime()
-    runtime.sip.component = lambda _name: SimpleNamespace(active_registrar_target=("198.51.100.7", 5060))
+    runtime.sip.attach_component("trunk", SimpleNamespace(active_registrar_target=("198.51.100.7", 5060)))
     result = await call_transfer.async_transfer_target(
         runtime, "call", SipReferTarget("sip:441234567890@198.51.100.7")
     )

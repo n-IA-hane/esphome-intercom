@@ -466,9 +466,16 @@ The payload includes the canonical SIP fields when available: `state`,
 `sip_state`, `type`, `call_id`, `sequence`, `previous_state`, `route_history`,
 `automation_control`, `caller`, `callee`, `peer_name`, `direction`,
 `local_name`, `target`, `sip_uri`, `route_kind`, `sip_transport`,
-`sip_status_code`, `terminal_reason`, `endpoint_id`, source/destination endpoint
+`sip_status_code`, `terminal_reason`, `terminal_detail`, `endpoint_id`, source/destination endpoint
 and Device IDs, stable `ingress` / `origin` (`trunk` or `extension`), selected
 media formats, and RTP counters.
+
+For a terminal occurrence, `reason` and `terminal_reason` contain the same
+canonical cause from `TerminalReason`. `terminal_detail` is diagnostic text,
+not an additional call-state vocabulary. `sip_status_code` and
+`last_sip_reason` retain the SIP result when available. A failed operation that
+leaves the conversation alive, such as a refused video re-INVITE, is not a
+terminal occurrence. See [terminal causes](TERMINAL_CAUSES.md).
 
 Existing Event Entity automations use HA's `event.received` trigger. Raw event-bus messages
 are internal plumbing between the integration, frontend and Event Entities and

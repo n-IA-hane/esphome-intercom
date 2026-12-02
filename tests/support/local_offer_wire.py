@@ -84,15 +84,16 @@ async def observe_listener_offer(mode, *, compensate=False):
         if mode == "not_sent":
             await current.update_lock.acquire()
         task = asyncio.create_task(owner.async_prepare_local_offer(call_id,
-            local_video_rtp_port=0, video_formats=(), session_refresh=True,
+            local_video_rtp_port=0, video_formats=(), session_refresh=mode != "not_sent_invalid",
             timeout=.05 if mode == "not_sent" else .3, **kwargs))
-        if mode in {"not_sent", "superseded"}:
+        if mode in {"not_sent", "not_sent_invalid", "superseded"}:
             try:
                 outcome = await asyncio.wait_for(task, 1)
             finally:
                 if mode == "not_sent":
                     current.update_lock.release()
             return {"outcome": outcome.status.value, "sent": outcome.sent,
+                "blocked_by": outcome.blocked_by,
                 "candidate": outcome.candidate is not None, "candidate_audio_port": None,
                 "dialog_retained": call_id in owner.active_dialogs,
                 "previous_contract_retained": current.invite is previous,
@@ -298,7 +299,7 @@ async def observe_client_offer(mode, *, compensate=False):
             await client._local_offer_lock.acquire()
         try:
             preparing = asyncio.create_task(client.async_prepare_local_offer(local_video_rtp_port=0,
-                video_formats=(), session_refresh=True,
+                video_formats=(), session_refresh=mode != "not_sent_invalid",
                 timeout=.05 if mode == "not_sent" else .3, **kwargs))
             if mode == "cancelled":
                 await asyncio.wait_for(offer_seen.wait(), 1)
@@ -332,6 +333,7 @@ async def observe_client_offer(mode, *, compensate=False):
         return {"identity_rejected": identity_rejected, **compensation,
             "owner": "UAC", "case": mode,
             "outcome": outcome.status.value if outcome else "cancelled",
+            "blocked_by": outcome.blocked_by if outcome else None,
             "sent": outcome.sent if outcome else "INVITE" in methods,
             "candidate": candidate is not None,
             "candidate_audio_port": candidate.remote_rtp_port if candidate else None,

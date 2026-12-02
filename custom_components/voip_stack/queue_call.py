@@ -104,10 +104,13 @@ class QueueCall(LocalCallApplication):
 
     async def _fallback(self, policy, reason):
         fallback = policy.fallback_for(reason)
+        if self.session.live:
+            # Queue admission is a separate operation outcome. Preserve its
+            # cause even when the conversation's terminal cause is canonical.
+            self.ticket.exit = QueueExit(reason, destination=fallback)
         if fallback and self.session.live:
             trace_call(_LOGGER, self.session.call_id, "Queue %s selects fallback %s: %s (reason=%s)",
                        self.session.callee, fallback, _QUEUE_CAUSE_TEXT.get(reason, reason), reason)
-            self.ticket.exit = QueueExit(reason, destination=fallback)
             task = await call_registry(self.hass).forward_call(call_id=self.session.call_id,
                 destination=fallback, on_failure="terminate")
             if task is not None:

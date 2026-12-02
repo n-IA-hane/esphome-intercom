@@ -377,14 +377,16 @@ def test_device_diagnostics_do_not_narrow_a_sip_contact_offer(kind, tx):
 ])
 def test_restricted_group_member_is_rejected_before_allocating_media(monkeypatch, use_trunk, uri, conference):
     from custom_components.voip_stack import runtime_data
+    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
     dialer, created, reused = _dialer(monkeypatch)
     dialer.config["external_call_blocked_endpoints"] = ["sip:restricted"]
-    session = SimpleNamespace(metadata={"source_endpoint_id": "sip:restricted"})
+    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    session = calls.upsert("call", state="in_call", owner="bridge", source_endpoint_id="sip:restricted")
+    calls.attach_component("trunk", SimpleNamespace(active_registrar_target=("198.51.100.8", 5060)))
     access_runtime = SimpleNamespace(
         transport_config=dialer.config,
         trunk_config={"trunk_server": "provider.example"},
-        sip=SimpleNamespace(get_session=lambda _: session,
-                            component=lambda _: SimpleNamespace(active_registrar_target=("198.51.100.8", 5060))),
+        sip=calls,
     )
     monkeypatch.setattr(runtime_data, "require_runtime_data", lambda _: access_runtime)
     monkeypatch.setattr(endpoint_dialing, "sip_trunk", lambda _: SimpleNamespace(active_registrar_target=("198.51.100.8", 5060)))
@@ -401,45 +403,72 @@ def test_restricted_group_member_is_rejected_before_allocating_media(monkeypatch
     assert not created
     allocate.assert_not_called()
     reused.assert_not_called()
+    assert calls.sessions == {session.call_id: session}
+    assert not session.legs and not session.tasks
 
 
 async def test_conference_retains_initiator_access_for_outbound_members(monkeypatch, hass):
-    from custom_components.voip_stack import conference_ringing, runtime_data
+    from custom_components.voip_stack import conference_ringing
+    from custom_components.voip_stack.conference import ConferenceRoom, _ConferenceLeg, conference_manager
     from custom_components.voip_stack.duration_config import initialize_duration_config
+    from custom_components.voip_stack.endpoint_lifecycle import call_registry
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
     from custom_components.voip_stack.roster import RosterEntry
+    from custom_components.voip_stack.runtime_data import VoipStackRuntime
     from pytest_homeassistant.common import MockConfigEntry
 
-    dialer, created, _reused = _dialer(monkeypatch)
-    MockConfigEntry(domain="voip_stack", data=initialize_duration_config({})).add_to_hass(hass)
+    dialer, created, reused = _dialer(monkeypatch)
+    entry = MockConfigEntry(domain="voip_stack", data=initialize_duration_config({}))
+    entry.add_to_hass(hass)
     dialer.hass = hass
     dialer.config["external_call_blocked_endpoints"] = ["sip:restricted"]
-    session = SimpleNamespace(live=True, metadata={"source_endpoint_id": "sip:restricted"})
-    registry = SimpleNamespace(
-        sessions={"owner": session}, resolve_session_id=lambda value: value,
-        get_session=lambda call_id: session if call_id == "owner" else None,
-        component=lambda _: None,
+    endpoints = EndpointRegistry()
+    registry = SipEndpointRuntime()
+    registry.activate()
+    entry.runtime_data = VoipStackRuntime(
+        dialer.config, {}, {"trunk_server": "provider.example"},
+        endpoints, PhoneAdapterRegistry(hass, endpoints), sip=registry,
     )
-    access_runtime = SimpleNamespace(
-        transport_config=dialer.config, trunk_config={"trunk_server": "provider.example"}, sip=registry,
-    )
-    monkeypatch.setattr(runtime_data, "require_runtime_data", lambda _: access_runtime)
-    monkeypatch.setattr(endpoint_dialing, "sip_trunk", lambda _: None)
-    monkeypatch.setattr(conference_ringing, "call_registry", lambda _: registry)
-    monkeypatch.setattr(conference_ringing, "conference_manager", lambda *a, **kw: SimpleNamespace(rooms={"Room": SimpleNamespace(
-        name="Room", _closed=False, legs={"owner": object()})}))
-    monkeypatch.setattr(conference_ringing, "endpoint_directory", lambda _: SimpleNamespace())
-    allocate = Mock(side_effect=AssertionError("conference must not allocate forbidden member"))
-    monkeypatch.setattr(endpoint_dialing.RtpPortReservation, "allocate", allocate)
-    runtime = conference_ringing.ConferenceRingRuntime(
-        hass=dialer.hass, config=dialer.config, local_ip=dialer.local_ip,
-        browser_leg_for_member=lambda *_: None,
-        prepare_outbound_leg=dialer.prepare_outbound_leg,
-    )
-    await conference_ringing.async_ring_conference_members(
-        runtime, room_name="Room", caller="Restricted", source_host="192.0.2.30",
-        entry=RosterEntry(id="Room", metadata={"ring_members": ["External"]}), peers=[],
-        roster_entries=[RosterEntry(id="External", sip_uri="sip:441234567890@provider.example")],
-        owner_call_id="owner",
-    )
-    assert not created
-    allocate.assert_not_called()
+    try:
+        assert call_registry(hass) is registry
+        session = registry.upsert(
+            "owner", state="in_call", owner="bridge", caller="Restricted", callee="Room",
+            route_kind="conference", source_endpoint_id="sip:restricted",
+        )
+        token = session.token
+        manager = conference_manager(hass, local_ip=dialer.local_ip)
+        room = ConferenceRoom(hass, name="Room", local_ip=dialer.local_ip)
+        # Supply the existing membership without starting audio for a permission test.
+        membership = _ConferenceLeg(call_id=session.call_id, caller="Restricted", role="owner")
+        room.legs[session.call_id] = membership
+        manager.rooms[room.name] = room
+        allocate = Mock(side_effect=AssertionError("conference must not allocate forbidden member"))
+        monkeypatch.setattr(endpoint_dialing.RtpPortReservation, "allocate", allocate)
+        prepare = Mock(wraps=dialer.prepare_outbound_leg)
+        runtime = conference_ringing.ConferenceRingRuntime(
+            hass=dialer.hass, config=dialer.config, local_ip=dialer.local_ip,
+            browser_leg_for_member=lambda *_: None,
+            prepare_outbound_leg=prepare,
+        )
+        await conference_ringing.async_ring_conference_members(
+            runtime, room_name="Room", caller="Restricted", source_host="192.0.2.30",
+            entry=RosterEntry(id="Room", metadata={"ring_members": ["External"]}), peers=[],
+            roster_entries=[RosterEntry(id="External", sip_uri="sip:441234567890@provider.example")],
+            owner_call_id=session.call_id,
+        )
+        prepare.assert_called_once()
+        assert prepare.call_args.kwargs["member"] == "External"
+        assert prepare.call_args.kwargs["source_call_id"] == session.call_id
+        assert not created
+        allocate.assert_not_called()
+        reused.assert_not_called()
+        assert registry.sessions == {session.call_id: session}
+        assert session.owns(token)
+        assert session.metadata["source_endpoint_id"] == "sip:restricted"
+        assert manager.rooms[room.name] is room
+        assert room.legs == {session.call_id: membership}
+    finally:
+        await registry.shutdown()
+        endpoints.close()

@@ -4,14 +4,38 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.voip_stack.endpoint_lifecycle import call_registry
+from custom_components.voip_stack.endpoint_registry import EndpointRegistry
 from custom_components.voip_stack.inbound_routing import automation
 from custom_components.voip_stack.inbound_routing.automation import AutomationRoute
 from custom_components.voip_stack import routing_automation
 from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
+from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
 from custom_components.voip_stack.endpoint_session import TerminationIntent
+from custom_components.voip_stack.runtime_data import VoipStackRuntime
 
 pytestmark = pytest.mark.ha
+
+
+@pytest.fixture
+async def route_registry(hass):
+    """Use the entry-owned runtime shared by routing and HA registration."""
+    entry = MockConfigEntry(domain="voip_stack", data={})
+    entry.add_to_hass(hass)
+    endpoints = EndpointRegistry()
+    registry = SipEndpointRuntime()
+    registry.activate()
+    entry.runtime_data = VoipStackRuntime(
+        {}, {}, {}, endpoints, PhoneAdapterRegistry(hass, endpoints), sip=registry
+    )
+    assert call_registry(hass) is registry
+    try:
+        yield registry
+    finally:
+        await registry.shutdown()
+        endpoints.close()
 
 
 def test_answer_ha_route_preserves_selected_endpoint() -> None:
@@ -27,15 +51,17 @@ def test_answer_ha_route_preserves_selected_endpoint() -> None:
 
 
 @pytest.mark.parametrize("trunk_invite", [False, True])
-async def test_route_request_commits_identity_before_projection(monkeypatch, trunk_invite) -> None:
-    registry = SipEndpointRuntime()
-    registry.activate()
+async def test_route_request_commits_identity_before_projection(
+    hass, route_registry, monkeypatch, trunk_invite
+) -> None:
+    registry = route_registry
     registry.upsert("call-1", state="connecting")
     projected = []
 
-    monkeypatch.setattr(automation, "call_registry", lambda _hass: registry)
-    monkeypatch.setattr(routing_automation, "call_registry", lambda _hass: registry)
     def publish(_hass, session, **details):
+        assert _hass is hass
+        assert registry.get_session("call-1") is session
+        assert (session.caller, session.callee) == ("Alice", "Casa")
         projected.append((session, details))
         registry.artifact_for(session.call_id, "pending_route")["future"].set_result({"action": "default"})
     monkeypatch.setattr(routing_automation, "publish_bridge_projection", publish)
@@ -59,7 +85,7 @@ async def test_route_request_commits_identity_before_projection(monkeypatch, tru
     decision = SimpleNamespace(
         action=SimpleNamespace(value="ha"), target="Casa", sip_uri="", entry=None
     )
-    runtime = SimpleNamespace(hass=object(), ha_peer_name=lambda _hass: "Lab")
+    runtime = SimpleNamespace(hass=hass, ha_peer_name=lambda _hass: "Lab")
 
     result = await automation.request_route_override(
         runtime=runtime,
@@ -87,13 +113,10 @@ def test_route_result_retains_the_selected_outbound_trunk():
     assert route.trunk_id == "work"
 
 
-async def test_initial_window_is_shared_and_does_not_reopen(monkeypatch):
-    registry = SipEndpointRuntime()
-    registry.activate()
+async def test_initial_window_is_shared_and_does_not_reopen(hass, route_registry, monkeypatch):
+    registry = route_registry
     registry.upsert("same-call", state="connecting", owner="router")
     projected = []
-    monkeypatch.setattr(automation, "call_registry", lambda _hass: registry)
-    monkeypatch.setattr(routing_automation, "call_registry", lambda _hass: registry)
 
     def publish(_hass, session, **details):
         projected.append(details)
@@ -108,7 +131,7 @@ async def test_initial_window_is_shared_and_does_not_reopen(monkeypatch):
     invite = SimpleNamespace(call_id="same-call", caller="Alice", target="Desk", source_host="192.0.2.1",
         routing_caller="Alice", routing_target="Desk", send_format=wire, recv_format=wire,
         selected_format=SimpleNamespace(encoding="PCMA", sample_rate=8000, channels=1))
-    values = dict(runtime=SimpleNamespace(hass=object(), ha_peer_name=lambda _: "HA"), invite=invite,
+    values = dict(runtime=SimpleNamespace(hass=hass, ha_peer_name=lambda _: "HA"), invite=invite,
         decision=SimpleNamespace(action=SimpleNamespace(value="direct"), target="Desk", sip_uri="", entry=None),
         authenticated_account=False, caller_is_trusted_endpoint=True, automation_routing_enabled=True, trunk_invite=False)
     first, second = await asyncio.gather(automation.request_route_override(**values), automation.request_route_override(**values))
@@ -126,24 +149,20 @@ async def test_initial_window_is_shared_and_does_not_reopen(monkeypatch):
     assert replacement.generation != generation
     assert (await automation.request_route_override(**values)).destination == "Second"
     assert len(projected) == 3
-    await registry.shutdown()
 
 
-async def test_initial_gate_cannot_replace_an_existing_group_decision(monkeypatch):
-    registry = SipEndpointRuntime()
-    registry.activate()
+async def test_initial_gate_cannot_replace_an_existing_group_decision(hass, route_registry, monkeypatch):
+    registry = route_registry
     session = registry.upsert("group-owned", state="ringing", owner="router")
     future = asyncio.get_running_loop().create_future()
     group = {"future": future, "ring_group_endpoint_ids": ("desk",)}
     registry.set_pending_route(session.call_id, group)
-    monkeypatch.setattr(routing_automation, "call_registry", lambda _: registry)
     monkeypatch.setattr(routing_automation, "publish_bridge_projection",
         lambda *_args, **_details: registry.artifact_for(session.call_id, "pending_route")["future"].set_result({}))
     try:
         with pytest.raises(RuntimeError):
-            await routing_automation.request_route_window(object(), session)
+            await routing_automation.request_route_window(hass, session)
         assert registry.artifact_for(session.call_id, "pending_route") is group
         assert not future.done()
     finally:
         future.cancel()
-        await registry.shutdown()

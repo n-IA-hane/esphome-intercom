@@ -23,7 +23,6 @@ from .fsm import (
     TerminalReason,
     sip_public_state,
     sip_failure_response,
-    sip_terminal_reason,
 )
 from .runtime_data import call_runtime_artifacts, endpoint_directory
 from .phone_policy_runtime import dispatch_phone_failure, phone_failure_destination
@@ -145,10 +144,10 @@ async def async_track_outbound_sip_client(
     if result not in {"ringing", "in_call"}:
         if dispatch_failure(result):
             return
-        public_result = sip_public_state(result)
         await terminator.terminate(
             client.dialog_ids.call_id,
-            TerminationIntent(sip_terminal_reason(result, public_result)),
+            TerminationIntent(result, response_status=client.last_sip_status_code,
+                              response_reason=getattr(client, "last_sip_reason", "")),
         )
         return
 
@@ -314,12 +313,12 @@ async def async_track_outbound_sip_client(
         }:
             if dispatch_failure(final):
                 return
-            terminal_reason = sip_terminal_reason(final, public_final)
             await terminator.terminate(
                 client.dialog_ids.call_id,
                 TerminationIntent(
-                    terminal_reason,
+                    final,
                     response_status=client.last_sip_status_code,
+                    response_reason=getattr(client, "last_sip_reason", ""),
                 ),
             )
             return
@@ -336,15 +335,10 @@ async def async_track_outbound_sip_client(
                     err,
                 )
                 terminal = "error"
-            terminal_reason = (
-                TerminalReason.REMOTE_HANGUP.value
-                if terminal == "remote_hangup"
-                else sip_terminal_reason(terminal, sip_public_state(terminal))
-            )
             await terminator.terminate(
                 client.dialog_ids.call_id,
                 TerminationIntent(
-                    terminal_reason,
+                    terminal,
                     initiator=(
                         TerminationInitiator.REMOTE_PEER
                         if terminal == "remote_hangup"
@@ -356,6 +350,7 @@ async def async_track_outbound_sip_client(
                         else SipTerminationDisposition.AUTO
                     ),
                     response_status=client.last_sip_status_code,
+                    response_reason=getattr(client, "last_sip_reason", ""),
                 ),
             )
 

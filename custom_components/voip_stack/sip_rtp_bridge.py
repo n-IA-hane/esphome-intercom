@@ -364,6 +364,7 @@ class SipRtpRelay:
         self._signaling_context = None
         self._lifecycle_lock = asyncio.Lock()
         self._stop_task = None
+        self._video_upgrade_task = None
         self._stop_signal = asyncio.Event()
         self._dtmf_tasks, self._dtmf_report_maps, self._dtmf_fallback_presses = set(), {}, {}
         self._cn_timers = {}
@@ -501,6 +502,19 @@ class SipRtpRelay:
         return bool(self._connection and self._connection.attachments
                     and all(item.current for item in self._connection.attachments))
 
+    def own_video_upgrade(self, session, coroutine):
+        """Own one optional improvement without giving it the audio lifetime."""
+        if self._stop_requested or self._video_upgrade_task is not None:
+            coroutine.close()
+            raise RuntimeError("The connection cannot acquire another video improvement")
+        self._video_upgrade_task = session.create_task(coroutine,
+            name=f"connection-video:{id(self):x}")
+
+    async def wait_for_video_upgrade(self):
+        task = self._video_upgrade_task
+        if task is not None and task is not asyncio.current_task():
+            await async_wait_for_cleanup(task)
+
     async def stop(self):
         if self._stop_task is None:
             self._stop_requested = self._released = True
@@ -521,6 +535,12 @@ class SipRtpRelay:
     async def _finish_stop(self):
         self.on_media_route_changed = None
         self.on_media_processing_changed = None
+        # A sent SIP offer may already have changed the peer's contract. Let
+        # its owner settle that result; the stopped-connection guard prevents
+        # publication of video. Terminal session cleanup owns cancellation.
+        task = self._video_upgrade_task
+        if task is not None and task is not asyncio.current_task():
+            await asyncio.gather(task, return_exceptions=True)
         await asyncio.gather(*tuple(self._dtmf_tasks), return_exceptions=True)
         children = (*((self.video_relay,) if self.video_relay is not None else ()), *self.video_holds)
         self.video_relay = None

@@ -96,10 +96,10 @@ class OwnedSipSource:
             endpoint_id = candidates[0]
         if endpoint_id not in session.endpoint_claims:
             raise RuntimeError("The card no longer owns this SIP call")
-        from .call_transfer import _inbound_server
+        from .call_transfer import _inbound_dialog
 
         client = registry.source_sip_client_for(session.call_id) or registry.sip_client_for(session.call_id)
-        server, _ = _inbound_server(runtime, session.call_id)
+        server, inbound_wire_id, _ = _inbound_dialog(runtime, session.call_id)
         descriptor = browser_media_descriptor(registry, session.call_id, endpoint_id)
         active = runtime.media.sessions_for("audio").get((session.call_id, endpoint_id))
         ws_owner = runtime.media.owners_for("audio").get(f"{endpoint_id}|{session.call_id}")
@@ -112,7 +112,7 @@ class OwnedSipSource:
                   if session.metadata.get("source_endpoint_id") == endpoint_id else session.caller)
         source = (ApplicationCallSource.from_client(client, call_id=session.call_id,
             caller=caller, trunk_id=str(session.metadata.get("inbound_trunk_id") or ""), allow_video=True)
-            if dialog is not None else server.invite_for_call(session.call_id) if server is not None else None)
+            if dialog is not None else server.invite_for_call(inbound_wire_id) if server is not None else None)
         if source is None:
             raise RuntimeError("The retained SIP dialog ended before transfer")
         if client is None:
@@ -158,11 +158,11 @@ class OwnedSipSource:
                 or self.audio_leg.attachment is not self.source_attachment
                 or (self.client is not None and (self.client.dialog is not self.dialog
                     or registry.client_leg_for(self.client, call_id=self.session.call_id) is not self.client_leg))
-                or (self.client is None and self.server.invite_for_call(self.session.call_id) is not self.dialog)):
+                or (self.client is None and self.server.invite_for_call(self.wire_id) is not self.dialog)):
             raise RuntimeError("The retained SIP source changed during destination preparation")
 
     def _refresh_dialog(self):
-        self.dialog = self.client.dialog if self.client is not None else self.server.invite_for_call(self.session.call_id)
+        self.dialog = self.client.dialog if self.client is not None else self.server.invite_for_call(self.wire_id)
         self.invite = (ApplicationCallSource.from_client(self.client, call_id=self.session.call_id,
             caller=self.invite.caller, trunk_id=str(self.session.metadata.get("inbound_trunk_id") or ""),
             allow_video=True) if self.client is not None else self.dialog)

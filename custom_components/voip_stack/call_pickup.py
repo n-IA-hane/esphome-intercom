@@ -651,14 +651,14 @@ async def _pickup_group_phone(call, endpoint, session):
                     raise ServiceValidationError("The ringing group already selected an answer")
                 ensure_ring_group_phone_not_declined(route, endpoint.endpoint_id)
                 controller_before = {key: session.metadata.get(key, missing)
-                                     for key in ("ha_context", "controller_user_id")}
+                                     for key in ("ha_context", "controller_user_id", "controller_user_ids")}
                 await async_answer_browser_call(call.hass, answer, command)
                 selected = True
             else:
                 from .peer_snapshot import async_build_peer_snapshot
                 from .endpoint_routing import roster_from_peers
                 from .phonebook_runtime import registered_roster_entries
-                from .core.sip import sip_default_port
+                from .outbound_dial import async_dial_outbound_leg
 
                 dialer = registry.component("endpoint_dialer")
                 peers = await async_build_peer_snapshot(call.hass)
@@ -689,19 +689,10 @@ async def _pickup_group_phone(call, endpoint, session):
                 gate.attempts.append(attempt)
 
                 async def dial():
-                    if gate.on_leg_state is not None:
-                        gate.on_leg_state(attempt, "calling")
-                    status = await attempt.client.invite(
-                        target=attempt.uri.user or endpoint.username,
-                        request_uri=str(attempt.uri),
-                        remote_host=attempt.uri.host,
-                        remote_sip_port=sip_default_port(attempt.uri),
-                    )
-                    if status == "ringing":
+                    def state_changed(state):
                         if gate.on_leg_state is not None:
-                            gate.on_leg_state(attempt, "remote_ringing")
-                        status = await attempt.client.wait_for_final()
-                    return status
+                            gate.on_leg_state(attempt, state)
+                    return await async_dial_outbound_leg(attempt, on_state=state_changed)
 
                 dial_task = session.create_task(
                     dial(), name=f"pickup-callback-{endpoint.endpoint_id}"
@@ -709,7 +700,7 @@ async def _pickup_group_phone(call, endpoint, session):
                 done, _ = await asyncio.wait(
                     (dial_task, outcome), return_when=asyncio.FIRST_COMPLETED
                 )
-                if outcome in done or await dial_task != "in_call":
+                if outcome in done or not (await dial_task).answered:
                     raise ServiceValidationError(
                         "The group changed or the pickup phone did not answer"
                     )
@@ -776,6 +767,25 @@ async def _pickup_group_phone(call, endpoint, session):
                             for key, expected in (("ha_context", call.context), ("controller_user_id", call.context.user_id)):
                                 if controller_before.get(key) is missing and session.metadata.get(key) == expected:
                                     session.metadata.pop(key, None)
+                            controllers = session.metadata.get("controller_user_ids")
+                            if (isinstance(controllers, dict) and call.context.user_id
+                                    and controllers.get(endpoint.endpoint_id) == call.context.user_id):
+                                before = controller_before.get("controller_user_ids", missing)
+                                previous_user = (before.get(endpoint.endpoint_id, missing)
+                                    if isinstance(before, dict) else missing)
+                                if previous_user != call.context.user_id:
+                                    # Undo only this failed attempt. Other
+                                    # participants may have bound meanwhile;
+                                    # their ownership is not part of rollback.
+                                    restored = dict(controllers)
+                                    if previous_user is missing:
+                                        restored.pop(endpoint.endpoint_id, None)
+                                    else:
+                                        restored[endpoint.endpoint_id] = previous_user
+                                    if restored or before is not missing:
+                                        session.metadata["controller_user_ids"] = restored
+                                    else:
+                                        session.metadata.pop("controller_user_ids", None)
                         leg_id = f"browser:{endpoint.endpoint_id}"
                         if restore_projection:
                             registry.restore_leg_state(

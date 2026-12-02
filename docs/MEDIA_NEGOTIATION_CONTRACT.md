@@ -152,6 +152,27 @@ video call does not require permission to capture the caller's camera. Incoming
 answers respect the offer and the selected receive/send preferences.
 
 Adding or removing video uses normal renegotiation and preserves unaffected audio.
+When two participants already have usable accepted audio, connecting that audio
+does not wait for optional video recovery or video-worker startup. The connection
+first publishes its duplex audio consumers and held video streams. Its owned
+optional operation can then negotiate and attach video on the same permanent legs.
+An initial unanswered SIP offer still requires a complete admissible answer before
+its connection can publish.
+
+A successful optional re-INVITE carries a complete accepted SDP contract. Apply
+its audio codec, packet time, target, direction, DTMF and RTCP changes to the current
+permanent owner even when `m=video 0`, incompatible video with conversion disabled,
+or video-worker failure leaves the conversation audio-only. Never restore the
+preceding contract after that audio connection has committed. An optional operation
+that becomes stale cannot replace or roll back a successor's attachment tokens.
+
+`488` and `491` preserve the previous accepted contract and permit usable audio to
+continue without an automatic retry loop. `NOT_SENT` exposes its specific blocker
+(such as busy, closing, invalid offer, or unavailable transport/media); it is not a
+peer refusal. `SUPERSEDED` and `DIALOG_ENDED` remain distinct. A SIP dialog whose
+termination has started cannot authorize a new audio handoff merely because its
+old SDP object and sockets are still awaiting the BYE response.
+
 H.264 packetization mode and profile constraints remain binding. Feedback is routed
 per stream and SSRC, including when only one direction is transcoded. A transcoder
 without a working dynamic keyframe control must not claim that control; periodic

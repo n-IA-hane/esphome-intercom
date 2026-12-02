@@ -325,172 +325,121 @@ async def park_browser_sip_call(hass, call_id, endpoint_id, *, slot=""):
 
 
 async def park_established_sip_call(hass, call_id, parker, *, slot="", referrer=None, refer_transaction=None):
-    """Move the retained real SIP leg into parking without another INVITE."""
-    import secrets
+    """Retain the public call and one existing participant in parking."""
     from .bridge_manager import async_watch_owned_sip_dialog
     from .call_transfer import _inbound_server
-    from .endpoint_session import SipTerminationDisposition
     from .media_connections import prepare_leg_application
+    from .sip_leg_control import prepare_leg_retirement
 
     runtime = require_runtime_data(hass)
     registry = runtime.sip
-    original = registry.get_session(registry.resolve_session_id(call_id))
-    if original is None or not original.live or original.state != "in_call":
+    session = registry.get_session(registry.resolve_session_id(call_id))
+    if session is None or not session.live or session.state != "in_call":
         raise ParkingError("Select an established call to park")
-    destination_id = registry.bridge_link_for(original.call_id)
+    destination_id = registry.bridge_link_for(session.call_id)
     destination_client = registry.sip_client_for(destination_id)
-    destination_leg = (registry.client_leg_for(destination_client, call_id=original.call_id)
-                       if destination_client is not None else None)
-    if destination_leg is None:
-        destination_leg = original.legs.get(destination_id)
+    destination_leg = (registry.client_leg_for(destination_client, call_id=session.call_id)
+                       if destination_client is not None else session.legs.get(destination_id))
     if destination_leg is None:
         raise ParkingError("The selected call has no receiving leg")
     from_callee = (destination_leg.dialog is referrer if referrer is not None else
-                   call_id == destination_id or bool(parker and parker == original.metadata.get("dest_endpoint_id")))
-    if not from_callee and referrer is None and parker != original.metadata.get("source_endpoint_id"):
+                   call_id == destination_id or bool(parker and parker == session.metadata.get("dest_endpoint_id")))
+    if not from_callee and referrer is None and parker != session.metadata.get("source_endpoint_id"):
         raise ParkingError("The selected phone does not own this call")
-    relay = registry.resource_for(original.call_id, "relay")
+    relay = registry.resource_for(session.call_id, "relay")
     if relay is None:
         raise ParkingError("This call has no current connection to park")
-    generation = original.generation
-    legs = tuple((leg_id, leg, leg.dialog) for leg_id, leg in original.legs.items())
-    retained_endpoint = str(original.metadata.get("source_endpoint_id" if from_callee else "dest_endpoint_id") or "")
-    retained_leg = (next((leg for leg in original.legs.values() if leg.role == "caller" and leg.dialog is not None), None)
-                    if from_callee else destination_leg)
+    generation = session.generation
+    legs = tuple((leg_id, leg, leg.dialog) for leg_id, leg in session.legs.items())
+    caller_leg = next((leg for leg in session.legs.values()
+        if leg.role == "caller" and leg is not destination_leg), None)
+    retained_leg = caller_leg if from_callee else destination_leg
+    retiring_leg = destination_leg if from_callee else caller_leg
+    if retiring_leg is None:
+        raise ParkingError("The parking participant has no signaling leg")
+    retirement = prepare_leg_retirement(hass, session, retiring_leg, transaction=refer_transaction)
+    retained_endpoint = str(session.metadata.get("source_endpoint_id" if from_callee else "dest_endpoint_id") or "")
     source_client = retained_leg.dialog if retained_leg is not None else None
-    wire_id = source_client.dialog_ids.call_id if source_client is not None else original.call_id if from_callee else destination_id
-    media_leg_id = retained_leg.leg_id if source_client is not None else wire_id
+    wire_id = (retained_leg.sip_call_id or retained_leg.leg_id) if retained_leg is not None else session.call_id
+    media_leg_id = retained_leg.leg_id if retained_leg is not None else wire_id
     server, _uri = _inbound_server(runtime, wire_id)
     native_invite = server.invite_for_call(wire_id) if server is not None else None
-    local_source = registry.resource_for(original.call_id, "browser_source") if from_callee else None
+    local_source = registry.resource_for(session.call_id, "browser_source") if from_callee else None
     if source_client is None and native_invite is None and local_source is None:
         raise ParkingError("The retained caller dialog is no longer available")
     local_ip = str(local_source.invite.source_host if local_source is not None
                    else source_client.local_ip if source_client is not None else server.local_ip)
-    goal_id = original.call_id if from_callee else f"ha-park-{secrets.token_hex(12)}" if source_client is not None else wire_id
-    caller = original.caller if from_callee else original.callee
-    lot = get_parking_lot(hass)
-    settings = parking_settings(hass)
-    goal = None
-    parked = prepared = watcher = application = None
-    ready = asyncio.Event()
+    caller = session.caller if from_callee else session.callee
+    lot, settings = get_parking_lot(hass), parking_settings(hass)
+    parked = prepared = application = None
     retired_name = f"retired_relay:{id(relay):x}"
-    retiring_name = f"retired_parker:{destination_id}"
 
     def validate_source():
-        if (not original.live or original.state != "in_call"
-                or not registry.is_generation_current(original.call_id, generation)
-                or registry.resource_for(original.call_id, "relay") is not relay
-                or registry.bridge_link_for(original.call_id) != destination_id
-                or any(original.legs.get(leg_id) is not leg or leg.dialog is not client
+        if (not session.live or session.state != "in_call"
+                or not registry.is_generation_current(session.call_id, generation)
+                or registry.resource_for(session.call_id, "relay") is not relay
+                or registry.bridge_link_for(session.call_id) != destination_id
+                or any(session.legs.get(leg_id) is not leg or leg.dialog is not client
                        for leg_id, leg, client in legs)
                 or get_parking_lot(hass) is not lot):
             raise ParkingError("The call changed before parking committed")
-
-    def create_goal():
-        nonlocal goal
-        goal = original if from_callee else registry.upsert(goal_id, state="connecting", owner="router", caller=caller,
-            source_endpoint_id=retained_endpoint, event_only=True,
-            inbound_trunk_id=retained_leg.trunk_id if retained_leg is not None else "")
-        return goal
+        retirement.validate()
 
     try:
         async def complete(reason):
-            registry.request_termination(goal.call_id, TerminationIntent(reason), generation=goal.generation)
-        prepared = await prepare_leg_application(hass, original, media_leg_id, complete,
-            target_factory=create_goal, local_source=local_source, validate_source=validate_source)
+            registry.request_termination(session.call_id, TerminationIntent(reason), generation=session.generation)
+        prepared = await prepare_leg_application(hass, session, media_leg_id, complete,
+            local_source=local_source, validate_source=validate_source)
         media = prepared.media
+        media.update_source(replace(media.invite, caller=caller, call_id=session.call_id))
         source = media.invite
         validate_source()
-        if not from_callee and source_client is not None:
-            async def watch():
-                await ready.wait()
-                await async_watch_owned_sip_dialog(registry, goal.call_id, source_client, goal.generation)
-            watcher = hass.async_create_task(watch())
-        # The application and signaling membership publish in the same
-        # synchronous cutover as the common engine's consumer tokens.
+
         def publish_policy(media):
             nonlocal application, parked
-            # A visible slot can immediately be claimed by another phone.
-            # Reserve it inside the same synchronous commit as its ready media.
-            parked = lot.reserve(goal, slot=slot, parker=parker,
+            policy_endpoints = tuple(sorted(set((*session.endpoint_claims,
+                *session.metadata.get("policy_endpoint_ids", ())))))
+            session.caller = caller
+            parked = lot.reserve(session, slot=slot, parker=parker,
                 return_destination=str(settings.get("return_destination") or parker))
-            registry.remove_leg(original.call_id, destination_leg.leg_id)
-            registry.forget_bridge_link(original.call_id)
-            original.release_resource(f"relay:{original.call_id}", value=relay)
-            goal.add_resource(retired_name, relay, lambda _reason: relay.stop(), stage=CleanupStage.MEDIA)
-            publish_application_connection(hass, goal, media)
-            goal.update_metadata(event_only=False,
-                policy_endpoint_ids=tuple(sorted(set((*original.endpoint_claims,
-                    *original.metadata.get("policy_endpoint_ids", ()))))),
+            retirement.commit()
+            registry.forget_bridge_link(session.call_id)
+            session.release_resource(f"relay:{session.call_id}", value=relay)
+            session.add_resource(retired_name, relay, lambda _reason: relay.stop(), stage=CleanupStage.MEDIA)
+            if retained_leg is not None:
+                retained_leg.role = "caller"
+                retained_leg.endpoint_id = retained_endpoint
+            if parker:
+                registry.release_endpoint_claim(session.call_id, parker)
+            session.update_metadata(event_only=False, source_endpoint_id=retained_endpoint,
+                inbound_trunk_id=retained_leg.trunk_id if retained_leg is not None else "",
+                policy_endpoint_ids=policy_endpoints,
                 connected_party=_parking_contact(parked.slot).display_name)
-            if not from_callee:
-                if source_client is not None:
-                    source_client.on_refer = None
-                    goal.add_leg(destination_leg)
-                    registry.leg_index[destination_leg.leg_id] = goal.call_id
-                    registry.attach_sip_client(goal.call_id, destination_leg.leg_id, source_client,
-                        role="caller", state="in_call", trunk_id=destination_leg.trunk_id)
-                    registry.attach_client_watcher(wire_id, watcher)
-                else:
-                    registry.add_leg(goal.call_id, goal.call_id, role="caller", state="in_call",
-                        endpoint_id=retained_endpoint)
-                if retained_endpoint:
-                    registry.transfer_endpoint_claim(original.call_id, goal.call_id, retained_endpoint)
-                if not goal.claim_answer(goal.token, lambda: True):
-                    raise ParkingError("The parking answer ownership changed")
-            elif parker:
-                registry.release_endpoint_claim(goal.call_id, parker)
-            if from_callee:
-                goal.add_resource(retiring_name, destination_leg, destination_leg.close, stage=CleanupStage.LEG)
-            application = _attach_parking_application(hass, goal, source, local_ip,
+            publish_application_connection(hass, session, media)
+            application = _attach_parking_application(hass, session, source, local_ip,
                 lot=lot, parked=parked, settings=settings, media=media,
                 source_client=source_client, local_source=local_source)
-        with SessionHandoff(registry, original, goal) as handoff:
-            if source_client is not None:
-                handoff.preserve(source_client, "on_refer")
+
+        with SessionHandoff(registry, session) as handoff:
+            retirement.preserve_handoff(handoff)
             prepared.commit(publish=publish_policy)
     except BaseException:
-        # A slot is a public claim point. Withdraw it synchronously with the
-        # restored call before waiting for a candidate worker or watcher.
         if parked is not None:
             lot.release(parked)
-        async def rollback():
-            try:
-                if watcher is not None:
-                    watcher.cancel()
-                    await asyncio.gather(watcher, return_exceptions=True)
-                if prepared is not None:
-                    await prepared.rollback()
-            finally:
-                if goal is not None and goal is not original:
-                    await registry.terminate_call_wait(goal.call_id, intent=TerminationIntent(
-                        "parking_failed", sip_disposition=SipTerminationDisposition.NONE))
-        await async_wait_for_cleanup(asyncio.create_task(rollback(), name="voip-parking-rollback"))
+        if prepared is not None:
+            await prepared.rollback()
         raise
-    old_watcher = registry.cancel_task(original.call_id,
-        f"client_watcher:{destination_leg.sip_call_id or destination_leg.leg_id}")
-    ready.set()
-    async def finish():
-        if from_callee:
-            await destination_leg.close("parked")
-            if goal.live:
-                registry.release_resource(goal.call_id, retiring_name, value=destination_leg)
-        else:
-            await registry.terminate_call_wait(original.call_id, reason="forwarded")
-    def after_refer(_task=None):
-        if goal.live:
-            goal.create_task(finish(), name=f"parking-retire-{destination_id}")
-        elif not from_callee and original.live:
-            registry.request_termination(original.call_id, TerminationIntent("forwarded"))
-    transaction = refer_transaction or (getattr(referrer, "_incoming_refer_task", None) if referrer is not None else None)
-    if transaction is not None and not transaction.done():
-        transaction.add_done_callback(after_refer)
-    else:
-        after_refer()
+
+    retirement.after_refer()
+    old_watcher = None
+    if not from_callee and source_client is not None:
+        old_watcher = registry.cancel_task(session.call_id, f"client_watcher:{wire_id}")
+        session.create_task(async_watch_owned_sip_dialog(
+            registry, session.call_id, source_client, session.generation),
+            name=f"client_watcher:{wire_id}")
     await relay.stop()
-    if goal.live:
-        registry.release_resource(goal.call_id, retired_name, value=relay)
+    if session.live:
+        registry.release_resource(session.call_id, retired_name, value=relay)
     if old_watcher is not None:
         await asyncio.gather(old_watcher, return_exceptions=True)
     return application

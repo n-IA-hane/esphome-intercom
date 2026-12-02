@@ -4,6 +4,9 @@ from types import SimpleNamespace
 import asyncio
 
 import pytest
+from homeassistant.core import callback
+
+from custom_components.voip_stack.const import CALL_EVENT
 from custom_components.voip_stack.core import sip
 
 from .test_queue_call_ha import lab as lab, trunks as trunks, queue_lab as queue_lab
@@ -94,7 +97,16 @@ async def test_paging_without_recipients_releases_the_job_and_parent_session(que
         phone.final_status = 486
     client, _audio = await lab.caller()
     responses = []
+    terminal = []
     receive = client.protocol.datagram_received
+
+    @callback
+    def observe_terminal(event):
+        if (event.data.get("call_id") == client.dialog_ids.call_id
+                and event.data.get("type") in {"ended", "missed", "failed"}):
+            terminal.append(dict(event.data))
+
+    remove_terminal = lab.hass.bus.async_listen(CALL_EVENT, observe_terminal)
 
     def observe(raw, address):
         response = sip.parse_message(raw)
@@ -110,11 +122,15 @@ async def test_paging_without_recipients_releases_the_job_and_parent_session(que
         if result == "ringing":
             result = await client.wait_for_final(timeout=3)
         assert result == "sip_480" and client.last_sip_status_code == 480
-        assert responses[-1].header("Reason") == 'SIP;cause=480;text="paging_ended"'
+        assert responses[-1].header("Reason") == 'SIP;cause=480;text="unavailable"'
         assert not responses[-1].header("X-Voip-Stack-Decline-Reason")
-        await wait_until(lambda: not owner.jobs and not lab.calls.sessions)
+        await wait_until(lambda: not owner.jobs and not lab.calls.sessions and terminal)
+        assert all(event["reason"] == event["terminal_reason"] == "unavailable"
+                   and event["terminal_detail"] == "paging_ended"
+                   and event["sip_status_code"] == 480 for event in terminal)
         assert all(not endpoint.active_call_id for endpoint in lab.runtime.endpoints.endpoints)
     finally:
+        remove_terminal()
         await client.terminate()
 
 

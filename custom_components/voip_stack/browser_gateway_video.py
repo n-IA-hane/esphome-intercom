@@ -265,9 +265,10 @@ class BrowserGatewayVideo:
         if self.source_client is not None:
             source = self.source_client.dialog
         else:
-            from .runtime_data import sip_endpoint_manager
-            manager = sip_endpoint_manager(self.hass)
-            source = manager.invite_for_call(self.session.call_id) if manager is not None else None
+            from .runtime_data import require_runtime_data
+            from .sip_leg_control import inbound_sip_dialog
+            manager, wire_id, _uri = inbound_sip_dialog(require_runtime_data(self.hass), self.session.call_id)
+            source = manager.invite_for_call(wire_id) if manager is not None else None
         return source
 
     def source_video_negotiated(self):

@@ -99,8 +99,15 @@ async def test_real_card_adopts_replaces_successor_with_duplex_pcm_and_reuse(
         await until(lambda: len(runtime.calls.sessions) == 1
                     and not runtime.runtime.endpoints.require('transfer_a').active_call_id)
         successor = next(iter(runtime.calls.sessions.values()))
-        assert successor.call_id not in {original.call_id, old_id}
-        evidence.update(old_call_id=old_id, new_call_id=successor.call_id)
+        assert successor is original and successor.call_id != old_id
+        assert old_id in successor.absorbed_call_ids
+        assert runtime.calls.absorbed_into_call_id(old_id) == successor.call_id
+        assert runtime.calls.control_session(old_id) is None
+        new_wire_id = next(leg.sip_call_id for leg in successor.legs.values()
+                           if leg.role == 'caller')
+        assert new_wire_id not in {successor.call_id, old_id}
+        evidence.update(consultation_call_id=old_id, retained_call_id=successor.call_id,
+                        replacement_wire_call_id=new_wire_id)
         async with asyncio.timeout(8):
             while True:
                 after = await card.command('stats')
@@ -108,7 +115,7 @@ async def test_real_card_adopts_replaces_successor_with_duplex_pcm_and_reuse(
                 if after['card']['callId'] == successor.call_id and after['card']['stats'].get('received', 0) >= 40 and after['card']['stats'].get('sent', 0) >= 40:
                     break
                 await asyncio.sleep(.03)
-        new_ack = next(index for index, row in enumerate(protocol) if row == {'event': 'ack', 'call_id': successor.call_id})
+        new_ack = next(index for index, row in enumerate(protocol) if row == {'event': 'ack', 'call_id': new_wire_id})
         final_notify = next(index for index, row in enumerate(protocol) if row['event'] == 'final_notify_acked')
         old_bye = next(index for index, row in enumerate(protocol) if row == {'event': 'bye', 'call_id': old_id})
         assert new_ack < old_bye and final_notify < old_bye

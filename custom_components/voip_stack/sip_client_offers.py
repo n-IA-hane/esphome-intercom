@@ -6,7 +6,7 @@ import asyncio
 from dataclasses import replace
 from .core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from .core.media.payload_map import PayloadConflict, PayloadMap
-from .core.media.local_offer import LocalOfferExchange, LocalOfferOutcome, LocalOfferStatus
+from .core.media.local_offer import LocalOfferBlock, LocalOfferExchange, LocalOfferOutcome, LocalOfferStatus
 from .core import sdp, sip
 from .core.sip_auth import DigestChallengeTracker, build_digest_authorization
 from .core.sip_reliable import next_reliable_provisional, requires_prack
@@ -102,6 +102,7 @@ class SipLocalOffers:
         try:
             await asyncio.wait_for(self._local_offer_lock.acquire(), timeout=timeout)
         except TimeoutError:
+            exchange.blocked_by = LocalOfferBlock.BUSY
             return settle()
         try:
             current = self.dialog
@@ -115,6 +116,7 @@ class SipLocalOffers:
                     )
                 except sdp.SdpError:
                     _LOGGER.exception("SIP direction-only video offer has no committed local format")
+                    exchange.blocked_by = LocalOfferBlock.INVALID_OFFER
                     return settle()
             local_video_port = int(local_video_rtp_port)
             removing_video = local_video_port == 0
@@ -123,13 +125,19 @@ class SipLocalOffers:
             if (
                 current is None
                 or (expected_dialog is not None and current is not expected_dialog)
-                or self._prepared_reinvite is not None
-                or self._closing
-                or self._closed
-                or (not offered_video and not session_refresh)
-                or local_video_port < 0
-                or (removing_video and current.video_format is None and not session_refresh)
             ):
+                return settle()
+            if self._closing or self._closed:
+                exchange.blocked_by = LocalOfferBlock.CLOSING
+                return settle()
+            if self._prepared_reinvite is not None:
+                exchange.blocked_by = LocalOfferBlock.BUSY
+                return settle()
+            if (not offered_video and not session_refresh) or local_video_port < 0:
+                exchange.blocked_by = LocalOfferBlock.INVALID_OFFER
+                return settle()
+            if removing_video and current.video_format is None and not session_refresh:
+                exchange.blocked_by = LocalOfferBlock.NO_CHANGE
                 return settle()
             exchange.previous = current
             if current._local_media_endpoints is None:
@@ -140,13 +148,16 @@ class SipLocalOffers:
                 previous_endpoint = mapped_endpoints.get("video")
                 if previous_endpoint is None or previous_endpoint.local_port != local_video_port:
                     if media_sockets is None or self.discover_media_sockets is None:
+                        exchange.blocked_by = LocalOfferBlock.MEDIA_UNAVAILABLE
                         return settle()
                     if set(media_sockets) != {"video", "video_rtcp"} or media_sockets["video"].getsockname()[1] != local_video_port:
+                        exchange.blocked_by = LocalOfferBlock.MEDIA_UNAVAILABLE
                         return settle()
                     try:
                         async with asyncio.timeout(min(3, max(0, deadline - asyncio.get_running_loop().time()))):
                             additional = await self.discover_media_sockets(media_sockets)
-                    except (OSError, ValueError):
+                    except (OSError, ValueError, TimeoutError):
+                        exchange.blocked_by = LocalOfferBlock.MEDIA_UNAVAILABLE
                         return settle()
                     mapped_endpoints = {**mapped_endpoints, **additional}
             fallback_target = ""
@@ -211,11 +222,13 @@ class SipLocalOffers:
                         "SIP local video re-INVITE could not be prepared call_id=%s",
                         self.dialog_ids.call_id,
                     )
+                    exchange.blocked_by = LocalOfferBlock.INVALID_OFFER
                     return settle()
 
                 try:
                     await asyncio.wait_for(self._dialog_request_lock.acquire(), timeout=max(0, deadline - asyncio.get_running_loop().time()))
                 except TimeoutError:
+                    exchange.blocked_by = LocalOfferBlock.BUSY
                     return settle()
                 try:
                     if self.dialog is not current:
@@ -296,6 +309,7 @@ class SipLocalOffers:
                         )
                     except (ConnectionAbortedError, ConnectionError, OSError, sip.SipError, sdp.SdpError, ValueError) as error:
                         exchange.reason = str(error)
+                        exchange.blocked_by = LocalOfferBlock.TRANSPORT_UNAVAILABLE
                         return settle()
                     if message is not None:
                         exchange.received(int(message.status_code or 0), message.reason)
@@ -303,6 +317,7 @@ class SipLocalOffers:
                         response_callback(message)
                     if message is None:
                         exchange.reason = "Request Timeout" if exchange.sent else "Offer not sent"
+                        exchange.blocked_by = LocalOfferBlock.TRANSPORT_UNAVAILABLE
                         return settle()
                     addr = final_addr
                     status = int(message.status_code or 0)

@@ -494,6 +494,38 @@ async def test_control_precondition_uses_the_selected_leg_not_the_last_published
     assert not guard.matches(session)
 
 
+@pytest.mark.parametrize("service,extra", [
+    ("hangup", {}), ("decline", {}), ("transfer", {"destination": "101"}),
+    ("send_dtmf", {"digits": "5"}), ("cancel_deadline", {}),
+])
+async def test_absorbed_public_id_cannot_control_retained_call_through_native_services(
+    hass, phones, service, extra,
+):
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack import _async_register_services
+    from custom_components.voip_stack.endpoint_session import SessionHandoff, TerminationIntent
+
+    await _async_register_services(hass)
+    calls = phones.calls
+    original = calls.upsert("original", state="in_call", owner="bridge",
+                            source_endpoint_id="office", dest_endpoint_id="kitchen")
+    consultation = calls.upsert("consultation", state="in_call", owner="bridge",
+                                source_endpoint_id="office", dest_endpoint_id="kitchen")
+    surviving_leg = calls.add_leg("consultation", "consultation", role="callee", state="in_call")
+    with SessionHandoff(calls, original, consultation):
+        calls.remove_leg("consultation", surviving_leg.leg_id)
+        original.add_leg(surviving_leg)
+        calls.add_leg("original", surviving_leg.leg_id, role="callee", state="in_call")
+        original.absorb_consultation(consultation)
+    await calls.request_termination("consultation", TerminationIntent("forwarded"))
+    assert calls.resolve_session_id("consultation") == "original"
+    with pytest.raises(ServiceValidationError, match="absorbed"):
+        await hass.services.async_call("voip_stack", service,
+            {"call_id": "consultation", **extra}, blocking=True)
+    assert calls.get_session("original") is original and original.live
+    assert original.legs["consultation"] is surviving_leg and not surviving_leg.closed
+
+
 async def test_batched_independent_calls_keep_each_phone_trigger_context(hass, phones):
     changes = []
     remove = phone_state_observer(hass).subscribe(lambda payload, _: changes.append(payload))

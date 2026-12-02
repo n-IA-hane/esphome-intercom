@@ -24,6 +24,7 @@ from .endpoint_lifecycle import call_registry
 from .fsm import (
     CallState,
     TerminalReason,
+    terminal_reason_fields,
 )
 from .fsm import (
     sip_public_state as _sip_public_state,
@@ -175,6 +176,11 @@ def fire_call_event(
     event["type"] = _call_event_type(
         event["state"], str(reason) if reason is not None else None
     )
+    if event["type"] in {"ended", "missed", "failed"} and event.get("call_id"):
+        event.update(terminal_reason_fields(reason or event["state"],
+            detail=event.get("terminal_detail", ""),
+            sip_status=event.get("sip_status_code") or event.get("code") or 0))
+        event["type"] = _call_event_type(event["state"], event["reason"])
     call_id = str(event.get("call_id") or "").strip()
     registry = call_registry(hass)
     session = registry.get_session(registry.resolve_session_id(call_id))

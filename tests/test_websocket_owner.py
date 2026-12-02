@@ -376,25 +376,19 @@ class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(bucket.get("video_ws_owners"), {})
 
-    async def test_disconnected_local_leg_rebinds_before_owner_claim(self) -> None:
+    async def test_disconnected_local_leg_reconnects_with_the_same_document(self) -> None:
         bucket = _MediaRuntime()
         registry = _CallRegistry()
         snapshot = types.SimpleNamespace(
             caller_endpoint_id="office",
             callee_endpoint_id="kitchen",
             caller_media_owner_id="office-document",
-            callee_media_owner_id="closed-kitchen-document",
+            callee_media_owner_id="kitchen-document",
         )
-        rebinds: list[tuple[str, str, str]] = []
-        bridge = types.SimpleNamespace(
-            get_call=lambda _call_id: snapshot,
-            rebind_media_owner=lambda call_id, endpoint_id, owner_id: rebinds.append(
-                (call_id, endpoint_id, owner_id)
-            ),
-        )
+        bridge = types.SimpleNamespace(get_call=lambda _call_id: snapshot)
         replacement = MediaWebSocketOwner(
             user_id="user-a",
-            client_id="new-kitchen-document",
+            client_id="kitchen-document",
         )
 
         owners, _lock, owner_key = await async_claim_call_media_owner(
@@ -409,31 +403,46 @@ class WebSocketOwnerTest(unittest.IsolatedAsyncioTestCase):
             local_bridge=bridge,
         )
 
-        self.assertEqual(
-            rebinds,
-            [("call-1", "kitchen", "new-kitchen-document")],
-        )
         self.assertIs(owners[owner_key], replacement)
+        self.assertEqual(snapshot.caller_media_owner_id, "office-document")
+        self.assertEqual(snapshot.callee_media_owner_id, "kitchen-document")
 
-    async def test_local_rebind_race_is_reported_as_busy_without_owner_leak(
-        self,
-    ) -> None:
+    async def test_disconnected_local_leg_rejects_another_document(self) -> None:
         bucket = _MediaRuntime()
         registry = _CallRegistry()
         snapshot = types.SimpleNamespace(
             caller_endpoint_id="office",
             callee_endpoint_id="kitchen",
             caller_media_owner_id="office-document",
-            callee_media_owner_id="closed-kitchen-document",
+            callee_media_owner_id="kitchen-document",
         )
-
-        def _raise_ended(*_args) -> None:
-            raise RuntimeError("call ended during local lease rebind")
-
+        rebinds = []
         bridge = types.SimpleNamespace(
             get_call=lambda _call_id: snapshot,
-            rebind_media_owner=_raise_ended,
+            rebind_media_owner=lambda *args: rebinds.append(args),
         )
+
+        for endpoint in ("office", "kitchen"):
+            for channel in ("audio", "video"):
+                with self.subTest(endpoint=endpoint, channel=channel):
+                    with self.assertRaises(WebSocketOwnerBusyError):
+                        await async_claim_call_media_owner(
+                            bucket, registry, "call-1", endpoint,
+                            MediaWebSocketOwner(user_id="same-ha-user", client_id="new-page-document"),
+                            channel=channel, timeout=1.0, pin_client_identity=False,
+                            local_bridge=bridge,
+                        )
+        self.assertEqual(rebinds, [])
+        self.assertEqual(bucket.get("audio_ws_owners"), {})
+        self.assertEqual(bucket.get("video_ws_owners"), {})
+        self.assertEqual(bucket.identity_locks, {})
+
+    async def test_ended_local_call_cannot_claim_media_ownership(
+        self,
+    ) -> None:
+        bucket = _MediaRuntime()
+        registry = _CallRegistry()
+        bridge = types.SimpleNamespace(get_call=lambda _call_id: None)
 
         with self.assertRaises(WebSocketOwnerBusyError):
             await async_claim_call_media_owner(

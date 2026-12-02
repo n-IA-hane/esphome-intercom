@@ -13,7 +13,7 @@ import logging
 from typing import Any, TypeAlias, TYPE_CHECKING
 from weakref import WeakKeyDictionary, ref
 
-from .fsm import sip_public_state
+from .fsm import sip_public_state, terminal_reason_fields
 from .session_cleanup import async_wait_for_cleanup
 
 if TYPE_CHECKING:
@@ -99,9 +99,13 @@ class TerminationIntent:
     sip_disposition: SipTerminationDisposition = SipTerminationDisposition.AUTO
     response_status: int = 0
     response_reason: str = ""
+    detail: str = ""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "reason", str(self.reason or "terminated").strip())
+        fields = terminal_reason_fields(self.reason, detail=self.detail, sip_status=self.response_status)
+        object.__setattr__(self, "reason", fields["reason"])
+        object.__setattr__(self, "detail", fields["terminal_detail"])
+        object.__setattr__(self, "response_status", fields.get("sip_status_code", 0))
         state = str(self.public_state or "").strip()
         object.__setattr__(self, "public_state", state or sip_public_state(self.reason))
 
@@ -172,12 +176,14 @@ class CallLeg:
     phase: LegPhase = LegPhase.NEW
     dialog: Any | None = None
     media: Any | None = None
+    frame_transport: Any | None = None
     signaling: Any | None = None
     role: str = ""
     state: str = ""
     local_uri: str = ""
     remote_uri: str = ""
     trunk_id: str = ""
+    media_client_id: str = ""
     closer: AsyncCloser | None = field(default=None, repr=False)
     _close_task: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
 
@@ -194,14 +200,19 @@ class CallLeg:
             async def _close() -> None:
                 try:
                     try:
-                        if self.media is not None:
-                            self.media.quiesce()
+                        for transport in (self.media, self.frame_transport):
+                            if transport is not None:
+                                transport.quiesce()
                         await _run_closer(self.closer, reason)
                     finally:
                         # Do not recycle a UDP port while its SIP closer can
                         # still accept a late response from the previous call.
-                        if self.media is not None:
-                            await self.media.close(reason)
+                        try:
+                            if self.media is not None:
+                                await self.media.close(reason)
+                        finally:
+                            if self.frame_transport is not None:
+                                await self.frame_transport.close()
                 finally:
                     self.phase = LegPhase.CLOSED
 
@@ -336,7 +347,10 @@ class EndpointCallSession:
             raise ValueError("call_id must not be empty")
         if int(generation) <= 0:
             raise ValueError("generation must be positive")
-        self.call_id = clean_call_id
+        self._call_id = clean_call_id
+        self._absorbed_into_call_id = ""
+        self._absorbed_call_ids: tuple[str, ...] = ()
+        self.retired_signaling_ids: frozenset[str] = frozenset()
         self.state_runtime = state_runtime
         self.generation = int(generation)
         self.revision = 0
@@ -373,8 +387,41 @@ class EndpointCallSession:
         self._on_terminated = on_terminated
 
     @property
+    def call_id(self) -> str:
+        """Immutable public identity, independent of the current SIP dialogs."""
+        return self._call_id
+
+    @property
     def id(self) -> str:
         return self.call_id
+
+    @property
+    def absorbed_into_call_id(self) -> str:
+        return self._absorbed_into_call_id
+
+    @property
+    def absorbed_call_ids(self) -> tuple[str, ...]:
+        return self._absorbed_call_ids
+
+    def absorb_consultation(self, consultation: "EndpointCallSession") -> None:
+        """Correlate an absorbed call without making its ID a control alias.
+
+        The topology owner calls this inside the same SessionHandoff that
+        reparents the surviving legs. Cleanup of the consultation still belongs
+        to that session, and a failed handoff restores both correlations.
+        """
+        self.ensure_live()
+        consultation.ensure_live()
+        if (consultation is self or self.absorbed_into_call_id
+                or consultation.absorbed_into_call_id):
+            raise ValueError("a call can be absorbed only once into a retained conversation")
+        self._absorbed_call_ids = tuple(dict.fromkeys((
+            *self._absorbed_call_ids, consultation.call_id,
+            *consultation.absorbed_call_ids,
+        )))
+        consultation._absorbed_into_call_id = self.call_id
+        self.state_changed()
+        consultation.state_changed()
 
     @property
     def state(self) -> str:
@@ -426,6 +473,16 @@ class EndpointCallSession:
         if not self.live or (token is not None and not self.owns(token)):
             raise RuntimeError(f"call session {self.call_id!r} is no longer current")
 
+    def browser_participant(self, endpoint_id: str) -> CallLeg | None:
+        """Select the account's unique live HA participant, excluding history."""
+        candidates = [leg for leg in self.legs.values()
+            if leg.kind is LegKind.BROWSER and leg.dialog is None
+            and leg.endpoint_id == endpoint_id
+            and leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}]
+        if len(candidates) > 1:
+            raise RuntimeError("The account has multiple active browser participants")
+        return candidates[0] if candidates else None
+
     def ensure_transferable(self) -> None:
         """Allow terminal adapters to detach resources before cleanup starts."""
 
@@ -438,6 +495,23 @@ class EndpointCallSession:
         self.ensure_live()
         self.metadata.update(values)
         self.state_changed()
+
+    @property
+    def routing_origin(self):
+        from .routing_facts import CallOrigin
+        return CallOrigin.from_metadata(self.metadata)
+
+    @property
+    def routing_permissions(self):
+        from .routing_facts import CallPermissions
+        return CallPermissions.for_session(self)
+
+    def inherit_routing(self, source, *participants) -> None:
+        """Retain source origin and participant restrictions, never media/control data."""
+        from .routing_facts import CallPermissions
+
+        self.update_metadata(**source.routing_origin.as_metadata(),
+            **CallPermissions.inherit(self, source, *participants).as_metadata())
 
     def state_changed(self) -> None:
         """Notify the existing runtime after an owner mutation, never from a UI."""
@@ -748,7 +822,8 @@ class EndpointCallSession:
             elif self.termination_intent is None:
                 self.termination_intent = intent
                 self.terminal_reason = intent.reason
-            elif self.termination_intent.reason == intent.reason:
+            elif (self.termination_intent.reason == intent.reason
+                    and self.termination_intent.detail == intent.detail):
                 current = self.termination_intent
                 self.termination_intent = TerminationIntent(
                     current.reason,
@@ -757,6 +832,7 @@ class EndpointCallSession:
                     sip_disposition=current.sip_disposition,
                     response_status=current.response_status,
                     response_reason=current.response_reason,
+                    detail=current.detail,
                 )
             self._termination_initiator = asyncio.current_task()
             if self._termination_initiator is not None:
@@ -783,6 +859,7 @@ class SessionHandoff:
         self.index = {}
         self.claims = {}
         self.leg_states = []
+        self.pending_media = {}
         self._state_batch = None
 
     def preserve(self, owner, *names):
@@ -791,14 +868,17 @@ class SessionHandoff:
     def __enter__(self):
         for session in self.sessions:
             session.ensure_live()
-            self.preserve(session, "caller", "callee", "route_kind")
+            self.preserve(session, "caller", "callee", "route_kind",
+                          "_absorbed_into_call_id", "_absorbed_call_ids",
+                          "retired_signaling_ids", "revision")
             self.preserve(session.artifacts, *(item.name for item in fields(CallArtifacts)))
             self.saved.append((session, dict(session.legs), list(session.resources),
                                dict(session.metadata), dict(session.endpoint_claims),
                                set(session.tasks), dict(session.named_tasks),
                                session.answer_committed, session.owner, session._state, session.phase))
             self.leg_states.extend((leg, leg.state, leg.phase, leg.role,
-                                    leg.endpoint_id, leg.sip_call_id)
+                                    leg.endpoint_id, leg.sip_call_id, leg.media_client_id,
+                                    leg.frame_transport, leg.media)
                                    for leg in session.legs.values())
             for key in session.legs:
                 if self.registry is not None:
@@ -807,6 +887,8 @@ class SessionHandoff:
                 self.claims[endpoint_id] = session.call_id
         if self.registry is not None:
             self.claims = self.registry.endpoint_claim_projection(self.claims)
+            self.pending_media = {key: value for key, value in self.registry._pending_media_legs.items()
+                                  if value[0] in self.sessions}
         self._state_batch = self.registry.state_operation() if self.registry is not None else nullcontext()
         self._state_batch.__enter__()
         return self
@@ -817,15 +899,28 @@ class SessionHandoff:
                 self._restore()
             for session in self.sessions:
                 session.state_changed()
+        except BaseException:
+            self._restore()
+            raise
         finally:
-            self._state_batch.__exit__(error_type, error, traceback)
+            try:
+                self._state_batch.__exit__(error_type, error, traceback)
+            except BaseException:
+                # Snapshot preparation is part of the same synchronous
+                # publication, after the context body has returned. It may
+                # still fail without making the new ownership observable.
+                self._restore()
+                raise
         return False
 
     def _restore(self):
         unpublished_claims = []
-        for leg, state, phase, role, endpoint, wire in self.leg_states:
+        for leg, state, phase, role, endpoint, wire, media_client, frames, media in self.leg_states:
             leg.state, leg.phase, leg.role = state, phase, role
             leg.endpoint_id, leg.sip_call_id = endpoint, wire
+            leg.media_client_id = media_client
+            leg.frame_transport = frames
+            leg.media = media
         for owner, name, value in reversed(self.attributes):
             setattr(owner, name, value)
         for session, legs, resources, metadata, claims, tasks, named, answered, owner, state, phase in self.saved:
@@ -854,6 +949,10 @@ class SessionHandoff:
             else:
                 self.registry.leg_index[key] = owner
         if self.registry is not None:
+            for key, value in tuple(self.registry._pending_media_legs.items()):
+                if value[0] in self.sessions:
+                    self.registry._pending_media_legs.pop(key, None)
+            self.registry._pending_media_legs.update(self.pending_media)
             self.registry.restore_endpoint_claim_projection(self.claims)
             for endpoint_id, call_id in unpublished_claims:
                 # The failed publication may have acquired a previously idle
@@ -861,3 +960,14 @@ class SessionHandoff:
                 # owner or another still-live session keeps its projection.
                 self.registry._release_endpoint_projection(endpoint_id, call_id)
         return False
+
+    def restore(self):
+        """Restore a prepared synchronous cutover after its owner validated it.
+
+        The caller must still own the exact connection it committed. This is
+        compensation for a failed preparation/publication, never a generic
+        fallback after an application or conversation has completed.
+        """
+        self._restore()
+        for session in self.sessions:
+            session.state_changed()

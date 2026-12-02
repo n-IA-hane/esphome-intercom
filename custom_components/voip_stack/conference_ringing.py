@@ -18,8 +18,6 @@ from .endpoint_registry import EndpointBusyError
 from .fsm import (
     CallState,
     TerminalReason,
-    sip_public_state,
-    sip_terminal_reason,
 )
 from .groups import GROUP_TYPE_CONFERENCE
 from .outbound_attempts import (
@@ -33,7 +31,8 @@ from .pbx_routing import (
 )
 from .phone_endpoint import EndpointAvailability, EndpointKind
 from .runtime_data import endpoint_directory
-from .core.sip import sip_default_port
+from .outbound_dial import async_dial_outbound_leg
+from .dial_fork import DialCandidate, DialDisposition, DialForkController, DialOutcome, terminal_reason
 
 if TYPE_CHECKING:
     from .peer import Peer
@@ -224,11 +223,9 @@ async def async_ring_conference_members(
                 browser_call_ids, close_pending_browsers, stage=CleanupStage.OBSERVER)
 
         async def watch_member(attempt):
-            cleanup_reason = TerminalReason.TRANSPORT_UNREACHABLE.value
+            cleanup_reason = TerminalReason.PROTOCOL_ERROR.value
             try:
-                terminal = await attempt.client.wait_for_dialog_termination()
-                cleanup_reason = (TerminalReason.REMOTE_HANGUP.value if terminal == "remote_hangup"
-                    else sip_terminal_reason(terminal, sip_public_state(terminal)))
+                cleanup_reason = await attempt.client.wait_for_dialog_termination()
             except asyncio.CancelledError:
                 cleanup_reason = TerminalReason.CANCELLED.value
                 raise
@@ -236,53 +233,43 @@ async def async_ring_conference_members(
                 await EndpointTerminationHandler(hass).terminate_reason(
                     attempt.client.dialog_ids.call_id, cleanup_reason, TerminationInitiator.ROUTING)
 
-        async def _dial(attempt: OutboundLeg) -> None:
+        async def dial_member(attempt: OutboundLeg) -> DialOutcome:
             client = attempt.client
-            uri = attempt.uri
-            owned_by_room = False
-            cleanup_reason = TerminalReason.TRANSPORT_UNREACHABLE.value
-            try:
-                result = await client.invite(
-                    target=uri.user or attempt.member,
-                    target_display_name=attempt.member,
-                    remote_host=uri.host,
-                    remote_sip_port=sip_default_port(uri),
-                    request_uri=str(uri),
-                    timeout=8.0,
-                )
-                if result == "ringing":
-                    result = await client.wait_for_final(
-                        timeout=final_timeout
-                    )
-                if (result != "in_call" or client.dialog is None or not owner_session.live
-                        or manager.rooms.get(room.name) is not room or room._closed):
-                    return
-                owned_by_room = await manager.add_client_leg(
-                    room_name, call_id=client.dialog_ids.call_id, caller=attempt.member,
-                    client=client, port_reservation=attempt.ports, role="auto_invited")
-                if not owned_by_room:
-                    return
-                member_session = registry.get_session(client.dialog_ids.call_id)
-                if member_session is None or not member_session.live:
-                    owned_by_room = False
-                    return
-                member_session.create_task(watch_member(attempt), name="conference_dialog")
-                settled.add(id(attempt))
-            except asyncio.CancelledError:
-                cleanup_reason = TerminalReason.CANCELLED.value
-                raise
-            except Exception as err:
-                _LOGGER.debug(
-                    "SIP conference member invite failed member=%s: %s",
-                    attempt.member,
-                    err,
-                )
-            finally:
-                if not owned_by_room:
-                    await close_attempt(attempt, cleanup_reason)
+            outcome = await async_dial_outbound_leg(attempt, ringing_timeout=final_timeout)
+            if not outcome.answered:
+                return outcome
+            if (not owner_session.live or manager.rooms.get(room.name) is not room or room._closed):
+                return DialOutcome(DialDisposition.CANCELLED, 487, "cancelled")
+            owned_by_room = await manager.add_client_leg(
+                room_name, call_id=client.dialog_ids.call_id, caller=attempt.member,
+                client=client, port_reservation=attempt.ports, role="auto_invited")
+            member_session = registry.get_session(client.dialog_ids.call_id)
+            if not owned_by_room or member_session is None or not member_session.live:
+                return DialOutcome(DialDisposition.UNAVAILABLE, reason="conference_join_failed")
+            member_session.create_task(watch_member(attempt), name="conference_dialog")
+            # This membership now belongs to its own call/room. A later
+            # cancellation of the originating member closes pending offers
+            # only; it must not remove independently accepted participants.
+            settled.add(id(attempt))
+            return outcome
 
+        candidates = []
+        for attempt in attempts:
+            async def dial(owned=attempt):
+                outcome = await dial_member(owned)
+                if not outcome.answered:
+                    await close_attempt(owned, terminal_reason(
+                        outcome.disposition, TerminalReason.TRANSPORT_UNREACHABLE.value))
+                return outcome
 
-        await asyncio.gather(*(_dial(attempt) for attempt in attempts), return_exceptions=True)
+            async def close(_mode, owned=attempt):
+                await close_attempt(owned, TerminalReason.CANCELLED.value)
+
+            candidates.append(DialCandidate(attempt.client.dialog_ids.call_id, dial, close,
+                                            endpoint_id=attempt.endpoint_id))
+        await DialForkController(owner_session, candidates).run_all(
+            lambda _candidate, _outcome: manager.rooms.get(room.name) is room and not room._closed)
+
     except BaseException:
         await close_pending_browsers(TerminalReason.CANCELLED.value)
         raise

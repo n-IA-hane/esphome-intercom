@@ -13,14 +13,14 @@ from homeassistant.core import HomeAssistant, callback
 from .call_projection import (
     observe_phone_leg_projection,
     publish_phone_projection,
+    publish_phone_departure,
     stage_phone_termination_projection,
 )
 from .core.audio_format import HA_SIP_PCM_FORMATS
 from .core.media.negotiator import browser_media_contract
 from .endpoint_lifecycle import call_registry
 from .endpoint_termination import EndpointTerminationHandler
-from .endpoint_session import CleanupStage, TerminationInitiator, TerminationIntent
-from .fsm import TerminalReason
+from .endpoint_session import TerminationInitiator, TerminationIntent
 from .local_softphone_bridge import (
     LocalBridgeEvent,
     LocalBridgeEventType,
@@ -64,6 +64,12 @@ def start_local_softphone_call(
     policy_endpoint_ids: tuple[str, ...] | None = None,
     outbound_trunk_id: str | None = None,
     answered_owner_id: str | None = None,
+    enable_callee_video_send: bool = False,
+    callee_leg=None,
+    ownership_sessions=(),
+    preserve_handoff=None,
+    commit_owner=None,
+    publish=None,
 ) -> LocalCallSnapshot:
     """Create one local call with HA provenance bound before its first event."""
     bridge = local_softphone_bridge(hass)
@@ -71,23 +77,25 @@ def start_local_softphone_call(
         raise RuntimeError("local softphone bridge is unavailable")
     call_id = str(call_id or "").strip() or f"local-{secrets.token_hex(16)}"
     registry = call_registry(hass)
-    registry.upsert(
-        call_id,
-        state="connecting",
-        owner="local_bridge",
-        endpoint_id=caller_endpoint_id,
-        source_endpoint_id=caller_endpoint_id,
-        dest_endpoint_id=callee_endpoint_id,
-        local_bridge=True,
-        **({"policy_endpoint_ids": policy_endpoint_ids} if policy_endpoint_ids is not None else {}),
-        **({"outbound_trunk_id": outbound_trunk_id} if outbound_trunk_id is not None else {}),
-    )
-    if not preserve_controller:
-        registry.bind_controller(
+    previous_session = registry.get_session(call_id)
+
+    def prepare_owner():
+        registry.upsert(
             call_id,
-            context=context,
+            state="connecting",
+            owner="local_bridge",
             endpoint_id=caller_endpoint_id,
+            source_endpoint_id=caller_endpoint_id,
+            dest_endpoint_id=callee_endpoint_id,
+            local_bridge=True,
+            **({"policy_endpoint_ids": policy_endpoint_ids} if policy_endpoint_ids is not None else {}),
+            **({"outbound_trunk_id": outbound_trunk_id} if outbound_trunk_id is not None else {}),
         )
+        if not preserve_controller:
+            registry.bind_controller(call_id, context=context, endpoint_id=caller_endpoint_id)
+        if commit_owner is not None:
+            commit_owner()
+
     try:
         return bridge.start_call(
             caller_endpoint_id,
@@ -97,13 +105,18 @@ def start_local_softphone_call(
             enable_caller_video_send=enable_caller_video_send,
             caller_owner_id=caller_owner_id,
             answered_owner_id=answered_owner_id,
+            enable_callee_video_send=enable_callee_video_send,
+            callee_leg=callee_leg, ownership_sessions=ownership_sessions,
+            preserve_handoff=preserve_handoff, commit_owner=prepare_owner,
+            publish=publish,
         )
     except BaseException:
-        EndpointTerminationHandler(hass).request_reason(
-            call_id,
-            "local_bridge_start_failed",
-            TerminationInitiator.RUNTIME,
-        )
+        if previous_session is None:
+            EndpointTerminationHandler(hass).request_reason(
+                call_id,
+                "local_bridge_start_failed",
+                TerminationInitiator.RUNTIME,
+            )
         raise
 
 
@@ -232,15 +245,6 @@ def _publish_leg(
     if session is None:
         return
     if terminal:
-        registry = call_registry(hass)
-        registry.observe_leg(
-            snapshot.call_id,
-            f"local:{endpoint_id}",
-            role="local_phone",
-            state=state,
-            endpoint_id=endpoint_id,
-            generation=session.generation,
-        )
         stage_phone_termination_projection(
             session,
             endpoint_id,
@@ -249,49 +253,19 @@ def _publish_leg(
             **extra,
         )
         return
+    participant = next((leg for leg in session.legs.values()
+        if leg.endpoint_id == endpoint_id and leg.frame_transport is not None), None)
+    if participant is None:
+        return
     publish_phone_projection(
         hass,
         session,
         endpoint_id,
-        leg_id=f"local:{endpoint_id}",
+        leg_id=participant.leg_id,
         peer_name=peer_name,
         direction="outgoing" if is_caller else "incoming",
         **extra,
     )
-
-
-def _retire_local_participant(registry, session, endpoint_id):
-    """Retire the exact departed participant after a synchronous cutover.
-
-    The session owns the detached leg until its closer finishes. A failed
-    SessionHandoff restores that leg and cancels this newly staged task before
-    it can run, leaving its permanent media and browser adapter untouched.
-    """
-    leg = registry.remove_leg(session.call_id, f"local:{endpoint_id}")
-    if leg is None:
-        return
-    browser = registry.get_leg_media(session.call_id, f"browser:{endpoint_id}")
-    name = f"retired_local_leg:{endpoint_id}:{id(leg)}"
-
-    async def close(reason):
-        try:
-            await leg.close(reason)
-        finally:
-            if browser is not None:
-                await browser.close()
-                if session.live:
-                    session.release_resource(f"media_leg:{browser.identity}", value=browser)
-
-    resource = session.add_resource(name, leg, close, stage=CleanupStage.LEG)
-
-    async def finish():
-        try:
-            await resource.close("forwarded")
-        finally:
-            if session.live:
-                session.release_resource(name, value=leg)
-
-    session.create_task(finish(), name=name)
 
 
 @callback
@@ -302,86 +276,14 @@ def _bridge_event(hass: HomeAssistant, event: LocalBridgeEvent) -> None:
         session = registry.get_session(snapshot.call_id)
         if session is None:
             return
-        observe_phone_leg_projection(
-            hass, registry, session, event.endpoint_id, "idle",
-            leg_id=f"local:{event.endpoint_id}", role="local_phone",
-            peer_name=_name(_endpoint(hass, snapshot.caller_endpoint_id), snapshot.caller_endpoint_id),
-            direction="incoming", reason="forwarded", last_sip_event="ROUTE_FORWARD",
-        )
-        _retire_local_participant(registry, session, event.endpoint_id)
-        if event.endpoint_id not in {snapshot.caller_endpoint_id, snapshot.callee_endpoint_id}:
-            registry.release_endpoint_claim(snapshot.call_id, event.endpoint_id)
+        publish_phone_departure(hass, session, event.endpoint_id,
+            last_sip_event="ROUTE_FORWARD")
     if event.event_type in {LocalBridgeEventType.STARTED, LocalBridgeEventType.REDIRECTED}:
-        registry.upsert(
-            snapshot.call_id,
-            state=snapshot.callee_state.value,
-            owner="local_bridge",
-            caller=_name(
-                _endpoint(hass, snapshot.caller_endpoint_id),
-                snapshot.caller_endpoint_id,
-            ),
-            callee=_name(
-                _endpoint(hass, snapshot.callee_endpoint_id),
-                snapshot.callee_endpoint_id,
-            ),
-            route_kind=LOCAL_ROUTE_KIND,
-            endpoint_id=snapshot.caller_endpoint_id,
-            source_endpoint_id=snapshot.caller_endpoint_id,
-            dest_endpoint_id=snapshot.callee_endpoint_id,
-            target_endpoint_id=snapshot.callee_endpoint_id,
-            media_client_id=snapshot.caller_media_owner_id,
-            source_media_client_id=snapshot.caller_media_owner_id,
-            local_bridge=True,
-        )
-        registry.claim_endpoint(snapshot.call_id, snapshot.caller_endpoint_id, role="source")
-        registry.claim_endpoint(snapshot.call_id, snapshot.callee_endpoint_id, role="destination")
-        registry.add_leg(
-            snapshot.call_id,
-            f"local:{snapshot.caller_endpoint_id}",
-            role="local_phone",
-            state=snapshot.caller_state.value,
-            endpoint_id=snapshot.caller_endpoint_id,
-        )
-        registry.add_leg(
-            snapshot.call_id,
-            f"local:{snapshot.callee_endpoint_id}",
-            role="local_phone",
-            state=snapshot.callee_state.value,
-            endpoint_id=snapshot.callee_endpoint_id,
-        )
-        media = {
-            "local_bridge": True,
-            "endpoint_ids": (
-                snapshot.caller_endpoint_id,
-                snapshot.callee_endpoint_id,
-            ),
-        }
-        if event.event_type is LocalBridgeEventType.REDIRECTED:
-            registry.update_media(snapshot.call_id, **media)
-        else:
-            registry.attach_media(snapshot.call_id, media)
         _publish_leg(hass, snapshot, snapshot.caller_endpoint_id)
         _publish_leg(hass, snapshot, snapshot.callee_endpoint_id)
         return
 
     if event.event_type is LocalBridgeEventType.ANSWERED:
-        registry.transition(
-            snapshot.call_id,
-            state="in_call",
-            owner="local_bridge",
-        )
-        registry.add_leg(
-            snapshot.call_id,
-            f"local:{snapshot.caller_endpoint_id}",
-            role="local_phone",
-            state="in_call",
-        )
-        registry.add_leg(
-            snapshot.call_id,
-            f"local:{snapshot.callee_endpoint_id}",
-            role="local_phone",
-            state="in_call",
-        )
         _publish_leg(hass, snapshot, snapshot.caller_endpoint_id)
         _publish_leg(hass, snapshot, snapshot.callee_endpoint_id)
         return
@@ -404,15 +306,7 @@ def _bridge_event(hass: HomeAssistant, event: LocalBridgeEvent) -> None:
             snapshot.callee_endpoint_id,
             terminal=True,
         )
-        reason = (
-            TerminalReason.DECLINED.value
-            if snapshot.end_reason is LocalCallEndReason.DECLINED
-            else TerminalReason.LOCAL_HANGUP.value
-        )
-        EndpointTerminationHandler(hass).request(
-            snapshot.call_id,
-            TerminationIntent(reason, TerminationInitiator.RUNTIME),
-        )
+
 
 
 @callback
@@ -427,7 +321,7 @@ def async_setup_local_softphone_bridge(
     if existing is not None:
         return existing
     endpoint_registry = endpoint_directory(hass)
-    bridge = LocalSoftphoneBridge(endpoint_registry)
+    bridge = LocalSoftphoneBridge(endpoint_registry, call_registry=call_registry(hass))
     runtime.local_bridge = bridge
     runtime.local_bridge_unsub = bridge.subscribe(
         lambda event: _bridge_event(hass, event)
@@ -511,7 +405,7 @@ class PendingLocalSource:
                     and session.metadata.get("endpoint_id") == retained_endpoint_id
                     and retained_endpoint_id in session.endpoint_claims
                     and isinstance(descriptor, dict) and established_dialog is not None
-                    and established_server.invite_for_call(call_id) is established_dialog)
+                    and established_server.invite_for_call(established_dialog.call_id) is established_dialog)
                 if not valid:
                     raise RuntimeError("The inbound browser source has changed")
                 self.call = BrowserSourceIdentity(session.call_id, retained_endpoint_id,
@@ -746,11 +640,8 @@ class PendingLocalSource:
     def pause(self) -> None:
         if not self.registry.is_generation_current(self.token.call_id, self.token.generation):
             raise RuntimeError("local source ended during forwarding")
-        session = self.registry.get_session(self.token.call_id)
-        if self.outgoing or self.established:
-            self.paused = True
-            return
-        self._publish_retired_phone(session)
+        # Preparing an application is not the cutover. The original receiver
+        # and its canonical participant remain valid until commit().
         self.paused = True
 
     def preserve_answered_local_claims(self) -> None:
@@ -780,9 +671,8 @@ class PendingLocalSource:
         if not retired:
             return
         outgoing = self.snapshot is not None and retired == self.snapshot.caller_endpoint_id
-        observe_phone_leg_projection(
-            self.hass, self.registry, session, retired, "idle",
-            leg_id=f"local:{retired}", role="local_phone",
+        publish_phone_departure(
+            self.hass, session, retired,
             peer_name=self.invite.caller, direction="outgoing" if outgoing else "incoming", reason="forwarded",
             last_sip_event="ROUTE_FORWARD",
         )
@@ -812,11 +702,6 @@ class PendingLocalSource:
         handoff.preserve(self, "paused", "committed", "retired")
         if self._handoff_detach is not None:
             handoff.preserve(self._handoff_detach, "committed")
-            if not self.outgoing:
-                # The logical call map is the only bridge state mutated by
-                # the synchronous stage. Queue/lease finalization comes later.
-                handoff.preserve(self.bridge, "_calls")
-                self.bridge._calls = dict(self.bridge._calls)
 
     def rollback_handoff(self):
         stage = self._handoff_detach
@@ -879,22 +764,25 @@ class PendingLocalSource:
         current = self.bridge.require_call(self.token.call_id)
         if current.callee_state is not LocalCallState.RINGING:
             raise RuntimeError("local source was already answered")
-        from .endpoint_session import SessionHandoff
-
         session = self.validate()
         prepared = self.bridge.prepare_redirect(self.token.call_id, endpoint_id)
+
+        def commit_source():
+            # The winner's existing claim and participant belong to this same
+            # call. The redirect adopts them without publishing a departure.
+            self.registry.take_pending_invite(self.token.call_id)
+
+        def publish_answer(_connection):
+            self.bridge.answer(self.token.call_id, endpoint_id, media_owner_id,
+                enable_video_send=send_video, accept_video=accept_video)
+            session.ensure_live(self.token)
+            if session.owner != "local_bridge" or session.metadata.get("dest_endpoint_id") != endpoint_id:
+                raise RuntimeError("The local browser answer was not published")
+            self.committed = True
+
         try:
-            with SessionHandoff(self.registry, session) as handoff:
-                handoff.preserve(self, "committed")
-                self.registry.release_endpoint_claim(self.token.call_id, endpoint_id)
-                self.registry.take_pending_invite(self.token.call_id)
-                prepared.commit()
-                self.bridge.answer(self.token.call_id, endpoint_id, media_owner_id,
-                    enable_video_send=send_video, accept_video=accept_video)
-                session.ensure_live(self.token)
-                if session.owner != "local_bridge" or session.metadata.get("dest_endpoint_id") != endpoint_id:
-                    raise RuntimeError("The local browser answer was not published")
-                self.committed = True
+            prepared.commit(preserve_handoff=lambda handoff: handoff.preserve(self, "committed"),
+                commit_owner=commit_source, publish=publish_answer)
         except BaseException:
             prepared.rollback()
             raise
@@ -902,11 +790,12 @@ class PendingLocalSource:
 
     def redirect_browser(self, endpoint_id: str, *, request_video: bool | None = None,
                          answered_owner_id: str | None = None, send_video: bool = False,
-                         accept_video: bool = True) -> None:
+                         accept_video: bool = True, callee_leg=None,
+                         ownership_sessions=(), commit_owner=None,
+                         publish=None) -> None:
         """Continue the actual browser caller through the existing local bridge."""
         if not self.committed and not self.outgoing:
             raise RuntimeError("The preceding local connection has not committed")
-        from .endpoint_session import SessionHandoff
         from .media_reservation import release_media_reservation
         media = require_runtime_data(self.hass).media
         owner_key = f"{self.call.caller_endpoint_id}|{self.token.call_id}"
@@ -914,40 +803,52 @@ class PendingLocalSource:
         session = self.registry.get_session(self.token.call_id, generation=self.token.generation)
         if session is None or not session.live:
             raise RuntimeError("The retained browser source has ended")
-        if not self.committed and not self.retired:
+        if not self.committed and not self.retired and commit_owner is None:
             self.prepare_handoff(video_prepared=True)
             if self._handoff_detach is None:
                 raise RuntimeError("The preceding SIP destination has no retirement owner")
         # A local connection is a synchronous consumer change. Keep the old
         # application descriptors and leases alive until both endpoint claims
         # and the already accepted local answer have been published.
+        previous_media = previous_answer = None
+
+        def commit_source():
+            nonlocal previous_media, previous_answer
+            if commit_owner is not None:
+                commit_owner()
+            if not self.retired and self._handoff_detach is not None:
+                self._handoff_detach.commit()
+                self.retired = True
+            self.registry.take_pending_invite(self.token.call_id)
+            previous_media = self.registry.take_media(self.token.call_id)
+            previous_answer = self.registry.take_media(self.token.call_id, provisional=True)
+            self.registry.release_endpoint_claim(self.token.call_id, endpoint_id,
+                retain_browser_participant=True)
+            self.registry.release_endpoint_claim(self.token.call_id, self.call.caller_endpoint_id,
+                retain_browser_participant=True)
+
+        def publish_connection(connection):
+            session.ensure_live(self.token)
+            if session.owner != "local_bridge" or session.metadata.get("dest_endpoint_id") != endpoint_id:
+                raise RuntimeError("The local browser connection was not published")
+            self.committed = True
+            self.registry.release_resource(self.token.call_id, f"browser_source:{self.token.call_id}", value=self)
+            if publish is not None:
+                publish(connection)
+
         try:
-            with SessionHandoff(self.registry, session) as handoff:
-                self.preserve_handoff(handoff)
-                handoff.preserve(self.bridge, "_calls")
-                self.bridge._calls = dict(self.bridge._calls)
-                if not self.retired and self._handoff_detach is not None:
-                    self._handoff_detach.commit()
-                    self.retired = True
-                self.registry.take_pending_invite(self.token.call_id)
-                previous_media = self.registry.take_media(self.token.call_id)
-                previous_answer = self.registry.take_media(self.token.call_id, provisional=True)
-                self.registry.release_endpoint_claim(self.token.call_id, endpoint_id)
-                self.registry.release_endpoint_claim(self.token.call_id, self.call.caller_endpoint_id)
-                self.bridge.start_call(
-                    self.call.caller_endpoint_id, endpoint_id, call_id=self.token.call_id,
-                    caller_owner_id=self.call.caller_media_owner_id,
-                    answered_owner_id=answered_owner_id,
-                    request_video=bool(accept_video and (self.caller_video_receive
-                        if request_video is None else request_video)),
-                    enable_caller_video_send=bool(accept_video and self.caller_video_send),
-                    enable_callee_video_send=bool(accept_video and send_video),
-                )
-                session.ensure_live(self.token)
-                if session.owner != "local_bridge" or session.metadata.get("dest_endpoint_id") != endpoint_id:
-                    raise RuntimeError("The local browser connection was not published")
-                self.committed = True
-                self.registry.release_resource(self.token.call_id, f"browser_source:{self.token.call_id}", value=self)
+            self.bridge.start_call(
+                self.call.caller_endpoint_id, endpoint_id, call_id=self.token.call_id,
+                caller_owner_id=self.call.caller_media_owner_id,
+                answered_owner_id=answered_owner_id,
+                request_video=bool(accept_video and (self.caller_video_receive
+                    if request_video is None else request_video)),
+                enable_caller_video_send=bool(accept_video and self.caller_video_send),
+                enable_callee_video_send=bool(accept_video and send_video),
+                callee_leg=callee_leg, ownership_sessions=ownership_sessions,
+                preserve_handoff=self.preserve_handoff,
+                commit_owner=commit_source, publish=publish_connection,
+            )
         except BaseException:
             self.rollback_handoff()
             raise
@@ -1000,7 +901,12 @@ class PendingLocalSource:
         )
         # Publish retirement after detaching the bridge and its endpoint claims.
         self._publish_retired_phone(session)
-        _retire_local_participant(self.registry, session, self.call.callee_endpoint_id)
+        departed = next((leg for leg in session.legs.values()
+            if leg.endpoint_id == self.call.callee_endpoint_id
+            and leg.frame_transport is not None), None)
+        if departed is not None:
+            self.registry.retire_browser_participant(session.call_id, departed,
+                generation=session.generation)
 
     def resume(self, *, redial: bool = False, destination: str = "", trunk_id: str = "") -> None:
         if self.outgoing:
@@ -1106,9 +1012,14 @@ class PendingLocalSource:
         } if "video_direction" in media else {}
         session.update_metadata(target_endpoint_id=peer_id, target_device_id=_device_id(peer),
                                 source_device_id=_device_id(source), dest_device_id=_device_id(peer))
+        participant = next((leg for leg in session.legs.values()
+            if leg.endpoint_id == self.call.caller_endpoint_id
+            and leg.kind.value == "browser" and leg.dialog is None and not leg.closed), None)
+        if participant is None:
+            raise RuntimeError("The connected browser has no canonical participant")
         observe_phone_leg_projection(
             self.hass, self.registry, session, self.call.caller_endpoint_id, "in_call",
-            leg_id=f"browser-origin:{self.call.caller_endpoint_id}",
+            leg_id=participant.leg_id,
             peer_name=destination, direction="outgoing", media_transport="rtp",
             target_device_id=_device_id(peer),
             selected_tx_format=self.invite.recv_format.audio_format.wire_token(),

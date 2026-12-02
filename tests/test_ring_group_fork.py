@@ -153,7 +153,7 @@ class RingGroupForkTest(unittest.IsolatedAsyncioTestCase):
         future = asyncio.get_running_loop().create_future()
 
         class Client:
-            dialog = object()
+            dialog = None
             dialog_ids = SimpleNamespace(call_id="branch-1")
             last_sip_status_code = 200
 
@@ -161,8 +161,9 @@ class RingGroupForkTest(unittest.IsolatedAsyncioTestCase):
                 self.invite_kwargs = kwargs
                 return "ringing"
 
-            async def wait_for_final(self, *, timeout):
+            async def wait_for_final(self, timeout=None):
                 self.final_timeout = timeout
+                self.dialog = object()
                 return "in_call"
 
         client = Client()
@@ -213,7 +214,7 @@ class RingGroupForkTest(unittest.IsolatedAsyncioTestCase):
             async def invite(self, **_kwargs):
                 return "ringing"
 
-            async def wait_for_final(self, *, timeout):
+            async def wait_for_final(self, timeout=None):
                 self.final_timeout = timeout
                 return "busy"
 

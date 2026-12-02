@@ -454,6 +454,53 @@ TTS providers and HA entities with your own. No blueprint import is required.
 
 ## Override the initial destination
 
+### Overlapping routing rules
+
+Every matching native `voip_stack.route_requested` automation runs its normal
+Home Assistant conditions and actions. Its `select_inbound_destination`,
+`forward` or `route` action submits a choice to that call's existing initial
+decision window. A rule whose condition is false, or an automation that only
+records a notification, does not take ownership of routing.
+
+When multiple rules submit choices, the PBX compares their trigger filters in
+this order:
+
+1. Destination specificity: exact account, device, entity, number or alias;
+   then prefix (longer first); then numeric range (narrower first); then
+   regular expression; then no destination filter. A one-number range is
+   exact.
+2. Caller specificity, using the same exact, prefix, range and pattern order.
+3. Additional matching scope filters, such as origin and incoming line.
+4. The trigger's optional `priority`, with higher numbers first. The default
+   is `0`; the supported range is `-1000` to `1000`.
+
+An arbitrary regular expression is not ranked by its text length. If two
+overlapping patterns have the same other filters, give them different
+priorities or use one automation with **Choose**. Equal-ranked proposals for
+the same destination and options are accepted once. Conflicting choices at
+the same rank reject the call with `ambiguous_destination` (SIP `485`) before
+any proposed destination rings. This includes choosing different outgoing
+lines for the same destination.
+
+A lower-ranked proposal waits while a higher-ranked rule is still evaluating
+its conditions. If that rule finishes without proposing a route, the lower
+choice can proceed immediately. The existing **1.5-second decision window**
+remains the limit: at its deadline the best proposal already received wins;
+with no proposal, the normal configured fallback continues. Notification
+actions may finish afterward, but a late routing choice from that execution
+cannot replace the selected route. Keep long waits and media actions outside
+the initial routing decision.
+
+For example, an exact `destination_extension: "123"` rule is considered before
+a generic `destination_number: "[0-9]+"` pattern, independently of automation
+attachment order or action scheduling. Native routing automations are explicit
+overrides of the default directory route; without a submitted override, the
+normal exact-extension and configured-route precedence still applies.
+
+This proposal ordering is specific to native `route_requested` triggers.
+The legacy event/service API remains an explicit direct decision. Other call
+controls, such as hanging up an active call, retain their normal semantics.
+
 ### Route a door phone to P4 when home, otherwise use the default phone
 
 Suppose `Front Door` normally calls `Home phone`. When Alex is home the call must

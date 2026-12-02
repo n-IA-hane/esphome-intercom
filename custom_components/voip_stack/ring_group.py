@@ -182,7 +182,10 @@ def publish_ring_group_origin_state(
     session = registry.get_session(call_id)
     if session is None:
         return
-    leg_id = f"browser-origin:{endpoint_id}"
+    participant = session.browser_participant(endpoint_id)
+    if participant is None:
+        return
+    leg_id = participant.leg_id
     if state in {
         CallState.IDLE.value,
         CallState.BUSY.value,

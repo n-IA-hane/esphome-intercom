@@ -280,12 +280,15 @@ async def test_attended_transfer_reuses_destination_and_delivers_duplex_audio(re
             for peer in registered_phones:
                 peer.read()
             sessions = tuple(lab.calls.sessions.values())
-            if (len(sessions) == 1 and sessions[0].call_id not in {original, consultation.call_id}
+            if (len(sessions) == 1 and sessions[0].call_id == original
                     and not lab.runtime.endpoints.get("transfer_b").active_call_id):
                 break
             assert "transfer failed" not in operator.output.lower(), operator.output
             await asyncio.sleep(0.01)
     replacement = sessions[0]
+    assert replacement.absorbed_call_ids == (consultation.call_id,)
+    assert consultation.absorbed_into_call_id == original
+    assert lab.calls.control_session(consultation.call_id) is None
     previous_relay = relay
     relay = lab.calls.resource_for(replacement.call_id, "relay")
     assert relay is not previous_relay
@@ -378,7 +381,9 @@ async def test_replacement_authorization_races_and_rollback_preserve_existing_ca
         assert prepared.status == 200
         duplicate = await prepare_replacement(lab.hass, replace(invite, call_id="second-attempt"), "127.0.0.1")
         assert duplicate.status == 491
-        assert len(lab.calls.sessions) == 3
+        assert set(lab.calls.sessions) == {original, consultation.call_id}
+        assert invite.call_id in lab.calls.get_session(original).legs
+        assert lab.calls.resolve_session_id(invite.call_id) == invite.call_id
         await prepared.rollback()
         assert len(lab.calls.sessions) == 2
         assert relay.left is previous_peer
@@ -665,7 +670,7 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
         return result
 
     async def discard(connection):
-        if connection.session_call_id == invite.call_id:
+        if connection.session_call_id == original and connection.media.owner_leg_id == invite.call_id:
             if failure == "cancel_cleanup":
                 rollback_calls.append(True)
                 started.set()
@@ -678,7 +683,7 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
     if failure == "busy":
         real_claim = lab.calls.claim_endpoint
         def claim(call_id, endpoint_id, **kwargs):
-            if call_id == invite.call_id:
+            if call_id == original and endpoint_id == grant.endpoint_id:
                 raise EndpointBusyError(lab.runtime.endpoints.get(endpoint_id), call_id)
             return real_claim(call_id, endpoint_id, **kwargs)
         monkeypatch.setattr(lab.calls, "claim_endpoint", claim)
@@ -689,7 +694,7 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
         real_register = lab.calls.register_bridge
         def broken_register(**kwargs):
             result = real_register(**kwargs)
-            if kwargs["source_call_id"] == invite.call_id:
+            if kwargs["source_call_id"] == original and kwargs.get("source_leg_id") == invite.call_id:
                 raise RuntimeError("injected handoff failure")
             return result
         monkeypatch.setattr(lab.calls, "register_bridge", broken_register)
@@ -697,7 +702,7 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
         real_transfer = lab.calls.transfer_endpoint_claim
         def broken_claim(source, target, endpoint):
             real_transfer(source, target, endpoint)
-            if target == invite.call_id:
+            if target == original:
                 raise RuntimeError("injected handoff failure")
         monkeypatch.setattr(lab.calls, "transfer_endpoint_claim", broken_claim)
     elif failure == "handoff_bind":
@@ -710,7 +715,7 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
         def broken_activate(connection):
             real_activate(connection)
             context = connection._signaling_context
-            if context is not None and context[1] == invite.call_id:
+            if context is not None and context[1:3] == (original, invite.call_id):
                 # Signaling now travels on the audio consumer token. Inject
                 # the failure only after both real tokens became current,
                 # at the replacement for the retired binder.attach boundary.
@@ -775,8 +780,13 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
                 await prepare_replacement(lab.hass, invite, "127.0.0.1")
         else:
             result = await prepare_replacement(lab.hass, invite, "127.0.0.1")
-            if failure in {"busy", "non2xx"}:
-                assert result.status == (486 if failure == "busy" else 488)
+            if failure == "non2xx":
+                assert result.status == 488
+            elif failure == "busy":
+                assert result.status == 200
+                with pytest.raises(EndpointBusyError):
+                    await result.commit()
+                await result.rollback()
             elif failure.startswith("handoff_"):
                 with pytest.raises(RuntimeError, match="injected handoff"):
                     await result.commit()
@@ -812,16 +822,18 @@ async def test_replacement_failure_releases_only_candidate(registered_phones, tr
                     with pytest.raises(RuntimeError, match="ownership changed"):
                         await result.commit()
                 if failure == "generation_reuse":
-                    from custom_components.voip_stack.endpoint_session import TerminationIntent, SipTerminationDisposition
-                    candidate = lab.calls.get_session(invite.call_id)
-                    await lab.calls.terminate_call_wait(invite.call_id, intent=TerminationIntent(
-                        "test_reuse", sip_disposition=SipTerminationDisposition.NONE))
-                    successor = lab.calls.upsert(invite.call_id, state="connecting", owner="bridge")
-                    assert successor.generation != candidate.generation
+                    original_session = lab.calls.get_session(original)
+                    candidate = lab.calls.remove_leg(original, invite.call_id)
+                    assert candidate is not None
+                    await candidate.close("test_reuse")
+                    lab.calls.observe_leg(original, invite.call_id, role="replacement", state="connecting",
+                                          generation=original_session.generation)
+                    successor = original_session.legs[invite.call_id]
+                    assert successor is not candidate
                     await result.rollback()
-                    assert lab.calls.get_session(invite.call_id) is successor and successor.live
-                    await lab.calls.terminate_call_wait(invite.call_id, intent=TerminationIntent(
-                        "test_done", sip_disposition=SipTerminationDisposition.NONE))
+                    assert original_session.legs[invite.call_id] is successor and not successor.closed
+                    assert original_session.live
+                    await lab.calls.close_leg(original, invite.call_id, reason="test_done")
                 await result.rollback()
                 await result.rollback()
         assert lab.calls.get_session(invite.call_id) is None
@@ -893,12 +905,15 @@ async def test_replaces_accepts_the_media_commit_identity(registered_phones, tru
         assert result.status == 200
         await result.commit()
         assert client.dialog is candidate
-        replacement = lab.calls.get_session(invite.call_id)
+        replacement = lab.calls.get_session(original)
         assert replacement.live and replacement.answer_committed
+        assert lab.calls.get_session(invite.call_id) is None
+        assert lab.calls.resolve_session_id(invite.call_id) == original
+        assert consultation.absorbed_into_call_id == original
         assert lab.calls.sip_client_for(destination_id) is client
         await result.rollback()
-        assert lab.calls.get_session(invite.call_id) is replacement
-        await lab.calls.terminate_call_wait(invite.call_id, reason="test_complete")
+        assert lab.calls.get_session(original) is replacement
+        await lab.calls.terminate_call_wait(original, reason="test_complete")
     finally:
         if result is not None:
             await result.rollback()
@@ -1119,12 +1134,14 @@ async def test_replaces_changes_video_contract_on_real_peer_dialogs(registered_p
             for peer in registered_phones:
                 peer.read()
             sessions = tuple(lab.calls.sessions.values())
-            if len(sessions) == 1 and sessions[0].call_id not in {original, consultation.call_id}:
+            if len(sessions) == 1 and sessions[0].call_id == original:
                 break
             assert "transfer failed" not in registered_phones[1].output.lower(), registered_phones[1].output
             await asyncio.sleep(.01)
     replacement = sessions[0]
     assert replacement.live and replacement.answer_committed
+    assert replacement.absorbed_call_ids == (consultation.call_id,)
+    assert consultation.absorbed_into_call_id == original
     previous_relay = relay
     relay = lab.calls.resource_for(replacement.call_id, "relay")
     assert relay is not previous_relay
@@ -1200,7 +1217,7 @@ async def test_video_replacement_handoff_failure_compensates_remote_media(regist
 
     def failed_handoff(**kwargs):
         register(**kwargs)
-        if kwargs["source_call_id"] == invite.call_id:
+        if kwargs["source_call_id"] == original_id and kwargs.get("source_leg_id") == invite.call_id:
             raise RuntimeError("injected handoff failure after dialog registration")
 
     try:
@@ -1476,7 +1493,7 @@ async def test_blind_transfer_service_retains_opposite_phone(
                 peer.read()
             sessions = tuple(lab.calls.sessions.values())
             if (len(sessions) == 1 and set(sessions[0].endpoint_claims) == {retained_id, "transfer_c"}
-                    and ((sessions[0].call_id != original_id) if transferor_index == 0 else sessions[0] is original)):
+                    and sessions[0] is original):
                 candidate = sessions[0]
                 graph = lab.calls.resource_for(candidate.call_id, "relay")
                 target_owner = lab.calls.get_leg_media(candidate.call_id, lab.calls.bridge_link_for(candidate.call_id))

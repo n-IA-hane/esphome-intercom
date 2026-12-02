@@ -138,7 +138,7 @@ def media_websocket_owner_status(
 
 
 def _set_call_media_client_id(registry: Any, call_id: str, client_id: str, endpoint_id: str = "") -> None:
-    """Atomically rebind a disconnected call to a new browser document."""
+    """Pin an unclaimed call participation to its authorized document."""
     from .browser_media_descriptor import browser_media_descriptor
 
     session_id = registry.resolve_session_id(str(call_id or "").strip())
@@ -172,14 +172,13 @@ async def async_claim_call_media_owner(
     pin_client_identity: bool = True,
     local_bridge: Any | None = None,
 ) -> tuple[dict[str, object], asyncio.Lock, str]:
-    """Claim one media channel and safely recover a disconnected browser.
+    """Claim one media channel or reconnect the authorized document.
 
     Every audio/video claim for the same endpoint/call is serialized by a
-    keyed identity lock. A different browser document may replace the pinned client ID only
-    after *all* media sockets for that endpoint/call have disappeared. User
-    authorization is deliberately performed by the HTTP view before calling
-    this helper, so a takeover remains restricted to the call's sticky HA
-    controller.
+    keyed identity lock. Closing every socket does not release the pinned
+    document identity. A genuine reload retains that identity; another page
+    remains an observer, even for the same authenticated HA user. The HTTP
+    view separately validates the participation's sticky controller.
     """
     if channel not in {"audio", "video"}:
         raise ValueError(f"unsupported media channel {channel!r}")
@@ -223,19 +222,7 @@ async def async_claim_call_media_owner(
             else:
                 raise WebSocketOwnerBusyError(call_id)
             if local_owner_id and local_owner_id != owner.client_id:
-                if live_owners:
-                    raise WebSocketOwnerBusyError(call_id)
-                try:
-                    local_bridge.rebind_media_owner(
-                        call_id,
-                        endpoint_id,
-                        owner.client_id,
-                    )
-                except RuntimeError as err:
-                    # The dialog may end between get_call() and the atomic
-                    # rebind. Surface the race as a normal ownership conflict,
-                    # never as an HTTP 500 from the media view.
-                    raise WebSocketOwnerBusyError(call_id) from err
+                raise WebSocketOwnerBusyError(call_id)
         await async_claim_media_owner(
             owners,
             owner_lock,

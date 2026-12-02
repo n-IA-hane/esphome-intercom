@@ -37,6 +37,152 @@ class TerminalReason(StrEnum):
     AUTH_REQUIRED_UNSUPPORTED = "auth_required_unsupported"
     PROXY_AUTH_REQUIRED_UNSUPPORTED = "proxy_auth_required_unsupported"
     PROTOCOL_ERROR = "protocol_error"
+    DND = "dnd"
+    COMPLETED = "completed"
+    RUNTIME_SHUTDOWN = "runtime_shutdown"
+    PHONE_REMOVED = "phone_removed"
+    UNAVAILABLE = "unavailable"
+    NOT_FOUND = "not_found"
+    FORBIDDEN = "forbidden"
+    AMBIGUOUS_DESTINATION = "ambiguous_destination"
+    REMOTE_FAILURE = "remote_failure"
+    ROUTE_FAILED = "route_failed"
+    TRANSFER_FAILED = "transfer_failed"
+    APPLICATION_FAILED = "application_failed"
+    INVALID_INPUT = "invalid_input"
+    MEDIA_ERROR = "media_error"
+
+
+# Explicit observed outcomes, not heuristics over arbitrary diagnostic text.
+# Feature detail stays diagnostic; the public cause names why the conversation
+# ended. Queue admission retains its own, separate QueueExit result.
+_TERMINAL_ALIASES = {
+    "not_in_call": TerminalReason.LOCAL_HANGUP,
+    "idle": TerminalReason.COMPLETED,
+    "removed": TerminalReason.CANCELLED,
+    "assist_hangup": TerminalReason.LOCAL_HANGUP,
+    "voicemail_complete": TerminalReason.COMPLETED,
+    "voicemail_menu_complete": TerminalReason.COMPLETED,
+    "paging_complete": TerminalReason.COMPLETED,
+    "queue_agent_complete": TerminalReason.COMPLETED,
+    "paging_ended": TerminalReason.UNAVAILABLE,
+    "paging_output_ended": TerminalReason.COMPLETED,
+    "voicemail_cancelled": TerminalReason.CANCELLED,
+    "forward_cancelled": TerminalReason.CANCELLED,
+    "parking_stopped": TerminalReason.RUNTIME_SHUTDOWN,
+    "shutdown": TerminalReason.RUNTIME_SHUTDOWN,
+    "media_owner_changed": TerminalReason.CANCELLED,
+    "redirected": TerminalReason.FORWARDED,
+    "route_replaced": TerminalReason.FORWARDED,
+    "parking_timeout": TerminalReason.TIMEOUT,
+    "parking_return_timeout": TerminalReason.TIMEOUT,
+    "queue_timeout": TerminalReason.TIMEOUT,
+    "prack_timeout": TerminalReason.TIMEOUT,
+    "voicemail_menu_timeout": TerminalReason.TIMEOUT,
+    "target_disabled": TerminalReason.UNAVAILABLE,
+    "target_unreachable": TerminalReason.UNAVAILABLE,
+    "trunk_unavailable": TerminalReason.UNAVAILABLE,
+    "voicemail_unavailable": TerminalReason.UNAVAILABLE,
+    "voicemail_voice_unavailable": TerminalReason.UNAVAILABLE,
+    "parking_unavailable": TerminalReason.UNAVAILABLE,
+    "paging_recipient_unavailable": TerminalReason.UNAVAILABLE,
+    "paging_no_ready_output": TerminalReason.UNAVAILABLE,
+    "browser_offline": TerminalReason.UNAVAILABLE,
+    "queue_no_agents": TerminalReason.UNAVAILABLE,
+    "queue_disabled": TerminalReason.UNAVAILABLE,
+    "queue_removed": TerminalReason.UNAVAILABLE,
+    "queue_full": TerminalReason.UNAVAILABLE,
+    "capacity_exhausted": TerminalReason.UNAVAILABLE,
+    "route_not_found": TerminalReason.NOT_FOUND,
+    "ambiguous_extension": TerminalReason.AMBIGUOUS_DESTINATION,
+    "external_calls_disabled": TerminalReason.FORBIDDEN,
+    "collected_external_destination_denied": TerminalReason.FORBIDDEN,
+    "unauthorized_caller": TerminalReason.FORBIDDEN,
+    "unknown_mailbox_caller": TerminalReason.FORBIDDEN,
+    "invalid_dtmf": TerminalReason.INVALID_INPUT,
+    "fallback_failed": TerminalReason.ROUTE_FAILED,
+    "forward_loop": TerminalReason.ROUTE_FAILED,
+    "parking_failed": TerminalReason.ROUTE_FAILED,
+    "parking_return_failed": TerminalReason.ROUTE_FAILED,
+    "replacement_failed": TerminalReason.TRANSFER_FAILED,
+    "transfer_rolled_back": TerminalReason.TRANSFER_FAILED,
+    "resource_transfer_failed": TerminalReason.TRANSFER_FAILED,
+    "application_takeover_failed": TerminalReason.APPLICATION_FAILED,
+    "automation_action_failed": TerminalReason.APPLICATION_FAILED,
+    "automation_originate_failed": TerminalReason.APPLICATION_FAILED,
+    "voicemail_menu_failed": TerminalReason.APPLICATION_FAILED,
+    "conference_join_failed": TerminalReason.APPLICATION_FAILED,
+    "queue_failed": TerminalReason.APPLICATION_FAILED,
+    "media_contract_mismatch": TerminalReason.MEDIA_INCOMPATIBLE,
+    "media_contract_restore_failed": TerminalReason.MEDIA_ERROR,
+    "media_handoff_failed": TerminalReason.MEDIA_ERROR,
+    "media_update_failed": TerminalReason.MEDIA_ERROR,
+    "source_connection_failed": TerminalReason.MEDIA_ERROR,
+    "video_converter_restore_failed": TerminalReason.MEDIA_ERROR,
+    "video_handoff_restore_failed": TerminalReason.MEDIA_ERROR,
+    "video_intent_restore_failed": TerminalReason.MEDIA_ERROR,
+    "resume_failed": TerminalReason.MEDIA_ERROR,
+    "final_response_failed": TerminalReason.PROTOCOL_ERROR,
+    "error": TerminalReason.PROTOCOL_ERROR,
+}
+
+_SIP_TERMINAL_REASONS = {
+    401: TerminalReason.AUTH_REQUIRED_UNSUPPORTED,
+    407: TerminalReason.PROXY_AUTH_REQUIRED_UNSUPPORTED,
+    403: TerminalReason.FORBIDDEN,
+    404: TerminalReason.NOT_FOUND,
+    410: TerminalReason.NOT_FOUND,
+    408: TerminalReason.TIMEOUT,
+    480: TerminalReason.UNAVAILABLE,
+    485: TerminalReason.AMBIGUOUS_DESTINATION,
+    486: TerminalReason.BUSY,
+    487: TerminalReason.CANCELLED,
+    488: TerminalReason.MEDIA_INCOMPATIBLE,
+    503: TerminalReason.UNAVAILABLE,
+    504: TerminalReason.TIMEOUT,
+    600: TerminalReason.BUSY,
+    603: TerminalReason.DECLINED,
+    604: TerminalReason.NOT_FOUND,
+    606: TerminalReason.MEDIA_INCOMPATIBLE,
+}
+
+
+def terminal_response_status(result: str) -> int:
+    """Extract a real final SIP status without guessing from diagnostic text."""
+    value = str(result or "").strip().lower()
+    code = value.removeprefix("sip_") if value.startswith("sip_") else ""
+    if len(code) == 3 and code.isascii() and code.isdecimal() and 300 <= int(code) <= 699:
+        return int(code)
+    return 0
+
+
+def canonical_terminal_reason(result: str, *, sip_status: int = 0) -> str:
+    """Return a public cause independently of the less detailed UI state."""
+    value = str(result or "").strip().lower()
+    try:
+        return TerminalReason(value).value
+    except ValueError:
+        pass
+    if reason := _TERMINAL_ALIASES.get(value):
+        return reason.value
+    status = terminal_response_status(value) or sip_status
+    if 300 <= status <= 699:
+        return _SIP_TERMINAL_REASONS.get(status, TerminalReason.REMOTE_FAILURE).value
+    return TerminalReason.PROTOCOL_ERROR.value
+
+
+def terminal_reason_fields(result: str, *, detail: str = "", sip_status: int = 0) -> dict:
+    """Project a cause and diagnostic while retaining an available wire status."""
+    raw = str(result or "").strip()
+    try:
+        status = int(sip_status or 0) or terminal_response_status(raw)
+    except (TypeError, ValueError):
+        status = terminal_response_status(raw)
+    reason = canonical_terminal_reason(raw, sip_status=status)
+    diagnostic = str(detail or (raw if raw != reason else "")).strip()
+    return {"reason": reason, "terminal_reason": reason,
+            "terminal_detail": diagnostic,
+            **({"sip_status_code": status} if status else {})}
 
 
 @dataclass(slots=True)
@@ -54,6 +200,7 @@ class SipPhoneState:
     sip_transport: str = "udp"
     sip_status_code: int = 0
     terminal_reason: str = ""
+    terminal_detail: str = ""
     selected_tx_format: str = ""
     selected_rx_format: str = ""
     rtp_tx_packets: int = 0
@@ -111,40 +258,23 @@ def sip_public_state(state: str) -> str:
         "no_answer": CallState.IDLE.value,
         "error": CallState.TRANSPORT_UNREACHABLE.value,
         "protocol_error": CallState.TRANSPORT_UNREACHABLE.value,
+        "completed": CallState.IDLE.value,
+        "runtime_shutdown": CallState.IDLE.value,
+        "phone_removed": CallState.IDLE.value,
     }
     if value in mapping:
         return mapping[value]
-    if value.startswith("sip_"):
-        return CallState.TRANSPORT_UNREACHABLE.value
+    if alias := _TERMINAL_ALIASES.get(value):
+        return sip_public_state(alias.value)
+    if terminal_response_status(value):
+        return sip_public_state(canonical_terminal_reason(value))
     return CallState.TRANSPORT_UNREACHABLE.value if value else CallState.IDLE.value
 
 
 def sip_terminal_reason(result: str, public_state: str | None = None) -> str:
-    """Normalize internal SIP outcomes to a terminal reason."""
-    value = (result or "").strip().lower()
-    reason_mapping = {
-        "local_hangup": TerminalReason.LOCAL_HANGUP.value,
-        "remote_hangup": TerminalReason.REMOTE_HANGUP.value,
-        "forwarded": TerminalReason.FORWARDED.value,
-        "not_in_call": TerminalReason.LOCAL_HANGUP.value,
-        "sip_486": TerminalReason.BUSY.value,
-        "sip_603": TerminalReason.DECLINED.value,
-        "sip_487": TerminalReason.CANCELLED.value,
-        "sip_488": TerminalReason.MEDIA_INCOMPATIBLE.value,
-        "sip_401": TerminalReason.AUTH_REQUIRED_UNSUPPORTED.value,
-        "sip_407": TerminalReason.PROXY_AUTH_REQUIRED_UNSUPPORTED.value,
-        "dnd": "dnd",
-        "no_answer": TerminalReason.NO_ANSWER.value,
-    }
-    if value in reason_mapping:
-        return reason_mapping[value]
-    if value == "timeout":
-        return TerminalReason.TIMEOUT.value
-    if value in {"error", "protocol_error"}:
-        return TerminalReason.PROTOCOL_ERROR.value
-    if value.startswith("sip_"):
-        return value
-    return public_state or sip_public_state(result)
+    """Keep the old adapter signature; UI state is not evidence of a cause."""
+    del public_state
+    return canonical_terminal_reason(result)
 
 
 def sip_failure_response(result: str) -> tuple[int, str, str, str]:
@@ -171,7 +301,10 @@ def sip_failure_response(result: str) -> tuple[int, str, str, str]:
 
 def sip_terminal_status(reason: str) -> tuple[str, int, str]:
     """Classify an internal terminal reason as HA event class/SIP code/reason."""
-    value = (reason or "").strip()
+    status = terminal_response_status(reason)
+    value = canonical_terminal_reason(reason)
+    if status:
+        return ("error", status, value)
     if value in (TerminalReason.BUSY.value, TerminalReason.DECLINED.value, TerminalReason.CANCELLED.value):
         return ("decline", 0, value)
     if value == TerminalReason.MEDIA_INCOMPATIBLE.value:
@@ -184,9 +317,4 @@ def sip_terminal_status(reason: str) -> tuple[str, int, str]:
         return ("error", 0, value)
     if value == TerminalReason.TIMEOUT.value:
         return ("error", 408, value)
-    if value.startswith("sip_"):
-        try:
-            return ("error", int(value.split("_", 1)[1]), value)
-        except ValueError:
-            return ("error", 0, value)
     return ("error", 0, value or TerminalReason.PROTOCOL_ERROR.value)

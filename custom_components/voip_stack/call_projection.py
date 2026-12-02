@@ -105,12 +105,7 @@ class CallStatePublisher:
             if endpoint_id not in session.endpoint_claims:
                 store = runtime.softphones.get(endpoint_id, {})
                 if store.get("call_id") == session.call_id:
-                    from .browser_phone_runtime import _set_ha_softphone_call_state
-                    _set_ha_softphone_call_state(
-                        self.hass, "cancelled", endpoint_id=endpoint_id,
-                        call_id=session.call_id, caller=session.caller, callee=session.callee,
-                        reason="forwarded", event_type="state_changed",
-                    )
+                    publish_phone_departure(self.hass, session, endpoint_id)
                 continue
             if leg is not None and leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}:
                 continue
@@ -309,6 +304,15 @@ def publish_call_projection(
         for key, value in event.details.items()
         if key not in _RESERVED_FIELDS
     }
+    if event.intent is not None:
+        # A feature's staged display detail cannot replace the terminal fact
+        # already committed by the session owner.
+        details.update(reason=event.intent.reason, terminal_reason=event.intent.reason,
+                       terminal_detail=event.intent.detail)
+        if event.intent.response_status:
+            details["sip_status_code"] = event.intent.response_status
+        if event.intent.response_reason:
+            details["last_sip_reason"] = event.intent.response_reason
     publisher = runtime.component("state_publisher")
     if publisher is not None:
         publisher.acknowledge(session, event.scope, event.endpoint_id)
@@ -376,6 +380,22 @@ def publish_bridge_projection(
 
         publish_media_processing(hass, require_runtime_data(hass), session)
     return published
+
+
+def publish_phone_departure(hass, session, endpoint_id, **details):
+    """Project a confirmed release without recreating a retired participant."""
+    runtime = require_runtime_data(hass)
+    if (runtime.sip.get_session(session.call_id, generation=session.generation) is not session
+            or not session.live or endpoint_id in session.endpoint_claims):
+        return False
+    endpoint = runtime.endpoints.get(endpoint_id)
+    if endpoint is not None and endpoint.active_call_id not in {"", session.call_id}:
+        return False
+    from .browser_phone_runtime import _set_ha_softphone_call_state
+    _set_ha_softphone_call_state(hass, "cancelled", endpoint_id=endpoint_id,
+        call_id=session.call_id, caller=session.caller, callee=session.callee,
+        **{"reason": "forwarded", "event_type": "state_changed", **details})
+    return True
 
 
 def publish_phone_projection(

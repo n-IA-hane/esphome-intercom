@@ -28,13 +28,21 @@ def _client(wire_id, audio):
         send_formats=contract.send_formats, recv_formats=contract.recv_formats,
         signaling_host=contract.source_host, send_dtmf_payload_type=101,
         dtmf_payload_type=101)
-    return SimpleNamespace(dialog=dialog, close=AsyncMock(), terminate=AsyncMock(),
+    ended = asyncio.Event()
+    async def wait_for_dialog_termination():
+        await ended.wait()
+        return "remote_hangup"
+    return SimpleNamespace(dialog=dialog, close=AsyncMock(),
+        terminate=AsyncMock(side_effect=lambda **_kwargs: ended.set()),
+        wait_for_dialog_termination=wait_for_dialog_termination,
+        async_update_connected_identity=AsyncMock(),
+        _incoming_refer_task=None, incoming_refer_dialog=None, _closing=False,
         dialog_ids=SimpleNamespace(call_id=wire_id, local_tag="pbx", remote_tag=wire_id),
         on_refer=None, on_media_update=None, on_connected_identity=None,
         on_info_dtmf=None, on_info_video=None)
 
 
-@pytest.mark.parametrize("failure", ["upsert", "attach_relay", "register_bridge", "flush"])
+@pytest.mark.parametrize("failure", ["absorb_consultation", "attach_relay", "register_bridge", "flush"])
 async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeypatch, failure):
     """Faults after DTMF serialization restore exact owners, sockets and PCM."""
     peers = [_peer_socket() for _ in range(4)]
@@ -51,6 +59,9 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
             lab.calls.attach_sip_client(session.call_id, wire_id, client, role="callee", state="in_call")
             lab.calls.set_bridge_link(session.call_id, wire_id)
             lab.calls.attach_relay(session.call_id, connection)
+        source_client = _client(original.call_id, first.left_media)
+        lab.calls.attach_sip_client(original.call_id, original.call_id, source_client,
+                                    role="caller", state="in_call")
         retained = first.right_media
         retained.prepare_media_update(LocalAudioContract.from_dialog(original.legs["a"].dialog.dialog)).commit()
         ports = set(lab.runtime.rtp_port_pool["used"])
@@ -79,9 +90,11 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
             if failure == "flush":
                 from custom_components.voip_stack.media_leg import MediaConnection
                 scoped.setattr(MediaConnection, "flush", fail)
+            elif failure == "absorb_consultation":
+                scoped.setattr(original, failure, fail)
             else:
                 scoped.setattr(lab.calls, failure, fail)
-            if failure == "upsert":
+            if failure == "absorb_consultation":
                 with pytest.raises(RuntimeError, match="injected handoff failure"):
                     await try_local_audio_transfer(lab.hass, lab.runtime, grant, None)
             else:
@@ -115,6 +128,8 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
 
         assert not first._stop_requested and not second._stop_requested
         assert set(lab.calls.sessions) == {original.call_id, consultation.call_id}
+        assert not original.absorbed_call_ids and not consultation.absorbed_into_call_id
+        assert not original.retired_signaling_ids
         assert lab.calls.resource_for(original.call_id, "relay") is first
         assert lab.calls.resource_for(consultation.call_id, "relay") is second
         assert lab.runtime.rtp_port_pool["used"] == ports
@@ -131,6 +146,87 @@ async def test_owner_failure_does_not_detach_existing_conversations(lab, monkeyp
             if task is not None and not task.done():
                 task.cancel()
         await asyncio.gather(*(task for task in (digit, transfer) if task is not None), return_exceptions=True)
+        for session in tuple(lab.calls.sessions.values()):
+            await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
+        for connection in connections:
+            await connection.stop()
+        for peer in peers:
+            peer.close()
+    assert not lab.runtime.rtp_port_pool["used"]
+
+
+@pytest.mark.parametrize("transferor", ["caller", "callee"])
+async def test_transfer_keeps_original_identity_both_media_legs_and_rejects_stale_control(lab, transferor):
+    """Real RTP/RTCP continuity with controlled REFER completion and late BYE."""
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.call_state import validate_call_snapshot
+    from custom_components.voip_stack.endpoint_termination import EndpointTerminationHandler
+
+    peers = [_peer_socket() for _ in range(4)]
+    connections = []
+    original = lab.calls.upsert("original", owner="bridge", state="in_call")
+    consultation = lab.calls.upsert("consultation", owner="bridge", state="in_call")
+    transaction = None
+    try:
+        first = await _new_audio_relay(lab, original.call_id, ("original", "a"), peers[:2], connections)
+        second = await _new_audio_relay(lab, consultation.call_id, ("consultation", "c"), peers[2:], connections)
+        for session, connection, wire_id in ((original, first, "a"), (consultation, second, "c")):
+            for identity, audio, role in ((session.call_id, connection.left_media, "caller"),
+                                          (wire_id, connection.right_media, "callee")):
+                lab.calls.attach_sip_client(session.call_id, identity, _client(identity, audio),
+                                            role=role, state="in_call")
+            lab.calls.set_bridge_link(session.call_id, wire_id)
+            lab.calls.attach_relay(session.call_id, connection)
+        retained_id, retiring_id, peer_index = (("a", "original", 1) if transferor == "caller"
+                                               else ("original", "a", 0))
+        retained = original.legs[retained_id]
+        destination = consultation.legs["c"]
+        retiring = original.legs[retiring_id]
+        surviving = (retained.media.audio, destination.media.audio)
+        identities = [(audio, audio.sender, audio.receiver, audio.encoder,
+                       audio.stream.rtp_transport, audio.stream.rtcp_transport,
+                       audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno())
+                      for audio in surviving]
+        finished_refer = asyncio.Event()
+        transaction = asyncio.create_task(finished_refer.wait())
+        retiring.dialog._incoming_refer_task = transaction
+        grant = SimpleNamespace(original=original, consultation=consultation,
+            pending_call_id="", endpoint_id="", current=lambda: True, release=lambda: None)
+        result = await try_local_audio_transfer(lab.hass, lab.runtime, grant, retiring.dialog)
+        assert result.accepted and result.retained_call
+        assert lab.calls.get_session("original") is original and original.live
+        assert original.absorbed_call_ids == ("consultation",)
+        assert consultation.absorbed_into_call_id == "original"
+        assert original.legs[retained_id] is retained
+        assert original.legs["c"] is destination
+        assert retiring_id not in original.legs
+        assert not retiring.closed, "REFER final NOTIFY must precede retiring its dialog"
+        retiring.dialog.terminate.assert_not_awaited()
+        connection = lab.calls.resource_for("original", "relay")
+        for sequence in (100, 101):
+            await _exchange(connection, peers[peer_index], peers[3], "left", sequence, 1700, 900)
+            await _exchange(connection, peers[3], peers[peer_index], "right", sequence, -2100, 901)
+        finished_refer.set()
+        await transaction
+        async with asyncio.timeout(2):
+            while not retiring.closed or not consultation.terminated.is_set():
+                await asyncio.sleep(.01)
+        assert set(lab.calls.sessions) == {"original"}
+        for audio, sender, receiver, encoder, transport, rtcp, fd, control_fd in identities:
+            assert (audio.sender, audio.receiver, audio.encoder) == (sender, receiver, encoder)
+            assert (audio.stream.rtp_transport, audio.stream.rtcp_transport) == (transport, rtcp)
+            assert (audio.stream.rtp_socket.fileno(), audio.stream.rtcp_socket.fileno()) == (fd, control_fd)
+        assert lab.calls.control_session("consultation") is None
+        with pytest.raises(ServiceValidationError):
+            validate_call_snapshot(lab.calls, "consultation")
+        await EndpointTerminationHandler(lab.hass).handle(retiring_id, "remote_hangup")
+        assert original.live
+        await _exchange(connection, peers[peer_index], peers[3], "left", 102, 2200, 900)
+        await _exchange(connection, peers[3], peers[peer_index], "right", 102, -1900, 901)
+    finally:
+        if transaction is not None and not transaction.done():
+            transaction.cancel()
+            await asyncio.gather(transaction, return_exceptions=True)
         for session in tuple(lab.calls.sessions.values()):
             await lab.calls.terminate_call_wait(session.call_id, reason="test_done")
         for connection in connections:

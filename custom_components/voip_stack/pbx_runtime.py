@@ -6,7 +6,7 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 import inspect
 import logging
@@ -175,6 +175,7 @@ class SipEndpointRuntime(CallRuntimeApi):
         self._allow_dark_sessions = allow_dark_sessions
         self._state_depth = 0
         self._changed_sessions: dict[CallToken, EndpointCallSession] = {}
+        self._state_publications: list[Callable[[], None]] = []
         self._state_listeners: set[Callable[[CallStateSnapshot], None]] = set()
         self._components: dict[str, _OwnedComponent] = {}
         self._endpoint_registry: Any | None = None
@@ -196,18 +197,45 @@ class SipEndpointRuntime(CallRuntimeApi):
     @contextmanager
     def state_operation(self):
         """Batch nested synchronous changes before exposing a complete result."""
+        publication_start = len(self._state_publications)
         self._state_depth += 1
         try:
             yield
+        except BaseException:
+            # A failed nested handoff owns only the notifications queued in
+            # its scope. The enclosing operation may catch it and commit its
+            # own preceding/subsequent facts.
+            del self._state_publications[publication_start:]
+            raise
         finally:
             self._state_depth -= 1
             if not self._state_depth:
                 pending, self._changed_sessions = self._changed_sessions, {}
-                committed = [self._commit_state(session, notify=False)
-                             for session in pending.values()]
+                publications, self._state_publications = self._state_publications, []
+                # Reading a media owner can fail during publication. Prepare
+                # every snapshot before advancing any event sequence or
+                # committed projection or delivering adapter notifications.
+                # A failed snapshot discards this local publication batch.
+                prepared = [(session, self._prepare_state(session))
+                            for session in pending.values()]
+                committed = [self._commit_prepared_state(session, snapshot)
+                             for session, snapshot in prepared if snapshot is not None]
                 for snapshot in committed:
                     if snapshot is not None:
                         self._publish_state(snapshot)
+                for publication in publications:
+                    self.publish_after_state_commit(publication)
+
+    def publish_after_state_commit(self, publication: Callable[[], None]) -> None:
+        """Deliver a confirmed adapter fact after the enclosing state commit."""
+        if self._state_depth:
+            self._state_publications.append(publication)
+            return
+        try:
+            publication()
+        except Exception:
+            # Notification failure cannot undo an already published state.
+            _LOGGER.exception("Committed call publication failed")
 
     def subscribe_state(self, listener: Callable[[CallStateSnapshot], None]) -> Callable[[], None]:
         self._state_listeners.add(listener)
@@ -254,7 +282,7 @@ class SipEndpointRuntime(CallRuntimeApi):
             ))))
         return CallStateSnapshot.capture(session, media)
 
-    def _commit_state(self, session: EndpointCallSession, *, notify: bool = True) -> CallStateSnapshot | None:
+    def _prepare_state(self, session: EndpointCallSession) -> CallStateSnapshot | None:
         if session._state_notification_depth:
             session._state_notification_pending = True
             return
@@ -266,6 +294,11 @@ class SipEndpointRuntime(CallRuntimeApi):
         previous = session.committed_state
         if snapshot == previous:
             return
+        return snapshot
+
+    def _commit_prepared_state(self, session: EndpointCallSession,
+                               snapshot: CallStateSnapshot) -> CallStateSnapshot:
+        previous = session.committed_state
         if (snapshot.state in {"calling", "ringing", "remote_ringing", "in_call"}
                 and (previous is None or snapshot.state != previous.state)):
             trace_call(_LOGGER, session.call_id, "%s to %s: %s", snapshot.caller,
@@ -275,10 +308,17 @@ class SipEndpointRuntime(CallRuntimeApi):
             self._advance_event_context(context, session.state)
         elif session.committed_state is not None:
             context.sequence += 1
-        session.committed_state = self._state_snapshot(session)
-        if notify:
-            self._publish_state(session.committed_state)
+        session.committed_state = replace(snapshot, sequence=context.sequence)
         return session.committed_state
+
+    def _commit_state(self, session: EndpointCallSession, *, notify: bool = True) -> CallStateSnapshot | None:
+        snapshot = self._prepare_state(session)
+        if snapshot is None:
+            return None
+        committed = self._commit_prepared_state(session, snapshot)
+        if notify:
+            self._publish_state(committed)
+        return committed
 
     def _publish_state(self, snapshot: CallStateSnapshot) -> None:
         for listener in tuple(self._state_listeners):
@@ -649,6 +689,8 @@ class SipEndpointRuntime(CallRuntimeApi):
         self,
         call_id: str,
         endpoint_id: str,
+        *,
+        retain_browser_participant: bool = False,
     ) -> bool:
         """Release one losing phone without terminating the whole call."""
 
@@ -668,7 +710,8 @@ class SipEndpointRuntime(CallRuntimeApi):
             value=registry,
         )
         browser_leg = session.legs.get(f"browser:{clean_endpoint_id}")
-        if browser_leg is not None and browser_leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}:
+        if (not retain_browser_participant and browser_leg is not None
+                and browser_leg.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}):
             self.observe_leg(session.call_id, browser_leg.leg_id, role=browser_leg.role,
                              endpoint_id=clean_endpoint_id, state="cancelled",
                              generation=session.generation)
@@ -706,6 +749,12 @@ class SipEndpointRuntime(CallRuntimeApi):
     ) -> None:
         if self.calls.get(session.call_id) is not session:
             return
+        for related in tuple(self.calls.values()):
+            if (related is not session and related.live
+                    and str(related.metadata.get("source_call_id") or "") == session.call_id):
+                # Preserve policy subjects added during the source's life,
+                # before its live ancestry link leaves the registry.
+                related.inherit_routing(session)
         self._retire_observation(session)
         self.calls.pop(session.call_id, None)
         self._publish_terminal_state(session)
@@ -744,6 +793,12 @@ class SipEndpointRuntime(CallRuntimeApi):
             state_runtime=self,
         )
         session.metadata.update(metadata)
+        source_id = str(metadata.get("source_call_id") or "")
+        source = self.get_session(self.resolve_session_id(source_id)) if source_id else None
+        if source is not None:
+            # A related call can outlive its originating membership. Keep its
+            # authorization subjects before that source leaves the registry.
+            session.inherit_routing(source)
         self.calls[clean_call_id] = session
         session._state_observer = self._state_changed
         return session
@@ -799,6 +854,10 @@ class SipEndpointRuntime(CallRuntimeApi):
 
     def get_leg_media(self, call_id, leg_id):
         session_id = self.resolve_session_id(call_id)
+        session = self.get_session(session_id)
+        leg = session.legs.get(leg_id) if session is not None else None
+        if leg is not None and leg.media is not None:
+            return leg.media
         return self.media_legs.get(self._media_identity(session_id, leg_id))
 
     def attach_leg_media(self, call_id, leg_id, kind, stream):
@@ -816,7 +875,12 @@ class SipEndpointRuntime(CallRuntimeApi):
         if not clean_leg_id:
             raise ValueError("A media owner requires its exact signaling leg")
         identity = self._media_identity(session.call_id, clean_leg_id)
-        media = self.media_legs.get(identity)
+        leg = session.legs.get(clean_leg_id)
+        media = leg.media if leg is not None else None
+        if media is not None and media.closed:
+            raise RuntimeError("The participant's permanent media has ended")
+        if media is None:
+            media = self.media_legs.get(identity)
         if media is None or media.closed:
             def forget(value):
                 if self.media_legs.get(identity) is value:
@@ -825,7 +889,6 @@ class SipEndpointRuntime(CallRuntimeApi):
             media = MediaLeg(identity, on_close=forget)
             self.media_legs[identity] = media
         media.attach_stream(kind, stream)
-        leg = session.legs.get(clean_leg_id)
         if leg is not None:
             if leg.media is not None and leg.media is not media:
                 raise RuntimeError("The signaling leg already owns different media")
@@ -834,7 +897,7 @@ class SipEndpointRuntime(CallRuntimeApi):
                 stream.signaling = leg.signaling
             if kind == "audio" and hasattr(leg.dialog, "audio_media"):
                 leg.dialog.audio_media = stream
-            self._promote_leg_media(identity)
+            self._promote_leg_media(media.identity)
         elif identity not in self._pending_media_legs:
             name = f"media_leg:{identity}"
             session.add_resource(name, media, media.close, stage=CleanupStage.RESERVATION)
@@ -906,6 +969,8 @@ class SipEndpointRuntime(CallRuntimeApi):
                 self._promote_leg_media(identity)
         if leg.media is not None and leg.media.audio is not None and hasattr(leg.dialog, "audio_media"):
             leg.dialog.audio_media = leg.media.audio
+        if leg.media is not None:
+            self._promote_leg_media(leg.media.identity)
         if closer is not None:
             leg.closer = closer
         session.revision += 1
@@ -953,6 +1018,63 @@ class SipEndpointRuntime(CallRuntimeApi):
         session.revision += 1
         session.state_changed()
         return True
+
+    def retire_browser_participant(self, call_id, leg, *, generation,
+                                   reason="forwarded"):
+        """Keep a departed browser leg owned until all its adapters close.
+
+        The exact participant may already have left the live leg map during a
+        synchronous handoff. Cleanup is deferred until that handoff commits;
+        its ordinary rollback cancels the newly owned task before it runs.
+        """
+        session = self.get_session(call_id, generation=generation)
+        if session is None or not session.live or leg.kind is not LegKind.BROWSER:
+            raise RuntimeError("The browser participant is no longer owned")
+        if any(other is not session and any(value is leg for value in other.legs.values())
+               for other in self.sessions.values()):
+            raise RuntimeError("The browser participant belongs to another call")
+        current = session.legs.get(leg.leg_id)
+        if current is leg:
+            self.remove_leg(session.call_id, leg.leg_id)
+        browser = self.get_leg_media(session.call_id, f"browser:{leg.endpoint_id}")
+        if browser is leg.media or any(value.media is browser
+                                      for value in session.legs.values()):
+            browser = None
+        name = f"retired_browser_leg:{leg.leg_id}:{id(leg)}"
+        if any(resource.name == name for resource in session.resources):
+            return
+
+        async def close(close_reason):
+            try:
+                await leg.close(close_reason)
+            finally:
+                if browser is not None:
+                    try:
+                        await browser.close(close_reason)
+                    finally:
+                        if session.live:
+                            session.release_resource(f"media_leg:{browser.identity}", value=browser)
+
+        resource = session.add_resource(name, leg, close, stage=CleanupStage.LEG)
+
+        async def finish():
+            try:
+                await resource.close(reason)
+            finally:
+                if session.live:
+                    session.release_resource(name, value=leg)
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            # The explicit socket-free model can publish synchronously. Its
+            # session retains the closer until its later termination barrier.
+            if not self._allow_dark_sessions:
+                raise
+            if leg.frame_transport is not None:
+                leg.frame_transport.quiesce()
+        else:
+            session.create_task(finish(), name=name)
 
     def own_resource(
         self,

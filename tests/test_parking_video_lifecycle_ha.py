@@ -70,9 +70,11 @@ async def av_transaction_owner(hass, monkeypatch, socket_enabled):
     peers = [VideoRtpPeer('127.0.0.1', port, port + 1,
         RtpVideoFormat(payload_type=103, encoding='H264')) for port in (44000, 45000)]
     for (wire_id, role), peer in zip(((original.call_id, 'caller'), ('transaction-destination', 'callee')), peers, strict=True):
-        client = SimpleNamespace(dialog_ids=SimpleNamespace(call_id=wire_id), local_ip='127.0.0.1',
+        client = SimpleNamespace(dialog_ids=SimpleNamespace(call_id=wire_id,
+            local_tag=f'local-{role}', remote_tag=f'remote-{role}'), local_ip='127.0.0.1',
             close=AsyncMock(), terminate=AsyncMock(), on_refer=None, on_media_update=None, on_info_dtmf=None,
             audio_rtp_source=None, max_forwards=70, async_wait_for_media_idle=AsyncMock(return_value=True),
+            _closing=False, _closed=False, _incoming_refer_task=None, incoming_refer_dialog=None,
             dialog=prepared_video_candidate(peer, wire_id, source_client=True))
         owner.add_leg(original.call_id, wire_id, role=role, state='in_call').dialog = client
         for kind in ('audio', 'video'):
@@ -126,23 +128,35 @@ async def test_parking_goal_and_slot_are_released_when_cleanup_raises(av_transac
     state = av_transaction_owner
     native = media_connections.prepare_source_application
     staged = []
+    faults = []
+    previous_legs = dict(state.original.legs)
     async def prepare(*args, **kwargs):
         prepared = await native(*args, **kwargs)
         staged.append(prepared)
         class FailedCandidate:
             media = prepared.media
             def validate(self):
+                faults.append('cutover')
                 raise RuntimeError('cutover rejected')
+            def commit(self, **_kwargs):
+                self.validate()
             async def rollback(self):
                 await prepared.rollback()
+                faults.append('cleanup')
                 raise RuntimeError('cleanup observer failed')
         return FailedCandidate()
     monkeypatch.setattr(media_connections, 'prepare_source_application', prepare)
     with pytest.raises(RuntimeError, match='cleanup observer failed'):
         await parking.park_established_sip_call(state.hass, state.original.call_id, origin)
     assert staged and staged[0].retired
+    assert faults == ['cutover', 'cleanup']
     assert set(state.owner.sessions) == {state.original.call_id}
     assert not state.lot.calls and state.original.live
+    assert state.original.retired_signaling_ids == frozenset()
+    assert all(state.original.legs.get(identity) is leg and not leg.closed
+        for identity, leg in previous_legs.items())
+    assert all(not leg.dialog.close.called and not leg.dialog.terminate.called
+        for leg in previous_legs.values())
     assert state.owner.resource_for(state.original.call_id, 'relay') is state.relay
     assert state.relay.connected
     assert all(stream.attachment.owner is state.video for stream in (state.video.left_stream, state.video.right_stream))

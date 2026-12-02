@@ -305,60 +305,87 @@ async def test_transfer_service_returns_the_refer_subscription_result(
     assert await async_setup_component(hass, DOMAIN, {})
     await hass.async_block_till_done()
 
-    from custom_components import voip_stack
     from custom_components.voip_stack import call_transfer
+    from custom_components.voip_stack.endpoint_lifecycle import call_registry
+    from custom_components.voip_stack.endpoint_registry import EndpointRegistry
+    from custom_components.voip_stack.phone_control import PhoneAdapterRegistry
+    from custom_components.voip_stack.phone_endpoint import (
+        EndpointAvailability,
+        EndpointKind,
+        PhoneEndpoint,
+    )
+    from custom_components.voip_stack.runtime_data import VoipStackRuntime
     from custom_components.voip_stack.sip_client import SipTransferResult
 
     from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
     from custom_components.voip_stack import endpoint_termination
     from custom_components.voip_stack.endpoint_session import TerminationInitiator
 
-    registry = SipEndpointRuntime(allow_dark_sessions=True)
-    registry.upsert("active-call", state="in_call", owner="bridge", endpoint_id="phone-endpoint")
-    phones = SimpleNamespace(resolve_source=AsyncMock(
-        return_value=SimpleNamespace(endpoint_id="phone-endpoint", name="Office phone")))
+    entry = MockConfigEntry(domain=DOMAIN, data={})
+    entry.add_to_hass(hass)
+    endpoints = EndpointRegistry()
+    endpoints.register(PhoneEndpoint(
+        endpoint_id="phone-endpoint",
+        name="Office phone",
+        kind=EndpointKind.SIP_ACCOUNT,
+        username="phone-endpoint",
+        device_id="phone-device",
+        availability=EndpointAvailability.AVAILABLE,
+    ))
+    phones = PhoneAdapterRegistry(hass, endpoints)
+    resolve_source = AsyncMock(wraps=phones.resolve_source)
+    monkeypatch.setattr(phones, "resolve_source", resolve_source)
+    registry = SipEndpointRuntime()
+    registry.activate()
+    runtime = VoipStackRuntime({}, {}, {}, endpoints, phones, sip=registry)
+    entry.runtime_data = runtime
+    assert call_registry(hass) is registry
+    session = registry.upsert(
+        "active-call", state="in_call", owner="bridge", endpoint_id="phone-endpoint"
+    )
     terminate = AsyncMock()
     monkeypatch.setattr(endpoint_termination, "EndpointTerminationHandler",
                         lambda _hass: SimpleNamespace(terminate_reason=terminate))
-    monkeypatch.setattr(
-        voip_stack,
-        "_runtime_data",
-        lambda _hass: SimpleNamespace(phones=phones),
-    )
     transfer = AsyncMock(
         return_value=SipTransferResult(True, 200, "completed")
     )
-    monkeypatch.setattr(
-        voip_stack, "_call_registry",
-        lambda _hass: registry,
-    )
     monkeypatch.setattr(call_transfer, "async_transfer_call", transfer)
 
-    response = await hass.services.async_call(
-        DOMAIN,
-        "transfer",
-        {
-            "device_id": "phone-device",
+    try:
+        response = await hass.services.async_call(
+            DOMAIN,
+            "transfer",
+            {
+                "device_id": "phone-device",
+                "call_id": "active-call",
+                "destination": "427",
+            },
+            blocking=True,
+            return_response=True,
+        )
+
+        assert response == {
+            "schema_version": 1,
+            "success": True,
             "call_id": "active-call",
             "destination": "427",
-        },
-        blocking=True,
-        return_response=True,
-    )
-
-    assert response == {
-        "schema_version": 1,
-        "success": True,
-        "call_id": "active-call",
-        "destination": "427",
-        "replaces_call_id": "",
-        "status": 200,
-        "state": "completed",
-    }
-    phones.resolve_source.assert_awaited_once()
-    transfer.assert_awaited_once()
-    terminate.assert_awaited_once_with("active-call", "forwarded", TerminationInitiator.ROUTING)
-    await registry.terminate_call_wait("active-call", reason="test_complete")
+            "replaces_call_id": "",
+            "status": 200,
+            "state": "completed",
+        }
+        resolve_source.assert_awaited_once()
+        transfer.assert_awaited_once_with(
+            runtime,
+            call_transfer.CallTransferRequest(
+                call_id="active-call", destination="427", endpoint_id="phone-endpoint"
+            ),
+            hass=hass,
+        )
+        assert registry.get_session("active-call") is session
+        terminate.assert_awaited_once_with("active-call", "forwarded", TerminationInitiator.ROUTING)
+    finally:
+        await registry.shutdown()
+        endpoints.close()
 
 
 async def test_default_phone_call_state_keeps_its_historical_entity_id(hass):

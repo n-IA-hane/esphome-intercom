@@ -442,7 +442,7 @@ def prepare_bridge_audio_strategies(hass, call_id, relay, source_leg_id, destina
         registry.sip_client_for(destination_leg_id))
     events = attach_dtmf_event_bridge(hass, relay, call_id=call_id,
         dest_call_id=destination_leg_id, caller=session.caller, callee=session.callee,
-        client=destination_client, source_client=source_client)
+        client=destination_client, source_client=source_client, source_leg_id=source_leg_id)
     builder = BridgeMediaUpdateBinder(hass)
     for side, client, prepared in zip(("left", "right"),
             (source_client, destination_client), relay.prepared_attachments, strict=True):

@@ -85,6 +85,10 @@ second user-selectable identity and is never stored by new card configuration.
 The SIP dispatcher resolves each call through one dial plan. The PBX session
 core owns its participants, media resources and termination.
 
+See [conversation identity and participant ownership](CALL_IDENTITY_AND_OWNERSHIP.md)
+for the account/card contract, immutable public call IDs, consultation absorption,
+permanent media transports and atomic publication boundaries.
+
 - `SipEndpointRuntime` owns endpoint-wide components such as listeners,
   registrar, trunk and conference manager.
 - `EndpointCallSession` is the authoritative owner of one logical call,
@@ -387,6 +391,7 @@ The public contract is `SipPhoneState`, including:
 - sip_transport
 - sip_status_code
 - terminal_reason
+- terminal_detail
 - selected_tx_format/selected_rx_format
 - RTP packet and byte counters
 - last_sip_event
@@ -404,9 +409,14 @@ The same state vocabulary is used on ESP and HA:
   `media_incompatible`, `transport_unreachable`,
   `auth_required_unsupported`
 
-Terminal reasons are backend-owned and may contain exact SIP/application
-reasons. The frontend must display the supplied reason rather than mapping it
-through a private parallel FSM.
+Terminal reasons are backend-owned members of `fsm.TerminalReason`.
+`TerminationIntent` commits the canonical cause once; `terminal_detail` keeps
+an operation-specific diagnostic, and SIP status/reason fields retain protocol
+evidence. Unknown diagnostic text is `protocol_error`, never an inferred
+transport failure. The existing UI state `transport_unreachable` still covers
+several failure categories; its name must not be used to infer their cause.
+The frontend displays the supplied cause and does not run a parallel FSM.
+See [terminal causes](TERMINAL_CAUSES.md) for the vocabulary and boundaries.
 
 HA runtime call ownership is centralized in `EndpointCallSession`, indexed by
 the single `SipEndpointRuntime`. Pending

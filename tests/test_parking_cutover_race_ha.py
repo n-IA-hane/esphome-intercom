@@ -178,7 +178,8 @@ async def test_interruption_after_answer_commit_never_strands_cutover_owners(
             # It may complete or tear down through the session owner; it must
             # never claim that a half-retired receiver is a recoverable slot.
             assert isinstance(result, BaseException)
-            assert session.terminal_reason == "media_handoff_failed"
+            assert session.terminal_reason == "media_error"
+            assert session.termination_intent.detail == "media_handoff_failed"
             evidence["postcommit_failure"] = session.terminal_reason
         continue_cleanup.set()
         await wait_until(lambda: not runtime.calls.sessions)

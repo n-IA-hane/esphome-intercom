@@ -47,7 +47,7 @@ async def test_partial_receive_transcoder_setup_releases_port_and_codec(socket_e
         probe.bind(("127.0.0.1", instances[0].port))
 
 
-async def test_failed_initial_leg_acquisition_closes_both_owned_sockets(socket_enabled):
+async def test_failed_initial_leg_acquisition_closes_both_owned_sockets(socket_enabled, monkeypatch):
     from custom_components.voip_stack.video_ws_io import async_open_video_receiver
 
     rtp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -57,13 +57,23 @@ async def test_failed_initial_leg_acquisition_closes_both_owned_sockets(socket_e
     from custom_components.voip_stack.media_leg import MediaStream
     port = rtp.getsockname()[1]
     stream = MediaStream(port, rtp_socket=rtp, rtcp_socket=rtcp)
-    rtp.close()
     session = SimpleNamespace(media_stream=stream, media_attachment=None, local_rtp_port=port)
+    attempted = []
+
+    async def fail_endpoint(*_args, **kwargs):
+        attempted.append(kwargs["sock"])
+        raise OSError("initial video endpoint failed")
+
+    # Fail the actual acquisition boundary with valid owned descriptors. An
+    # externally closed descriptor is rejected earlier by the binding guard.
+    monkeypatch.setattr(asyncio.get_running_loop(), "create_datagram_endpoint", fail_endpoint)
     try:
-        with pytest.raises((OSError, ValueError)):
+        with pytest.raises(OSError, match="initial video endpoint failed"):
             await async_open_video_receiver(session, asyncio.DatagramProtocol(), asyncio.DatagramProtocol())
+        assert attempted == [rtp]
         assert rtp.fileno() == rtcp.fileno() == -1
         assert session.media_attachment is None
+        assert stream.attachment is None
     finally:
         await stream.close()
 

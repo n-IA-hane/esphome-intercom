@@ -2,12 +2,17 @@
 
 import struct
 import asyncio
-from types import SimpleNamespace
 from importlib import import_module
 
 import pytest
 
-from .test_conference import rtp, sdp, sip_client
+from .permanent_media_support import make_memory_audio_leg
+from .test_negotiated_audio_consumers import (
+    _assert_owner_retained,
+    _owner_state,
+    media_owners as media_owners,
+)
+from .voip_phase1_support import _load_intercom_module, rtp, sdp, sip_client
 rtp_payload = import_module(sip_client.RtpPayloadEncoder.__module__)
 
 
@@ -68,81 +73,136 @@ def test_failed_encoder_change_leaves_active_contract_intact(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("symmetric", [False, True])
-async def test_local_media_sends_negotiated_tx_payload_after_valid_rx(symmetric):
-    from .test_conference import _load_module
-
-    media = _load_module("local_call_media")
+async def test_local_media_sends_negotiated_tx_payload_after_valid_rx(symmetric, media_owners, monkeypatch):
+    media = _load_intercom_module("local_call_media")
     contract = media.LocalAudioContract(
         call_id="local", remote_rtp_host="127.0.0.2", remote_rtp_port=40000,
+        source_host="127.0.0.2",
         send_format=PCMU, recv_format=PCMU, recv_formats=(PCMU, PCM_RX),
         send_formats=(PCMU, PCM_TX), match_received_codec=symmetric,
     )
-    session = media.LocalCallMedia(None, invite=contract, local_rtp_port=42000,
-                                   reservation=None, on_complete=None)
+    owner = media_owners.own(make_memory_audio_leg(contract))
+    permanent = _owner_state(owner)
+    session = media.LocalCallMedia(media_owners.hass, invite=contract,
+                                   local_rtp_port=owner.local_port, reservation=None,
+                                   on_complete=None, audio_leg=owner)
+    session._attachment = owner.connect_pcm(
+        session, session._receive_pcm, pcm_format=media.LOCAL_PCM_FORMAT,
+        on_discontinuity=session._drain_rx,
+    )
+    session._accepting_input = True
     received = rtp.build_packet(rtp.RtpPacket(
         payload_type=97, sequence=1, timestamp=0, ssrc=44,
         payload=struct.pack("<320h", *([1000] * 320)),
     ))
-    session.handle_rtp(received, (contract.remote_rtp_host, contract.remote_rtp_port))
-    assert session.counters["rtp_rx"] == 1
-    assert session.encoder.input_format == PCMU.audio_format
-    assert session.invite.send_format == PCMU
     sent = []
+    transport = owner.transport
+    sendto = transport.sendto
 
-    def capture(raw, _address):
+    def capture(raw, address):
+        sendto(raw, address)
         sent.append(rtp.parse_packet(raw))
         session.closed.set()
 
-    session.transport = SimpleNamespace(sendto=capture)
-    await session.tx_queue.put(struct.pack("<160h", *([2000] * 160)))
-    await asyncio.wait_for(session._send_loop(), 1)
-    assert len(sent) == 1
-    assert sent[0].payload_type == (112 if symmetric else 0)
-    assert len(sent[0].payload) == (640 if symmetric else 160)
-    if symmetric:
-        samples = struct.unpack("<320h", sent[0].payload)
-        assert all(abs(value - 2000) <= 3 for value in samples[64:])
+    monkeypatch.setattr(transport, "sendto", capture)
+    try:
+        owner.stream.receive(received, (contract.remote_rtp_host, contract.remote_rtp_port))
+        assert session.counters["rtp_rx"] == 1
+        assert session._attachment.pcm_format == media.LOCAL_PCM_FORMAT
+        pcm = session.rx_queue.get_nowait()
+        assert len(pcm) == media.LOCAL_PCM_FORMAT.nominal_frame_bytes
+        assert set(struct.unpack("<320h", pcm)) == {1000}
+        expected = PCM_TX if symmetric else PCMU
+        # The application keeps its PCM contract; the permanent leg encodes
+        # directly at the negotiated TX rate without an intermediate old rate.
+        assert session.encoder.input_format == expected.audio_format
+        assert session.invite.send_format == PCMU
+        source = struct.pack("<160h", *([2000] * 160))
+        await session.tx_queue.put((source, PCMU.audio_format))
+        await asyncio.wait_for(session._send_loop(), 1)
+        assert len(sent) == 1
+        assert sent[0].payload_type == (112 if symmetric else 0)
+        assert len(sent[0].payload) == (640 if symmetric else 160)
+        assert owner.sender.clock_rate == expected.rtp_clock_rate
+        assert owner.sender.timestamp == rtp.next_timestamp(sent[0].timestamp, expected.rtp_timestamp_step)
+        assert session._attachment.pcm_format == media.LOCAL_PCM_FORMAT
+        if symmetric:
+            samples = struct.unpack("<320h", sent[0].payload)
+            assert all(abs(value - 2000) <= 3 for value in samples[64:])
+        _assert_owner_retained(owner, permanent)
+    finally:
+        await session.stop()
+    assert owner.attachment is None
+    _assert_owner_retained(owner, permanent)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("symmetric", [False, True])
-async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_contract(symmetric):
-    from .test_conference import _FakeHass, _load_module
-
-    conference = _load_module("conference")
-    receiver = _load_module("rtp_audio_receiver")
-    room = conference.ConferenceRoom(_FakeHass(), name="Room", local_ip="127.0.0.1")
-    leg = conference._ConferenceLeg(
-        "door", "Door", "sip", "127.0.0.2", 40000,
-        conference.PcmFrameConverter(PCMU.audio_format, conference.CONFERENCE_FORMAT),
-        conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, PCMU.audio_format),
-        decoder=receiver.RtpAudioReceiver(PCMU, (PCMU, PCM_RX)),
-        encoder=sip_client.RtpPayloadEncoder(PCMU, send_formats=(PCMU, PCM_TX), match_received_codec=symmetric),
+async def test_conference_mixer_uses_answer_tx_mapping_without_changing_pcm_contract(symmetric, media_owners, monkeypatch):
+    conference = _load_intercom_module("conference")
+    media = _load_intercom_module("local_call_media")
+    contract = media.LocalAudioContract(
+        call_id="door", remote_rtp_host="127.0.0.2", remote_rtp_port=40000,
+        source_host="127.0.0.2",
+        send_format=PCMU, recv_format=PCMU, recv_formats=(PCMU, PCM_RX),
+        send_formats=(PCMU, PCM_TX), match_received_codec=symmetric,
+    )
+    owner = media_owners.own(make_memory_audio_leg(contract))
+    permanent = _owner_state(owner)
+    room = conference.ConferenceRoom(media_owners.hass, name="Room", local_ip="127.0.0.1")
+    leg = conference._ConferenceLeg("door", "Door", "sip", media=owner)
+    leg.attachment = owner.connect_pcm(
+        leg, lambda pcm, _format: room._receive_pcm(leg, pcm),
+        pcm_format=conference.CONFERENCE_FORMAT,
+        on_discontinuity=lambda: room._clear_input(leg),
     )
     other = conference._ConferenceLeg(
-        "browser", "Browser", "local", "", 0,
-        conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT),
-        conference.PcmFrameConverter(conference.CONFERENCE_FORMAT, conference.CONFERENCE_FORMAT),
-        local_out=asyncio.Queue(), in_fifo=[struct.pack("<320h", *([2000] * 320))],
+        "browser", "Browser", "local", local_out=asyncio.Queue(),
+        in_fifo=[struct.pack("<320h", *([2000] * 320))],
     )
     room.legs.update(door=leg, browser=other)
+    fifo = leg.in_fifo
     room.handle_rtp("door", rtp.build_packet(rtp.RtpPacket(
         payload_type=97, sequence=1, timestamp=0, ssrc=44, payload=bytes(640),
-    )), (leg.remote_host, leg.remote_port))
+    )), (owner.remote_host, owner.remote_port))
     assert leg.rx_packets == 1
+    assert leg.attachment.pcm_format == conference.CONFERENCE_FORMAT
+    assert len(fifo) == 1 and fifo[0] == bytes(conference.CONFERENCE_FRAME_BYTES)
     sent = []
+    emitted = asyncio.Event()
+    transport = owner.transport
+    sendto = transport.sendto
 
-    def capture(raw, _address):
+    def capture(raw, address):
+        sendto(raw, address)
         sent.append(rtp.parse_packet(raw))
-        room.legs.clear()
+        emitted.set()
 
-    leg.transport = SimpleNamespace(sendto=capture)
-    await asyncio.wait_for(room._mix_loop(), 1)
-    assert leg.encoder.input_format == PCMU.audio_format
-    assert leg.out_converter.dst == PCMU.audio_format
+    monkeypatch.setattr(transport, "sendto", capture)
+    mixer = asyncio.create_task(room._mix_loop())
+    try:
+        await asyncio.wait_for(emitted.wait(), 1)
+    finally:
+        # Stop scheduling after the first real tick without pretending the
+        # call or its permanent media owner has ended.
+        mixer.cancel()
+        outcomes = await asyncio.gather(mixer, return_exceptions=True)
+    assert isinstance(outcomes[0], asyncio.CancelledError)
+    expected = PCM_TX if symmetric else PCMU
+    assert owner.encoder.input_format == expected.audio_format
+    assert owner.contract.send_format == PCMU
+    assert owner.tx_converter.src == conference.CONFERENCE_FORMAT
+    assert owner.tx_converter.dst == expected.audio_format
+    assert leg.attachment.pcm_format == conference.CONFERENCE_FORMAT
+    assert leg.in_fifo is fifo and not fifo
     assert len(sent) == 1
     assert sent[0].payload_type == (112 if symmetric else 0)
     assert len(sent[0].payload) == (640 if symmetric else 160)
+    assert owner.sender.clock_rate == expected.rtp_clock_rate
+    assert owner.sender.timestamp == rtp.next_timestamp(sent[0].timestamp, expected.rtp_timestamp_step)
     if symmetric:
         samples = struct.unpack("<320h", sent[0].payload)
         assert all(abs(value - 2000) <= 5 for value in samples[64:])
+    assert other.local_out.get_nowait() == bytes(conference.CONFERENCE_FRAME_BYTES)
+    assert leg.attachment.current and leg.attachment.owner is leg
+    _assert_owner_retained(owner, permanent)

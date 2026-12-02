@@ -77,6 +77,28 @@ class DialOutcome:
         return self.disposition is DialDisposition.ANSWERED
 
 
+def dial_outcome(result: str, *, sip_status: int = 0, response_reason: str = "") -> DialOutcome:
+    """Normalize a completed transport attempt without discarding its wire result."""
+    disposition = {
+        "in_call": DialDisposition.ANSWERED,
+        "in_call_browser": DialDisposition.ANSWERED,
+        "busy": DialDisposition.BUSY,
+        "dnd": DialDisposition.DND,
+        "declined": DialDisposition.DECLINED,
+        "timeout": DialDisposition.TIMEOUT,
+        "no_answer": DialDisposition.TIMEOUT,
+        "media_incompatible": DialDisposition.MEDIA_INCOMPATIBLE,
+        "auth_required_unsupported": DialDisposition.AUTH_FAILED,
+        "proxy_auth_required_unsupported": DialDisposition.AUTH_FAILED,
+        "cancelled": DialDisposition.CANCELLED,
+        "reroute": DialDisposition.REROUTE,
+        "protocol_error": DialDisposition.PROTOCOL_ERROR,
+    }.get(result, DialDisposition.UNAVAILABLE)
+    return DialOutcome(disposition, status=sip_status if 300 <= sip_status <= 699 else 0,
+                       reason=result,
+                       response_reason=response_reason if 300 <= sip_status <= 699 else "")
+
+
 def reduce_dial_failures(outcomes: list[DialOutcome]) -> DialOutcome:
     """Reduce terminal branch outcomes without owning calls or transport state."""
     if not outcomes:

@@ -37,7 +37,8 @@ async def test_local_route_flush_failure_preserves_exact_source_and_retry(
         caller_owner_id="owner-a")
     caller = bridge.acquire_media(call.call_id, first.endpoint_id, "owner-a")
     recipient = bridge.answer(call.call_id, second.endpoint_id, "owner-b").media_lease
-    original_call = bridge._calls[call.call_id]
+    original_call = bridge.connection_for(call.call_id)
+    original_leases = (original_call.caller_media.lease, original_call.callee_media.lease)
     session = lab.calls.get_session(call.call_id)
     staged = PendingLocalSource(lab.hass, bridge.get_call(call.call_id), "127.0.0.1",
         lab.runtime.transport_config["sip_port"], retained_endpoint_id=first.endpoint_id)
@@ -115,7 +116,7 @@ async def test_local_route_flush_failure_preserves_exact_source_and_retry(
                 assert result.status == "failed_resumed", result
                 assert result.reason == "injected local route flush failure", result
         assert seen == [True]
-        assert bridge._calls[call.call_id] is original_call
+        assert bridge.connection_for(call.call_id) is original_call
         assert not original_call.closed.is_set()
         assert lab.calls.get_session(call.call_id) is session and session.live
         assert (session.owner, session.state, dict(session.endpoint_claims)) == original_state
@@ -138,8 +139,9 @@ async def test_local_route_flush_failure_preserves_exact_source_and_retry(
             assert result.status == "connected", result
         assert session.live and session.state == "in_call"
         assert bridge.get_call(call.call_id) is None and original_call.closed.is_set()
-        assert original_call.caller_media.lease.released.is_set()
-        assert original_call.callee_media.lease.released.is_set()
+        assert all(lease.released.is_set() for lease in original_leases)
+        assert original_call.caller_media.lease is None
+        assert original_call.callee_media.lease is None
     finally:
         await lab.calls.terminate_call_wait(call.call_id, reason="test_done")
         async_shutdown_local_softphone_bridge(lab.hass)

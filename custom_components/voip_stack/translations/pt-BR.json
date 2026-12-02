@@ -2138,6 +2138,10 @@
         "destination_range_end": {
           "name": "Last destination number in range",
           "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+        },
+        "priority": {
+          "name": "Prioridade de roteamento",
+          "description": "Entre filtros com a mesma especificidade, o valor mais alto tem prioridade. O padrão é 0; as condições do Home Assistant continuam sendo avaliadas."
         }
       }
     },

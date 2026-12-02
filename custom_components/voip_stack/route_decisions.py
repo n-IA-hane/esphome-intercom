@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import asyncio
+from contextvars import copy_context
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
@@ -65,11 +66,20 @@ def ensure_ring_group_phone_not_declined(route: dict, endpoint_id: str) -> None:
         )
 
 
-def set_pending_route_decision(hass: HomeAssistant, data: dict) -> None:
+def set_pending_route_decision(hass: HomeAssistant, data: dict, *, _proposal_window=None) -> None:
     """Apply an automation dial-plan decision to a pending inbound SIP route."""
     call_id = str(data.get("call_id") or "").strip()
     if not call_id:
         raise _service_error("call_id is required", "call_id_required")
+    from .automation_context import current_execution
+
+    execution = current_execution.get()
+    native_window = (execution.route_window if execution is not None
+                     and execution.active and execution.token.call_id == call_id else None)
+    if _proposal_window is None and native_window is not None and native_window.closed:
+        # A slower matching automation still runs its conditions and observer
+        # actions, but cannot replace the already selected initial proposal.
+        return
     action = str(data.get("action") or "default").strip().lower()
     destination = str(data.get("destination") or "").strip()
     if action in {"forward", "bridge"} and not destination:
@@ -79,6 +89,9 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict) -> None:
         )
     registry = call_registry(hass)
     route = registry.artifact_for(call_id, "pending_route")
+    if _proposal_window is not None and (
+            route is None or route.get("proposals") is not _proposal_window):
+        return
     if route is None:
         raise _service_error(
             f"no pending SIP route for call_id {call_id}",
@@ -182,6 +195,29 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict) -> None:
                 }
             )
         return
+    choice = {
+        "action": action,
+        "destination": destination,
+        "status": int(data.get("status") or 0),
+        "reason": str(data.get("reason") or "").strip(),
+        "decline_reason": str(data.get("decline_reason") or "").strip(),
+        "endpoint_id": endpoint_id,
+        "media_client_id": str(data.get("media_client_id") or "").strip(),
+        "send_video": bool(data.get("send_video", False)),
+        **({"accept_video": bool(data["accept_video"])} if "accept_video" in data else {}),
+        **({"on_failure": data["on_failure"]} if "on_failure" in data else {}),
+        **({"trunk_id": selected_trunk_id} if selected_trunk_id else {}),
+        **({"ringing_timeout": ringing_timeout} if ringing_timeout is not None else {}),
+        **({"_collected_local_only": True} if data.get("_collected_local_only") else {}),
+    }
+    if _proposal_window is None and native_window is not None:
+        if route.get("proposals") is not native_window:
+            raise _service_error("The initial routing window has ended", "route_not_decidable", call_id=call_id)
+        proposal_context = copy_context()
+        submitted = dict(data)
+        native_window.submit(execution.route_actor, choice, lambda: proposal_context.run(
+            set_pending_route_decision, hass, submitted, _proposal_window=native_window))
+        return
     if selected_trunk_id:
         session = registry.get_session(call_id)
         if session is not None:
@@ -209,23 +245,7 @@ def set_pending_route_decision(hass: HomeAssistant, data: dict) -> None:
                 expected_revision=session.revision,
                 expected_owner=session.owner,
             )
-    future.set_result(
-        {
-            "action": action,
-            "destination": destination,
-            "status": int(data.get("status") or 0),
-            "reason": str(data.get("reason") or "").strip(),
-            "decline_reason": str(data.get("decline_reason") or "").strip(),
-            "endpoint_id": endpoint_id,
-            "media_client_id": str(data.get("media_client_id") or "").strip(),
-            "send_video": bool(data.get("send_video", False)),
-            **({"accept_video": bool(data["accept_video"])} if "accept_video" in data else {}),
-            **({"on_failure": data["on_failure"]} if "on_failure" in data else {}),
-            **({"trunk_id": selected_trunk_id} if selected_trunk_id else {}),
-            **({"ringing_timeout": ringing_timeout} if ringing_timeout is not None else {}),
-            **({"_collected_local_only": True} if data.get("_collected_local_only") else {}),
-        }
-    )
+    future.set_result(choice)
     invite = route.get("invite")
     session = registry.get_session(call_id)
     if (

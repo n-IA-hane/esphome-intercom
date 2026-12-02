@@ -16,7 +16,6 @@ from .const import (
     CONF_TRUNK_PASSWORD,
     CONF_TRUNK_USERNAME,
 )
-from .core.sip import sip_default_port
 from .endpoint_dialing import OutboundLegPolicy
 from .endpoint_session import TerminationIntent
 from .forward_group import ForwardGroup
@@ -36,6 +35,8 @@ from .inbound_answer import (
     async_commit_runtime_answer,
 )
 from .media_reservation import release_video_media_reservation
+from .outbound_dial import async_dial_outbound_leg
+from .dial_fork import DialCandidate, DialForkController, terminal_reason
 from .outbound_bridge_commit import (
     BridgeCommitData,
     BridgeCommitPolicy,
@@ -728,61 +729,56 @@ class ForwardOperation:
 
     async def _invite_sip_target(self, direct_winner):
         destination = self.plan.destination
-        bridge_uri = direct_winner.uri
-        bridge_to_trunk = self.plan.decision.action is RouteAction.TRUNK
-        result = await self.client.invite(
-            target=bridge_uri.user,
-            target_display_name=(
-                self.plan.decision.entry.display_name
-                if self.plan.decision.entry is not None
-                else destination
-            ),
-            remote_host=bridge_uri.host,
-            remote_sip_port=sip_default_port(bridge_uri),
-            request_uri=str(bridge_uri),
-            timeout=SIP_TIMER_B if bridge_to_trunk else 8.0,
-        )
+        session = self.source.session
+        attempt_outcome = None
+
+        def state_changed(state):
+            if state != "remote_ringing":
+                return
+            self.registry.observe_leg(
+                self.source.call_id, self.destination_call_id, role="callee",
+                state=CallState.REMOTE_RINGING.value, generation=session.generation)
+            ringing_session = self.registry.transition(
+                self.source.call_id, state=CallState.REMOTE_RINGING.value,
+                caller=self.invite.caller, callee=destination)
+            if ringing_session is not None:
+                ringing_session.metadata["bridge_dest_call_id"] = self.destination_call_id
+                publish_bridge_projection(self.runtime.hass, ringing_session,
+                    peer_name=destination,
+                    direction="outgoing" if self.source.local is not None else "incoming",
+                    route_source="automation", last_sip_event="SIP_RESPONSE")
+
+        async def dial():
+            nonlocal attempt_outcome
+            attempt_outcome = await async_dial_outbound_leg(direct_winner,
+                display_name=(self.plan.decision.entry.display_name
+                    if self.plan.decision.entry is not None else destination),
+                invite_timeout=SIP_TIMER_B if self.plan.decision.action is RouteAction.TRUNK else 8.0,
+                ringing_timeout=self.plan.ring_timeout, on_state=state_changed)
+            return attempt_outcome
+
+        async def close(_mode):
+            # The registered CallLeg remains the transport/port owner. Failed
+            # route cleanup later releases only this operation's attachments.
+            await self.registry.close_leg(self.source.call_id, self.destination_call_id,
+                                          reason="route_replaced")
+
+        candidate = DialCandidate(self.destination_call_id, dial, close,
+                                  endpoint_id=direct_winner.endpoint_id)
+        result = await DialForkController(session, (candidate,)).run(
+            lambda _candidate, _outcome: not self.artifacts.trunk_closed
+                and self.registry.sip_client_for(self.destination_call_id) is self.client)
         if self.artifacts.trunk_closed:
             self.artifacts.trunk_closed = False
             raise RuntimeError(TerminalReason.CANCELLED.value)
-        if result not in {"ringing", "in_call"}:
-            raise RuntimeError(result)
-        if result == "ringing":
-            self.registry.observe_leg(
-                self.source.call_id,
-                self.destination_call_id,
-                role="callee",
-                state=CallState.REMOTE_RINGING.value,
-                generation=self.source.session.generation,
-            )
-            ringing_session = self.registry.transition(
-                self.source.call_id,
-                state=CallState.REMOTE_RINGING.value,
-                caller=self.invite.caller,
-                callee=destination,
-            )
-            if ringing_session is not None:
-                ringing_session.metadata["bridge_dest_call_id"] = (
-                    self.client.dialog_ids.call_id
-                )
-                publish_bridge_projection(
-                    self.runtime.hass,
-                    ringing_session,
-                    peer_name=destination,
-                    direction="outgoing"
-                    if self.source.local is not None
-                    else "incoming",
-                    route_source="automation",
-                    last_sip_event="SIP_RESPONSE",
-                )
-            # Keep the source and reservation with the route until the
-            # destination answers. A rejected ringing attempt must still
-            # be eligible for on_failure: resume.
-            from .ringing_policy import wait_for_ringing_result
-            result = await wait_for_ringing_result(self.client, self.plan.ring_timeout)
-            if result != "in_call" or self.client.dialog is None:
-                raise RuntimeError(result)
-        return result
+        if not result.outcome.answered:
+            # A single destination keeps its attempt reason (notably
+            # no_answer, used by phone fallback). Fork cancellation after an
+            # answer still owns the outcome and must never become in_call.
+            outcome = attempt_outcome if attempt_outcome is not None and not attempt_outcome.answered else result.outcome
+            raise RuntimeError(outcome.reason or terminal_reason(
+                outcome.disposition, TerminalReason.TRANSPORT_UNREACHABLE.value))
+        return "in_call"
 
     async def _prepare_destination_media(self, direct_winner):
         from .media_connections import PreparedMediaConnection

@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import logging
 
 from .audio_media_leg import acquire_audio_leg
-from .endpoint_session import SessionHandoff
+from .endpoint_session import LegPhase, SessionHandoff
 from .local_call_media import ApplicationCallSource, LocalCallMedia
 from .media_leg import MediaConnection
 from .media_ports import RtpPortReservation, attach_leg_media
@@ -19,6 +20,50 @@ from .runtime_data import require_runtime_data
 from .session_cleanup import async_wait_for_cleanup
 from .sip_bridge import invite_rtp_peer
 from .sip_rtp_bridge import RtpPeer, SipRtpRelay
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def publish_browser_participant(source, session):
+    """Retain the selected browser document independently of its SIP peer.
+
+    Callers publish this inside their existing SessionHandoff. A local call
+    already has its permanent participant; a direct SIP/browser conversation
+    materializes that same browser identity without an RTP endpoint or codec.
+    """
+    from .endpoint_session import LegKind, LegPhase
+
+    registry = require_runtime_data(source.hass).sip
+    endpoint_id, document = source.call.caller_endpoint_id, source.call.caller_media_owner_id
+    if (registry.get_session(session.call_id) is not session or not session.live
+            or endpoint_id not in session.endpoint_claims):
+        raise RuntimeError("The retained browser no longer owns its call")
+    identities = (f"local:{endpoint_id}", f"browser:{endpoint_id}") if source.snapshot is not None else (
+        f"browser:{endpoint_id}", f"local:{endpoint_id}")
+    leg = next((session.legs[key] for key in identities if key in session.legs
+        and session.legs[key].kind is LegKind.BROWSER and session.legs[key].dialog is None
+        and session.legs[key].endpoint_id == endpoint_id
+        and session.legs[key].phase not in {LegPhase.CLOSING, LegPhase.CLOSED}), None)
+    if leg is None:
+        participants = [candidate for candidate in session.legs.values()
+            if candidate.kind is LegKind.BROWSER and candidate.dialog is None
+            and candidate.endpoint_id == endpoint_id
+            and candidate.phase not in {LegPhase.CLOSING, LegPhase.CLOSED}]
+        if len(participants) > 1:
+            raise RuntimeError("The retained browser has multiple active participants")
+        leg = participants[0] if participants else None
+    if leg is None:
+        identity = f"browser:{endpoint_id}"
+        if identity in session.legs:
+            raise RuntimeError("The retained browser identity belongs to another participant")
+        leg = registry.add_leg(session.call_id, identity, role="ha_softphone", state="in_call",
+            endpoint_id=endpoint_id)
+    if leg.media_client_id and document and leg.media_client_id != document:
+        raise RuntimeError("The retained browser document changed")
+    if document:
+        leg.media_client_id = document
+    return leg
 
 
 class DirectBrowserConnection:
@@ -142,12 +187,12 @@ class DirectBrowserConnection:
                 commit_owner(self)
             self._connection.flush()
         except BaseException:
-            self._rollback_activation()
+            self.rollback_activation()
             raise
         self._committed = True
         return self
 
-    def _rollback_activation(self):
+    def rollback_activation(self):
         """Restore only this transaction's tokens and browser projections."""
         if self._connection is None:
             return False
@@ -212,7 +257,7 @@ class DirectBrowserConnection:
             await component.stop()
 
     async def rollback(self):
-        self._rollback_activation()
+        self.rollback_activation()
         await self.stop()
 
     def snapshot(self):
@@ -566,6 +611,9 @@ class PreparedMediaConnection:
     video_answer: object | None = None
     source_video_answer: object | None = None
     reservation: object | None = None
+    deferred_video: bool = False
+    video_destination_client: object | None = None
+    signaling_guards: tuple = ()
     committed: bool = False
     retired: bool = False
 
@@ -583,7 +631,8 @@ class PreparedMediaConnection:
         if owned_source is not None:
             owned_source.validate()
         return await cls.prepare(source, destination, reservation=winner.ports,
-            right_port=client.dialog.local_rtp_port, owned_source=owned_source)
+            right_port=client.dialog.local_rtp_port, owned_source=owned_source,
+            destination_client=client)
 
     @classmethod
     async def prepare_owned_source(cls, source, remote_invite, reservation=None, **kwargs):
@@ -594,7 +643,7 @@ class PreparedMediaConnection:
     @classmethod
     async def prepare(cls, media, remote_invite, *, reservation=None,
                       right_port=None, destination_leg_id=None, owned_source=None,
-                      destination_client=None):
+                      destination_client=None, provisional_destination=None):
         from .config import transport_config
         from .const import CONF_VIDEO_TRANSCODING
         from .sip_bridge import async_prepare_invite_pair_video, dialog_video_rtp_peer
@@ -612,27 +661,40 @@ class PreparedMediaConnection:
             raise RuntimeError("The source signaling leg no longer owns its media")
         source = media.invite
         transcoding = bool(transport_config(hass).get(CONF_VIDEO_TRANSCODING, False))
-        from .connection_negotiation import _video_compatible
-        conversion_required = (not getattr(media, "initial_offer", False)
-            and getattr(source, "video_format", None) is not None
-            and getattr(remote_invite, "video_format", None) is not None
-            and not transcoding and not _video_compatible(source, remote_invite))
         if (getattr(source, "video_format", None) is not None and source_owner.video is None
                 and not getattr(media, "initial_offer", False)):
             raise RuntimeError("The accepted source video has no permanent owner")
         destination_owner = registry.get_leg_media(session_id, target_id)
         destination_new = destination_owner is None
+        accepted_destination = destination_client or registry.sip_client_for(target_id)
+        if provisional_destination is not None and provisional_destination is not remote_invite:
+            raise ValueError("The provisional destination must be the selected early contract")
+        from .connection_negotiation import retained_signaling_guard
+        signaling_guards = tuple(guard for guard in (
+            retained_signaling_guard(hass, source_id),
+            retained_signaling_guard(hass, target_id, client=accepted_destination,
+                provisional_candidate=provisional_destination),
+        ) if guard is not None)
+        # Two already admitted audio legs can connect before optional video
+        # recovery. An incoming offer still needs the ordinary staged answer
+        # below: it has not accepted an audio contract yet.
+        deferred_video = bool(not getattr(media, "initial_offer", False)
+            and accepted_destination is not None and accepted_destination.dialog is not None
+            and (getattr(source, "video_format", None) is not None
+                or getattr(remote_invite, "video_format", None) is not None))
         relay = video = destination_update = source_update = None
         holds = []
         try:
             from .connection_negotiation import prepare_retained_source
-            source_update = await prepare_retained_source(hass, media, remote_invite)
+            source_update = (None if deferred_video else
+                await prepare_retained_source(hass, media, remote_invite))
             if source_update is not None:
                 source = source_update.candidate_invite
             if destination_client is None and destination_owner is not None and (
                     registry.resolve_session_id(target_id) != registry.resolve_session_id(session_id)):
                 destination_client = registry.sip_client_for(target_id)
-            if destination_client is not None:
+            if (destination_client is not None and not deferred_video
+                    and destination_owner is not None and destination_owner.audio is not None):
                 from .connection_negotiation import prepare_retained_destination
                 destination_update = await prepare_retained_destination(hass, source,
                     destination_client, session_call_id=session_id)
@@ -640,6 +702,9 @@ class PreparedMediaConnection:
             destination_owner, destination_new = _acquire_destination_audio(
                 hass, session_id, target_id, remote_invite,
                 local_port=right_port, reservation=reservation)
+            if deferred_video and getattr(remote_invite, "video_format", None) is not None:
+                from .sip_bridge import acquire_leg_video
+                acquire_leg_video(hass, session_id, target_id)
             audio = destination_owner.audio
             relay = SipRtpRelay(left_media=media.audio_leg, right_media=audio)
             relay.prepare_signaling(hass, session_id, source_id, target_id)
@@ -649,7 +714,7 @@ class PreparedMediaConnection:
             video_answer = source_video_answer = None
             video_refused = any(update is not None and update.video_refused
                 for update in (source_update, destination_update))
-            if (not video_refused and getattr(source, "video_format", None) is not None
+            if (not deferred_video and not video_refused and getattr(source, "video_format", None) is not None
                     and getattr(remote_invite, "video_format", None) is not None):
                 source_peer = (source_update.video_peer() if source_update is not None else
                     video_leg(source_owner.video).peer if source_owner.video is not None else None)
@@ -663,14 +728,9 @@ class PreparedMediaConnection:
                     await video.prepare()
                     relay.attach_video_relay(video)
             if video is None:
-                # Two video participants requested a conversion that this
-                # engine cannot provide. Keep the existing source connection
-                # if a real source codec offer cannot make that route usable.
-                # A destination that actually answered audio-only remains a
-                # valid audio route, independent of this conversion check.
-                if (conversion_required and not video_refused
-                        and getattr(remote_invite, "video_format", None) is not None):
-                    raise ValueError("The requested video connection requires disabled transcoding")
+                # Optional video never invalidates the accepted audio pair.
+                # Keep each actual video contract on its own held stream when
+                # either answer declines it or conversion is unavailable.
                 for owner in (source_owner, destination_owner):
                     if owner.video is None:
                         continue
@@ -705,7 +765,8 @@ class PreparedMediaConnection:
                 destination_update=destination_update,
                 source_update=source_update,
                 video_answer=video_answer, source_video_answer=source_video_answer,
-                reservation=reservation)
+                reservation=reservation, deferred_video=deferred_video,
+                video_destination_client=accepted_destination, signaling_guards=signaling_guards)
             result.validate()
             return result
         except BaseException:
@@ -741,6 +802,8 @@ class PreparedMediaConnection:
             raise RuntimeError("The call ended during connection preparation")
         if self.owned_source is not None:
             self.owned_source.validate()
+        for guard in self.signaling_guards:
+            guard()
         if self.destination_update is not None:
             self.destination_update.validate()
         if self.source_update is not None:
@@ -752,12 +815,15 @@ class PreparedMediaConnection:
         # now validates only; publication is the synchronous common commit.
         self.validate()
 
-    def commit(self, *, commit_owner=None):
+    def commit(self, *, commit_owner=None, ownership_sessions=(), preserve_handoff=None):
+        """Publish membership and media under one state-flush boundary."""
         self.validate()
         registry = require_runtime_data(self.media.hass).sip
         session = registry.get_session(registry.resolve_session_id(self.session_call_id))
         try:
-            with SessionHandoff(registry, session) as handoff:
+            with SessionHandoff(registry, session, *ownership_sessions) as handoff:
+                if preserve_handoff is not None:
+                    preserve_handoff(handoff)
                 if self.owned_source is not None:
                     handoff.preserve(self.owned_source, "adopted", "successor", "previous_watcher",
                         "previous_connection", "retired_descriptor", "retired_preanswered")
@@ -794,7 +860,113 @@ class PreparedMediaConnection:
             self.destination_update.finalize()
         if self.source_update is not None:
             self.source_update.finalize()
+        if self.deferred_video and commit_owner is not None:
+            self.relay.own_video_upgrade(session, self._complete_video())
         return self.relay
+
+    async def _complete_video(self):
+        """Improve the committed connection without withholding its audio.
+
+        Each accepted SIP revision is applied to its permanent media owner
+        before the next offer or video-worker preparation. Failures after this
+        point keep that actual contract; no rollback to a pre-handoff route is
+        valid. The final video swap is fenced by the committed audio tokens.
+        """
+        from .config import transport_config
+        from .const import CONF_VIDEO_TRANSCODING
+        from .connection_negotiation import prepare_retained_source, prepare_retained_destination
+        from .sip_bridge import async_prepare_invite_pair_video
+        from .video_media_leg import video_leg
+
+        hass, relay = self.media.hass, self.relay
+        registry = require_runtime_data(hass).sip
+        session = registry.get_session(registry.resolve_session_id(self.session_call_id))
+        if session is None:
+            return
+        token = session.token
+        audio_tokens = tuple(relay._connection.attachments)
+        source_id = self.media.owner_leg_id
+        source_owner = registry.get_leg_media(session.call_id, source_id)
+        target_owner = self.destination_owner
+        source = LocalMediaEndpoint(hass, session.call_id, source_id,
+            self.media.audio_leg, self.invite)
+        destination = self.destination
+        video = connection = None
+        published = False
+
+        def current():
+            return (registry.get_session(session.call_id) is session and session.owns(token)
+                and registry.resource_for(session.call_id, "relay") is relay
+                and not relay._stop_requested and relay.connected
+                and tuple(relay._connection.attachments) == audio_tokens
+                and all(item.current for item in audio_tokens)
+                and registry.get_leg_media(session.call_id, source_id) is source_owner
+                and registry.get_leg_media(session.call_id, self.destination_leg_id) is target_owner)
+
+        try:
+            async with session.video_intent_lock:
+                if not current():
+                    return
+                update = await prepare_retained_source(hass, source, destination, apply_to_current=True)
+                if update is not None:
+                    source.invite = update.candidate_invite
+                    self.invite = source.invite
+                    if not current() or update.video_refused:
+                        return
+                client = self.video_destination_client
+                if not current() or client is None or client.dialog is None:
+                    return
+                update = await prepare_retained_destination(hass, source.invite,
+                    client, session_call_id=session.call_id, apply_to_current=True)
+                destination = update.candidate_invite
+                self.destination = destination
+                if not current() or update.video_refused:
+                    return
+                video, _source_answer, _target_answer = await async_prepare_invite_pair_video(
+                    hass, source.invite, destination, call_id=session.call_id,
+                    left_leg_id=source_id, right_leg_id=self.destination_leg_id,
+                    left_peer=video_leg(source_owner.video).peer if source_owner.video is not None else None,
+                    right_peer=video_leg(target_owner.video).peer if target_owner.video is not None else None,
+                    enable_transcoding=bool(transport_config(hass).get(CONF_VIDEO_TRANSCODING, False)))
+                if video is None:
+                    return
+                await video.prepare()
+                connection = MediaConnection(*video.prepared_attachments)
+                if not current() or relay.video_relay is not None:
+                    return
+                connection.validate()
+                previous = relay.video_holds
+                try:
+                    connection.commit(flush=False)
+                    video.activate()
+                    relay.attach_video_relay(video)
+                    relay.video_holds = ()
+                    connection.flush()
+                except BaseException:
+                    connection.rollback()
+                    video.rollback_activation()
+                    if relay.video_relay is video:
+                        relay.video_relay = None
+                        relay.video_holds = previous
+                    raise
+                published = True
+                await asyncio.gather(*(hold.stop() for hold in previous))
+                if current():
+                    from .call_projection import publish_media_route
+                    publish_media_route(hass, session.call_id, relay.media_route)
+        except asyncio.CancelledError:
+            raise
+        except (ValueError, RuntimeError, OSError):
+            # Signaling owners handle terminal failures. Refusal, stale
+            # operations and unavailable video never undo admitted audio.
+            _LOGGER.debug("Optional connection video did not complete call_id=%s",
+                session.call_id, exc_info=True)
+        finally:
+            if video is not None and not published:
+                if connection is not None:
+                    connection.rollback()
+                await async_wait_for_cleanup(asyncio.create_task(video.stop(),
+                    name="voip-discard-optional-video"))
 
     def answer_sdp(self, local_ip):
         """Build the destination answer from this prepared complete contract."""
@@ -811,10 +983,17 @@ class PreparedMediaConnection:
     async def retire_previous(self):
         if not self.committed:
             raise RuntimeError("The connection has not committed")
+        if self.deferred_video and self.relay._video_upgrade_task is None:
+            registry = require_runtime_data(self.media.hass).sip
+            session = registry.get_session(registry.resolve_session_id(self.session_call_id))
+            if (session is not None and session.live
+                    and registry.resource_for(session.call_id, "relay") is self.relay):
+                self.relay.own_video_upgrade(session, self._complete_video())
         if self.owned_source is not None:
             await self.owned_source._retire_browser_connection()
         else:
             await self.media.stop()
+        await self.relay.wait_for_video_upgrade()
 
     async def rollback(self):
         if self.retired or self.committed:
@@ -975,6 +1154,7 @@ class PreparedBrowserConnection:
             if not source.committed:
                 source.pause()
                 source.commit(keep_media=True)
+            publish_browser_participant(source, session)
             if commit_owner is not None:
                 commit_owner(relay)
         try:
@@ -982,7 +1162,7 @@ class PreparedBrowserConnection:
                 source.preserve_handoff(handoff)
                 result = self.relay.commit(commit_owner=publish)
         except BaseException:
-            self.relay._rollback_activation()
+            self.relay.rollback_activation()
             source.rollback_handoff()
             raise
         self.committed = True
@@ -1209,18 +1389,33 @@ async def prepare_retained_connection(hass, goal, *, source_session, source_leg_
 
 
 async def prepare_incoming_connection(hass, session, invite, *, destination_session,
-                                      destination_leg_id):
+                                      destination_leg_id, source_leg_id=None):
     """Connect a new incoming participant to a selected retained participant."""
     registry = require_runtime_data(hass).sip
     destination = retained_media_endpoint(hass, destination_session, destination_leg_id,
         target_session=session)
     leg = destination_session.legs[destination_leg_id]
     owner = registry.get_leg_media(destination_session.call_id, destination_leg_id)
-    source = await acquire_incoming_endpoint(hass, session.call_id, invite)
+    source = await acquire_incoming_endpoint(hass, session.call_id, invite,
+        source_leg_id=source_leg_id)
+    source_leg = session.legs.get(source.owner_leg_id)
+    source_owner = registry.get_leg_media(session.call_id, source.owner_leg_id)
+    token = session.token
+
+    def validate_source():
+        if (registry.get_session(session.call_id) is not session or not session.owns(token)
+                or session.legs.get(source.owner_leg_id) is not source_leg
+                or source_leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}
+                or registry.get_leg_media(session.call_id, source.owner_leg_id) is not source_owner):
+            raise RuntimeError("The incoming source participant changed during preparation")
+
     prepared = await PreparedMediaConnection.prepare(source, destination.invite,
         destination_leg_id=destination_leg_id,
         destination_client=registry.sip_client_for(destination_leg_id))
     try:
+        if source_leg_id is not None:
+            validate_source()
+            prepared.signaling_guards = (*prepared.signaling_guards, validate_source)
         if (registry.get_session(destination_session.call_id) is not destination_session
                 or not destination_session.live or destination_session.legs.get(destination_leg_id) is not leg
                 or registry.get_leg_media(destination_session.call_id, destination_leg_id) is not owner):
@@ -1231,7 +1426,8 @@ async def prepare_incoming_connection(hass, session, invite, *, destination_sess
         raise
 
 
-async def acquire_incoming_endpoint(hass, session_call_id, invite, *, already_answered=False):
+async def acquire_incoming_endpoint(hass, session_call_id, invite, *, already_answered=False,
+                                    source_leg_id=None):
     """Resolve an incoming SIP leg at its one media allocation boundary.
 
     A previously advertised address is taken from the accepted source staging
@@ -1242,10 +1438,16 @@ async def acquire_incoming_endpoint(hass, session_call_id, invite, *, already_an
     session = registry.get_session(session_call_id)
     if session is None or not session.live:
         raise RuntimeError("The incoming call no longer exists")
-    source_client = registry.source_sip_client_for(session_call_id)
-    source_leg = registry.client_leg_for(source_client, call_id=session_call_id)
-    if source_client is not None and source_leg is None:
-        raise RuntimeError("The incoming source signaling leg has ended")
+    if source_leg_id is not None:
+        source_leg = session.legs.get(source_leg_id)
+        if (source_leg is None or source_leg.phase in {LegPhase.CLOSING, LegPhase.CLOSED}
+                or (source_leg.sip_call_id or source_leg.leg_id) != invite.call_id):
+            raise RuntimeError("The selected incoming signaling leg has ended or changed")
+    else:
+        source_client = registry.source_sip_client_for(session_call_id)
+        source_leg = registry.client_leg_for(source_client, call_id=session_call_id)
+        if source_client is not None and source_leg is None:
+            raise RuntimeError("The incoming source signaling leg has ended")
     source_id = source_leg.leg_id if source_leg is not None else invite.call_id
     owner = registry.get_leg_media(session_call_id, source_id)
     audio = owner.audio if owner is not None else None
@@ -1255,10 +1457,14 @@ async def acquire_incoming_endpoint(hass, session_call_id, invite, *, already_an
         return LocalMediaEndpoint(hass, session_call_id, source_id, audio, invite,
             initial_offer=not already_answered)
 
-    preanswered = registry.resource_for(session_call_id, "preanswered") or {}
+    # A Replaces offer can belong to a fresh wire leg in an established public
+    # session. Its allocation must never borrow the preceding caller's staging
+    # resource merely because both participants share that session identity.
+    initial_source = source_leg_id is None or source_id == session.call_id
+    preanswered = (registry.resource_for(session_call_id, "preanswered") or {}) if initial_source else {}
     staged = preanswered.get("rtp_reservation") or next(
         (resource.value for resource in session.resources
-         if resource.name.startswith("pending_bridge_media:")), None)
+         if initial_source and resource.name.startswith("pending_bridge_media:")), None)
     accepted_port = preanswered.get("local_rtp_port") or (staged.ports[0] if staged is not None else 0)
     if already_answered and not accepted_port:
         raise RuntimeError("The answered caller has no live media leg")

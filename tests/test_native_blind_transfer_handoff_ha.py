@@ -331,11 +331,10 @@ async def test_refer_then_immediate_bye_retains_opposite_wire_and_duplex_media(
             assert (retained_video.rtp_socket.fileno(), retained_video.rtcp_socket.fileno()) == retained_video_fds
             assert not refused_refers, "Local forwarding must preserve the call without delegating REFER to the provider"
         if transferor == "source":
-            assert current.call_id != original.call_id
             assert registry.source_sip_client_for(current.call_id) is retained_client
         else:
-            assert current is original
             assert caller.dialog is not None
+        assert current is original
         assert "bedroom1" in current.endpoint_claims
         # Independent native endpoints author PCM RTP in both directions.
         samples = struct.pack(">320h", *([1234, -2345] * 160))

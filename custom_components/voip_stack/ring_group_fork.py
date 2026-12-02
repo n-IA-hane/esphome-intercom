@@ -12,6 +12,7 @@ from .dial_fork import (
     DialDisposition,
     DialOutcome,
     LegCloseMode,
+    dial_outcome,
 )
 from .outbound_attempts import (
     BrowserLeg,
@@ -19,28 +20,9 @@ from .outbound_attempts import (
     async_close_outbound_leg,
 )
 from .group_candidates import PreflightFailure
-from .core.sip import sip_default_port
+from .outbound_dial import async_dial_outbound_leg
 
 ForkPayload = OutboundLeg | BrowserLeg | dict[str, Any]
-
-
-def _outcome(result: str, *, sip_status: int = 0, response_reason: str = "") -> DialOutcome:
-    disposition = {
-        "in_call": DialDisposition.ANSWERED,
-        "in_call_browser": DialDisposition.ANSWERED,
-        "busy": DialDisposition.BUSY,
-        "dnd": DialDisposition.DND,
-        "declined": DialDisposition.DECLINED,
-        "timeout": DialDisposition.TIMEOUT,
-        "media_incompatible": DialDisposition.MEDIA_INCOMPATIBLE,
-        "auth_required_unsupported": DialDisposition.AUTH_FAILED,
-        "proxy_auth_required_unsupported": DialDisposition.AUTH_FAILED,
-        "cancelled": DialDisposition.CANCELLED,
-        "reroute": DialDisposition.REROUTE,
-    }.get(result, DialDisposition.UNAVAILABLE)
-    return DialOutcome(disposition, status=sip_status if 300 <= sip_status <= 699 else 0,
-                       reason=result,
-                       response_reason=response_reason if 300 <= sip_status <= 699 else "")
 
 
 def account_offer_outcome(results: list[str], *, pending: bool) -> str:
@@ -49,7 +31,7 @@ def account_offer_outcome(results: list[str], *, pending: bool) -> str:
 
     if pending or "timeout" in results:
         return "timeout"
-    outcome = reduce_dial_failures([_outcome(result) for result in results])
+    outcome = reduce_dial_failures([dial_outcome(result) for result in results])
     return terminal_reason(outcome.disposition, "transport_unreachable")
 
 
@@ -184,42 +166,23 @@ def build_ring_group_fork(
             redirected = await follow_redirect(outbound, _dial_sip)
             if redirected is not None:
                 return redirected
-            return _outcome("sip_302", sip_status=302)
-        client = outbound.client
-        uri = outbound.uri
-        if on_leg_state is not None:
-            on_leg_state(outbound, "calling")
-        result = await client.invite(
-            target=uri.user or outbound.member,
-            target_display_name=outbound.member,
-            remote_host=uri.host,
-            remote_sip_port=sip_default_port(uri),
-            request_uri=str(uri),
-            timeout=8.0 if ring_timeout is None else min(8.0, ring_timeout),
-        )
-        if result == "ringing":
+            return dial_outcome("sip_302", sip_status=302)
+        def state_changed(state):
+            nonlocal ringing_published
             if on_leg_state is not None:
-                on_leg_state(outbound, "remote_ringing")
-            if on_ringing is not None and not ringing_published:
+                on_leg_state(outbound, state)
+            if state == "remote_ringing" and on_ringing is not None and not ringing_published:
                 ringing_published = True
                 on_ringing()
-            result = await client.wait_for_final(
-                timeout=ring_timeout
-            )
-        if result == "in_call" and client.dialog is None:
-            return DialOutcome(
-                DialDisposition.PROTOCOL_ERROR,
-                500,
-                "protocol_error",
-            )
-        if on_leg_state is not None:
-            on_leg_state(outbound, result)
-        if client.last_sip_status_code == 302 and follow_redirect is not None:
+
+        outcome = await async_dial_outbound_leg(outbound,
+            invite_timeout=8.0 if ring_timeout is None else min(8.0, ring_timeout),
+            ringing_timeout=ring_timeout, on_state=state_changed)
+        if outbound.client.last_sip_status_code == 302 and follow_redirect is not None:
             redirected = await follow_redirect(outbound, _dial_sip)
             if redirected is not None:
                 return redirected
-        return _outcome(result, sip_status=client.last_sip_status_code,
-                        response_reason=getattr(client, "last_sip_reason", ""))
+        return outcome
 
     async def _close_sip(
         outbound: OutboundLeg,
@@ -267,7 +230,7 @@ def build_ring_group_fork(
                 487,
                 result,
             )
-        return _outcome(result)
+        return dial_outcome(result)
 
     async def _close_control(_mode: LegCloseMode) -> None:
         # A cancelled child waiter cannot cancel its owner's decision. Once

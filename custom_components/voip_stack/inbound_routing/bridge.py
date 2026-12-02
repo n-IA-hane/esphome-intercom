@@ -408,7 +408,6 @@ async def route_sip_bridge(
         return bool(session is not None and session.live and leg is not None and leg.dialog is client)
 
     async def prepare_provisional_media(candidate):
-        from ..endpoint_session import SessionHandoff
         from ..media_connections import LocalMediaEndpoint, PreparedMediaConnection
         from ..media_leg_updates import prepare_accepted_leg_update
         from ..sip_local_media import admit_local_offer
@@ -447,7 +446,8 @@ async def route_sip_bridge(
                     source_audio, invite, initial_offer=True)
                 connection = await PreparedMediaConnection.prepare(source, candidate,
                     reservation=bridge_ports, right_port=dest_relay_port,
-                    destination_leg_id=client.dialog_ids.call_id)
+                    destination_leg_id=client.dialog_ids.call_id,
+                    provisional_destination=candidate)
                 relay = connection.relay
             else:
                 application = await prepare_accepted_leg_update(hass, invite.call_id,
@@ -468,8 +468,7 @@ async def route_sip_bridge(
             try:
                 require_current()
                 if connection is not None:
-                    with SessionHandoff(registry, current):
-                        connection.commit(commit_owner=lambda value: registry.attach_relay(invite.call_id, value))
+                    connection.commit(commit_owner=lambda value: registry.attach_relay(invite.call_id, value))
                     early_relay = relay
                 else:
                     await application.commit()

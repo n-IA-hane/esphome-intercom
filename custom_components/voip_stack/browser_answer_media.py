@@ -123,7 +123,7 @@ class PreparedBrowserAnswerMedia:
                 self.registry.attach_relay(self.session.call_id, self.connection)
                 self.connection.commit()
         except BaseException:
-            self.connection._rollback_activation()
+            self.connection.rollback_activation()
             raise
         self.committed = True
         return True

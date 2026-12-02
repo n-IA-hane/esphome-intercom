@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scenario name="Independent PCMU echo contact with OPTIONS">
+  <!-- The registrar's availability probe is a complete independent SIP usage.
+       Do not use -aa: its built-in handling leaves a scenario instance open. -->
+  <recv request="OPTIONS" optional="true" next="options"/>
+  <recv request="INVITE"/>
+  <send><![CDATA[
+SIP/2.0 180 Ringing
+[last_Via:]
+[last_From:]
+[last_To:];tag=echo-[call_number]
+[last_Call-ID:]
+[last_CSeq:]
+Contact: <sip:echo@[local_ip]:[local_port]>
+Content-Length: 0
+
+]]></send>
+  <send retrans="500"><![CDATA[
+SIP/2.0 200 OK
+[last_Via:]
+[last_From:]
+[last_To:];tag=echo-[call_number]
+[last_Call-ID:]
+[last_CSeq:]
+Contact: <sip:echo@[local_ip]:[local_port]>
+Content-Type: application/sdp
+Content-Length: [len]
+
+v=0
+o=echo 1 1 IN IP4 [local_ip]
+s=Independent SIPp RTP echo
+c=IN IP4 [local_ip]
+t=0 0
+m=audio [media_port] RTP/AVP 0
+a=rtpmap:0 PCMU/8000
+a=ptime:20
+a=sendrecv
+]]></send>
+  <recv request="ACK"/>
+  <recv request="BYE"/>
+  <send><![CDATA[
+SIP/2.0 200 OK
+[last_Via:]
+[last_From:]
+[last_To:]
+[last_Call-ID:]
+[last_CSeq:]
+Content-Length: 0
+
+]]></send>
+  <nop next="done"/>
+  <label id="options"/>
+  <send><![CDATA[
+SIP/2.0 200 OK
+[last_Via:]
+[last_From:]
+[last_To:];tag=options-[call_number]
+[last_Call-ID:]
+[last_CSeq:]
+Allow: INVITE, ACK, BYE, OPTIONS
+Content-Length: 0
+
+]]></send>
+  <label id="done"/>
+</scenario>

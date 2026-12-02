@@ -7,6 +7,7 @@ import struct
 import pytest
 from custom_components.voip_stack.core import rtp, sip
 from custom_components.voip_stack.core.audio_format import AudioFormat
+from custom_components.voip_stack.core.sip_transaction import SIP_TIMER_F
 from custom_components.voip_stack.endpoint_session import TerminationIntent
 from custom_components.voip_stack.sip_client import SipCallClient
 from custom_components.voip_stack.sip_udp_io import SipDatagramQueueProtocol
@@ -221,7 +222,13 @@ async def test_prebound_relay_keeps_one_owner_on_adoption_and_start_failure(trun
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("failure", ["decline", "cancel", "timeout", "session-adoption"])
+@pytest.mark.parametrize("failure", [
+    "decline", "cancel",
+    # The existing behavioral budgets are 12s plus 35s (Timer F + 3s).
+    # Allow 5s for fixture setup/teardown without changing either deadline.
+    pytest.param("timeout", marks=pytest.mark.timeout(12 + SIP_TIMER_F + 3 + 5)),
+    "session-adoption",
+])
 async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatch, failure):
     from custom_components.voip_stack.media_ports import RtpPortReservation
 
@@ -277,9 +284,9 @@ async def test_inbound_bridge_failure_releases_prebound_audio(trunks, monkeypatc
         if failure == "cancel":
             assert caller.cancel()
         assert await asyncio.wait_for(task, 12 if failure == "timeout" else 3) != "in_call"
-        # A completely silent SIP destination has not admitted CANCEL. Its
-        # transaction owns the initial allocation until Timer B retires it;
-        # the caller's shorter API deadline cannot release that wire owner.
+        # A completely silent SIP destination has not admitted CANCEL. After
+        # the route's initial deadline, close retains the allocation for its
+        # Timer F fallback; the caller's shorter API deadline cannot release it.
         async with asyncio.timeout(35 if failure == "timeout" else 3):
             while (lab.calls.sessions or lab.runtime.rtp_port_pool.get("used")
                    or any(sock.fileno() >= 0 for _owner, sockets in owners for sock in sockets)):

@@ -50,6 +50,10 @@ class SourceEndpoint:
     def invite_for_call(self, call_id):
         return self.active_dialogs[call_id].invite
 
+    def remote_uri_for_call(self, call_id):
+        active = self.active_dialogs.get(call_id)
+        return str(active.invite.caller_uri) if active is not None else ""
+
     async def async_update_connected_identity(self, *_args, **_kwargs):
         return True
 

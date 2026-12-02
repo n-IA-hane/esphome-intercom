@@ -47,6 +47,9 @@ class _CallState(Enum):
 
 @pytest.fixture
 def ring_group(monkeypatch):
+    from .voip_phase1_support import _load_intercom_module
+
+    session_types = _load_intercom_module("endpoint_session")
     package_name = "voip_stack_ring_group_test"
     package = types.ModuleType(package_name)
     package.__path__ = [str(MODULE.parent)]
@@ -66,6 +69,7 @@ def ring_group(monkeypatch):
         },
         "dial_fork": {"DialDisposition": _Disposition},
         "endpoint_lifecycle": {"call_registry": Mock()},
+        "endpoint_session": {"LegKind": session_types.LegKind, "LegPhase": session_types.LegPhase},
         "fsm": {"CallState": _CallState},
         "outbound_attempts": {"BrowserLeg": object},
         "phone_endpoint": {
@@ -220,6 +224,14 @@ def test_browser_ringing_projection_publishes_each_candidate(
 def test_origin_projection_is_gated_and_preserves_terminal_metadata(
     ring_group,
 ) -> None:
+    from .voip_phase1_support import _load_intercom_module
+
+    session_types = _load_intercom_module("endpoint_session")
+    registry = ring_group.call_registry.return_value
+    session = session_types.EndpointCallSession("call-1", 1)
+    session.add_leg(session_types.CallLeg("browser:hall", session_types.LegKind.BROWSER,
+        endpoint_id="hall", phase=session_types.LegPhase.RINGING))
+    registry.get_session.return_value = session
     common = {
         "state": "transport_unreachable",
         "endpoint_id": "hall",
@@ -248,7 +260,7 @@ def test_origin_projection_is_gated_and_preserves_terminal_metadata(
     registry = ring_group.call_registry.return_value
     registry.observe_leg.assert_called_once_with(
         "call-1",
-        "browser-origin:hall",
+        "browser:hall",
         role="ha_softphone",
         state="transport_unreachable",
         endpoint_id="hall",

@@ -101,16 +101,9 @@ EXTERNAL_CALL_BLOCKED_ENDPOINTS = "external_call_blocked_endpoints"
 
 def external_call_denied(config, *endpoint_ids, session=None) -> str:
     """Return a restricted stable phone identity, never match caller display text."""
-    metadata = getattr(session, "metadata", {}) or {}
-    if caller := metadata.get("registration_only_caller"):
-        return str(caller)
-    blocked = frozenset(config.get(EXTERNAL_CALL_BLOCKED_ENDPOINTS, ()))
-    if not blocked:
-        return ""
-    candidates = (*endpoint_ids, *(metadata.get("policy_endpoint_ids") or ()), *(metadata.get(key, "") for key in (
-        "source_endpoint_id", "dest_endpoint_id", "endpoint_id",
-    )))
-    return next((str(value) for value in candidates if value and value in blocked), "")
+    from .routing_facts import CallPermissions
+
+    return CallPermissions.for_session(session).denied(config, *endpoint_ids)
 
 
 def call_external_call_denied(runtime, call_id: str, *endpoint_ids) -> str:
@@ -120,13 +113,16 @@ def call_external_call_denied(runtime, call_id: str, *endpoint_ids) -> str:
 
 
 def registry_external_call_denied(config, calls, call_id, *endpoint_ids):
-    """Follow the existing source call to keep its original outbound policy."""
+    """Follow canonical call owners, including source links expressed as legs."""
     if denied := external_call_denied(config, *endpoint_ids):
         return denied
     seen = set()
-    while calls is not None and call_id and call_id not in seen:
-        seen.add(call_id)
-        session = calls.get_session(call_id)
+    while calls is not None and call_id:
+        session_id = calls.resolve_session_id(call_id)
+        if session_id in seen:
+            break
+        seen.add(session_id)
+        session = calls.get_session(session_id)
         if session is None:
             break
         if denied := external_call_denied(config, session=session):

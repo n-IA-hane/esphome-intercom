@@ -59,6 +59,47 @@ VOIP_BROWSER_PYTHON=/path/to/browser-venv/bin/python \
   ./scripts/test_suite.sh browser-ha --keep-going
 ```
 
+`test_native_browser_authorization_chromium_ha.py` exercises the normal HA
+session with real Chromium. Its isolated fixture supplies a short-lived HA
+session token to the browser harness, then uses HA's own `/api/websocket`,
+`auth/sign_path` and HTTP media middleware. The card receives its usual
+`hass.connection`; there is no extra card login or SIP registration in the
+browser. Two saved accounts and two HA users exercise real duplex PCM, one
+media stream shared by cards in the same document, reload with the same
+document identity, rejection of another page after disconnect, and permissions
+on the other participant. Older codec fixtures intentionally supply their HTTP
+identity at a synthetic boundary; they do not prove HA signed-path handling.
+
+The same module includes a separate SIPp RTP echo witness. Together with the
+four canonical RFC scenarios in `test_unprivileged_sipp_ha.py`, it uses ordinary
+loopback UDP and needs no raw socket or network namespace. The echo witness
+measures real Chromium microphone audio after a PCMU round trip through the
+external SIPp process, then verifies ACK/BYE and resource cleanup. Echo does not
+qualify an independent codec decoder, community packet capture or a physical
+phone. Missing SIPp is an explicit skip, rejected by the result checker.
+The shared-account variant registers the independent SIPp contact through the
+ordinary Digest challenge and lets that SIP contact win. A separate Chromium
+card for the same account then observes the connected call without opening a
+microphone or media WebSocket. The browser itself still uses only its HA session.
+SIPp's contact scenario completes real OPTIONS probes independently of the
+INVITE/ACK/BYE dialog, so availability traffic is part of the witness.
+
+`test_browser_controller_handoff_ha.py` checks that the HA user remains bound to
+its participation across local/SIP transport changes and answered consultation
+adoption. It also checks exact retained leg/media identities, failed publication
+rollback, and a failed pickup retry by a different authorized HA user. Its
+controlled media boundary qualifies ownership, separately from the real READY
+and PCM measurements in the Chromium module.
+
+```bash
+"$HA_PYTHON" -m pytest -p pytest_homeassistant.plugins \
+  tests/test_native_browser_authorization_chromium_ha.py \
+  tests/test_unprivileged_sipp_ha.py \
+  tests/test_browser_controller_handoff_ha.py \
+  --junitxml=test-results/ha-session-and-sipp.xml -q
+python scripts/check_test_results.py test-results/ha-session-and-sipp.xml
+```
+
 The coupled default codec matrix requires PCMU, PCMA, G722, L16, L24, PCM and
 OPUS. Its G726-16/24/32/40 and G723 parameters are marked
 `diagnostic_reference`, as is the independent G726 ITU corpus check. To select

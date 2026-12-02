@@ -85,6 +85,14 @@ call_received:
             domain: event
 route_requested:
   fields:
+    priority:
+      default: 0
+      selector:
+        number:
+          min: -1000
+          max: 1000
+          step: 1
+          mode: box
     caller_account: *id002
     caller_number: *id001
     caller_extension: *id001

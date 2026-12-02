@@ -12,7 +12,6 @@ from .authorization import async_require_service_admin
 from .automation_call import AutomationCall, application_idle_duration
 from .automation_context import current_execution
 from .call_projection import publish_bridge_projection
-from .core.sip import sip_default_port
 from .dial_fork import DialCandidate, DialDisposition, DialForkController, DialOutcome
 from .endpoint_dialing import EndpointDialer, OutboundLegPolicy
 from .endpoint_lifecycle import call_registry
@@ -23,11 +22,12 @@ from .fsm import CallState
 from .local_call_media import LocalAudioContract, LocalCallMedia
 from .media_ports import bind_sip_rtp_socket
 from .outbound_attempts import async_close_outbound_leg
+from .outbound_dial import async_dial_outbound_leg
 from .pbx_routing import roster_entry_for_target
 from .peer_snapshot import async_advertise_host, async_build_peer_snapshot
 from .phonebook_runtime import registered_roster_entries
 from .runtime_data import require_runtime_data
-from .ringing_policy import resolve_ringing_timeout, wait_for_ringing_result
+from .ringing_policy import resolve_ringing_timeout
 from .sip_runtime import enable_reused_tcp_connection, uri_transport
 from .trunk_policy import is_trunk_uri
 from .trunk_selection import trunk_destination_uri
@@ -106,14 +106,9 @@ async def _dial_attempt(hass, registry, session, attempt, destination, timeout, 
             client.audio_rtp_socket = attempt.ports.take_audio_socket(client.local_rtp_port)
             if client.audio_rtp_socket is None:
                 client.audio_rtp_socket = bind_sip_rtp_socket(client.local_rtp_port)
-            result = await client.invite(
-                target=attempt.uri.user, target_display_name=destination,
-                remote_host=attempt.uri.host, remote_sip_port=sip_default_port(attempt.uri),
-                request_uri=str(attempt.uri),
-                **({"answer_mode": answer_mode, "audio_direction": audio_direction}
-                   if answer_mode or audio_direction != "sendrecv" else {}),
-            )
-            if result in {"ringing", "calling", "remote_ringing"}:
+            def state_changed(state):
+                if state != "remote_ringing":
+                    return
                 if transition_call:
                     registry.transition(session.call_id, state=CallState.REMOTE_RINGING.value,
                                         expected_generation=session.generation)
@@ -122,22 +117,17 @@ async def _dial_attempt(hass, registry, session, attempt, destination, timeout, 
                 else:
                     registry.observe_leg(session.call_id, client.dialog_ids.call_id, role="callee",
                         state="remote_ringing", generation=session.generation)
-                if answer_mode:
-                    remaining = (None if timeout is None else
-                        max(0.0, client.invite_sent_at + timeout - hass.loop.time()))
-                    result = await wait_for_ringing_result(client, remaining)
-                else:
-                    # The session policy owns ringing; protocol timers stay in SIP.
-                    result = await client.wait_for_final()
-            if result == "in_call" and session.owner == "automation":
+
+            outcome = await async_dial_outbound_leg(attempt,
+                display_name=destination, ringing_timeout=timeout if answer_mode else None,
+                deadline_from_invite=bool(answer_mode), answer_mode=answer_mode,
+                audio_direction=audio_direction, on_state=state_changed)
+            if outcome.answered and session.owner == "automation":
                 registry.transition(session.call_id, state=CallState.IN_CALL.value,
                                     expected_generation=session.generation)
-            if result != "in_call" and not decision.done():
+            if not outcome.answered and not decision.done():
                 decision.set_result({"action": "failed"})
-            return DialOutcome(
-                DialDisposition.ANSWERED if result == "in_call" and client.dialog is not None
-                else DialDisposition.UNAVAILABLE, reason=result,
-            )
+            return outcome
         except Exception:
             # A local setup/media failure ends this attempt before a SIP
             # result exists. Release its route-control waiter as well.

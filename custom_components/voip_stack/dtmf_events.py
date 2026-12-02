@@ -11,7 +11,6 @@ from .dtmf import parse_sip_info_digit, parse_sip_info_duration
 from .core.sip import is_picture_fast_update
 from .endpoint_lifecycle import call_registry
 from .fsm import CallState
-from .runtime_data import sip_endpoint_manager
 from .const import SIP_DTMF_EVENT
 
 
@@ -22,7 +21,11 @@ async def _request_video_refresh(hass, call_id):
     """Use the existing opposite media/signaling owner for one refresh request."""
     registry = call_registry(hass)
     session_id = registry.resolve_session_id(call_id)
-    side = "right" if session_id != call_id else "left"
+    session = registry.get_session(session_id)
+    if session is not None and (call_id in session.retired_signaling_ids or session.absorbed_into_call_id):
+        return
+    leg = session.legs.get(call_id) if session is not None else None
+    side = "left" if session_id == call_id or leg is not None and leg.role == "caller" else "right"
     relay = registry.resource_for(session_id, "relay")
     video = getattr(relay, "video_relay", None)
     if video is None:
@@ -35,9 +38,13 @@ async def _request_video_refresh(hass, call_id):
     if client is not None:
         await client.request_video_keyframe()
     else:
-        manager = sip_endpoint_manager(hass)
+        from .runtime_data import require_runtime_data
+        from .sip_leg_control import inbound_sip_dialog
+        manager, target, _uri = inbound_sip_dialog(require_runtime_data(hass), target)
         if manager is not None:
-            await manager.async_request_video_keyframe(target)
+            request = getattr(manager, "async_request_video_keyframe", None) or getattr(manager, "request_video_keyframe", None)
+            if request is not None:
+                await request(target)
 
 
 async def handle_sip_info(
@@ -63,7 +70,11 @@ async def handle_sip_info(
     call_id = request.header("Call-ID")
     registry = call_registry(hass)
     session_id = registry.resolve_session_id(call_id)
-    side = "right" if session_id != call_id else "left"
+    session = registry.get_session(session_id)
+    if session is not None and (call_id in session.retired_signaling_ids or session.absorbed_into_call_id):
+        return
+    leg = session.legs.get(call_id) if session is not None else None
+    side = "left" if session_id == call_id or leg is not None and leg.role == "caller" else "right"
     relay = registry.resource_for(session_id, "relay")
     callback = getattr(relay, "on_dtmf", None)
     if callback is not None:
@@ -174,6 +185,7 @@ def attach_dtmf_event_bridge(
     callee: str,
     client=None,
     source_client=None,
+    source_leg_id: str = "",
 ) -> None:
     """Publish negotiated DTMF and translate legacy SIP INFO to RFC 4733."""
 
@@ -200,22 +212,19 @@ def attach_dtmf_event_bridge(
     async def _fallback(source_side: str, digit: str, duration_ms: int) -> bool:
         if source_side == "left" and client is not None:
             return bool(await client.send_dtmf_info(digit, duration_ms=duration_ms))
-        if source_side == "left" and dest_call_id:
-            endpoint = sip_endpoint_manager(hass)
-            return bool(endpoint is not None and await endpoint.async_send_dtmf_info(dest_call_id, digit, duration_ms=duration_ms))
-        if source_side == "right":
-            if source_client is not None:
-                return bool(await source_client.send_dtmf_info(digit, duration_ms=duration_ms))
-            endpoint = sip_endpoint_manager(hass)
-            return bool(
-                endpoint is not None
-                and await endpoint.async_send_dtmf_info(call_id, digit, duration_ms=duration_ms)
-            )
-        return False
+        if source_side == "right" and source_client is not None:
+            return bool(await source_client.send_dtmf_info(digit, duration_ms=duration_ms))
+        target = (dest_call_id if source_side == "left" else
+                  (source_leg_id or call_id) if source_side == "right" else "")
+        if not target:
+            return False
+        from .runtime_data import require_runtime_data
+        from .sip_leg_control import send_inbound_dtmf
+        return await send_inbound_dtmf(require_runtime_data(hass), target, digit, duration_ms=duration_ms)
 
     relay.on_dtmf_fallback = _fallback
     return {
         side: (lambda digit, duration_ms, side=side: _emit(side, digit, "sip_info", duration_ms=duration_ms),
             lambda wire_id=wire_id: _request_video_refresh(hass, wire_id))
-        for side, wire_id in (("left", call_id), ("right", dest_call_id))
+        for side, wire_id in (("left", source_leg_id or call_id), ("right", dest_call_id))
     }

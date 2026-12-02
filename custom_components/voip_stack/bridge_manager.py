@@ -9,8 +9,6 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from .fsm import TerminalReason, sip_public_state, sip_terminal_reason
-
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -71,11 +69,6 @@ async def async_watch_sip_bridge_destination(
             or registry.sip_client_for(wire_id) is not client
             or wire_id not in session.legs):
         return
-    terminal_reason = (
-        TerminalReason.REMOTE_HANGUP.value
-        if terminal == "remote_hangup"
-        else sip_terminal_reason(terminal, sip_public_state(terminal))
-    )
     (
         bridge_handled,
         resolved_source_call_id,
@@ -85,13 +78,13 @@ async def async_watch_sip_bridge_destination(
     ) = await terminate_sip_bridge(
         hass,
         wire_id,
-        terminal_reason=terminal_reason,
+        terminal_reason=terminal,
     )
     if bridge_handled:
         _LOGGER.info(
             "SIP bridge destination ended call_id=%s dest_call_id=%s reason=%s source_bye=%s",
             resolved_source_call_id,
             dest_call_id,
-            terminal_reason,
+            terminal,
             source_bye,
         )

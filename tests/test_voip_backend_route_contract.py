@@ -708,8 +708,18 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         close = next(node for node in leg.body if isinstance(node, ast.AsyncFunctionDef)
                      and node.name == "close")
         close_source = ast.get_source_segment(legs, close)
-        self.assertLess(close_source.index("self.media.quiesce()"), close_source.index("await _run_closer("))
+        # Both permanent transports quiesce before signaling closes; their
+        # resources are released only after that closer has completed.
+        quiesce_loop = next(node for node in ast.walk(close) if isinstance(node, ast.For)
+                            and ast.unparse(node.target) == "transport")
+        self.assertEqual(ast.unparse(quiesce_loop.iter), "(self.media, self.frame_transport)")
+        quiesce_source = ast.get_source_segment(legs, quiesce_loop)
+        self.assertIn("if transport is not None:", quiesce_source)
+        self.assertIn("transport.quiesce()", quiesce_source)
+        self.assertLess(close_source.index("transport.quiesce()"), close_source.index("await _run_closer("))
         self.assertLess(close_source.index("await _run_closer("), close_source.index("await self.media.close(reason)"))
+        self.assertLess(close_source.index("await self.media.close(reason)"),
+                        close_source.index("await self.frame_transport.close()"))
         self.assertIn("await async_wait_for_cleanup(self._close_task)", close_source)
         self.assertNotIn("bridge_ports.detach()", self.inbound_bridge)
         self.assertNotIn(
@@ -731,10 +741,20 @@ class VoipBackendRouteContractTest(unittest.TestCase):
             "if len(browser_endpoint_ids) + len(attempts) >= available_legs:",
             self.conference_ringing,
         )
+        # Conference dialing delegates the whole INVITE to the shared SIP
+        # adapter, which still selects the URI's explicit/default SIP port.
+        self.assertIn("from .outbound_dial import async_dial_outbound_leg",
+                      self.conference_ringing)
         self.assertIn(
-            "remote_sip_port=sip_default_port(uri)",
+            "outcome = await async_dial_outbound_leg(attempt, ringing_timeout=final_timeout)",
             self.conference_ringing,
         )
+        outbound_dial = _owner_source(CONFERENCE_RINGING.with_name("outbound_dial.py"),
+                                      "async_dial_outbound_leg")
+        self.assertIn("client, uri = attempt.client, attempt.uri", outbound_dial)
+        self.assertIn("result = await client.invite(", outbound_dial)
+        self.assertIn("remote_sip_port=sip_default_port(uri)", outbound_dial)
+        self.assertNotIn("await client.invite(", self.conference_ringing)
         media_session = (
             Path(__file__).resolve().parents[1]
             / "custom_components"
@@ -1160,7 +1180,7 @@ class VoipBackendRouteContractTest(unittest.TestCase):
         self.assertIn("with SessionHandoff(self.registry, self.session):", common)
         self.assertIn("self.registry.attach_media(self.session.call_id, self.media)", common)
         self.assertIn("self.connection.commit()", common)
-        self.assertIn("self.connection._rollback_activation()", common)
+        self.assertIn("self.connection.rollback_activation()", common)
 
 
     def test_initial_automation_can_select_the_default_ha_phone(self) -> None:

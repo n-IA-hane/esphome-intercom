@@ -579,6 +579,7 @@ def _ha_softphone_state(hass: HomeAssistant, endpoint_id: str) -> dict[str, Any]
         "sip_transport": store.get("sip_transport", "udp+tcp"),
         "sip_status_code": last_status,
         "terminal_reason": store.get("terminal_reason", ""),
+        "terminal_detail": store.get("terminal_detail", ""),
         "last_sip_event": last_event,
         "last_sip_reason": store.get("last_sip_reason", ""),
         "sip_udp_ready": runtime["sip_udp_ready"],

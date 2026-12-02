@@ -518,9 +518,10 @@ async def _handle_select_inbound_destination_service(call: ServiceCall) -> None:
 async def _handle_sip_forward_service(call: ServiceCall) -> None:
     from .automation_context import current_execution
     from .automation_call import async_forward_automation_call
-    if current_execution.get() is not None and _call_registry(call.hass).artifact_for(
-        str(call.data.get("call_id") or ""), "pending_route"
-    ) is not None:
+    execution = current_execution.get()
+    if execution is not None and (execution.route_window is not None
+            or _call_registry(call.hass).artifact_for(
+                str(call.data.get("call_id") or ""), "pending_route") is not None):
         await _handle_select_inbound_destination_service(call)
         return
     if not await async_forward_automation_call(call):
@@ -572,7 +573,7 @@ async def _handle_sip_transfer_service(call: ServiceCall) -> dict[str, object]:
     phone = await runtime.phones.resolve_source(call)
     registry = _call_registry(call.hass)
     request = CallTransferRequest(
-        call_id=registry.resolve_session_id(str(call.data.get("call_id") or "").strip()),
+        call_id=str(call.data.get("call_id") or "").strip(),
         destination=str(call.data.get("destination") or "").strip(),
         replaces_call_id=str(call.data.get("replaces_call_id") or "").strip(),
         endpoint_id=phone.endpoint_id,
@@ -582,7 +583,9 @@ async def _handle_sip_transfer_service(call: ServiceCall) -> dict[str, object]:
             translation_domain=DOMAIN,
             translation_key="transfer_destination_required",
         )
-    source_session = registry.get_session(request.call_id)
+    if registry.absorbed_into_call_id(request.call_id):
+        raise ServiceValidationError("The consultation was absorbed into another call")
+    source_session = registry.control_session(request.call_id)
     if call.data.get("device_id"):
         from .call_scope import call_belongs_to_endpoint
 

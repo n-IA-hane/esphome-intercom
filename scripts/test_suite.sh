@@ -143,6 +143,15 @@ ha_tests=(
   tests/test_external_ivr_dtmf_contract_ha.py
   tests/test_ivr_pause_routing_contract_ha.py
   tests/test_retained_video_refusal_ha.py
+  tests/test_optional_video_connection_ha.py
+  tests/test_native_browser_authorization_chromium_ha.py
+  tests/test_unprivileged_sipp_ha.py
+  tests/test_native_route_precedence_ha.py
+  tests/test_terminal_causes_ha.py
+  tests/test_browser_controller_handoff_ha.py
+  tests/test_replaces_identity_ha.py
+  tests/test_replaces_browser_identity_chromium_ha.py
+  tests/test_ha_group_participant_identity_ha.py
   tests/test_local_call_media_shutdown_ha.py
   tests/test_browser_parking_atomic_ha.py
   tests/test_local_browser_retirement_ha.py

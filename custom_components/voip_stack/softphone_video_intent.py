@@ -15,7 +15,8 @@ from .core.sdp import DEFAULT_VIDEO_FORMATS, browser_video_send_supported
 from .endpoint_lifecycle import call_registry
 from .sip_bridge import acquire_leg_video
 from .media_session_updates import commit_audio_session_update, commit_video_session_update as commit_video_session_update, committed_video_format_state
-from .runtime_data import require_runtime_data, sip_endpoint_manager
+from .runtime_data import require_runtime_data
+from .sip_leg_control import inbound_sip_dialog
 from .call_events import fire_call_event as _fire_call_event
 from .browser_phone_data import _ha_softphone_store
 from .browser_media_descriptor import browser_media_descriptor
@@ -379,7 +380,7 @@ async def _async_apply_send_video_intent(
             hass, endpoint_id, enabled, session, client, media, authorization)
 
     media = browser_media_descriptor(registry, call_id, endpoint_id)
-    manager = sip_endpoint_manager(hass)
+    manager, wire_id, _uri = inbound_sip_dialog(require_runtime_data(hass), call_id)
     if not isinstance(media, dict) or manager is None or media.get("invite") is None:
         return False
     previous = media["invite"]
@@ -401,7 +402,7 @@ async def _async_apply_send_video_intent(
     port = int(media.get("local_video_rtp_port") or 0)
     if port or enabled:
         try:
-            stream = acquire_leg_video(hass, call_id, call_id)
+            stream = acquire_leg_video(hass, call_id, wire_id)
             port = stream.local_port
         except (OSError, RuntimeError):
             _LOGGER.exception("Could not reserve inbound video media call_id=%s", call_id)
@@ -411,7 +412,7 @@ async def _async_apply_send_video_intent(
     async def prepare():
         nonlocal prepared
         prepared = await _prepare_endpoint_reinvite(
-            manager, call_id, port=port, formats=formats, direction=direction,
+            manager, wire_id, port=port, formats=formats, direction=direction,
             direction_only=(not enabled or previous.video_format is None
                 or browser_video_send_supported(previous.send_video_format)))
 
@@ -422,7 +423,7 @@ async def _async_apply_send_video_intent(
         if not owns():
             return False
         if prepared is None:
-            status, _reason = manager.video_reinvite_result(call_id)
+            status, _reason = manager.video_reinvite_result(wire_id)
             _publish_intent_result(
                 hass,
                 endpoint_id,
@@ -432,7 +433,7 @@ async def _async_apply_send_video_intent(
                 reason=f"sip_{status or 488}",
             )
             return False
-        owner = registry.get_leg_media(call_id, call_id)
+        owner = registry.get_leg_media(call_id, wire_id)
         if owner is None or owner.audio is None:
             raise RuntimeError("The accepted SIP caller has no audio media owner")
         audio_update = owner.audio.prepare_media_update(prepared.candidate)
@@ -484,7 +485,7 @@ async def _async_apply_send_video_intent(
                 video_leg(stream).accept(invite_video_rtp_peer(prepared.candidate) if accepted_video else None)
             media["local_video_rtp_port"] = port if accepted_video else 0
             if stream is not None:
-                media.update(video_stream=stream, video_leg_id=call_id,
+                media.update(video_stream=stream, video_leg_id=wire_id,
                     video_rtp_socket=stream.rtp_socket, video_rtcp_socket=stream.rtcp_socket)
             audio_update.finish()
             committed = True
@@ -511,4 +512,4 @@ async def _async_apply_send_video_intent(
         if audio_update is not None:
             audio_update.discard()
         if prepared is not None and not committed and owns():
-            await _compensate_intent(hass, call_id, prepared, owns=owns)
+            await _compensate_intent(hass, wire_id, prepared, owns=owns)

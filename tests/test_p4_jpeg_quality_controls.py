@@ -1,4 +1,6 @@
 """Validate the existing JPEG runtime setter and its optional settings widget."""
+import pytest
+
 from tests.native_profile import by_id, text
 from tests.test_lvgl_settings_composition import expanded_scene, page_and_controls
 
@@ -29,6 +31,9 @@ def test_p4_jpeg_quality_uses_existing_camera_owner():
     assert "make_call" not in sync
 
 
+# Two uncached expansions, each with the source schema module's 240-second budget.
+# Importing expanded_scene does not inherit that module's pytestmark.
+@pytest.mark.timeout(2 * 240)
 def test_jpeg_control_is_absent_without_the_p4_jpeg_camera():
     for scene, variant in [("p4-landscape", "no-voip"), ("box360-afe-independent", "full")]:
         config = expanded_scene(scene, variant)

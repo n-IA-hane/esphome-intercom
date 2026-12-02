@@ -15,6 +15,7 @@ from .const import DOMAIN
 from .endpoint_lifecycle import call_registry
 from .endpoint_session import CallToken
 from .pbx_trace import trace_call
+from .route_precedence import RouteProposalWindow
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,6 +29,8 @@ class CallExecution:
     active: bool = True
     dtmf_result: dict[str, Any] | None = None
     ringing_guard: tuple[int, str] | None = None
+    route_actor: object | None = None
+    route_window: RouteProposalWindow | None = None
 
 
 current_execution: ContextVar[CallExecution | None] = ContextVar(

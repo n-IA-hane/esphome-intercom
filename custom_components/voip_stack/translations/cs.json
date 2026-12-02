@@ -2138,6 +2138,10 @@
         "destination_range_end": {
           "name": "Last destination number in range",
           "description": "Inclusive upper bound for a numeric range. Enter the first value in the number or extension field."
+        },
+        "priority": {
+          "name": "Priorita směrování",
+          "description": "U stejně specifických filtrů má přednost vyšší hodnota. Výchozí hodnota je 0; podmínky Home Assistantu se nadále vyhodnocují."
         }
       }
     },

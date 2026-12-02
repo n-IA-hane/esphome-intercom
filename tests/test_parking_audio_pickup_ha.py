@@ -355,6 +355,13 @@ async def test_video_park_audio_only_pickup_keeps_audio_and_releases_resources(
         assert retained_identity() == identity
         destination_client = picker if native_pickup else lab.calls.sip_client_for(lab.calls.bridge_link_for(source_id))
         assert (destination_client.dialog.video_format is not None) == (pickup_method == "sip_video")
+        if pickup_method == "service":
+            assert not destination_client.video_offer_formats
+            destination_offers = [request for request in operator.invites
+                if request.header("Call-ID") == destination_client.dialog.call_id]
+            assert len(destination_offers) == 1, "Audio-only account policy must survive the optional recovery phase"
+            assert sdp.parse_video_sdp(destination_offers[0].body) is None
+            assert session.live and relay.video_relay is None
         assert same_media_contract(source.dialog, accepted_source) and len(source_offers()) == offers_before
         await wait_for(lambda: parked_media.closed.is_set())
         async def duplex(left_value, right_value, sequence):

@@ -5,6 +5,8 @@ import time
 
 from .call_projection import publish_bridge_projection
 from .endpoint_lifecycle import call_registry
+from .route_precedence import RouteProposalWindow
+from .runtime_data import registration_data
 
 SIP_ROUTE_DECISION_TIMEOUT = 1.5
 _RESULT = "routing_decisions"
@@ -38,12 +40,28 @@ async def request_route_window(hass, session, *, invite=None, decision=None,
              "fallback_destination": presentation.get("fallback_destination", session.callee)}
     registry.set_pending_route(session.call_id, route)
 
+    def valid():
+        return (session.live and not future.done()
+                and registry.get_session(session.call_id, generation=session.generation) is session
+                and registry.artifact_for(session.call_id, "pending_route") is route)
+
+    def ambiguous():
+        if valid():
+            registry.record_route(session.call_id, action="decline", source="automation:ambiguous")
+            future.set_result({"action": "decline", "status": 485, "reason": "Ambiguous",
+                               "decline_reason": "ambiguous_destination"})
+
+    proposals = RouteProposalWindow(dict(registration_data(hass).route_trigger_filters),
+                                    valid=valid, ambiguous=ambiguous)
+    route["proposals"] = proposals
+
     async def settle():
         try:
             try:
                 payload = await asyncio.wait_for(asyncio.shield(future), max(0, deadline - time.time()))
             except TimeoutError:
-                payload = dict(timeout_result or {})
+                proposals.expire()
+                payload = future.result() if future.done() and not future.cancelled() else dict(timeout_result or {})
                 if not future.done():
                     future.set_result(payload)
             payload = dict(payload) if isinstance(payload, dict) else {}
@@ -53,6 +71,7 @@ async def request_route_window(hass, session, *, invite=None, decision=None,
                 session.update_metadata(**{_RESULT: results})
             return payload
         finally:
+            proposals.close()
             if not future.done():
                 future.cancel()
             if registry.artifact_for(session.call_id, "pending_route") is route:

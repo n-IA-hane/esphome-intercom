@@ -42,3 +42,18 @@ def test_phone_observer_does_not_require_a_presentation_event_to_read_state():
     tree = ast.parse((ROOT / 'phone_state.py').read_text())
     start = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == '_start')
     assert not any(isinstance(node, ast.Name) and node.id == 'CALL_EVENT' for node in ast.walk(start))
+
+
+def test_local_browser_connection_has_no_parallel_call_registry_or_projection_lifecycle():
+    connection = ast.parse((ROOT / 'local_softphone_bridge.py').read_text())
+    assert not any(isinstance(node, ast.ClassDef) and node.name == '_LocalCall'
+                   for node in ast.walk(connection))
+    assert not any(isinstance(node, ast.Attribute) and node.attr == '_calls'
+                   for node in ast.walk(connection))
+    runtime = ast.parse((ROOT / 'local_softphone_runtime.py').read_text())
+    projection = next(node for node in ast.walk(runtime)
+                      if isinstance(node, ast.FunctionDef) and node.name == '_bridge_event')
+    lifecycle = {'upsert', 'observe_leg', 'transition', 'claim_endpoint',
+                 'request_termination', 'release_endpoint_claim'}
+    assert not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                   and node.func.attr in lifecycle for node in ast.walk(projection))

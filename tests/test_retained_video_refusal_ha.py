@@ -141,11 +141,9 @@ async def test_refused_video_resume_commits_duplex_audio_and_can_retry_video(
 
 
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG"), ("UAS", "JPEG")], indirect=True)
-async def test_refused_video_does_not_commit_audio_after_local_bye_started(
+async def test_refused_optional_video_cannot_revive_a_connection_after_local_bye_started(
     source_call, monkeypatch,
 ):
-    from custom_components.voip_stack.parking_lot import ParkingError
-
     state = source_call
     owner, application = await held_video_source(state, monkeypatch)
     previous = retained_dialog(state)
@@ -155,6 +153,7 @@ async def test_refused_video_does_not_commit_audio_after_local_bye_started(
     bye_received = asyncio.Event()
     delayed_byes = []
     termination = None
+    committed = []
     picker = HeldEndpointPeer(state.lab.phones[1])
     monkeypatch.setattr(picker.phone, "answer", picker.answer)
     monkeypatch.setattr(state.peer.phone, "answer", lambda: reject_offer(state.peer.phone, 488))
@@ -169,12 +168,16 @@ async def test_refused_video_does_not_commit_audio_after_local_bye_started(
 
     async def end_after_refusal(*args, **kwargs):
         nonlocal termination
+        connection = state.lab.calls.resource_for(state.call_id, "relay")
+        assert connection is not application.media and connection.connected
+        committed.append(connection)
         outcome = await native_offer(*args, **kwargs)
         termination = asyncio.create_task(signaling.terminate(timeout=3)
             if state.role == "UAC" else signaling.async_send_bye(state.call_id, timeout=3))
         await asyncio.wait_for(bye_received.wait(), 2)
         # A pending BYE retains the old SIP object and live media until its
-        # final response. Those identities alone cannot authorize a pickup.
+        # final response. Those identities cannot authorize a video upgrade
+        # or restore the parking consumer after the audio handoff committed.
         assert retained_dialog(state) is previous
         assert not owner.closed and not owner.audio.closed
         return outcome
@@ -182,14 +185,13 @@ async def test_refused_video_does_not_commit_audio_after_local_bye_started(
     monkeypatch.setattr(state.peer.phone, "datagram_received", delay_bye_response)
     monkeypatch.setattr(signaling, "async_prepare_local_offer", end_after_refusal)
     try:
-        with pytest.raises(ParkingError):
-            await state.lab.hass.services.async_call("voip_stack", "pickup", {
-                "device_id": "device-bedroom1", "slot": "701", "answer_timeout": 3,
-            }, blocking=True)
+        await state.lab.hass.services.async_call("voip_stack", "pickup", {
+            "device_id": "device-bedroom1", "slot": "701", "answer_timeout": 3,
+        }, blocking=True)
         assert bye_received.is_set()
-        assert state.lab.calls.resource_for(state.call_id, "relay") is application.media
-        assert application.media.video_hold.current
-        assert not state.lab.calls.bridge_link_for(state.call_id)
+        assert state.lab.calls.resource_for(state.call_id, "relay") is committed[0]
+        assert committed[0].video_relay is None
+        assert not get_parking_lot(state.lab.hass).calls
     finally:
         for raw, address in delayed_byes:
             native_receive(raw, address)
@@ -197,6 +199,14 @@ async def test_refused_video_does_not_commit_audio_after_local_bye_started(
             await termination
         picker.video_socket.close()
         picker.video_rtcp_socket.close()
+    if state.role == "UAS":
+        # This fault starts the low-level local BYE directly. Its caller owns
+        # the terminal session intent; the listener never invents one.
+        from custom_components.voip_stack.endpoint_session import TerminationIntent
+        assert retained_dialog(state) is None
+        await state.lab.calls.request_termination(state.call_id, TerminationIntent("local_hangup"))
+    await wait_until(lambda: not state.lab.calls.sessions)
+    assert not state.lab.runtime.rtp_port_pool["used"]
 
 
 @pytest.mark.parametrize("source_call", [("UAC", "JPEG"), ("UAS", "JPEG")], indirect=True)
@@ -204,11 +214,9 @@ async def test_refused_video_does_not_commit_audio_after_local_bye_started(
 async def test_unanswered_video_resume_does_not_revive_a_terminated_sip_dialog(
     source_call, monkeypatch, cancel_cleanup_twice,
 ):
-    from custom_components.voip_stack.forward_operation import ForwardOperation
-    from custom_components.voip_stack.parking_lot import ParkingError
-
     state = source_call
     owner, _application = await held_video_source(state, monkeypatch)
+    session = state.lab.calls.get_session(state.call_id)
     audio_lease, video_lease = owner.audio.stream.lease, owner.video.lease
     picker = HeldEndpointPeer(state.lab.phones[1])
     monkeypatch.setattr(picker.phone, "answer", picker.answer)
@@ -219,13 +227,7 @@ async def test_unanswered_video_resume_does_not_revive_a_terminated_sip_dialog(
     release_cleanup = asyncio.Event()
     if cancel_cleanup_twice:
         cleanup_entered = asyncio.Event()
-        route_tasks = []
-        native_cleanup = ForwardOperation.cleanup_failed_route
-        native_close = state.lab.calls.close_leg
-
-        async def observe_cleanup(route, reason):
-            route_tasks.append(asyncio.current_task())
-            await native_cleanup(route, reason)
+        native_close = owner.audio.close
 
         async def pause_leg_close(*args, **kwargs):
             cleanup_entered.set()
@@ -234,27 +236,44 @@ async def test_unanswered_video_resume_does_not_revive_a_terminated_sip_dialog(
 
         async def cancel_twice():
             await asyncio.wait_for(cleanup_entered.wait(), 3)
-            route_tasks[0].cancel()
+            # Pickup has already committed audio and may have returned. Cancel
+            # an actual independent waiter on the terminal cleanup barrier,
+            # while the permanent RTP owner is still closing.
+            waiter = asyncio.create_task(state.lab.calls.terminate_call_wait(
+                session.call_id, intent=session.termination_intent))
             await asyncio.sleep(0)
-            route_tasks[0].cancel()
+            waiter.cancel()
+            await asyncio.sleep(0)
+            waiter.cancel()
             await asyncio.sleep(0)
             release_cleanup.set()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+            assert session.terminated.is_set()
 
-        monkeypatch.setattr(ForwardOperation, "cleanup_failed_route", observe_cleanup)
-        monkeypatch.setattr(state.lab.calls, "close_leg", pause_leg_close)
+        monkeypatch.setattr(owner.audio, "close", pause_leg_close)
         canceller = asyncio.create_task(cancel_twice())
 
     async def bounded_offer(*args, **options):
+        connection = state.lab.calls.resource_for(state.call_id, "relay")
+        assert connection is not _application.media and connection.connected
         return await native_offer(*args, **{**options, "timeout": .2})
 
     monkeypatch.setattr(signaling, "async_prepare_local_offer", bounded_offer)
     monkeypatch.setattr(state.peer.phone, "answer",
         lambda: unanswered.append(state.peer.phone.last_request))
     try:
-        with pytest.raises((ParkingError, asyncio.CancelledError)):
+        try:
             await state.lab.hass.services.async_call("voip_stack", "pickup", {
                 "device_id": "device-bedroom1", "slot": "701", "answer_timeout": 3,
             }, blocking=True)
+        except asyncio.CancelledError:
+            # The listener synchronously terminates a timed-out dialog and
+            # cancels its owned route. Audio was already committed above;
+            # this is a terminal result, never permission to revive parking.
+            assert not asyncio.current_task().cancelling()
+            assert not session.live and session.termination_intent is not None
+        await wait_until(lambda: bool(unanswered))
         assert unanswered
         if canceller is not None:
             await canceller

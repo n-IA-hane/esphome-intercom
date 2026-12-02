@@ -41,12 +41,9 @@ class _EndpointTerminationHandler:
         source = registry.resolve_session_id(call_id)
         session = registry.sessions.get(source)
         leg = session.legs.get(call_id) if session is not None else None
-        if session is not None and call_id != session.call_id and leg is None:
+        if session is not None and call_id in session.retired_signaling_ids:
             return
-        retired = next((resource.value for resource in getattr(session, "resources", ())
-            if resource.name == f"retired_destination:{call_id}"), None)
-        owns_retirement = getattr(retired, "owns_retired_uas", None)
-        if callable(owns_retirement) and owns_retirement(session, call_id):
+        if session is not None and call_id != session.call_id and leg is None:
             return
         # A second inbound dialog may be the callee of a joined call. Its BYE
         # retires that dialog at the listener, but the original caller still
@@ -100,6 +97,9 @@ class _EndpointTerminationHandler:
         registry = call_registry(self.hass)
         session = registry.sessions.get(registry.resolve_session_id(call_id))
         leg = session.legs.get(call_id) if session is not None else None
+        if (intent.initiator is TerminationInitiator.REMOTE_PEER
+                and session is not None and call_id in session.retired_signaling_ids):
+            return None
         if (intent.initiator is TerminationInitiator.REMOTE_PEER
                 and session is not None and call_id != session.call_id and leg is None):
             return None

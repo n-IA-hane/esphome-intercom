@@ -15,6 +15,7 @@ from .router import RouteAction, RouteReason, ha_uri_for, resolve_ha_router
 from .trunk_policy import call_external_call_denied
 from .endpoint_session import LegPhase
 from .forward_plan import await_forward_result
+from .sip_leg_control import inbound_sip_dialog as _inbound_dialog
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,17 +135,8 @@ def _local_transfer_target(runtime, target, entries):
 
 
 def _inbound_server(runtime: VoipStackRuntime, call_id: str):
-    if runtime.sip is None:
-        return None, ""
-    server = runtime.sip.component("udp_listener")
-    identities = runtime.trunk_configs or {"": runtime.trunk_config}
-    trunks = [runtime.sip.component(f"trunk:{identity}" if identity else "trunk") for identity in identities]
-    for candidate in (server, *(getattr(trunk, "inbound_endpoint", None) for trunk in trunks)):
-        if candidate is not None:
-            remote_uri = candidate.remote_uri_for_call(call_id)
-            if remote_uri:
-                return candidate, remote_uri
-    return None, ""
+    server, _wire_id, uri = _inbound_dialog(runtime, call_id)
+    return server, uri
 
 
 def _attended_target(
@@ -343,7 +335,13 @@ async def async_transfer_call(
 ) -> SipTransferResult:
     """Transfer one established call without creating another lifecycle owner."""
 
-    session = runtime.sip.get_session(runtime.sip.resolve_session_id(request.call_id)) if hass is not None and runtime.sip is not None else None
+    calls = runtime.sip
+    if calls is not None:
+        if calls.absorbed_into_call_id(request.call_id):
+            return SipTransferResult(False, 481, "call_not_found")
+        if request.replaces_call_id and calls.absorbed_into_call_id(request.replaces_call_id):
+            return SipTransferResult(False, 481, "replacement_not_found")
+    session = calls.control_session(request.call_id) if hass is not None and calls is not None else None
     if session is not None and session.owner == "local_bridge" and hass is not None:
         from .local_softphone_runtime import local_softphone_bridge
         from .pbx_routing import browser_endpoint_can_ring
@@ -378,10 +376,10 @@ async def async_transfer_call(
         runtime.sip.source_sip_client_for(session.call_id)
         if from_callee else _client_for_call(runtime, request.call_id)
     )
-    server, remote_uri = (
-        (None, client.dialog.remote_uri)
+    server, source_wire_id, remote_uri = (
+        (None, "", client.dialog.remote_uri)
         if client is not None and client.dialog is not None
-        else _inbound_server(runtime, session.call_id if from_callee else request.call_id)
+        else _inbound_dialog(runtime, session.call_id if from_callee else request.call_id)
     )
     if not remote_uri:
         return SipTransferResult(False, 0, "call_not_found")
@@ -408,7 +406,7 @@ async def async_transfer_call(
     if _external_transfer_denied(runtime, request.call_id, target, remote_uri, local_uri, entries=entries):
         return SipTransferResult(False, 403, "external_calls_disabled")
     if server is not None:
-        return await server.async_refer(session.call_id if from_callee and session is not None else request.call_id, target) or SipTransferResult(False, 0, "call_not_found")
+        return await server.async_refer(source_wire_id, target) or SipTransferResult(False, 0, "call_not_found")
     return await client.refer(target)
 
 
@@ -443,20 +441,22 @@ async def async_transfer_target(
                                                    refer_transaction=asyncio.current_task())
                 except ParkingError:
                     return SipTransferResult(False, 486, "parking_unavailable")
-                return SipTransferResult(True, 200, "parked")
+                return SipTransferResult(True, 200, "parked", retained_call=True)
 
     client = _client_for_call(runtime, call_id)
     server = None
+    source_wire_id = call_id
     if source_client is None and client is None and hass is not None:
         calls = runtime.sip
         session = calls.get_session(calls.resolve_session_id(call_id)) if calls else None
-        server, _remote = _inbound_server(runtime, call_id)
+        server, source_wire_id, _remote = _inbound_dialog(runtime, call_id)
         endpoint = runtime.endpoints.get(str(session.metadata.get("endpoint_id") or "")) if session else None
         if (server is not None and session is not None and session.live
                 and session.owner == "ha_softphone" and endpoint is not None
                 and endpoint.supports_ha_client and endpoint.endpoint_id in session.endpoint_claims):
             from .browser_transfer import transfer_browser_target
-            return await transfer_browser_target(hass, runtime, session, None, target, server=server)
+            return await transfer_browser_target(hass, runtime, session, None, target,
+                server=server, wire_id=source_wire_id)
     if source_client is not None:
         calls = runtime.sip
         session = calls.get_session(calls.resolve_session_id(call_id)) if calls else None
@@ -490,7 +490,7 @@ async def async_transfer_target(
         client = next(iter(candidates.values()), None)
         call_id = session.call_id
         if client is None:
-            server, remote_uri = _inbound_server(runtime, call_id)
+            server, source_wire_id, remote_uri = _inbound_dialog(runtime, call_id)
     if client is not None and client.dialog is not None:
         remote_uri, local_uri = client.dialog.remote_uri, client.dialog.local_uri
     elif server is not None:
@@ -523,7 +523,7 @@ async def async_transfer_target(
             local = await try_local_audio_transfer(hass, runtime, grant, source_client) if hass is not None else None
             return local or SipTransferResult(False, 488, "local_transfer_unavailable")
         if server is not None:
-            result = await server.async_refer(call_id, target) or SipTransferResult(False, 0, "call_not_found")
+            result = await server.async_refer(source_wire_id, target) or SipTransferResult(False, 0, "call_not_found")
         else:
             result = await client.refer(target)
         if result.status in {405, 501} and grant is not None and hass is not None:

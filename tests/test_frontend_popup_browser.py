@@ -1010,6 +1010,14 @@ def test_rx_animation_has_fixed_hitbox_and_rejects_stale_call(popup_page):
     assert page.evaluate("__voipStackPopup.dialog._phone._els.hangupBtn.style.getPropertyValue('--voip-hangup-scale')") == "1.0000"
     page.get_by_role("button", name="Minimize call").click()
     assert page.evaluate("__voipStackPopup._duration.textContent") in {"00:12", "00:13"}
+    page.get_by_role("button", name="Reopen call").click()
+    dialog = page.locator("voip-stack-phone-dialog")
+    dialog.get_by_role("button", name="Hang up call", exact=True).click()
+    page.wait_for_function("services.length===1")
+    assert page.evaluate("services") == [{
+        "domain": "voip_stack", "service": "hangup",
+        "data": {"device_id": "desk-device", "call_id": "incoming-A"},
+    }]
     page.evaluate("push({state:'idle',call_id:'incoming-A'})")
     assert page.evaluate("__voipStackPopup._timer===null")
 

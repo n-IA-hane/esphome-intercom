@@ -229,8 +229,25 @@ async def source_call(lab, monkeypatch, tmp_path, request):
         peer.video_rtcp_socket.close()
 
 
-async def test_public_parking_keeps_the_retained_source_wire_and_media_owner(source_call):
+async def test_public_parking_keeps_the_retained_source_wire_and_media_owner(source_call, monkeypatch):
     state = source_call
+    picker = state.lab.phones[1]
+    respond = picker.respond
+    declined_video = []
+
+    def answer_audio_only(request, address, status, body=b""):
+        if status == 200 and body:
+            # This independent picker declines each offered video m-line. A
+            # 2xx that omits it is malformed and must terminate a re-INVITE,
+            # so it cannot witness successful audio-only parking retrieval.
+            for line in request.body.splitlines():
+                if line.startswith(b"m=video "):
+                    fields = line.split()
+                    body += b" ".join((fields[0], b"0", *fields[2:])) + b"\r\na=inactive\r\n"
+                    declined_video.append(request)
+        return respond(request, address, status, body)
+
+    monkeypatch.setattr(picker, "respond", answer_audio_only)
     await verify_browser_media(state)
     original_port = state.peer.video_port
     original_dialog = state.client.dialog
@@ -257,6 +274,12 @@ async def test_public_parking_keeps_the_retained_source_wire_and_media_owner(sou
         "device_id": "device-bedroom1", "slot": "701", "answer_timeout": 3}, blocking=True)
     await verify_picked_up_pcm(state)
     assert state.lab.calls.get_session(state.call_id).live
+    assert len(declined_video) >= 2, "The admitted peer must exercise initial and recovery video refusals"
+    assert len({request.header("Call-ID") for request in declined_video}) == 1
+    assert state.lab.calls.get_leg_media(state.call_id, original_dialog.call_id) is owner
+    assert owner.video is original_video
+    assert (original_video.rtp_socket, original_video.rtcp_socket,
+        original_video.rtp_transport, original_video.rtcp_transport, original_video.lease) == identity
     assert len({event["call_id"] for event in state.peer.events}) == 1
     await state.lab.hass.services.async_call("voip_stack", "hangup", {
         "device_id": "device-bedroom1"}, blocking=True)

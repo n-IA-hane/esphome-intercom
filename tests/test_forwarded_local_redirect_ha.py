@@ -50,6 +50,9 @@ async def test_forward_to_redirecting_account_preserves_the_source_and_pcm(lab, 
                 "media_client_id": "original-browser",
             }, blocking=True)
             assert await caller.wait_for_final(timeout=3) == "in_call"
+            source_leg = session.legs[caller.dialog_ids.call_id]
+            assert source_leg.role == "caller" and source_leg.dialog is None
+            assert source_leg.media is lab.calls.get_leg_media(call_id, caller.dialog_ids.call_id)
         task = await lab.calls.forward_call(call_id=call_id,
             destination="Redirect team" if group else "bedroom0", on_failure="terminate")
         await task

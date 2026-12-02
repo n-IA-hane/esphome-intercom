@@ -60,14 +60,16 @@ def test_unconditional_forward_follows_stable_identity_after_rename(caplog):
 
 def test_forwarded_identity_still_limits_later_trunk_legs():
     from types import SimpleNamespace
+    from custom_components.voip_stack.pbx_runtime import SipEndpointRuntime
     from custom_components.voip_stack.trunk_policy import call_external_call_denied
 
     result = resolve({"always": {"target": "second"}})
-    parent = SimpleNamespace(metadata={"policy_endpoint_ids": result.forwarded_endpoint_ids})
-    child = SimpleNamespace(metadata={"source_call_id": "parent"})
+    calls = SipEndpointRuntime(allow_dark_sessions=True)
+    calls.upsert("parent", state="in_call", owner="bridge", policy_endpoint_ids=result.forwarded_endpoint_ids)
+    calls.upsert("child", state="in_call", owner="bridge", source_call_id="parent")
     runtime = SimpleNamespace(
         transport_config={"external_call_blocked_endpoints": ["first"]},
-        sip=SimpleNamespace(get_session={"parent": parent, "child": child}.get),
+        sip=calls,
     )
     assert call_external_call_denied(runtime, "child") == "first"
 

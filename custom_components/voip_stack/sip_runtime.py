@@ -175,6 +175,12 @@ async def async_signal_termination(
     disposition = intent.sip_disposition
     if disposition is SipTerminationDisposition.NONE:
         return
+    calls = call_projection(hass)
+    session = calls.get_session(call_id) if calls is not None else None
+    if session is not None and call_id in session.retired_signaling_ids:
+        # The public conversation survives its original wire dialog. Its
+        # retained legs and detached REFER resource own their own signaling.
+        return
     if disposition in {SipTerminationDisposition.AUTO, SipTerminationDisposition.BYE}:
         for server in sip_servers(hass):
             async_send = getattr(server, "async_send_bye", None)

@@ -238,6 +238,7 @@ def test_sip_info_prefers_the_live_relay_callback(monkeypatch) -> None:
         bridge_clients={},
         resolve_session_id=lambda call_id: call_id,
     )
+    registry.get_session = registry.sessions.get
     registry.resource_for = lambda call_id, kind: (
         registry.relays if kind == "relay" else registry.softphone_media
     ).get(call_id)
@@ -265,3 +266,16 @@ def test_sip_info_prefers_the_live_relay_callback(monkeypatch) -> None:
         hass, _InfoRequest("pickup", "6"), ("192.0.2.11", 5060), "udp",
     ))
     assert received == [("left", "5", "sip_info"), ("right", "6", "sip_info")]
+    registry.sessions["call-1"] = SimpleNamespace(
+        legs={"replacement": SimpleNamespace(role="caller")},
+        retired_signaling_ids=frozenset({"call-1"}), absorbed_into_call_id="",
+    )
+    registry.resolve_session_id = lambda _call_id: "call-1"
+    asyncio.run(dtmf_events.handle_sip_info(
+        hass, _InfoRequest("replacement", "7"), ("192.0.2.12", 5060), "udp",
+    ))
+    asyncio.run(dtmf_events.handle_sip_info(
+        hass, _InfoRequest("call-1", "8"), ("192.0.2.10", 5060), "udp",
+    ))
+    assert received == [("left", "5", "sip_info"), ("right", "6", "sip_info"),
+                        ("left", "7", "sip_info")]

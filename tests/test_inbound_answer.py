@@ -168,7 +168,10 @@ class AnswerTransactionTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(result.committed)
         self.assertEqual(result.reason, "final_response_failed")
-        self.assertEqual(events, ["relay:final_response_failed"])
+        self.assertEqual(events, ["relay:protocol_error"])
+        self.assertIsInstance(session.termination_intent, endpoint_session.TerminationIntent)
+        self.assertEqual(session.termination_intent.reason, "protocol_error")
+        self.assertEqual(session.termination_intent.detail, "final_response_failed")
         self.assertEqual(session.phase, endpoint_session.SessionPhase.TERMINATED)
 
     async def test_confirmed_call_transfers_new_media_without_second_sip_answer(self):
