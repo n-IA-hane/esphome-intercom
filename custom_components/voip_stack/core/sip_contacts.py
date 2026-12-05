@@ -77,6 +77,7 @@ class ContactOptionsEvidence:
     user_agent: str
     observed_at: float
     valid_until: float
+    observation_id: str = ""
 
     def fresh(self, now: float | None = None) -> bool:
         now = time.monotonic() if now is None else now
@@ -95,10 +96,11 @@ class ContactOptionsEvidence:
                     or raw["username"].casefold() != lease.account_username.casefold()
                     or raw["uri"] != lease.uri or raw["generation"] != lease.generation
                     or raw["user_agent"] != str(record.get("user_agent") or "")
+                    or not isinstance(raw["observation_id"], str) or not raw["observation_id"]
                     or not isinstance(raw["flow_key"], (tuple, list))):
                 return None
             return cls(lease.account_username, lease.uri, lease.generation,
-                       tuple(raw["flow_key"]), raw["user_agent"], observed, deadline)
+                       tuple(raw["flow_key"]), raw["user_agent"], observed, deadline, raw["observation_id"])
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
 

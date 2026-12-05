@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 import time
+import uuid
 
 from ...core import sdp
 
@@ -57,5 +58,6 @@ async def probe_contact(registrar: SipRegistrar, manager: SipEndpointManager, us
     current.capability_source_generation = generation
     current.capability_source_flow = flow_key
     current.capability_source_user_agent = user_agent
+    current.capability_observation_id = uuid.uuid4().hex
     current.schedule_capability_renewal(observed, lease)
     return True

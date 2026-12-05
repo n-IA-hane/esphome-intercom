@@ -114,6 +114,7 @@ class SipRegistration:
     capability_source_generation: str = ""
     capability_source_flow: tuple = ()
     capability_source_user_agent: str = ""
+    capability_observation_id: str = ""
 
     @property
     def capabilities_fresh(self) -> bool:
@@ -131,6 +132,7 @@ class SipRegistration:
                 "uri": self.contact_uri, "generation": self.capability_generation,
                 "flow_key": self.flow_key, "user_agent": self.user_agent,
                 "observed_at": self.capability_observed_at, "valid_until": self.capability_valid_until,
+                "observation_id": self.capability_observation_id,
             }
         return result
 
@@ -1144,6 +1146,7 @@ class SipRegistrar:
                         updated_binding.capability_source_generation = previous_binding.capability_source_generation
                         updated_binding.capability_source_flow = previous_binding.capability_source_flow
                         updated_binding.capability_source_user_agent = previous_binding.capability_source_user_agent
+                        updated_binding.capability_observation_id = previous_binding.capability_observation_id
                         if updated_binding.capability_valid_until:
                             now = time.monotonic()
                             lease = max(0, updated_binding.expires_at - time.time())
@@ -1266,7 +1269,7 @@ class SipRegistrar:
         return any(binding.contact_uri == evidence.uri
                    and binding.capability_generation == evidence.generation
                    and binding.flow_key == evidence.flow_key and binding.user_agent == evidence.user_agent
-                   and binding.capabilities_fresh and binding.capability_observed_at == evidence.observed_at
+                   and binding.capabilities_fresh and binding.capability_observation_id == evidence.observation_id
                    for binding in self.registered_contacts(evidence.username))
 
     def options_binding_current(self, evidence: ContactOptionsEvidence) -> bool:
@@ -1297,7 +1300,7 @@ class SipRegistrar:
         for binding in self.registered_contacts(evidence.username):
             if (binding.contact_uri == evidence.uri and binding.capability_generation == evidence.generation
                     and binding.flow_key == evidence.flow_key and binding.user_agent == evidence.user_agent
-                    and binding.capability_observed_at == evidence.observed_at):
+                    and binding.capability_observation_id == evidence.observation_id):
                 binding.capabilities = None
                 binding.capability_observed_at = binding.capability_valid_until = 0
                 binding.capability_refresh_at = 0
