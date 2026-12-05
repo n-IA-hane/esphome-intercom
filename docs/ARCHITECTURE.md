@@ -329,6 +329,13 @@ feeds continuous 16 kHz mono PCM to HA's selected pipeline, and encodes streamed
 TTS chunks back into the call's negotiated RTP format. The SIP Call-ID and HA
 conversation ID remain stable across repeated listen/reply turns until hangup.
 
+The HA SIP media engine accepts plain RTP audio and compatible plain RTP video.
+An offer containing only SRTP (including DTLS-SRTP) has no usable media here.
+SIP over TLS protects signaling. The media on that SIP leg still uses RTP.
+The HA trunk's optional STUN discovery obtains socket mappings; its SIP media
+does not perform ICE connectivity checks or use TURN. Browser media travels on
+the authenticated WebSocket of the HA document.
+
 Current non-goals are SRTP, DTLS, ICE, STUN, TURN and SIP/TLS on ESP devices.
 The supported ESP trust boundary is a local LAN/VPN plus Home Assistant and
 ESPHome API security. HA SIP legs can use verified TLS and the media runtime

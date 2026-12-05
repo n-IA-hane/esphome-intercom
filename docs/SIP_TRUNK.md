@@ -37,6 +37,14 @@ A directory contact remains a destination you can dial. Its address or
 display name does not authorize incoming calls. Existing configured trunks
 continue to use their own source and routing settings.
 
+The local registrar challenges REGISTER and initial account INVITEs with
+Digest MD5 and `qop="auth"`. Phones must return that protection parameter and
+its nonce count. As a client to a provider, VoIP Stack supports SHA-256 and
+SHA-512-256 as well as MD5. A provider challenge that omits `qop` selects
+the legacy Digest response for compatibility. Modern SIP Digest requires
+clients to send `qop` even when its default is `auth`.
+See [RFC 8760 §2.6](https://www.rfc-editor.org/rfc/rfc8760.html#section-2.6).
+
 ### Calls between PBX systems
 
 Use [Caller identity and calls between PBXs](TRUNK_CALLER_IDENTITY.md) for the
