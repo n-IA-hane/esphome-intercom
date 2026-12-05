@@ -7,6 +7,7 @@ the body, then compose and compact again before transmitting the final bytes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import ipaddress
 import re
@@ -20,6 +21,10 @@ TRUNK_UDP_LIMIT_EXCLUSIVE = 1470
 TRUNK_ALLOW_LARGE_INVITE_TCP = "trunk_allow_large_invite_tcp"
 TRUNK_PATH_MTU = "trunk_path_mtu"
 _DIRECTIONS = {"a=sendrecv", "a=sendonly", "a=recvonly", "a=inactive"}
+_STAGES = (
+    "token_whitespace", "sdp_session_name", "sdp_connection", "sdp_rtcp",
+    "sdp_direction", "compact_headers", "static_rtpmap",
+)
 
 
 class InviteSizeError(sip.SipError):
@@ -269,10 +274,7 @@ def compact_invite(
         and not message.header("Content-Encoding")
     )
     current = request
-    for stage in (
-        "token_whitespace", "sdp_session_name", "sdp_connection", "sdp_rtcp",
-        "sdp_direction", "compact_headers", "static_rtpmap",
-    ):
+    for stage in _STAGES:
         previous_body = body
         if stage == "token_whitespace":
             headers = [
@@ -295,6 +297,27 @@ def compact_invite(
             body = previous_body
         if len(current) < policy.compact_at:
             break
-    return CompactedInvite(
-        current, sip.parse_message(current).body, tuple(stages), len(request),
-    )
+    return CompactedInvite(current, body, tuple(stages), len(request))
+
+
+def fit_invite(
+    request: bytes, body: bytes, *, policy: InviteSizePolicy,
+    rebuild: Callable[[bytes], tuple[bytes, bytes]],
+) -> CompactedInvite:
+    """Keep the request and its signed description in the same SIP transaction.
+
+    The transaction owner can update its SDP version and sign the chosen bytes
+    before the size is checked again. No CSeq, branch or nonce count is spent
+    on a representation that has not been sent.
+    """
+    original_size = len(request)
+    if original_size < policy.compact_at:
+        return CompactedInvite(request, body, (), original_size)
+    applied: list[str] = []
+    for _ in range(len(_STAGES) + 1):
+        candidate = compact_invite(request, policy=policy)
+        applied.extend(stage for stage in candidate.stages if stage not in applied)
+        if candidate.body == body:
+            return CompactedInvite(candidate.request, body, tuple(applied), original_size)
+        request, body = rebuild(candidate.body)
+    raise InviteSizeError("INVITE body did not stabilize before authentication")

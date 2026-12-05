@@ -11,14 +11,16 @@ from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from ...core.rtp_payload_map import PayloadConflict, PayloadMap
 from ...core.media.local_offer import LocalOfferBlock, LocalOfferExchange, LocalOfferOutcome, LocalOfferStatus
 from ...core import sdp, sip
-from ...core.sip_auth import DigestChallengeTracker, build_digest_authorization
+from ...core.sip_auth import DigestChallengeTracker, SipDigestCredentials
 from ...core.sip_reliable import next_reliable_provisional, requires_prack
 from ...core.sip_dialog import PreparedDialogIdentity, build_dialog_request
+from ...core.sip_invite_size import InviteSizeError
 import logging
 
 from .sip_client_types import SipDialog, dialog_audio_fields
 from ...pbx.plan.peer_media_profile import legacy_pcm_compatibility
 from .media_address import MediaAddressError, async_normalize_media_contract
+from .reinvite_request import finalize_reinvite
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -179,28 +181,21 @@ class SipLocalOffers:
             imageattr_round = 0
             challenges = DigestChallengeTracker()
             pending_auth = {}
+            credentials = SipDigestCredentials(self.username, self.password, self.auth_username)
             request = None
             for _attempt in range(4):
                 try:
                     session_id = int(
                         current.local_sdp_session_id or self._sdp_session_id
                     )
-                    session_version = int(current.local_sdp_session_version) + imageattr_round
+                    base_version = int(current.local_sdp_session_version) + imageattr_round
                     offer = (offer_template or current.local_sdp_body) if session_refresh else sdp.build_video_reoffer(
                         offer_template or current.local_sdp_body, video_port=local_video_port,
                         video_formats=offered_video, video_direction="inactive" if removing_video else video_direction)
                     offer = self._advertise_media(offer, mapped_endpoints)
                     offer, session_version = sdp.version_local_description(
-                        current.local_sdp_body, offer, session_id, session_version,
+                        current.local_sdp_body, offer, session_id, base_version,
                     )
-                    authorization = {}
-                    for header, (challenge, count) in tuple(pending_auth.items()):
-                        authorization[header] = build_digest_authorization(
-                            challenge_header=challenge, username=self.username,
-                            auth_username=self.auth_username, password=self.password,
-                            method="INVITE", uri=request.routing.request_uri,
-                            nonce_count=count + 1, body=offer.encode())
-                        pending_auth[header] = (challenge, count + 1)
                     request = build_dialog_request(
                         "INVITE",
                         call_id=self.dialog_ids.call_id,
@@ -218,15 +213,29 @@ class SipLocalOffers:
                         via_sent_by=(self.local_ip, self.local_sip_port),
                         local_display_name=self.local_name,
                         remote_display_name=self._dialog_remote_display_name,
-                        extra_headers=(*extra_headers, *authorization.items()),
+                        extra_headers=extra_headers,
                         content_type="application/sdp",
                         body=offer.encode(),
+                    )
+                    pending_auth = {key: (challenge, count + 1)
+                                    for key, (challenge, count) in pending_auth.items()}
+
+                    request, offer, session_version = finalize_reinvite(
+                        request, offer, session_version, previous=current.local_sdp_body,
+                        session_id=session_id, base_version=base_version,
+                        udp_policy=self._effective_invite_size_policy() if self.signaling_transport == "UDP" else None,
+                        credentials=credentials, challenges=pending_auth,
                     )
                     next_host, next_port = self._dialog_next_hop(
                         request.routing.next_hop_uri,
                         current.remote_host,
                         current.remote_sip_port,
                     )
+                except InviteSizeError as error:
+                    exchange.blocked_by = LocalOfferBlock.TRANSPORT_UNAVAILABLE
+                    exchange.reason = str(error)
+                    _LOGGER.info("SIP re-INVITE not sent: %s", error)
+                    return settle()
                 except (TypeError, ValueError, sdp.SdpError, sip.SipError):
                     _LOGGER.exception(
                         "SIP local video re-INVITE could not be prepared call_id=%s",

@@ -161,6 +161,14 @@ async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop
             assert sip.parse_cseq(final.header("CSeq")).number > sip.parse_cseq(first.header("CSeq")).number
             assert final.body == client._pending_invite_body == client._local_sdp_body.encode()
             assert final.header("Content-Length") == str(len(final.body))
+            if route == "configured-audio":
+                established = client.dialog
+                refused = await client.async_prepare_video_reinvite(
+                    local_video_rtp_port=0, video_formats=(), expected_dialog=established,
+                    session_refresh=True, extra_headers=(("X-Interop-Note", "x" * 1550),),
+                )
+                assert refused is None and client.dialog is established
+                assert [message for message, _, _ in wire if message.method == "INVITE"] == [first, final]
             assert await client.terminate(timeout=2) == "remote_hangup"
             byes = [(message, address) for message, address, _raw in wire if message.method == "BYE"]
             assert len(byes) == 1 and byes[0][1] == registered_address
