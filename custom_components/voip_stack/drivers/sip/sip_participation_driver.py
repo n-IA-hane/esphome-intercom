@@ -63,6 +63,7 @@ class SipLegDriver(ParticipantDriver):
         self._incoming_invite = incoming_invite
         self._audio_acquisition = audio_acquisition
         self._incoming_contract: SipInvite | None = None
+        self._originating_account_user = ""
         self._admitted_video_formats: tuple[RtpVideoFormat, ...] | None = None
         self._source: SipMediaEndpoint | None = None
         self._watcher: asyncio.Task[None] | None = None
@@ -76,6 +77,14 @@ class SipLegDriver(ParticipantDriver):
     @property
     def lifetime_name(self) -> str:
         return f"leg_lifetime:{self.leg_id}"
+
+    def bind_originating_account(self, user: str) -> None:
+        """A callback Contact may use a GRUU unrelated to its logical SIP account."""
+        self.require_current()
+        if (self.client is None or not user
+                or self._originating_account_user and self._originating_account_user != user):
+            raise RuntimeError("The originating SIP account cannot be replaced")
+        self._originating_account_user = user
 
     def reparent(self, session: CallSession) -> None:
         previous = self.session
@@ -271,6 +280,8 @@ class SipLegDriver(ParticipantDriver):
                 call_id=self.leg.sip_call_id or self.leg_id,
                 caller=self.session.caller, target=self.session.callee,
                 trunk_id=self.leg.trunk_id, allow_video=True)
+            if self._originating_account_user:
+                contract = replace(contract, routing_caller=self._originating_account_user)
             source = self.ports.create_media_endpoint(self.session.call_id,
                 self.leg_id, audio, contract)
         else:

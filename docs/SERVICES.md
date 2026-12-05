@@ -183,10 +183,49 @@ for lifecycle, supported destinations and failure behavior.
 extension, group name, public number, `user@host` or `sip:user@host`.
 The central phonebook resolves that value; no destination Device ID is needed.
 
+With an explicitly selected SIP account and no browser media session, the PBX
+first calls that account's registered Contacts with an ordinary SIP INVITE.
+It adds no automatic or manual answer request; the phone decides whether to
+ring or answer according to its own policy. Only after one Contact answers
+does it call `destination`, retaining that exact
+answered SIP leg. The destination uses the normal phonebook, forwarding and
+outgoing-line permissions of the selected account. A Contact user or GRUU does
+not replace the account's logical calling identity.
+
+Select **Calling phone** in the action editor. For example, after replacing the
+example device ID with the selected SIP account's device ID:
+
+```yaml
+- action: voip_stack.call
+  data:
+    device_id: "0123456789abcdef0123456789abcdef"
+    destination: Reception
+    send_video: false
+    receive_video: false
+  response_variable: started
+```
+
+The response's `call.state: calling` means that the first phone is being called;
+it does not assert that the destination answered. Observe **Call connected** for
+the completed connection. A declined or unanswered first phone prevents the
+destination attempt. Hanging up closes the same call and its pending offers.
+An unavailable account, missing registration or self-destination is rejected
+without manufacturing a new SIP peer.
+
+An ESPHome phone with the native `start_call_on_line` action continues to place
+its own call. A registered SIP account without that native action can use the
+callback path. An HA-only account continues to use its connected browser;
+explicit browser media sessions also retain their existing path. SIP
+registration alone does not provide a remote command to press the phone's
+Answer button.
+
 Optional:
 
-- `send_video`: offer the selected browser phone's camera when SIP video is
+- `send_video`: offer the selected phone's camera when SIP video is
   enabled. Receiving video does not require this flag.
+- `receive_video`: request remote video independently of the local camera.
+  For a SIP callback, both directions are included in the first phone offer;
+  set both video fields to `false` for an audio-only call.
 - `ha_bridge`: force HA to anchor the route when that is valid.
 - `trunk_id`: select a named outgoing line. Per-call selection wins over the
   phone preference, then the global default. An unavailable selected line fails

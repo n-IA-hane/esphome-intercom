@@ -33,6 +33,8 @@ from .softphone_commands import (
 )
 from .softphone_termination import async_hangup_browser_call
 
+SIP_CONTROL_OPERATIONS = frozenset({PhoneOperation.ORIGINATE, PhoneOperation.HANGUP, PhoneOperation.DECLINE})
+
 
 class BrowserPhoneAdapter:
     """Control a logical Home Assistant browser phone."""
@@ -95,14 +97,15 @@ class BrowserPhoneAdapter:
 
 
 class SipAccountPhoneAdapter:
-    """Hang up or decline HA-owned dialogs.
-
-    Answer and originate remain unsupported without a verified device control
-    capability; SIP registration alone does not provide either operation.
-    """
+    """Control PBX dialogs and call a registered phone as the origin of a new call."""
 
     async def originate(self, phone, request, *, call):
-        raise _unsupported(phone, PhoneOperation.ORIGINATE)
+        from ..runtime.entry import require_runtime_data
+
+        callback = require_runtime_data(call.hass).phone_callback
+        if callback is None:
+            raise ServiceValidationError("Phone routing is unavailable")
+        return await callback.originate(call, phone, request)
 
     async def forward(self, phone, *, call, selection=None):
         await _forward_native_phone(phone, call, selection=selection)
@@ -409,9 +412,15 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                          or not account_has_ha_binding(self._hass, endpoint.endpoint_id))
                 )
                 if not hardware_control:
+                    from ..directory.account_dialing import account_uses_ha_only
+
+                    if (operation is PhoneOperation.ORIGINATE and call.data.get("device_id")
+                            and not call.data.get("media_client_id")
+                            and not account_uses_ha_only(self._hass, endpoint)):
+                        return self._endpoint_handle(endpoint, SIP_CONTROL_OPERATIONS)
                     if operation in {PhoneOperation.ORIGINATE, PhoneOperation.ANSWER} or media:
                         return self._endpoint_handle(ha_client_endpoint(endpoint), ALL_PHONE_OPERATIONS)
-                    return self._endpoint_handle(endpoint, frozenset({PhoneOperation.HANGUP, PhoneOperation.DECLINE}))
+                    return self._endpoint_handle(endpoint, SIP_CONTROL_OPERATIONS)
             if endpoint.kind.is_softphone:
                 capabilities = ALL_PHONE_OPERATIONS
                 return self._endpoint_handle(endpoint, capabilities)
@@ -431,7 +440,7 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                     raise ServiceValidationError("Select an unambiguous SIP line using line_id or call_id") from error
                 if endpoint.kind is not EndpointKind.SIP_ACCOUNT:
                     raise ServiceValidationError("Physical phone lines must bind configured SIP accounts")
-                return self._endpoint_handle(endpoint, frozenset({PhoneOperation.HANGUP, PhoneOperation.DECLINE}))
+                return self._endpoint_handle(endpoint, SIP_CONTROL_OPERATIONS)
 
         device = await async_resolve_source_device(
             self._hass,
@@ -451,6 +460,13 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                 capabilities.add(PhoneOperation.DECLINE)
             if has_action(self._hass, device, "hangup_call"):
                 capabilities.add(PhoneOperation.HANGUP)
+            if (operation is PhoneOperation.ORIGINATE and operation not in capabilities
+                    and live_endpoint is not None and live_endpoint.kind is EndpointKind.SIP_ACCOUNT):
+                from ..directory.account_dialing import account_uses_ha_only
+
+                if account_uses_ha_only(self._hass, live_endpoint):
+                    return self._endpoint_handle(ha_client_endpoint(live_endpoint), ALL_PHONE_OPERATIONS)
+                return self._endpoint_handle(live_endpoint, SIP_CONTROL_OPERATIONS)
             return PhoneHandle(
                 endpoint_id=str(
                     getattr(live_endpoint, "endpoint_id", "")
@@ -464,6 +480,9 @@ class PhoneAdapterRegistry(PhoneDispatcher):
                 transport_data=device,
             )
 
+        if (operation is PhoneOperation.ORIGINATE and endpoint is not None
+                and endpoint.kind is EndpointKind.SIP_ACCOUNT):
+            return self._endpoint_handle(endpoint, SIP_CONTROL_OPERATIONS)
         raise ServiceValidationError(
             translation_domain=DOMAIN,
             translation_key="unknown_phone_device",

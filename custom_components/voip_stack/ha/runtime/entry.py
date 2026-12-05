@@ -25,6 +25,7 @@ from .command_receipts import CommandReceipts
 from .ports import AutomationCommands, NativeDeviceLookup, PagingCommands, PhonebookRuntimePort
 
 if TYPE_CHECKING:
+    from ..composition.phone_callback import SipPhoneCallback
     from .phone_profile_catalog import PhoneProfileCatalog
     from ...pbx.plan.plan import Plan
     from ...pbx.dial.forward_plan import ForwardAdmission
@@ -61,6 +62,7 @@ class VoipStackRuntime:
     trunk_stop_task: asyncio.Task[Any] | None = None
     plan: Plan | None = None
     forwarding: ForwardAdmission | None = None
+    phone_callback: SipPhoneCallback | None = None
     pickup_route: PickupRouting | None = None
     parking_route: ParkReturnRouting | None = None
     queue_route: QueueRouting | None = None

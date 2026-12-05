@@ -44,6 +44,7 @@ async def _async_stop_sip_endpoint(runtime, calls, services) -> None:
         return
     if runtime.sip is calls:
         runtime.forwarding = None
+        runtime.phone_callback = None
         runtime.pickup_route = None
         runtime.parking_route = None
         runtime.queue_route = None

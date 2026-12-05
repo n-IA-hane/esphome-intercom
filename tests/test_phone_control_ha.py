@@ -95,7 +95,7 @@ async def test_sip_account_originate_uses_ephemeral_ha_view(monkeypatch) -> None
     endpoints = EndpointRegistry()
     endpoints.register(endpoint)
     hass = MagicMock()
-    call = _call(hass, device_id=endpoint.device_id, destination="P4")
+    call = _call(hass, device_id=endpoint.device_id, destination="P4", media_client_id="document-zoiper")
 
     originate = AsyncMock(return_value=BrowserOriginationResult("account-call", "calling"))
     monkeypatch.setattr(phone_control, "async_originate_browser_call", originate)
@@ -104,6 +104,94 @@ async def test_sip_account_originate_uses_ephemeral_ha_view(monkeypatch) -> None
     view = originate.await_args.kwargs["browser_endpoint"]
     assert view.endpoint_id == endpoint.endpoint_id and view.kind is EndpointKind.BROWSER
     assert endpoints.get(endpoint.endpoint_id) is endpoint and endpoint.kind is EndpointKind.SIP_ACCOUNT
+
+
+async def test_ha_only_account_keeps_browser_origination_without_a_callback(monkeypatch) -> None:
+    from custom_components.voip_stack.ha.services import phone_control
+
+    endpoint = _endpoint(endpoint_id="ha-only", device_id="ha-only-device",
+        name="Reception", kind=EndpointKind.SIP_ACCOUNT)
+    endpoints = EndpointRegistry()
+    endpoints.register(endpoint)
+    monkeypatch.setattr("custom_components.voip_stack.ha.directory.account_dialing.account_uses_ha_only",
+                        lambda _hass, candidate: candidate is endpoint)
+    originate = AsyncMock(return_value=BrowserOriginationResult("ha-only-call", "calling"))
+    monkeypatch.setattr(phone_control, "async_originate_browser_call", originate)
+    call = _call(MagicMock(), device_id=endpoint.device_id, destination="Kitchen")
+    result = await PhoneAdapterRegistry(call.hass, endpoints).originate(
+        call, OriginateRequest(destination="Kitchen"))
+    assert result.call_id == "ha-only-call"
+    assert originate.await_args.kwargs["browser_endpoint"].endpoint_id == endpoint.endpoint_id
+
+
+async def test_esphome_without_native_action_or_account_rejects_before_side_effects(monkeypatch) -> None:
+    from custom_components.voip_stack.ha.services import phone_control
+
+    endpoint = _endpoint(endpoint_id="native-only", device_id="native-device",
+        name="Entrance", kind=EndpointKind.ESPHOME)
+    endpoints = EndpointRegistry()
+    endpoints.register(endpoint)
+    device = {"device_id": endpoint.device_id, "name": endpoint.name, "entities": {}}
+    invoke, authorize = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(phone_control, "async_resolve_source_device", AsyncMock(return_value=device))
+    monkeypatch.setattr(phone_control, "has_action", lambda *_args: False)
+    monkeypatch.setattr(phone_control, "async_call_action", invoke)
+    monkeypatch.setattr(phone_control, "async_require_phone_service_control", authorize)
+    call = _call(MagicMock(), device_id=endpoint.device_id, destination="Kitchen")
+    with pytest.raises(ServiceValidationError) as error:
+        await PhoneAdapterRegistry(call.hass, endpoints).originate(
+            call, OriginateRequest(destination="Kitchen"))
+    assert error.value.translation_key == "phone_operation_not_supported"
+    invoke.assert_not_awaited()
+    authorize.assert_not_awaited()
+
+
+async def test_native_origination_remains_selected_when_callback_is_available(managed, monkeypatch):
+    from homeassistant.components.esphome.manager import _async_register_service
+    from homeassistant.core import Context, ServiceCall
+
+    lab = managed
+    await lab.controller.async_sync()
+    native = lab.native.runtime_data
+    advertised = next(service for service in native.services.values() if service.name == "start_call_on_line")
+    _async_register_service(lab.hass, native, native.device_info, advertised)
+    callback = AsyncMock(side_effect=AssertionError("The native action must not become a callback"))
+    monkeypatch.setattr(lab.runtime, "phone_callback", SimpleNamespace(originate=callback))
+    call = ServiceCall(lab.hass, "voip_stack", "call", {
+        "device_id": lab.device.id, "destination": "Kitchen", "send_video": False,
+        "receive_video": False,
+    }, context=Context())
+    before = len(lab.sent)
+    result = await lab.runtime.phones.originate(call, OriginateRequest(destination="Kitchen"))
+    assert lab.sent[before:] == [("start_call_on_line", {
+        "dest": "Kitchen", "line": "ha", "send_video": False, "receive_video": False,
+    })]
+    assert result.phone.kind is EndpointKind.ESPHOME
+    assert not lab.runtime.sip.sessions
+    callback.assert_not_awaited()
+
+
+async def test_linked_phone_without_native_action_keeps_its_ha_only_path(managed, monkeypatch):
+    from custom_components.voip_stack.ha.services import phone_control
+    from homeassistant.core import Context, ServiceCall
+
+    lab = managed
+    await lab.controller.async_sync()
+    has_action = phone_control.has_action
+    monkeypatch.setattr(phone_control, "has_action", lambda hass, device, action:
+        action != "start_call_on_line" and has_action(hass, device, action))
+    monkeypatch.setattr("custom_components.voip_stack.ha.directory.account_dialing.account_uses_ha_only",
+                        lambda _hass, endpoint: endpoint.kind is EndpointKind.SIP_ACCOUNT)
+    originate = AsyncMock(return_value=BrowserOriginationResult("ha-only-linked", "calling"))
+    monkeypatch.setattr(phone_control, "async_originate_browser_call", originate)
+    call = ServiceCall(lab.hass, "voip_stack", "call", {
+        "device_id": lab.device.id, "destination": "Kitchen",
+    }, context=Context())
+    before = len(lab.sent)
+    result = await lab.runtime.phones.originate(call, OriginateRequest(destination="Kitchen"))
+    assert result.call_id == "ha-only-linked"
+    assert lab.sent[before:] == []
+    originate.assert_awaited_once()
 
 
 async def test_browser_originate_uses_the_same_result_type(
