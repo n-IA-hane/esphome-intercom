@@ -63,7 +63,7 @@ class RtpProfileTest(PermanentRelayFixture, unittest.TestCase):
     def test_audio_receive_payload_limit_accepts_boundary_and_rejects_oversized(
         self,
     ) -> None:
-        fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+        fmt = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20, max_frame_ms=20)
         limit = rtp.audio_payload_size_limit(fmt)
 
         self.assertEqual(limit, 160)
@@ -72,8 +72,8 @@ class RtpProfileTest(PermanentRelayFixture, unittest.TestCase):
             rtp.validate_audio_payload_size(b"x" * (limit + 1), fmt)
 
     def test_opus_receive_payload_limit_is_ptime_aware_and_hard_capped(self) -> None:
-        opus_20_ms = sdp.RtpPcmFormat(98, "OPUS", 48000, 2, 20)
-        opus_120_ms = sdp.RtpPcmFormat(98, "OPUS", 48000, 2, 120)
+        opus_20_ms = sdp.RtpPcmFormat(98, "OPUS", 48000, 2, 20, max_frame_ms=20)
+        opus_120_ms = sdp.RtpPcmFormat(98, "OPUS", 48000, 2, 120, max_frame_ms=120)
 
         self.assertEqual(rtp.audio_payload_size_limit(opus_20_ms), 8 * 1277)
         self.assertEqual(
@@ -82,12 +82,12 @@ class RtpProfileTest(PermanentRelayFixture, unittest.TestCase):
         )
 
     def test_g722_receive_limit_uses_the_rtp_octet_clock(self) -> None:
-        fmt = sdp.RtpPcmFormat(9, "G722", 8000, 1, 20)
+        fmt = sdp.RtpPcmFormat(9, "G722", 8000, 1, 20, max_frame_ms=20)
 
         self.assertEqual(rtp.audio_payload_size_limit(fmt), 160)
 
     def test_dahua_pcm_receive_limit_accepts_exact_twenty_ms_frame(self) -> None:
-        fmt = sdp.RtpPcmFormat(97, "PCM", 16000, 1, 20)
+        fmt = sdp.RtpPcmFormat(97, "PCM", 16000, 1, 20, max_frame_ms=20)
 
         self.assertEqual(rtp.audio_payload_size_limit(fmt), 640)
         rtp.validate_audio_payload_size(bytes(640), fmt)

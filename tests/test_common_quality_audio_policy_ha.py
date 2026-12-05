@@ -14,6 +14,7 @@ from custom_components.voip_stack.core.media import negotiator
 from custom_components.voip_stack.core.media.bridge import plan_bridge_offer
 from custom_components.voip_stack.core.media.capability import AnswerOrder, DirectionalAudioPreference, MediaCompatibility
 from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
+from custom_components.voip_stack.core.rtp_payload_map import PayloadMap
 
 pytestmark = pytest.mark.ha
 
@@ -74,6 +75,24 @@ def test_unknown_outgoing_baseline_has_only_installed_compressed_codecs(policy):
     plan = negotiator.sip_offer_plan(codec_policy=policy)
     assert tuple(dict.fromkeys(fmt.encoding for fmt in plan.formats)) == AVAILABLE
     assert not {fmt.encoding for fmt in plan.formats}.intersection({"L16", "L24", "PCM"})
+
+
+@pytest.mark.parametrize("role", ["uac", "uas"])
+@pytest.mark.parametrize(("rate", "requested_ms"), [(32000, 24), (8000, 32)])
+def test_linear_pcm_uses_the_peer_timing_within_the_sender_payload_budget(role, rate, requested_ms):
+    policy = CodecPolicy(audio=("L16",))
+    plan = negotiator.sip_offer_plan(codec_policy=policy)
+    wire = next(fmt for fmt in plan.formats if fmt.sample_rate == rate and fmt.channels == 1)
+    agreed = select(role, plan, description([wire], ptime=requested_ms), policy=policy)
+    assert isinstance(agreed, negotiator.LegContract)
+    assert agreed.send.encoding == agreed.receive.encoding == "L16"
+    assert agreed.send.sample_rate == agreed.receive.sample_rate == rate
+    requested_bytes = rate * requested_ms * 2 // 1000
+    if requested_bytes <= 1200:
+        assert agreed.send.frame_ms == requested_ms
+    else:
+        assert 0 < agreed.send.frame_ms < requested_ms
+        assert agreed.send.audio_format.nominal_frame_bytes <= 1200
 
 
 @pytest.mark.parametrize("role", ["uac", "uas"])
@@ -211,6 +230,11 @@ def test_only_the_defensive_thousand_ms_ceiling_is_omitted_from_the_wire():
     operational = AudioCapabilities(receive_payload_bytes=8000)
     assert operational.max_receive_packet_ms(wire) == 1000
     assert operational.advertised_receive_packet_ms(wire) == 1000
+    pcm = AudioFormat(8000, frame_ms=20)
+    limited = negotiator.create_offer([pcm], [pcm], common=True,
+        codec_policy=CodecPolicy(audio=("PCMA",)), capabilities=operational)
+    assert limited.maximum_ms == 1000
+    assert "a=maxptime:1000\r\n" in render(limited)
 
 
 def test_an_operational_receiver_limit_remains_in_the_plan_and_sdp():
@@ -238,16 +262,27 @@ def test_opus_receiver_aggregation_does_not_restrict_the_transmitter_clock(recei
 
 def test_established_mapping_and_payload_history_survive_a_better_new_codec():
     plan = negotiator.sip_offer_plan()
-    first_formats = [fmt for fmt in plan.formats if fmt.encoding != "OPUS"]
-    first = select("uac", plan, description(first_formats))
+    # Each receiver has its own payload numbers. The SIP dialog supplies its
+    # initial empty history and passes the accepted map to the next offer.
+    first_formats = [replace(fmt, payload_type=110) if fmt.encoding == "G722" else fmt
+                     for fmt in plan.formats if fmt.encoding != "OPUS"]
+    def apply(formats, history, established=None):
+        return negotiator.apply_answer(render(plan), description(formats),
+            HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS, capabilities=HA_AUDIO_CAPABILITIES,
+            established=established, previous_payloads=history)
+
+    first = apply(first_formats, PayloadMap())
     assert isinstance(first, negotiator.LegContract)
-    refreshed = negotiator.apply_answer(render(plan), description(list(plan.formats)),
-        HA_SIP_PCM_TX_FORMATS, HA_SIP_PCM_RX_FORMATS, capabilities=HA_AUDIO_CAPABILITIES,
-        established=first, previous_payloads=first.payloads)
+    assert first.payloads.send_history[110] == first.payloads.receive_history[9] == ("G722", 8000, 1)
+    opus = next(fmt for fmt in plan.formats if fmt.encoding == "OPUS")
+    refreshed = apply([opus, *first_formats], first.payloads, first)
     assert isinstance(refreshed, negotiator.LegContract)
     assert refreshed.send == first.send and refreshed.receive == first.receive
-    assert refreshed.payloads is not None and first.payloads is not None
     assert refreshed.payloads.receive_history.items() >= first.payloads.receive_history.items()
+    assert refreshed.payloads.send_history.items() >= first.payloads.send_history.items()
+    conflicting = [replace(fmt, payload_type=110) if fmt.encoding == "OPUS" else fmt for fmt in plan.formats]
+    rejected = apply(conflicting, refreshed.payloads, refreshed)
+    assert isinstance(rejected, negotiator.Refusal) and "payload 110" in rejected.reason
 
 
 def test_fallback_baseline_still_honors_manual_and_authorized_optional_codecs():

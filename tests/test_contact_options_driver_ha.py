@@ -92,7 +92,11 @@ async def test_registered_options_profile_and_488_fallback_keep_one_driver(trunk
             assert {fmt.encoding for fmt in formats} == {'L16'}, 'Fresh Contact OPTIONS must restrict the complete offer'
             assert {(fmt.encoding, fmt.sample_rate, fmt.channels) for fmt in formats} == {
                 ('L16', 48000, 1), ('L16', 16000, 1)}, 'The exact Contact catalog must bound mappings too'
-            assert formats[0].sample_rate == 48000, 'Restriction must preserve quality order'
+            assert [fmt.sample_rate for fmt in formats] == [16000, 48000]
+            assert sdp.parse_sdp(requests[0].body)['ptime'] == 20
+            # The final answer selects L16/16000 even though OPTIONS listed 48000 first.
+            dialog = created[0].dialog
+            assert (dialog.send_format.sample_rate, dialog.recv_format.sample_rate) == (16000, 16000)
             caller.bye()
         else:
             assert len(requests) == 2, 'The same initial driver must retry one rejected OPTIONS restriction'

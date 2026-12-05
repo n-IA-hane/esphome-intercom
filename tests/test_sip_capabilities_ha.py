@@ -56,10 +56,11 @@ def capability_body(receive_twenty=False, *, ptime=None):
 
 
 class RegisteredPeer(WirePeer):
-    def __init__(self, outcome, *, receive_twenty=False):
+    def __init__(self, outcome, *, receive_twenty=False, allow_pcma=False):
         super().__init__()
         self.outcome = outcome
         self.receive_twenty = receive_twenty
+        self.allow_pcma = allow_pcma
         self.options = asyncio.Queue()
         self.invites = asyncio.Queue()
 
@@ -90,17 +91,20 @@ class RegisteredPeer(WirePeer):
                     content_type="text/plain" if self.outcome == "wrong-type" else "application/sdp")
         elif request.method == "INVITE":
             self.invites.put_nowait(request)
-            # Deliberately ignore cached preferences. The final answer selects
-            # ordinary L16/16000/20, which must remain in the complete offer.
+            # The final answer chooses an offered format independently of OPTIONS.
             import re
             match = re.search(rb"a=rtpmap:(\d+) L16/16000/1", request.body)
+            mapping = "L16/16000/1"
+            if match is None and self.allow_pcma:
+                match = re.search(rb"a=rtpmap:(\d+) PCMA/8000(?:/1)?\r", request.body)
+                mapping = "PCMA/8000/1"
             if match is None:
                 self.answer(request, address, 488)
                 return
             pt = match.group(1).decode()
             body = ("v=0\r\no=- 4 4 IN IP4 127.0.0.1\r\ns=Final answer\r\n"
                 "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
-                f"m=audio 35000 RTP/AVP {pt}\r\na=rtpmap:{pt} L16/16000/1\r\n"
+                f"m=audio 35000 RTP/AVP {pt}\r\na=rtpmap:{pt} {mapping}\r\n"
                 "a=ptime:20\r\na=sendrecv\r\n").encode()
             self.answer(request, address, body=body)
         elif request.method != "ACK":
@@ -144,7 +148,7 @@ async def test_public_browser_originate_keeps_directional_pcm_and_receiver_ptime
     import struct
 
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
-    from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
+    from custom_components.voip_stack.pbx.plan.roster import RosterEntry, dump_roster_json
     from custom_components.voip_stack.core import rtp
     from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
     from .native_document_test_inputs import begin_call, drain_tasks, register_documents
@@ -196,21 +200,18 @@ async def test_public_browser_originate_keeps_directional_pcm_and_receiver_ptime
         destination = "caps"
     else:
         phone = lab.phones[0]
-        lab.runtime.endpoints.update("bedroom0", availability="available")
-
         def answer():
             phone.respond(phone.last_request, phone.remote, 200,
                 independent_answer(phone.last_request, phone.rtp_socket.getsockname()[1]))
 
         monkeypatch.setattr(phone, "answer", answer)
-        destination_index = next(index for index, row in enumerate(lab.roster)
-            if row.metadata.get("endpoint_id") == "bedroom0")
-        lab.roster[destination_index] = replace(lab.roster[destination_index], metadata={
-            **lab.roster[destination_index].metadata, "endpoint_kind": "esphome",
-            "tx_formats": (["16000:s16le:1:20"] if receive_twenty else []) + ["16000:s16le:1:10"],
-            "rx_formats": ["48000:s16le:1:10", "16000:s16le:1:20", "16000:s16le:1:10"],
-        })
-        destination = "bedroom0"
+        host, port = phone.transport.get_extra_info("sockname")
+        destination = "managed-pcm"
+        lab.roster.append(RosterEntry(destination, sip_uri=f"sip:{destination}@{host}:{port}", metadata={
+            "tx_formats": ["16000:s16le:1:20", "16000:s16le:1:10"],
+            "rx_formats": ["48000:s16le:1:10", "16000:s16le:1:10"]
+                + (["16000:s16le:1:20"] if receive_twenty else []),
+        }))
     lab.runtime.directory.replace(lab.roster)
     lab.hass.states.async_set("sensor.voip_phonebook", "ready", {"roster_json": dump_roster_json(lab.roster)})
     def current_client():
@@ -248,7 +249,7 @@ async def test_public_browser_originate_keeps_directional_pcm_and_receiver_ptime
         assert "a=ptime:20\r\n" in offers[0]
         assert "x-voip-stack" not in offers[0]
         mapping_order = re.findall(r"a=rtpmap:\d+ L16/(16000|48000)/1", offers[0])
-        assert mapping_order.index("48000") < mapping_order.index("16000")
+        assert mapping_order.index("16000") < mapping_order.index("48000")
     finally:
         call_id = call_id or lab.runtime.endpoints.require(source_phone.endpoint_id).active_call_id
         if call_id:
@@ -373,7 +374,7 @@ async def test_authenticated_renewal_preserves_only_identical_binding_cache(chan
 
 
 @pytest.mark.parametrize("change", ["renewal", "contact", "flow", "call-id", "generation", "aba", "registrar", "manager"])
-async def test_late_discovery_publishes_only_to_its_current_binding_lifetime(monkeypatch, change):
+async def test_late_discovery_publishes_only_to_its_current_binding_lifetime(lab, monkeypatch, change):
     from custom_components.voip_stack.ha.sip import capabilities as module
 
     registrar = SipRegistrar(policy=configured_registrar_policy(), enabled=True, accounts=[SipAccount("caps", "Caps", "fixture-only")],
@@ -388,7 +389,7 @@ async def test_late_discovery_publishes_only_to_its_current_binding_lifetime(mon
     monkeypatch.setattr(module, "sip_registrar", lambda _hass: current["registrar"])
     monkeypatch.setattr(module, "sip_endpoint_manager", lambda _hass: current["manager"])
     refresh = AsyncMock()
-    task = asyncio.create_task(module.async_probe(object(), "caps", refresh=refresh))
+    task = asyncio.create_task(module.async_probe(lab.hass, "caps", refresh=refresh))
     await asyncio.sleep(0)
     if change in {"renewal", "contact", "flow", "call-id"}:
         request = authorized_register(registrar, cseq=2,
@@ -473,7 +474,7 @@ async def test_register_discovery_is_advisory_and_final_invite_remains_authorita
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("caps", "Caps", "fixture-only")])
     transport, peer = await lab.hass.loop.create_datagram_endpoint(
-        lambda: RegisteredPeer(outcome), local_addr=("127.0.0.1", 0))
+        lambda: RegisteredPeer(outcome, allow_pcma=True), local_addr=("127.0.0.1", 0))
     account = sip_test_account(lab, "bedroom1")
     caller = SipCallClient(local_ip="127.0.0.2", local_name="Independent caller", local_sip_port=0,
         username=account.username, password=account.password,
@@ -510,6 +511,11 @@ async def test_register_discovery_is_advisory_and_final_invite_remains_authorita
         assert result == "in_call"
         offer = await asyncio.wait_for(peer.invites.get(), 1)
         assert b"x-voip-stack" not in offer.body
+        offered = {fmt.encoding for fmt in sdp.offered_pcm_formats(offer.body)}
+        if binding.capabilities is None:
+            assert "PCMA" in offered and "L16" not in offered
+        else:
+            assert offered == {"L16"}
         assert caller.dialog.send_format.sample_rate == 16000
         assert caller.dialog.send_format.frame_ms == 20
         assert caller.dialog.recv_format.frame_ms == 20

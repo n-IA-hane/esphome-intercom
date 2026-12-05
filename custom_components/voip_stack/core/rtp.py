@@ -9,7 +9,9 @@ import secrets
 import struct
 from typing import Protocol
 
+from .audio_capabilities import HA_AUDIO_CAPABILITIES
 from .rtp_codecs import CODECS, OCTETS_PER_SAMPLE
+from .sdp_types import RtpPcmFormat
 
 
 RTP_VERSION = 2
@@ -94,7 +96,7 @@ def use_audio_clock(source: _AudioSourceClock, clock_rate: int) -> bool:
     return changed
 
 
-def audio_payload_size_limit(fmt: _AudioRtpFormat) -> int:
+def audio_payload_size_limit(fmt: RtpPcmFormat) -> int:
     """Return the receive limit for one negotiated audio RTP payload."""
 
     try:
@@ -107,26 +109,24 @@ def audio_payload_size_limit(fmt: _AudioRtpFormat) -> int:
         raise RtpError("invalid RTP audio format") from err
     if sample_rate <= 0 or channels <= 0 or (frame_ms <= 0 and encoding != "CN"):
         raise RtpError("invalid RTP audio format")
-    # ptime is a preference; an explicit maxptime bounds accepted packet size.
-    # Retain the global RTP payload limit and the strict default without it.
-    frame_ms = max(frame_ms, max_frame_ms)
-
     spec = CODECS.get(encoding)
+    # An omitted SDP maxptime leaves the local decoder's safety limit in force.
+    # A peer may send a longer valid packet than the preferred receive ptime.
+    limit_ms = max_frame_ms or HA_AUDIO_CAPABILITIES.max_receive_packet_ms(fmt)
     codec_limit: float
     if encoding == "CN":
         from .comfort_noise import MAX_CN_PAYLOAD_BYTES
 
         codec_limit = MAX_CN_PAYLOAD_BYTES
     elif spec is not None and spec.frame_duration_ms and spec.max_frame_octets:
-        frames = frame_ms / spec.frame_duration_ms
-        if not math.isclose(frames, round(frames), abs_tol=1e-8):
+        if frame_ms % spec.frame_duration_ms:
             raise RtpError("RTP audio ptime does not contain whole codec frames")
-        codec_limit = round(frames) * spec.max_frame_octets * channels
+        codec_limit = math.floor(limit_ms / spec.frame_duration_ms) * spec.max_frame_octets * channels
     elif encoding == "OPUS":
         # RFC 6716 permits multiple same-duration frames in one Opus packet.
-        # Bound the maximum frame count from negotiated ptime and include the
+        # Bound the maximum frame count by the receive limit and include the
         # worst-case two-byte VBR length field per frame.
-        frame_us = frame_ms * 1000
+        frame_us = limit_ms * 1000
         frame_count = max(1, (frame_us + _MIN_OPUS_FRAME_US - 1) // _MIN_OPUS_FRAME_US)
         codec_limit = frame_count * (_MAX_OPUS_FRAME_BYTES + 2)
     else:
@@ -138,11 +138,11 @@ def audio_payload_size_limit(fmt: _AudioRtpFormat) -> int:
             raise RtpError("RTP audio ptime does not produce whole samples")
         if spec is not None and round(sample_numerator / 1000) % spec.sample_quantum:
             raise RtpError("RTP audio ptime ends inside a codeword/octet quantum")
-        codec_limit = round(sample_numerator / 1000) * channels * bytes_per_sample
+        codec_limit = math.floor(sample_rate * limit_ms / 1000) * channels * bytes_per_sample
     return int(min(codec_limit, MAX_AUDIO_RTP_PAYLOAD_BYTES))
 
 
-def validate_audio_payload_size(payload: bytes, fmt: _AudioRtpFormat) -> None:
+def validate_audio_payload_size(payload: bytes, fmt: RtpPcmFormat) -> None:
     """Reject an audio payload that exceeds its negotiated codec envelope."""
 
     limit = audio_payload_size_limit(fmt)

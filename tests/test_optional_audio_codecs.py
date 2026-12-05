@@ -179,14 +179,14 @@ def test_cn_is_auxiliary_and_new_primary_codecs_do_not_change_saved_defaults():
 
 def test_rtp_envelopes_use_codeword_quanta_and_tagged_frame_sizes():
     for rate, octets in ((16, 40), (24, 60), (32, 80), (40, 100)):
-        fmt = RtpPcmFormat(96, f"G726-{rate}", 8000, 1, 20)
+        fmt = RtpPcmFormat(96, f"G726-{rate}", 8000, 1, 20, max_frame_ms=20)
         assert rtp.audio_payload_size_limit(fmt) == octets
         rtp.validate_audio_payload_size(bytes(octets), fmt)
     with pytest.raises(rtp.RtpError, match="quantum"):
         rtp.audio_payload_size_limit(RtpPcmFormat(96, "G726-24", 8000, 1, .5))
     with pytest.raises(rtp.RtpError, match="quantum"):
         rtp.validate_audio_payload_size(bytes(59), RtpPcmFormat(96, "G726-24", 8000, 1, 20))
-    fmt = RtpPcmFormat(4, "G723", 8000, 1, 30)
+    fmt = RtpPcmFormat(4, "G723", 8000, 1, 30, max_frame_ms=30)
     assert rtp.audio_payload_size_limit(fmt) == 24
     rtp.validate_audio_payload_size(bytes([1]) + bytes(19), fmt)
     rtp.validate_audio_payload_size(bytes([2, 0, 0, 0]), fmt)

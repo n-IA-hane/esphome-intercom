@@ -9,6 +9,7 @@ import pytest
 from .permanent_media_support import make_relay, close_relay
 from .voip_phase1_support import _load_intercom_module, audio_format, rtp, sdp
 from custom_components.voip_stack.core.media import leg, negotiator
+from custom_components.voip_stack.core.media.capability import DirectionalAudioPreference, MediaCompatibility
 
 Receiver = _load_intercom_module('core.media.rtp_audio_receiver').RtpAudioReceiver
 
@@ -53,17 +54,24 @@ def test_standard48k20_packet_uses_local_rx_budget_and_preserves_every_sample():
 
 
 @pytest.mark.parametrize("remote_ptime", [10, 20])
-def test_sdp_default_receiver_quantum_stays_independent_of_remote_packet_time(remote_ptime):
+@pytest.mark.parametrize("explicit_wide_preference", [False, True])
+def test_sdp_receiver_quantum_stays_independent_of_remote_packet_time(remote_ptime, explicit_wide_preference):
     offer = AST_OFFER.replace('a=ptime:10\r\n', f'a=ptime:{remote_ptime}\r\n')
+    receive = tuple(_wide_receive_formats())
+    preference = DirectionalAudioPreference(send_formats=(audio_format.AudioFormat(48000, frame_ms=10),),
+        receive_formats=receive) if explicit_wide_preference else None
     selected = media_inputs.negotiate_directional(offer, list(audio_format.HA_SIP_PCM_TX_FORMATS),
-                                       _wide_receive_formats())
+        receive, compatibility=MediaCompatibility(audio_preference=preference))
     assert selected is not None
-    assert (selected.send.frame_ms, selected.recv.frame_ms, selected.recv.max_frame_ms) == (10, 20, 20)
+    receive_ms = 20 if explicit_wide_preference else 10
+    assert (selected.send.frame_ms, selected.recv.frame_ms, selected.recv.max_frame_ms) == (10, receive_ms, 20)
     samples = tuple(range(-480, 480))
-    assert Receiver(selected.recv).decode(126, struct.pack('!960h', *samples)) == [struct.pack('<960h', *samples)]
+    frames = Receiver(selected.recv).decode(126, struct.pack('!960h', *samples))
+    assert [len(frame) for frame in frames] == [48 * receive_ms * 2] * (20 // receive_ms)
+    assert b''.join(frames) == struct.pack('<960h', *samples)
     answer = sdp.build_answer_directional('192.0.2.230', '192.0.2.230', 44010,
         selected.send, selected.recv, remote_sdp=offer)
-    assert sdp.parse_sdp(answer)['ptime'] == 20 and sdp.parse_sdp(answer)['maxptime'] == 20
+    assert sdp.parse_sdp(answer)['ptime'] == receive_ms and sdp.parse_sdp(answer)['maxptime'] == 20
 
 
 def test_local10_only_receiver_does_not_inherit_remote60_capacity():

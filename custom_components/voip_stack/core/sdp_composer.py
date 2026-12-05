@@ -521,13 +521,10 @@ def build_answer_directional(
         audio_lines.append(
             f"a=fmtp:{event.payload_type} {_format_dtmf_events(event.events)}"
         )
-    audio_lines.extend(
-        [
-            f"a=ptime:{packet_ms}",
-            f"a=maxptime:{receive_maxptime}",
-            f"a={audio_direction}",
-        ]
-    )
+    audio_lines.append(f"a=ptime:{packet_ms}")
+    if receive_maxptime:
+        audio_lines.append(f"a=maxptime:{receive_maxptime}")
+    audio_lines.append(f"a={audio_direction}")
     if remote_sdp:
         _connection, _direction, sections = _parse_media_sections(remote_sdp)
         # RFC 3264 answers retain the offer's media-section count and order.

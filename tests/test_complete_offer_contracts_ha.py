@@ -93,7 +93,7 @@ def test_effective_profile_keeps_each_receivers_packet_time(tmp_path):
         video_formats=(), video_direction="inactive", codec_policy=policy)
     (tmp_path / "local-offer.sdp").write_text(body)
     mappings = sdp.offered_pcm_formats(body)
-    assert mappings[0].encoding == "L16" and mappings[0].sample_rate == 48000
+    assert [(fmt.encoding, fmt.sample_rate) for fmt in mappings] == [("L16", 16000), ("L16", 48000)]
     assert sdp.parse_sdp(body)["ptime"] == plan.packet_ms == 20
     numbers = {fmt.sample_rate: fmt.payload_type for fmt in mappings}
     answer = ("v=0\r\no=- 1 1 IN IP4 192.0.2.2\r\ns=Directional receiver\r\n"
@@ -104,6 +104,8 @@ def test_effective_profile_keeps_each_receivers_packet_time(tmp_path):
         "a=ptime:10\r\na=maxptime:20\r\na=sendrecv\r\n")
     (tmp_path / "peer-answer.sdp").write_text(answer)
     profile = SipAudioCapabilityProfile.from_plan(plan, codec_policy=policy)
+    assert profile.send_rtp_formats[0].sample_rate == 48000
+    assert profile.recv_rtp_formats[0].sample_rate == 16000
     agreed = negotiator.apply_answer(body, answer, profile.send_formats, profile.recv_formats,
         codec_policy=policy, capabilities=HA_AUDIO_CAPABILITIES)
     assert agreed is not None
@@ -341,14 +343,16 @@ async def test_actual_standard_offer_has_10_ms_wideband_sip_and_rtp(hass,socket_
         destination.close()
 
 
-def test_unconfigured_codec_policy_preserves_input_order_and_explicit_order_is_honored():
+def test_automatic_common_codec_order_and_explicit_user_order_in_sdp():
     local=[AudioFormat(rate,"s16le",1,10) for rate in [48000,16000,8000]]
     options=dict(include_common_codecs=True)
     default=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,**options)
     ordered=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,
-        codec_policy=CodecPolicy(audio=("OPUS","L16","PCMU")),**options)
-    assert sdp.offered_pcm_formats(default)[0].encoding=="L16"
-    assert sdp.offered_pcm_formats(ordered)[0].encoding=="OPUS"
+        codec_policy=CodecPolicy(audio=("PCMU","L16","OPUS")),**options)
+    default_formats = sdp.offered_pcm_formats(default)
+    assert default_formats[0].encoding == "OPUS"
+    assert [fmt.sample_rate for fmt in default_formats if fmt.encoding == "L16"] == [48000, 16000, 8000]
+    assert list(dict.fromkeys(fmt.encoding for fmt in sdp.offered_pcm_formats(ordered))) == ["PCMU", "L16", "OPUS"]
     wide=sdp.RtpPcmFormat(96,"L16",48000,1,10)
     opus=sdp.RtpPcmFormat(110,"OPUS",48000,2,10,fmtp="stereo=0;maxaveragebitrate=24000")
     explicit=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,

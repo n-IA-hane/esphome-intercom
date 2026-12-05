@@ -21,9 +21,9 @@ class RtpPcmFormat:
     encoding: str
     sample_rate: int
     channels: int
-    frame_ms: int = 20
-    min_frame_ms: int = 0
-    max_frame_ms: int = 0
+    frame_ms: int | float = 20
+    min_frame_ms: int | float = 0
+    max_frame_ms: int | float = 0
     fmtp: str = ""
 
     @property

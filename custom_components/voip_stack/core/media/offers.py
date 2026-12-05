@@ -63,7 +63,8 @@ def _catalog(formats, explicit, *, receive, common, capabilities, policy,
                 if choice is not None:
                     fmt = replace(fmt, frame_ms=choice.packet_ms)
             hints.append(fmt)
-        values = list(local_rtp_audio_candidates(list(formats), hints=hints, receive=receive))
+        values = list(local_rtp_audio_candidates(list(formats), hints=hints, receive=receive,
+            capabilities=capabilities or HA_AUDIO_CAPABILITIES))
         if not common:
             values = [fmt for fmt in values if fmt.encoding in {"L16", "L24"}]
         if capabilities is None:

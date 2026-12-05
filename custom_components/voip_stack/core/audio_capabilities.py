@@ -6,6 +6,7 @@ whether a format is usable, including packet times absent from those presets.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 import math
 
@@ -203,7 +204,8 @@ HA_AUDIO_CAPABILITIES = AudioCapabilities()
 
 
 def local_rtp_audio_candidates(
-    preferred: list[AudioFormat], *, hints=(), receive: bool = False
+    preferred: list[AudioFormat], *, hints: Iterable[RtpPcmFormat] = (), receive: bool = False,
+    capabilities: AudioCapabilities = HA_AUDIO_CAPABILITIES,
 ) -> tuple[RtpPcmFormat, ...]:
     """List feasible candidates, using hints only for ranking.
 
@@ -213,8 +215,8 @@ def local_rtp_audio_candidates(
     candidates = []
     for hint in hints:
         candidates.append(hint)
-        if not HA_AUDIO_CAPABILITIES.supports_rtp(hint, receive=receive):
-            for pcm in HA_AUDIO_CAPABILITIES.expand([], [hint], receive=receive):
+        if not capabilities.supports_rtp(hint, receive=receive):
+            for pcm in capabilities.expand([], [hint], receive=receive):
                 candidates.append(replace(hint, frame_ms=pcm.frame_ms))
     for pcm in preferred:
         encoding = (
@@ -248,14 +250,14 @@ def local_rtp_audio_candidates(
     seen = set()
     for fmt in candidates:
         key = (fmt.encoding, fmt.sample_rate, fmt.channels, fmt.frame_ms)
-        if key in seen or not HA_AUDIO_CAPABILITIES.supports_rtp(fmt, receive=receive):
+        if key in seen or not capabilities.supports_rtp(fmt, receive=receive):
             continue
         seen.add(key)
         output.append(
             replace(
                 fmt,
                 payload_type=96,
-                max_frame_ms=HA_AUDIO_CAPABILITIES.max_receive_packet_ms(fmt)
+                max_frame_ms=capabilities.advertised_receive_packet_ms(fmt)
                 if receive
                 else fmt.max_frame_ms,
             )

@@ -287,12 +287,7 @@ def answer_audio_projection(
             )
             for fmt in selected
         ]
-        bounds = [
-            fmt.max_frame_ms
-            for fmt in (audio.recv_formats or (recv,))
-            if fmt.max_frame_ms
-        ]
-        maximum = min(bounds) if bounds else max(recv.frame_ms, recv.max_frame_ms)
+        maximum = min((fmt.max_frame_ms for fmt in receivers.values() if fmt.max_frame_ms), default=0)
         packet_ms = recv.frame_ms
     else:
         # No peer media is received on a sendonly stream. Retain the existing

@@ -73,7 +73,7 @@ class ContactOptionsEvidence:
     username: str
     uri: str
     generation: str
-    flow_key: tuple
+    flow_key: tuple[object, ...]
     user_agent: str
     observed_at: float
     valid_until: float
@@ -84,7 +84,7 @@ class ContactOptionsEvidence:
         return self.observed_at <= now < self.valid_until
 
     @classmethod
-    def from_record(cls, record, lease):
+    def from_record(cls, record: Mapping[str, object], lease: ContactLease | None) -> ContactOptionsEvidence | None:
         raw = record.get("sip_options_evidence")
         if lease is None or not isinstance(raw, Mapping) or record.get("registered") is not True:
             return None
@@ -123,11 +123,12 @@ class ContactMedia:
         return replace(self.audio, complete=True) if self.options is not None and self.options.fresh() else self.audio
 
     @classmethod
-    def from_record(cls, record: Mapping[str, object], lease=None, *, declared_preferences=False) -> ContactMedia:
+    def from_record(cls, record: Mapping[str, object], lease: ContactLease | None = None,
+                    *, declared_preferences: bool = False) -> ContactMedia:
         known = bool(record.get("sip_capabilities_known"))
         video = record.get("sip_video_codec")
         codec = str(video).strip().lower() if video is not None else None
-        def formats(key):
+        def formats(key: str) -> tuple[AudioFormat, ...]:
             if not declared_preferences:
                 return ()
             raw = record.get(key)

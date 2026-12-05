@@ -17,6 +17,7 @@ import pytest
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_capabilities import AudioCapabilities
 from custom_components.voip_stack.core.audio_format import AudioFormat
+from custom_components.voip_stack.core.media.capability import DirectionalAudioPreference, MediaCompatibility
 from custom_components.voip_stack.ha.media.local_call_media import LOCAL_PCM_FORMAT
 from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
 from custom_components.voip_stack.ha.media.sip_bridge import acquire_leg_audio
@@ -41,8 +42,11 @@ async def test_local_media_preserves_variable_rtp_and_rejects_packets_above_its_
         "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
         f"m=audio {peer.getsockname()[1]} RTP/AVP 96\r\na=rtpmap:96 L16/48000/1\r\n"
         "a=ptime:10\r\na=maxptime:10\r\na=sendrecv\r\n")
-    selected = media_inputs.negotiate_directional(body, [AudioFormat(48000, frame_ms=10)],
-        [AudioFormat(48000, frame_ms=20)], local_capabilities=AudioCapabilities(receive_payload_bytes=1920))
+    send = (AudioFormat(48000, frame_ms=10),)
+    receive = (AudioFormat(48000, frame_ms=20),)
+    selected = media_inputs.negotiate_directional(body, send, receive,
+        local_capabilities=AudioCapabilities(receive_payload_bytes=1920),
+        compatibility=MediaCompatibility(audio_preference=DirectionalAudioPreference(send, receive)))
     assert selected is not None
     assert (selected.send.frame_ms, selected.recv.frame_ms, selected.recv.max_frame_ms) == (10, 20, 20)
     answer = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", reservation.ports[0],

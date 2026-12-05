@@ -114,12 +114,7 @@ def validate_answer_contract(
         raise SdpError(
             "answer changed telephone-event mappings without the matching media contract"
         )
-    bounds = [
-        fmt.max_frame_ms
-        for fmt in (audio.recv_formats or (audio.recv,))
-        if fmt.max_frame_ms
-    ]
-    if format_direction != "sendonly" and bounds and section["maxptime"] != maximum:
+    if format_direction != "sendonly" and section["maxptime"] != maximum:
         raise SdpError("answer changed the chosen receiver envelope")
 
 

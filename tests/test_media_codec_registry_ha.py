@@ -30,7 +30,7 @@ def test_static_payloads_match_rfc_3551_table_4():
 
 def test_g722_keeps_its_8_khz_clock_and_16_khz_audio():
     """RFC 3551 4.5.2: the RTP clock stays 8000 although the audio is sampled at 16000."""
-    fmt = RtpPcmFormat(9, "G722", 8000, 1, 20)
+    fmt = RtpPcmFormat(9, "G722", 8000, 1, 20, max_frame_ms=20)
     assert fmt.rtp_timestamp_step == 160
     assert fmt.audio_format.sample_rate == 16000
     assert rtp.audio_payload_size_limit(fmt) == 160

@@ -155,7 +155,7 @@ def test_codec_switch_discards_partial_input_and_partial_output():
 
 @pytest.mark.parametrize('pt,payload', [(99, b'1234'), (97, b'x'), (97, b''), (97, bytes(642))])
 def test_unnegotiated_or_malformed_payload_rejected(pt, payload):
-    receiver = RtpAudioReceiver(fmt(0, 'PCMU'), (fmt(97, 'PCM', 16000),))
+    receiver = RtpAudioReceiver(fmt(0, 'PCMU'), (sdp.RtpPcmFormat(97, 'PCM', 16000, 1, 20, max_frame_ms=20),))
     with pytest.raises(ValueError):
         receiver.decode(pt, payload)
     assert not receiver._pending

@@ -11,6 +11,7 @@ from tests.terminal_test_inputs import legacy_intent_for
 
 import asyncio
 import socket
+import struct
 from types import SimpleNamespace
 
 from aiohttp import WSMsgType
@@ -46,8 +47,10 @@ def media_socket():
 class Peer(asyncio.DatagramProtocol):
     """Independent SDP answerer; production helpers only encode SIP and digest."""
 
-    def __init__(self, old_port, new_port, video_port):
+    def __init__(self, old_port, new_port, video_port, encoding):
         self.old_port, self.new_port, self.video_port = old_port, new_port, video_port
+        self.encoding = encoding
+        self.payload_type = 8 if encoding == "PCMA" else 0
         self.responses = asyncio.Queue()
         self.requests = []
         self.ack = asyncio.Event()
@@ -61,7 +64,7 @@ class Peer(asyncio.DatagramProtocol):
     def audio_sdp(self, port, frame_ms):
         return ("v=0\r\no=- 901 1 IN IP4 127.0.0.1\r\ns=Independent peer\r\n"
             "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
-            f"m=audio {port} RTP/AVP 8\r\na=rtpmap:8 PCMA/8000\r\n"
+            f"m=audio {port} RTP/AVP {self.payload_type}\r\na=rtpmap:{self.payload_type} {self.encoding}/8000\r\n"
             f"a=ptime:{frame_ms}\r\na=maxptime:{frame_ms}\r\na=sendrecv\r\n")
 
     def datagram_received(self, raw, address):
@@ -126,14 +129,17 @@ class Peer(asyncio.DatagramProtocol):
                     username="bedroom1", password="isolated-test-only", method="INVITE", uri=uri)
                 continue
             assert response.status_code == 200
+            self.initial_answer = response
             return identity
         raise AssertionError("Authenticated incoming INVITE was not accepted")
 
 
-@pytest.mark.parametrize("accept_video,audio_delta", [(False, True), (True, True), (True, False)],
-    ids=["rejected-video-accepted-audio", "accepted-video-accepted-audio", "video-only-keeps-audio-generation"])
+@pytest.mark.parametrize("accept_video,audio_delta,encoding", [
+    (False, True, "PCMA"), (True, True, "PCMA"), (True, False, "PCMA"), (True, False, "PCMU"),
+], ids=["rejected-video-accepted-audio", "accepted-video-accepted-audio",
+        "video-only-keeps-audio-generation", "video-only-keeps-pcmu-audio-generation"])
 async def test_inbound_send_video_preserves_active_audio_owner(
-    lab, monkeypatch, accept_video, audio_delta, hass_admin_user,
+    lab, monkeypatch, accept_video, audio_delta, encoding, hass_admin_user,
 ):
     from homeassistant.config_entries import ConfigSubentry
     from custom_components.voip_stack.ha.services import service_handlers as voip_stack
@@ -172,7 +178,7 @@ async def test_inbound_send_video_preserves_active_audio_owner(
     old_audio, new_audio, video = (media_socket() for _ in range(3))
     new_port = (new_audio if audio_delta else old_audio).getsockname()[1]
     peer_transport, peer = await lab.hass.loop.create_datagram_endpoint(
-        lambda: Peer(old_audio.getsockname()[1], new_port, video.getsockname()[1] if accept_video else 0),
+        lambda: Peer(old_audio.getsockname()[1], new_port, video.getsockname()[1] if accept_video else 0, encoding),
         local_addr=("127.0.0.1", 0))
     invite = asyncio.create_task(peer.invite(phone.sip_uri_user, lab.runtime.transport_config["sip_port"]))
     worker = None
@@ -206,6 +212,24 @@ async def test_inbound_send_video_preserves_active_audio_owner(
         source_generation = source_audio.media_generation
         source_fd = source_audio.transport.get_extra_info("socket").fileno()
         source_encoder, source_receiver = source_audio.encoder, source_audio.receiver
+        initial_audio = sdp.parse_sdp(peer.initial_answer.body)
+        assert initial_audio["ptime"] == source_audio.contract.recv_format.frame_ms
+        assert initial_audio["maxptime"] == source_audio.contract.recv_format.max_frame_ms
+
+        async def receive_long_packet(sequence, octet, sample):
+            # A 40 ms G.711 datagram contains 320 samples even when HA requests 20 ms.
+            decoded = []
+            remove = source_receiver.add_pcm_observer(lambda pcm, _format: decoded.append(pcm))
+            try:
+                header = struct.pack("!BBHII", 0x80, peer.payload_type, sequence, sequence * 320, 9182)
+                await lab.hass.loop.sock_sendto(old_audio, header + bytes([octet]) * 320,
+                    ("127.0.0.1", initial_audio["media_port"]))
+                await until(lambda: struct.pack("<h", sample) * 320 in decoded)
+            finally:
+                remove()
+
+        if not audio_delta:
+            await receive_long_packet(1, 0xD5 if encoding == "PCMA" else 0x80, 8 if encoding == "PCMA" else 32124)
         active, worker = document.media, document.worker
         participant = find_document_participant(session, phone.endpoint_id, media_client_id=document_id)
         assert participant is not None and document_audio_port(participant) is active.frame_audio
@@ -227,7 +251,7 @@ async def test_inbound_send_video_preserves_active_audio_owner(
         committed = manager.invite_for_call(call_id)
         assert committed is not original
         assert committed.remote_rtp_port == source_audio.contract.remote_rtp_port == new_port
-        assert committed.send_format.encoding == source_audio.contract.send_format.encoding == "PCMA"
+        assert committed.send_format.encoding == source_audio.contract.send_format.encoding == encoding
         assert committed.send_format.sample_rate == source_audio.contract.send_format.sample_rate == 8000
         assert source_audio.contract.send_format.frame_ms == (10 if audio_delta else 20)
         assert source_audio.contract.send_format.max_frame_ms == (10 if audio_delta else 20)
@@ -246,8 +270,13 @@ async def test_inbound_send_video_preserves_active_audio_owner(
         ) is descriptor
         assert not worker.done()
         if not audio_delta:
+            offered_audio = sdp.parse_sdp(peer.requests[0].body)
+            assert (offered_audio["media_port"], offered_audio["ptime"], offered_audio["maxptime"]) == (
+                initial_audio["media_port"], initial_audio["ptime"], initial_audio["maxptime"])
             assert source_audio.encoder is source_encoder
             assert source_audio.receiver is source_receiver
+            assert initial_audio["ptime"] == 20 and initial_audio["maxptime"] == 0
+            await receive_long_packet(2, 0x55 if encoding == "PCMA" else 0x00, -8 if encoding == "PCMA" else -32124)
         store = _ha_softphone_store(lab.hass, phone.endpoint_id)
         assert store["video_negotiated"] is accept_video
         assert store["video_failure_reason"] == ("" if accept_video else "video_rejected")
@@ -285,9 +314,9 @@ async def test_inbound_send_video_preserves_active_audio_owner(
             while True:
                 raw = await lab.hass.loop.sock_recv(destination, 2048)
                 packet = rtp.parse_packet(raw)
-                assert packet.payload_type == 8
+                assert packet.payload_type == peer.payload_type
                 assert 0 < len(packet.payload) <= (80 if audio_delta else 160)
-                if any(value != 0xD5 for value in packet.payload):
+                if any(value != (0xD5 if encoding == "PCMA" else 0xFF) for value in packet.payload):
                     break
         if audio_delta:
             with pytest.raises(TimeoutError):

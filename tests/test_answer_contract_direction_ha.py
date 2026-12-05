@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from custom_components.voip_stack.core import sdp
+from custom_components.voip_stack.core.audio_capabilities import AudioCapabilities, HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import AudioFormat, PcmFormat
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.media import negotiator
@@ -94,8 +95,25 @@ def test_answer_contract_gate_still_rejects_payload_and_local_receiver_parameter
         negotiator.validate_answer_contract(audio, bad_mapping, remote_sdp=offer)
     with pytest.raises(sdp.SdpError, match="packet time"):
         negotiator.validate_answer_contract(audio,
-            written.replace(f"a=ptime:{audio.recv.frame_ms}", "a=ptime:10"), remote_sdp=offer)
+            written.replace(f"a=ptime:{audio.recv.frame_ms}", f"a=ptime:{audio.recv.frame_ms + 1}"), remote_sdp=offer)
     with pytest.raises(sdp.SdpError):
         negotiator.validate_answer_contract(replace(audio,
             recv_formats=tuple(fmt for fmt in audio.recv_formats if fmt.payload_type != 8)),
             written, remote_sdp=offer)
+
+
+@pytest.mark.parametrize("direction", ["sendrecv", "sendonly"])
+@pytest.mark.parametrize(("backend", "maximum"), [
+    (HA_AUDIO_CAPABILITIES, 0), (AudioCapabilities(receive_payload_bytes=320), 40),
+])
+def test_g711_answer_advertises_the_local_receivers_actual_limit(direction, backend, maximum):
+    offer = remote_offer(direction)
+    selected = negotiator.answer_offer(offer, SEND, RECEIVE, codec_policy=POLICY, capabilities=backend)
+    audio = negotiator.as_direction(selected, offer)
+    written = answer(offer, audio)
+    assert sdp.parse_sdp(written)["maxptime"] == audio.recv.max_frame_ms == maximum
+    assert ("a=maxptime:" in written) == bool(maximum)
+    negotiator.validate_answer_contract(audio, written, remote_sdp=offer)
+    invented = written.replace("a=ptime:", "a=maxptime:5\r\na=ptime:")
+    with pytest.raises(sdp.SdpError, match="receiver envelope"):
+        negotiator.validate_answer_contract(audio, invented, remote_sdp=offer)

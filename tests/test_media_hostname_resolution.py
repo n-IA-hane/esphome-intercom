@@ -393,8 +393,17 @@ async def test_hostname_uac_accepts_symmetric_rtp_from_selected_signaling_peer_o
             sock.close()
 
 
-@pytest.mark.parametrize("advertised", ["127.0.0.1", "localhost", "voip-stack-f4-test.invalid"])
-async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_source(advertised):
+@pytest.mark.parametrize(("advertised", "preferred_ms", "peer_packet_ms"), [
+    # Eight 20 ms packets also fill ten 16 ms packets when the other leg repacketizes.
+    pytest.param("127.0.0.1", 16, (20,) * 8, id="127.0.0.1"),
+    pytest.param("localhost", 16, (20,) * 8, id="localhost"),
+    pytest.param("voip-stack-f4-test.invalid", 16, (), id="voip-stack-f4-test.invalid"),
+    pytest.param("127.0.0.1", 20, (20, 40, 20, 40, 20), id="direct-20-and-40ms"),
+    pytest.param("localhost", 20, (20, 40, 20, 40, 20), id="hostname-20-and-40ms"),
+])
+async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_source(
+    advertised, preferred_ms, peer_packet_ms,
+):
     """Use real SIP ingress, real DNS and independent UDP send/receive oracles."""
     loop = asyncio.get_running_loop()
     source, destination, bound_left, bound_right, signal_bound = (udp() for _ in range(5))
@@ -422,7 +431,7 @@ async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_sour
         return sip_listener.SipInviteResult(200, "OK", answer_sdp=answer, media_contract=invite)
 
     owner = sip_listener.SipUdpEndpoint(local_ip="127.0.0.1", local_sip_port=signal_port,
-        local_rtp_port=local_port, supported_formats=[audio_format.AudioFormat(8000)],
+        local_rtp_port=local_port, supported_formats=[audio_format.AudioFormat(8000, frame_ms=preferred_ms)],
         on_invite=on_invite)
     transport, _ = await loop.create_datagram_endpoint(lambda: owner, sock=signal_bound)
     peer_port = signaling.getsockname()[1]
@@ -450,29 +459,43 @@ async def test_sip_udp_boundary_publishes_numeric_media_and_rejects_unknown_sour
         ack_headers.append(("CSeq", "1 ACK"))
         await loop.sock_sendto(signaling, sip.build_request("ACK", f"sip:desk@127.0.0.1:{signal_port}", ack_headers),
                                ("127.0.0.1", signal_port))
-        fmt = accepted[0].recv_format
-        def packet(sequence):
-            return rtp.build_packet(rtp.RtpPacket(fmt.payload_type, sequence,
-                sequence * 160, 0x12345678, bytes([0x55]) * 160))
+        caller_rx_samples = int(sdp.parse_sdp(body)["ptime"] * 8)
+        answer_audio = sdp.parse_sdp(response.body)
+        assert caller_rx_samples == 160 and answer_audio["ptime"] == preferred_ms
+        assert not answer_audio["maxptime"] or answer_audio["maxptime"] >= max(peer_packet_ms)
+
+        def packet(sequence, timestamp, payload):
+            return rtp.build_packet(rtp.RtpPacket(8, sequence, timestamp, 0x12345678, payload))
         # Send toward the advertised media before any inbound packet can latch
         # its numeric source. This independently exercises the TX destination.
-        await loop.sock_sendto(destination, packet(1), ("127.0.0.1", remote_port))
+        await loop.sock_sendto(destination, packet(1, 0, bytes([0x55]) * caller_rx_samples),
+            ("127.0.0.1", remote_port))
         async with asyncio.timeout(1):
             data, _ = await loop.sock_recvfrom(source, 4096)
-        assert rtp.parse_packet(data).payload == bytes([0x55]) * 160
-        for sequence in range(1, 6):
-            await loop.sock_sendto(source, packet(sequence), ("127.0.0.1", local_port))
+        assert rtp.parse_packet(data).payload == bytes([0x55]) * caller_rx_samples
+        # A peer may send a different packet duration within the accepted envelope.
+        payloads = [bytes([0x55 + index]) * (packet_ms * 8) for index, packet_ms in enumerate(peer_packet_ms)]
+        timestamp = 0
+        for sequence, payload in enumerate(payloads, 1):
+            await loop.sock_sendto(source, packet(sequence, timestamp, payload), ("127.0.0.1", local_port))
+            timestamp += len(payload)
+        expected = b"".join(payloads)
+        received = bytearray()
         async with asyncio.timeout(1):
-            for _ in range(5):
+            while len(received) < len(expected):
                 data, _ = await loop.sock_recvfrom(destination, 4096)
-                assert rtp.parse_packet(data).payload == bytes([0x55]) * 160
-        for sequence in range(6, 11):
-            await loop.sock_sendto(stranger, packet(sequence), ("127.0.0.1", local_port))
+                received.extend(rtp.parse_packet(data).payload)
+        assert bytes(received) == expected
+        for sequence, payload in enumerate(payloads[:5], len(payloads) + 1):
+            await loop.sock_sendto(stranger, packet(sequence, timestamp, payload), ("127.0.0.1", local_port))
+            timestamp += len(payload)
         with pytest.raises(TimeoutError):
             async with asyncio.timeout(0.05):
                 await loop.sock_recvfrom(destination, 4096)
-        assert relay.left_rx_packets == 5
+        assert relay.left_rx_packets == len(peer_packet_ms)
         assert relay.left_media.counters["drop_addr"] == 5
+        assert relay.right_rx_packets == 1
+        assert relay.left_media.counters["drop_payload_size"] == relay.right_media.counters["drop_payload_size"] == 0
         assert owner.active_dialogs["fqdn-media-wire"].invite.remote_rtp_host == "127.0.0.1"
         bye_headers = [(name, value) for name, value in ack_headers if name != "CSeq"]
         bye_headers.append(("CSeq", "2 BYE"))
