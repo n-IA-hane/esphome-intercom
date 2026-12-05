@@ -11,7 +11,7 @@ from ...core.worker_tasks import WorkerTasks
 import errno
 from dataclasses import replace
 
-from ...core.sip_invite_size import compact_invite, choose_invite_transport, InviteSizeError, InviteSizePolicy
+from ...core.sip_invite_size import choose_invite_transport, fit_invite, InviteSizeError, InviteSizePolicy
 from .sip_invite_exchange import InviteExchange
 from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from ...core import sdp, sip
@@ -70,17 +70,15 @@ class SipInviteTransactions:
             policy = InviteSizePolicy()
         if policy is None:
             return raw
-        for _ in range(8):
-            compacted = compact_invite(raw, policy=policy)
-            if compacted.body == self._pending_invite_body:
-                return compacted.request
-            self._pending_invite_body = compacted.body
-            self._local_sdp_body = compacted.body.decode("utf-8")
+        def rebuild(body: bytes) -> tuple[bytes, bytes]:
+            self._pending_invite_body = body
+            self._local_sdp_body = body.decode("utf-8")
             # This request has not been sent. Body normalization does not
             # consume another nonce count or another SIP transaction.
             self._refresh_pending_invite_authorization(advance_nonce=False)
-            raw = self._build_pending_invite()
-        raise InviteSizeError("INVITE body did not stabilize before authentication")
+            return self._build_pending_invite(), body
+
+        return fit_invite(raw, self._pending_invite_body, policy=policy, rebuild=rebuild).request
 
     async def _retry_initial_options_profile(self, exchange, message) -> bytes | None:
         """Replace one rejected optimistic Contact offer, never its call owner."""
