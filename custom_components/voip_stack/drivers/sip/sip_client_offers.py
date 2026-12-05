@@ -11,7 +11,7 @@ from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from ...core.rtp_payload_map import PayloadConflict, PayloadMap
 from ...core.media.local_offer import LocalOfferBlock, LocalOfferExchange, LocalOfferOutcome, LocalOfferStatus
 from ...core import sdp, sip
-from ...core.sip_auth import ClientDigestMode, DigestChallengeTracker, SipDigestCredentials
+from ...core.sip_auth import DigestChallengeTracker, SipDigestCredentials
 from ...core.sip_reliable import next_reliable_provisional, requires_prack
 from ...core.sip_dialog import PreparedDialogIdentity, build_dialog_request
 from ...core.sip_invite_size import InviteSizeError
@@ -181,8 +181,7 @@ class SipLocalOffers:
             imageattr_round = 0
             challenges = DigestChallengeTracker()
             pending_auth = {}
-            credentials = SipDigestCredentials(self.username, self.password, self.auth_username,
-                self.digest_mode is ClientDigestMode.LEGACY_WHEN_UNOFFERED)
+            credentials = SipDigestCredentials(self.username, self.password, self.auth_username)
             request = None
             for _attempt in range(4):
                 try:

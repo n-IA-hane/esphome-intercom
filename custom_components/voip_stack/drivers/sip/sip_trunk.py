@@ -26,7 +26,7 @@ from .sip_capture import send_sip_datagram
 
 from ...core import sip
 from ...core.sip_transport import bind_flow_usage, default_tls_context
-from ...core.sip_auth import ClientDigestMode, DigestChallengeTracker, build_digest_authorization
+from ...core.sip_auth import DigestChallengeTracker, build_digest_authorization
 from ...core.sip_resolution import SipServerResolver, SipServerTarget
 from ...core.sip_transaction import SIP_T1, SIP_T2, SIP_TIMER_F, SipClientTransaction, transaction_key
 from .sip_udp_io import SipDatagramQueueProtocol
@@ -107,18 +107,12 @@ class SipTrunkConfig:
     audio_configured: bool | None = None
     allow_large_invite_tcp: bool = False
     path_mtu: int = 0
-    media_security: str = "rtp"
-    digest_mode: str = "modern"
 
     def __post_init__(self):
         from ...core.sip_invite_size import InviteSizePolicy
-        from .trunk_srtp import validated_media_security
 
-        validated_media_security(self.media_security, self.transport)
         TRUNK_OPTIONS_FIELD.validate(self.options_interval)
         InviteSizePolicy(allow_large_tcp=self.allow_large_invite_tcp, path_mtu=self.path_mtu)
-        from ...core.sip_auth import ClientDigestMode
-        ClientDigestMode(self.digest_mode)
         if self.audio_configured is None:
             object.__setattr__(self, "audio_configured", self.audio_codecs is not None)
 
@@ -206,12 +200,6 @@ class SipTrunkClient:
         self._keepalive_cseq = 0
         self._keepalive_responses: asyncio.Queue[sip.SipMessage] = asyncio.Queue(maxsize=4)
         self._outbound_dialogs: dict[str, _UdpDialogFlow] = {}
-
-    @property
-    def verified_signaling_tls(self) -> bool:
-        from .trunk_srtp import verified_tls_stream
-
-        return self.transport_name == "TLS" and verified_tls_stream(self.writer)
 
     def open_outbound_dialog(self, call_id: str) -> tuple[Callable[[bytes], bool], asyncio.Queue[tuple[bytes, tuple[str, int]]]] | None:
         """Attach an outbound dialog to the registered UDP flow."""
@@ -1224,8 +1212,6 @@ class SipTrunkClient:
         if expires_value > 0:
             expires_value = max(expires_value, self._minimum_registration_expires)
         auth_values: dict[str, str] = {}
-        # A settings edit applies to the next transaction, never mid-challenge.
-        legacy_no_qop = ClientDigestMode(self.config.digest_mode) is ClientDigestMode.LEGACY_WHEN_UNOFFERED
         auth_challenges = DigestChallengeTracker()
         register_challenges: dict[str, tuple[str, int]] = {}
         interval_retried = False
@@ -1325,7 +1311,6 @@ class SipTrunkClient:
                         password=self.config.password,
                         method="REGISTER",
                         uri=request_uri,
-                        legacy_no_qop=legacy_no_qop,
                     )
                 except ValueError as err:
                     self.registered = False
@@ -1349,7 +1334,6 @@ class SipTrunkClient:
                             challenge_header=challenge, username=self.config.username,
                             auth_username=self.config.auth_username, password=self.config.password,
                             method="REGISTER", uri=request_uri, nonce_count=count + 1,
-                            legacy_no_qop=legacy_no_qop,
                         )
                         register_challenges[header] = (challenge, count + 1)
                     continue

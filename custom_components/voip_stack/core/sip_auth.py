@@ -6,21 +6,9 @@ from dataclasses import dataclass, field
 
 import hashlib
 import hmac
-from enum import StrEnum
 import re
 from secrets import token_hex
 from typing import Protocol
-
-
-class ClientDigestMode(StrEnum):
-    MODERN = "modern"
-    LEGACY_WHEN_UNOFFERED = "legacy_when_unoffered"
-
-
-class AccountDigestMode(StrEnum):
-    MODERN = "modern"
-    MD5_AUTH = "md5_auth"
-    LEGACY_2069 = "legacy_2069"
 
 
 _PARAM_RE = re.compile(r'([a-zA-Z0-9_-]+)=("([^"\\]*(?:\\.[^"\\]*)*)"|[^,\s]+)')
@@ -51,7 +39,6 @@ class SipDigestCredentials:
     username: str
     password: str = field(repr=False)
     auth_username: str = ""
-    legacy_no_qop: bool = False
 
 
 class DigestChallengeTracker:
@@ -84,7 +71,6 @@ class DigestChallengeTracker:
         auth_username: str = "",
         nonce_count: int = 1,
         body: str | bytes = b"",
-        legacy_no_qop: bool = False,
     ) -> tuple[str, str, str]:
         """Build one bounded Authorization response for a 401 or 407."""
 
@@ -108,7 +94,6 @@ class DigestChallengeTracker:
                 uri=uri,
                 nonce_count=nonce_count,
                 body=body,
-                legacy_no_qop=legacy_no_qop,
             ),
         )
 
@@ -158,8 +143,6 @@ def select_digest_challenge(
             for part in params.get("qop", "").split(",")
             if part.strip()
         }
-        if "qop" in params and not qops:
-            continue
         if rank < 0 or (qops and qops.isdisjoint({"auth", "auth-int"})):
             continue
         if rank > selected_rank:
@@ -181,7 +164,6 @@ def build_digest_authorization(
     nonce_count: int = 1,
     cnonce: str = "",
     body: str | bytes = b"",
-    legacy_no_qop: bool = False,
 ) -> str:
     challenge = parse_digest_challenge(challenge_header)
     realm = challenge.get("realm", "")
@@ -191,13 +173,7 @@ def build_digest_authorization(
     qops = [part.strip().lower() for part in qop_raw.split(",") if part.strip()]
     if qops and not {"auth", "auth-int"}.intersection(qops):
         raise ValueError(f"unsupported SIP digest qop {','.join(qops)}")
-    if "qop" in challenge and not qops:
-        raise ValueError("empty SIP digest qop offer")
-    qop = "auth" if "auth" in qops else ("auth-int" if qops else "auth")
-    if not qops and legacy_no_qop:
-        if algorithm.endswith("-SESS"):
-            raise ValueError("legacy Digest without qop cannot use a session algorithm")
-        qop = ""
+    qop = "auth" if "auth" in qops else ("auth-int" if qops else "")
     digest_user = auth_username or username
     base_algorithm = algorithm.removesuffix("-SESS")
     ha1 = _digest(f"{digest_user}:{realm}:{password}", base_algorithm)
@@ -250,7 +226,6 @@ def verify_digest_authorization(
     body: str | bytes = b"",
     offered_algorithms: frozenset[str] | None = None,
     offered_qops: frozenset[str] | None = None,
-    legacy_no_qop: bool = False,
 ) -> tuple[str, str, int]:
     """Verify one Digest response and return algorithm, cnonce and nonce-count."""
 
@@ -263,24 +238,6 @@ def verify_digest_authorization(
         raise ValueError("SIP Digest qop was not offered")
     cnonce = params.get("cnonce", "")
     nc = params.get("nc", "")
-    if not qop and legacy_no_qop:
-        if (
-            algorithm != "MD5" or offered_qops is None or "" not in offered_qops
-            or cnonce or nc or params.get("username", "").casefold() != username.casefold()
-            or params.get("realm") != realm or params.get("nonce") != nonce
-            or params.get("uri") != uri
-        ):
-            raise ValueError("invalid explicit legacy SIP Digest parameters")
-        expected = parse_digest_challenge(
-            build_digest_authorization(
-                challenge_header=f'Digest realm="{realm}", nonce="{nonce}", algorithm=MD5',
-                username=username, password=password, method=method, uri=uri,
-                legacy_no_qop=True,
-            )
-        ).get("response", "")
-        if not hmac.compare_digest(expected, params.get("response", "")):
-            raise ValueError("invalid SIP digest response")
-        return algorithm, "", 0
     if (
         params.get("username", "").casefold() != username.casefold()
         or params.get("realm") != realm

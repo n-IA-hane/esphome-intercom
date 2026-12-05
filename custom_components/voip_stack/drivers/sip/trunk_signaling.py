@@ -16,9 +16,7 @@ def reuse_registered_trunk_flow(
     if trunk is not None and getattr(trunk, "config", None) is not None:
         from ...core.codec_policy import CodecPolicy
         from ...core.sip_invite_size import InviteSizePolicy
-        from ...core.sip_auth import ClientDigestMode
 
-        client.digest_mode = ClientDigestMode(trunk.config.digest_mode)
         client.invite_size_policy = InviteSizePolicy(
             allow_large_tcp=getattr(trunk.config, "allow_large_invite_tcp", False),
             path_mtu=getattr(trunk.config, "path_mtu", 0),

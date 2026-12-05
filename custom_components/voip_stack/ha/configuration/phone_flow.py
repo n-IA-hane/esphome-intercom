@@ -46,7 +46,6 @@ from .phone_config import (
 )
 from ...pbx.account.phone_endpoint import EndpointKind, OfflinePolicy
 from ...drivers.sip.sip_registrar import generate_password, normalize_username
-from ...core.sip_auth import AccountDigestMode
 from .form_fields import _group_route_values
 
 
@@ -162,9 +161,6 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
                 ): TextSelector(
                     TextSelectorConfig(type=TextSelectorType.PASSWORD)
                 ),
-                vol.Required("digest_mode", default=current.get("digest_mode", AccountDigestMode.MODERN.value)):
-                    SelectSelector({"options": [mode.value for mode in AccountDigestMode],
-                                    "translation_key": "sip_account_digest_mode", "mode": "dropdown"}),
             }
         )
         fields.update({
@@ -234,11 +230,6 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
         from .account_references import resolve_public_phone
         current = self._current_data()
         values = {**current, **user_input}
-        try:
-            digest_mode = AccountDigestMode(values.get("digest_mode", AccountDigestMode.MODERN))
-        except (ValueError, TypeError):
-            errors["digest_mode"] = "digest_mode_invalid"
-            digest_mode = AccountDigestMode.MODERN
         def group_value(field: str) -> str:
             try:
                 return ", ".join(membership_names("ring_group", values.get(field)))
@@ -312,7 +303,6 @@ class PhoneSubentryFlowHandler(ConfigSubentryFlow):
             CONF_PHONE_USERNAME: username,
             'username_source': 'user',
             CONF_PHONE_PASSWORD: password,
-            "digest_mode": digest_mode.value,
             CONF_PHONE_ENABLED: bool(values.get(CONF_PHONE_ENABLED, True)),
             CONF_PHONE_DND: bool(values.get(CONF_PHONE_DND, False)),
             **membership_values,

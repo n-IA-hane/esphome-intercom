@@ -14,7 +14,7 @@ from .presence_document import endpoint_pidf, valid_pidf, merged_pidf
 
 from ...core import sip, sip_transfer
 from ...core.sip_dialog import SubscriptionDialog
-from ...core.sip_auth import AccountDigestMode, ClientDigestMode, SipDigestCredentials
+from ...core.sip_auth import SipDigestCredentials
 from ...core.task_runtime import create_deferred_task
 from ...core.task_cleanup import async_wait_for_cleanup
 from . import calls as sip_calls
@@ -668,8 +668,7 @@ class SipApplicationMethods:
                     for item in self.registrar.registered_contacts(username)
                     if (item.source_host, item.source_port, item.transport.upper()) ==
                        (*address, transport.upper())}
-                return (SipDigestCredentials(account.username, account.password,
-                            legacy_no_qop=account.digest_mode is AccountDigestMode.LEGACY_2069)
+                return (SipDigestCredentials(account.username, account.password)
                         if account is not None and bindings.intersection(current) else None)
 
             return account_credentials
@@ -697,13 +696,10 @@ class SipApplicationMethods:
         if subscriber.startswith("trunk:"):
             trunk = self.host.trunks.get(subscriber.removeprefix("trunk:"))
             config = trunk.config if trunk is not None else None
-            return (SipDigestCredentials(config.username, config.password, config.auth_username,
-                        ClientDigestMode(config.digest_mode) is ClientDigestMode.LEGACY_WHEN_UNOFFERED)
+            return (SipDigestCredentials(config.username, config.password, config.auth_username)
                     if config is not None and config.username else None)
         account = self.registrar.accounts.get(subscriber.casefold())
-        return (SipDigestCredentials(account.username, account.password,
-                    legacy_no_qop=account.digest_mode is AccountDigestMode.LEGACY_2069)
-                if account is not None and account.enabled else None)
+        return SipDigestCredentials(account.username, account.password) if account is not None and account.enabled else None
 
     def _end_subscription(self, subscription, *, reason="timeout", notify=True):
         """Remove an event usage once, retaining its terminal sender until done."""

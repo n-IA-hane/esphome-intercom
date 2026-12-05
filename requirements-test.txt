@@ -19,4 +19,3 @@ websockets==17.0
 
 # GRUU temporary-instance tokens use authenticated encryption.
 cryptography>=48.0.1,<51
-pylibsrtp==1.1.0

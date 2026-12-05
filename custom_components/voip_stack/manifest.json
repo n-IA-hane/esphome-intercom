@@ -127,8 +127,7 @@
   "requirements": [
     "dnspython==2.8.0",
     "ldap3==2.9.1",
-    "pyasn1==0.6.5",
-    "pylibsrtp==1.1.0"
+    "pyasn1==0.6.5"
   ],
   "version": "2026.12.0-dev"
 }

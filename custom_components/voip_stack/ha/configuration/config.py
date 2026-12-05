@@ -92,17 +92,11 @@ def normalized_trunk_config(data) -> dict:
               if data.get(key) is not None}
     from ...drivers.sip.sip_registration_policy import TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD
     from ...core.sip_invite_size import normalized_invite_size_config
-    from .digest_config import CONF_TRUNK_DIGEST_MODE, ClientDigestMode
-    from ...drivers.sip.trunk_srtp import validated_media_security
     options = ({TRUNK_OPTIONS_INTERVAL: TRUNK_OPTIONS_FIELD.validate(data[TRUNK_OPTIONS_INTERVAL])}
                if TRUNK_OPTIONS_INTERVAL in data else {})
     return {
         **options,
         **normalized_invite_size_config(data),
-        CONF_TRUNK_DIGEST_MODE: ClientDigestMode(data.get(CONF_TRUNK_DIGEST_MODE, ClientDigestMode.MODERN)).value,
-        "trunk_media_security": validated_media_security(
-            data.get("trunk_media_security", "rtp"), str(data.get(CONF_TRUNK_TRANSPORT) or "udp")
-        ).value,
         **normalized_did_config(data),
         **normalized_outbound_identity_config(data),
         "trunk_inbound_account": identity_text(data.get("trunk_inbound_account", ""), "inbound account"),

@@ -78,36 +78,6 @@ class SipIngressPolicy:
             account_endpoint=lambda username: endpoint_directory(self.hass).by_username(username))
         if not isinstance(admitted, SipInitialInvite):
             return admitted
-        if admitted.received_via_trunk:
-            from ..configuration.config import trunk_config
-
-            identity = admitted.trunk_id
-            selected = sip_trunks(self.hass).get(identity) if identity else None
-            cfg = configs.get(identity) if identity else None
-            if cfg is None:
-                cfg = trunk_config(self.hass, trunk_id=identity or None)
-            mode = cfg.get("trunk_media_security", "rtp")
-            # Only the TLS listener borrowed from this very line can carry its
-            # SDES keys. The Via value is not proof of an encrypted transport.
-            verified = bool(
-                identity and identity in configs and selected is not None
-                and invite.received_via_trunk and invite.trunk_id == identity
-                and admitted.signaling_transport == transport == "TLS"
-                and getattr(selected, "verified_signaling_tls", False)
-            )
-            if mode != "rtp":
-                from ...drivers.sip.sip_listener_request import SipRequestResult
-                from ...drivers.sip.srtp_sdp import SdesError
-                from ...drivers.sip.trunk_srtp import admit_trunk_srtp
-
-                try:
-                    owner = admit_trunk_srtp(
-                        mode, signaling_transport=admitted.signaling_transport,
-                        tls_verified=verified,
-                    )
-                except SdesError:
-                    return SipRequestResult(488, "Not Acceptable Here")
-                admitted = replace(admitted, srtp_owner=owner)
         contact = None
         if admitted.authenticated_username and not admitted.received_via_trunk:
             offered_contact = request.header("Contact")

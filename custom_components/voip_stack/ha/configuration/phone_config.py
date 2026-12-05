@@ -48,7 +48,6 @@ CONF_PHONE_NAME = "name"
 CONF_PHONE_EXTENSION = "extension"
 CONF_PHONE_USERNAME = "username"
 CONF_PHONE_PASSWORD = "password"
-CONF_PHONE_DIGEST_MODE = "digest_mode"
 CONF_PHONE_ENABLED = "enabled"
 CONF_PHONE_DND = "dnd"
 CONF_PHONE_AUTO_ANSWER = "auto_answer"
@@ -85,10 +84,6 @@ def draft_phone_subentry(
     if supplied and supplied != identity:
         raise PhoneIdentityConflict(title, identity, supplied)
     stored = {key: value for key, value in data.items() if key != CONF_PHONE_ENDPOINT_ID}
-    from ...core.sip_auth import AccountDigestMode
-    stored[CONF_PHONE_DIGEST_MODE] = AccountDigestMode(stored.get(CONF_PHONE_DIGEST_MODE,
-        previous.data.get(CONF_PHONE_DIGEST_MODE, AccountDigestMode.MODERN) if previous is not None
-        else AccountDigestMode.MODERN)).value
     return replace(draft, data=MappingProxyType(stored),
                    title=title or str(data.get(CONF_PHONE_NAME) or draft.title),
                    unique_id=f"phone:{identity}")
@@ -105,7 +100,6 @@ def browser_phone_data(
     return {
         CONF_PHONE_ENDPOINT_ID: endpoint_id,
         CONF_PHONE_KIND: EndpointKind.BROWSER.value,
-        CONF_PHONE_DIGEST_MODE: "modern",
         CONF_PHONE_NAME: home_phone_name(hass),
         CONF_PHONE_EXTENSION: str(
             options.get(CONF_HA_SOFTPHONE_EXTENSION) or ""
@@ -268,7 +262,6 @@ def sip_account_phone_data(
         CONF_PHONE_USERNAME: account.username,
         'username_source': 'user',
         CONF_PHONE_PASSWORD: account.password,
-        CONF_PHONE_DIGEST_MODE: account.digest_mode.value,
         CONF_PHONE_ENABLED: account.enabled,
         CONF_PHONE_DND: False,
         CONF_PHONE_RING_GROUP: account.ring_group,
@@ -717,7 +710,6 @@ def sip_account_dicts_from_subentries(entry: ConfigEntry) -> list[dict[str, Any]
                 "username": data.get(CONF_PHONE_USERNAME, ""),
                 "display_name": data.get(CONF_PHONE_NAME, subentry.title),
                 "password": data.get(CONF_PHONE_PASSWORD, ""),
-                "digest_mode": data[CONF_PHONE_DIGEST_MODE],
                 "enabled": bool(data.get(CONF_PHONE_ENABLED, True)),
                 "extension": data.get(CONF_PHONE_EXTENSION, ""),
                 "conference_group": data.get(CONF_PHONE_CONFERENCE_GROUP, ""),
@@ -814,8 +806,6 @@ def validate_sip_account_namespace(
 
 def validate_phone_subentry_data(entry: ConfigEntry, data: Mapping[str, Any]) -> None:
     """Check one candidate against the current complete future configuration."""
-    from ...core.sip_auth import AccountDigestMode
-    AccountDigestMode(data.get(CONF_PHONE_DIGEST_MODE, AccountDigestMode.MODERN))
     for field in (CONF_PHONE_NAME, CONF_PHONE_EXTENSION):
         value = str(data.get(field) or "")
         if len(value.encode()) > 1024 or any(ord(char) < 32 or ord(char) == 127 for char in value):
@@ -862,7 +852,7 @@ def replace_sip_account_subentries(
             # client preferences, declared HA associations or future metadata.
             managed = {key: data[key] for key in (
                 CONF_PHONE_KIND, CONF_PHONE_NAME, CONF_PHONE_EXTENSION, CONF_PHONE_USERNAME,
-                CONF_PHONE_PASSWORD, CONF_PHONE_DIGEST_MODE, CONF_PHONE_ENABLED, CONF_PHONE_RING_GROUP,
+                CONF_PHONE_PASSWORD, CONF_PHONE_ENABLED, CONF_PHONE_RING_GROUP,
                 CONF_PHONE_CONFERENCE_GROUP, CONF_PHONE_CONFERENCE_RING)}
             managed = {key: value for key, value in managed.items()
                        if key in previous.data or value != current_accounts[username][key]}

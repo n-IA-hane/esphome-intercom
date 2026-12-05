@@ -10,7 +10,7 @@ from typing import AsyncIterator
 from collections.abc import Callable
 from dataclasses import replace
 from ...core import sip
-from ...core.sip_auth import ClientDigestMode, DigestChallengeTracker, build_digest_authorization
+from ...core.sip_auth import DigestChallengeTracker, build_digest_authorization
 from ...core.sip_dialog import SubscriptionDialog, build_dialog_request
 from ...core.dtmf import build_sip_info_dtmf_body
 from ...core.sip_transaction import SIP_TIMER_F
@@ -68,7 +68,6 @@ class SipDialogRequests:
                                 uri=request.routing.request_uri,
                                 nonce_count=count + 1,
                                 body=body,
-                                legacy_no_qop=self.digest_mode is ClientDigestMode.LEGACY_WHEN_UNOFFERED,
                             )
                             pending_auth[header] = (challenge, count + 1)
                         try:

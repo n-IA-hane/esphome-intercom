@@ -43,7 +43,6 @@ from .const import (
     VOIP_STACK_SIP_PORT,
 )
 from .form_fields import _group_route_values, _port_selector
-from .digest_config import CONF_TRUNK_DIGEST_MODE, ClientDigestMode
 
 
 def _trunk_target_choices(hass, entry, existing):
@@ -89,8 +88,6 @@ def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
         {
             TRUNK_OPTIONS_INTERVAL: TRUNK_OPTIONS_FIELD.validate(existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)),
             **normalized_invite_size_config(existing),
-            "trunk_media_security": existing.get("trunk_media_security", "rtp"),
-            CONF_TRUNK_DIGEST_MODE: ClientDigestMode(existing.get(CONF_TRUNK_DIGEST_MODE, ClientDigestMode.MODERN)).value,
             **normalized_outbound_identity_config(existing),
             "trunk_inbound_account": existing.get("trunk_inbound_account", ""),
             "trunk_outbound_media_address": existing.get("trunk_outbound_media_address", ""),
@@ -181,9 +178,6 @@ class TrunkFormMixin:
         schema = vol.Schema(
             {
                 vol.Optional("advanced"): section(vol.Schema({
-                    vol.Required(CONF_TRUNK_DIGEST_MODE, default=existing.get(CONF_TRUNK_DIGEST_MODE, ClientDigestMode.MODERN.value)):
-                        SelectSelector(SelectSelectorConfig(options=[mode.value for mode in ClientDigestMode],
-                            translation_key="sip_client_digest_mode", mode="dropdown")),
                     vol.Required(TRUNK_OPTIONS_INTERVAL, default=existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)):
                         NumberSelector(NumberSelectorConfig(min=TRUNK_OPTIONS_FIELD.minimum,
                             max=TRUNK_OPTIONS_FIELD.maximum, step=1, mode="box", unit_of_measurement="s")),
@@ -193,9 +187,6 @@ class TrunkFormMixin:
                         NumberSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box", unit_of_measurement="B")),
                 }), {"collapsed": True}),
                 **did_form_fields(existing),
-                vol.Optional("trunk_media_security", default=existing.get("trunk_media_security", "rtp")):
-                    SelectSelector(SelectSelectorConfig(options=["rtp", "sdes_required"],
-                                                        translation_key="trunk_media_security")),
                 vol.Optional("trunk_media_nat", default=existing.get("trunk_media_nat") or (
                     "manual" if existing.get("trunk_outbound_media_address") else "auto"
                 )): SelectSelector(SelectSelectorConfig(
@@ -272,12 +263,6 @@ class TrunkFormMixin:
         if user_input is not None:
             user_input = dict(user_input)
             advanced = user_input.pop("advanced", {})
-            try:
-                user_input[CONF_TRUNK_DIGEST_MODE] = ClientDigestMode(advanced.get(
-                    CONF_TRUNK_DIGEST_MODE, user_input.get(CONF_TRUNK_DIGEST_MODE,
-                        existing.get(CONF_TRUNK_DIGEST_MODE, ClientDigestMode.MODERN)))).value
-            except (ValueError, TypeError, AttributeError):
-                errors["advanced"] = "advanced_policy_invalid"
             try:
                 user_input[TRUNK_OPTIONS_INTERVAL] = TRUNK_OPTIONS_FIELD.validate(
                     advanced.get(TRUNK_OPTIONS_INTERVAL, user_input.get(TRUNK_OPTIONS_INTERVAL,
@@ -365,15 +350,6 @@ class TrunkFormMixin:
             elif media_mode == "manual" and not media_address:
                 errors["trunk_outbound_media_address"] = "trunk_media_address_invalid"
             user_input["trunk_media_nat"] = media_mode
-            from ...drivers.sip.trunk_srtp import validated_media_security
-
-            try:
-                user_input["trunk_media_security"] = validated_media_security(
-                    user_input.get("trunk_media_security", existing.get("trunk_media_security", "rtp")),
-                    str(user_input.get(CONF_TRUNK_TRANSPORT, defaults[CONF_TRUNK_TRANSPORT])),
-                ).value
-            except ValueError:
-                errors["trunk_media_security"] = "trunk_srtp_requires_tls"
             codec_errors, inherited = normalize_codec_form(user_input, user_input, existing,
                 prefix="trunk_", inherit=True, error_key="trunk_codecs_invalid")
             errors.update(codec_errors)

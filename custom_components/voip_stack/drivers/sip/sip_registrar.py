@@ -18,7 +18,7 @@ from typing import Any
 from ...core.sip_contacts import ContactLease, ContactOptionsEvidence
 from ...core import sip
 from ...core.codec_capabilities import supports_dahua_pcm
-from ...core.sip_auth import AccountDigestMode, parse_digest_challenge, verify_digest_authorization
+from ...core.sip_auth import parse_digest_challenge, verify_digest_authorization
 from ...pbx.plan.roster import RosterEntry
 from .sip_registration_policy import RegistrarPolicy
 
@@ -47,8 +47,6 @@ def _register_digest_uri_matches(auth_uri: str, request_uri: str) -> bool:
 
 REALM = "voip_stack"
 NONCE_TTL = 600.0
-LEGACY_NONCE_TTL = 30.0
-LEGACY_RETRANSMISSION_TTL = 32.0
 MAX_ACTIVE_NONCES = 256
 MAX_NONCE_USE_RECORDS = 2048
 MAX_AUTH_FAILURE_SOURCES = 256
@@ -82,10 +80,6 @@ class SipAccount:
     conference_group: str = ""
     conference_ring: bool = False
     ring_group: str = ""
-    digest_mode: AccountDigestMode = AccountDigestMode.MODERN
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "digest_mode", AccountDigestMode(self.digest_mode))
 
     @property
     def roster_name(self) -> str:
@@ -195,24 +189,6 @@ class SipRegisterResult:
     headers: tuple[tuple[str, str], ...] = ()
 
 
-@dataclass(slots=True)
-class _NonceContext:
-    """The challenge that issued a nonce, including explicit legacy scope."""
-
-    algorithm: str
-    account: str = ""
-    method: str = ""
-    uri: str = ""
-    flow: tuple[str, int, str] | None = None
-    admit_until: float = 0.0
-    used_fingerprint: bytes | None = None
-    register_result: SipRegisterResult | None = None
-
-    @property
-    def legacy(self) -> bool:
-        return self.flow is not None
-
-
 class _AuthorizationStatus(StrEnum):
     VALID = "valid"
     INVALID = "invalid"
@@ -254,7 +230,6 @@ def account_from_mapping(raw: dict[str, Any]) -> SipAccount:
         conference_group=str(raw.get("conference_group") or "").strip(),
         conference_ring=bool(raw.get("conference_ring", False)),
         ring_group=str(raw.get("ring_group") or "").strip(),
-        digest_mode=AccountDigestMode(raw.get("digest_mode", AccountDigestMode.MODERN)),
     )
 
 
@@ -446,7 +421,6 @@ class SipRegistrar:
         self._contact_observers = set()
         self.registrations: dict[str, SipRegistration] = {}
         self.nonces: dict[str, float] = {}
-        self._nonce_contexts: dict[str, _NonceContext] = {}
         self.nonce_uses: dict[
             tuple[str, str, str],
             tuple[int, tuple[Any, ...]],
@@ -535,7 +509,6 @@ class SipRegistrar:
         changed = {username for username in previous_accounts.keys() | self.accounts.keys()
                    if username not in previous_accounts or username not in self.accounts
                    or previous_accounts[username].enabled != self.accounts[username].enabled
-                   or previous_accounts[username].digest_mode != self.accounts[username].digest_mode
                    or not hmac.compare_digest(previous_accounts[username].password.encode(),
                                               self.accounts[username].password.encode())}
         for username in changed:
@@ -543,10 +516,6 @@ class SipRegistrar:
                 self._authentication_generations[username] = uuid.uuid4().hex
             else:
                 self._authentication_generations.pop(username, None)
-        for nonce, context in tuple(self._nonce_contexts.items()):
-            if context.account in changed:
-                self.nonces.pop(nonce, None)
-        self._prune_nonces()
         retained: dict[str, list[SipRegistration]] = {}
         retained_usernames: set[str] = set()
         for registration in self.registrations.values():
@@ -716,10 +685,6 @@ class SipRegistrar:
         wanted_host = str(host or "")
         wanted_port = int(port)
         wanted_transport = str(transport or "").upper()
-        for nonce, context in tuple(self._nonce_contexts.items()):
-            if context.flow == (wanted_host, wanted_port, wanted_transport):
-                self.nonces.pop(nonce, None)
-        self._prune_nonces()
         affected = {
             registration.username.casefold(): registration.username
             for registration in self.registrations.values()
@@ -776,7 +741,6 @@ class SipRegistrar:
         now = time.time()
         self.nonces = {key: exp for key, exp in self.nonces.items() if exp > now}
         active = set(self.nonces)
-        self._nonce_contexts = {key: value for key, value in self._nonce_contexts.items() if key in active}
         self.nonce_uses = {
             key: value for key, value in self.nonce_uses.items() if key[0] in active
         }
@@ -792,36 +756,18 @@ class SipRegistrar:
         *,
         force_new: bool = False,
         stale: bool = False,
-        account: SipAccount | None = None,
-        request: sip.SipMessage | None = None,
-        addr: tuple[str, int] | None = None,
-        transport: str = "",
     ) -> tuple[str, str]:
         self._prune_nonces()
-        mode = account.digest_mode if account is not None and account.enabled else AccountDigestMode.MODERN
-        algorithm = "SHA-256" if mode is AccountDigestMode.MODERN else "MD5"
-        context = _NonceContext(algorithm)
-        if mode is AccountDigestMode.LEGACY_2069:
-            if request is None or addr is None or request.method not in {"REGISTER", "INVITE"}:
-                raise ValueError("Legacy SIP challenge requires an initial request and flow")
-            context.account = account.username.casefold()
-            context.method, context.uri = request.method, request.uri
-            context.flow = (str(addr[0]), int(addr[1]), transport.upper())
-            context.admit_until = time.monotonic() + LEGACY_NONCE_TTL
-        # A challenge for another account, method or flow can never authorize
-        # an RFC 2069 request. Modern challenges also pin their algorithm.
-        cache_key = repr((source, context.account, algorithm, context.method, context.uri, context.flow)) if source else ""
-        cached_nonce = self.source_nonces.get(cache_key) if cache_key else None
-        cached = self._nonce_contexts.get(cached_nonce or "")
-        if (not force_new and cached is not None and cached_nonce in self.nonces
-                and (not cached.legacy or (cached.used_fingerprint is None and time.monotonic() < cached.admit_until))):
-            nonce = cached_nonce
-        else:
-            nonce = ""
-        while not nonce and len(self.nonces) >= MAX_ACTIVE_NONCES:
+        cached_nonce = self.source_nonces.get(source) if source else None
+        if not force_new and cached_nonce and cached_nonce in self.nonces:
+            return cached_nonce, (
+                f'Digest realm="{REALM}", nonce="{cached_nonce}", '
+                f'algorithm=MD5, qop="auth"'
+                f'{", stale=true" if stale else ""}'
+            )
+        while len(self.nonces) >= MAX_ACTIVE_NONCES:
             expired_nonce = next(iter(self.nonces))
             self.nonces.pop(expired_nonce)
-            self._nonce_contexts.pop(expired_nonce, None)
             self.nonce_uses = {
                 key: value
                 for key, value in self.nonce_uses.items()
@@ -832,15 +778,12 @@ class SipRegistrar:
                 for key, value in self.source_nonces.items()
                 if value != expired_nonce
             }
-        if not nonce:
-            nonce = token_hex(16)
-            self.nonces[nonce] = time.time() + (LEGACY_NONCE_TTL if context.legacy else NONCE_TTL)
-            self._nonce_contexts[nonce] = context
-            if cache_key:
-                self.source_nonces[cache_key] = nonce
-        qop = "" if context.legacy else ', qop="auth"'
+        nonce = token_hex(16)
+        self.nonces[nonce] = time.time() + NONCE_TTL
+        if source:
+            self.source_nonces[source] = nonce
         return nonce, (
-            f'Digest realm="{REALM}", nonce="{nonce}", algorithm={algorithm}{qop}'
+            f'Digest realm="{REALM}", nonce="{nonce}", algorithm=MD5, qop="auth"'
             f'{", stale=true" if stale else ""}'
         )
 
@@ -874,9 +817,6 @@ class SipRegistrar:
         addr: tuple[str, int],
         transport: str,
     ) -> _AuthorizationStatus:
-        if (len(request.header_values("Authorization")) != 1
-                or not request.header("Authorization").lower().startswith("digest ")):
-            return _AuthorizationStatus.INVALID
         params = parse_digest_challenge(request.header("Authorization"))
         nonce = params.get("nonce", "")
         if not self._valid_nonce(nonce):
@@ -885,26 +825,8 @@ class SipRegistrar:
                 if nonce
                 else _AuthorizationStatus.INVALID
             )
-        context = self._nonce_contexts.get(nonce)
-        if context is None or (context.account and context.account != account.username.casefold()):
-            return _AuthorizationStatus.INVALID
-        if account.digest_mode is AccountDigestMode.MODERN and context.algorithm != "SHA-256":
-            return _AuthorizationStatus.INVALID
-        fingerprint = self._legacy_fingerprint(request, addr, transport) if context.legacy else None
-        if context.legacy:
-            if (account.digest_mode is not AccountDigestMode.LEGACY_2069
-                    or (request.method, request.uri, (str(addr[0]), int(addr[1]), transport.upper()))
-                    != (context.method, context.uri, context.flow)):
-                return _AuthorizationStatus.INVALID
-            if context.used_fingerprint is not None:
-                # INVITE retransmission belongs to the listener's transaction.
-                # Re-entering admission after that owner is gone is a replay.
-                return (_AuthorizationStatus.VALID if request.method == "REGISTER"
-                    and fingerprint == context.used_fingerprint else _AuthorizationStatus.STALE)
-            if time.monotonic() >= context.admit_until:
-                return _AuthorizationStatus.STALE
         auth_uri = params.get("uri", "")
-        if not (auth_uri == request.uri if context.legacy else _register_digest_uri_matches(auth_uri, request.uri)):
+        if not _register_digest_uri_matches(auth_uri, request.uri):
             return _AuthorizationStatus.INVALID
         try:
             _algorithm, cnonce, nonce_count = verify_digest_authorization(
@@ -916,16 +838,11 @@ class SipRegistrar:
                 realm=REALM,
                 nonce=nonce,
                 body=request.body,
-                offered_algorithms=frozenset({context.algorithm}),
-                offered_qops=frozenset({"", "auth"} if context.legacy else {"auth"}),
-                legacy_no_qop=context.legacy,
+                offered_algorithms=frozenset({"MD5"}),
+                offered_qops=frozenset({"auth"}),
             )
         except (TypeError, ValueError):
             return _AuthorizationStatus.INVALID
-        if context.legacy:
-            context.used_fingerprint = fingerprint
-            self.nonces[nonce] = time.time() + LEGACY_RETRANSMISSION_TTL
-            return _AuthorizationStatus.VALID
         use_key = (nonce, account.username.casefold(), cnonce)
         fingerprint = self._register_fingerprint(request, addr, transport) if request.method == "REGISTER" else ()
         previous = self.nonce_uses.get(use_key)
@@ -949,12 +866,6 @@ class SipRegistrar:
         self.nonce_uses[use_key] = (nonce_count, fingerprint)
         return _AuthorizationStatus.VALID
 
-    @staticmethod
-    def _legacy_fingerprint(request: sip.SipMessage, addr: tuple[str, int], transport: str) -> bytes:
-        """Bind every signed/retransmitted byte and the authenticated flow."""
-        return hashlib.sha256(repr((request.method, request.uri, tuple(request.headers),
-            request.body, str(addr[0]), int(addr[1]), transport.upper())).encode()).digest()
-
     def authorize_invite(self, request: sip.SipMessage, addr: tuple[str, int],
                          transport: str) -> tuple[SipAccount | None, str, str]:
         """Authenticate an initial INVITE independently of REGISTER bindings."""
@@ -963,14 +874,6 @@ class SipRegistrar:
         header = request.header("Authorization")
         params = parse_digest_challenge(header)
         account = self.accounts.get(params.get("username", "").casefold())
-        challenge_account = account
-        if challenge_account is None:
-            try:
-                # This untrusted identity selects a challenge, never a principal.
-                claimed = sip.parse_sip_uri(_extract_uri(request.header("From"))).user
-                challenge_account = self.accounts.get(claimed.casefold())
-            except (TypeError, ValueError, sip.SipError):
-                pass
         status = _AuthorizationStatus.INVALID
         if (self.enabled and account is not None and account.enabled and header.lower().startswith("digest ")
                 and len(request.header_values("Authorization")) == 1):
@@ -981,8 +884,7 @@ class SipRegistrar:
         source = f"{transport.upper()}:{addr[0]}"
         stale = status is _AuthorizationStatus.STALE
         nonce, challenge = self._challenge(
-            source, stale=stale, force_new=stale, account=challenge_account,
-            request=request, addr=addr, transport=transport,
+            source, stale=stale, force_new=stale and self.source_nonces.get(source) == params.get("nonce"),
         )
         # A stateless rejection has a repeatable To tag and retains no INVITE,
         # dialog, SDP, media ports or retransmission task (RFC 3261, 8.2.7).
@@ -1010,23 +912,6 @@ class SipRegistrar:
         return candidates[0] if len(candidates) == 1 else None
 
     async def handle_register(self, request: sip.SipMessage, addr: tuple[str, int], transport: str) -> SipRegisterResult:
-        self._prune_nonces()
-        context = self._nonce_contexts.get(parse_digest_challenge(request.header("Authorization")).get("nonce", ""))
-        account = self.accounts.get(context.account) if context is not None else None
-        if (self.enabled and account is not None and account.enabled
-                and account.digest_mode is AccountDigestMode.LEGACY_2069
-                and context is not None and context.legacy and context.register_result is not None
-                and context.used_fingerprint == self._legacy_fingerprint(request, addr, transport)):
-            # Return the original response without extending the lease or
-            # repeating Contact mutation, including unregister/query requests.
-            return context.register_result
-        result = await self._handle_register(request, addr, transport)
-        if (context is not None and context.legacy
-                and context.used_fingerprint == self._legacy_fingerprint(request, addr, transport)):
-            context.register_result = result
-        return result
-
-    async def _handle_register(self, request: sip.SipMessage, addr: tuple[str, int], transport: str) -> SipRegisterResult:
         self.last_sip_event = "REGISTER"
         if not self.enabled:
             return self._result(405, "Method Not Allowed")
@@ -1060,7 +945,6 @@ class SipRegistrar:
                 source_key,
                 force_new=stale,
                 stale=stale,
-                account=account, request=request, addr=addr, transport=transport,
             )
             return self._result(
                 401,
