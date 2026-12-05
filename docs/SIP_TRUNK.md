@@ -379,14 +379,55 @@ Choose the destination in the trunk form, then handle that contact's call in
 an automation if needed. Less common transport and timing controls stay in
 the forms' collapsed **Advanced** sections; a greeting does not require them.
 
-Routing events distinguish the original called address from the number used
-for DID routing. `called_extension`, `target_route` and `dialed_target` preserve
-the original address on an incoming trunk. `called_number` contains the called
-telephone number after the trunk's configured rewriting. In native automation
-filters, **Called telephone number** matches `called_number`; **Destination
-extension** also accepts the preserved original called address, in addition to
-the configured destination extension. Use the number filter when matching a
-rewritten DID.
+Routing events distinguish the incoming number identities from the current
+destination. `caller_number` retains the incoming SIP From user.
+`called_number_raw` retains the called number extracted from the trunk's
+configured identity source, before prefix replacement. `called_number` retains
+that incoming number after the configured prefix rule. Forwarding preserves
+these fields. `callee` and `dialed_target` can follow the current routing
+destination, while `connected_party` describes the connected peer in that
+observation. Use the incoming number fields when a later action needs the
+original caller or called number.
+
+In native automation filters, **Called telephone number** matches
+`called_number`; **Destination extension** also accepts the preserved original
+called address, in addition to the configured destination extension. Use the
+number filter when matching a rewritten DID.
+
+### Route a GNR range with an HA template
+
+An HA automation can route an incoming range such as `055xxx` to the existing
+internal extension `xxx`. Use the native destination-requested trigger and a
+template in the existing **Forward call** action. The matching extensions must
+already exist in the phonebook.
+
+```yaml
+alias: GNR 055xxx to xxx
+mode: parallel
+triggers:
+  - trigger: voip_stack.route_requested
+    options:
+      ingress: trunk
+conditions:
+  - condition: template
+    value_template: "{{ (trigger.call.called_number_raw | default('', true)) is match('^055[0-9]{3}$') }}"
+actions:
+  - action: voip_stack.forward
+    data:
+      destination: "{{ trigger.call.called_number_raw[3:] }}"
+```
+
+The condition accepts only `055` followed by three digits. The destination
+template removes those first three characters: `055123` routes to `123`, and
+`055007` routes to `007`. Keep the result as text; an integer conversion would
+discard leading zeros. Using `called_number_raw` also avoids applying the
+prefix removal twice when the trunk already has a DID prefix rule.
+
+The native trigger supplies the call context automatically. This action chooses
+the initial destination before it rings; it does not change `caller_number`,
+`called_number` or `called_number_raw`. A later forward can choose another
+destination while those incoming identities remain available. No separate
+number-stripping service is needed.
 
 An explicit menu accepts negotiated RTP `telephone-event` and compatible SIP
 INFO digits through the call's existing DTMF owner. Acoustic in-band tones are
