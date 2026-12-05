@@ -1266,6 +1266,17 @@ assert.equal(disabledPhone._els.settingsBtn.hidden, true);
 // pre-media phase where engine.active is still false.
 engine.active = false;
 engine.retainLocalMedia("kitchen-call", "kitchen");
+const reopeningKitchen = makeCard();
+reopeningKitchen.config = {{mode: "ha_softphone", device_id: "device-kitchen"}};
+reopeningKitchen._softphoneSnapshot = null;
+reopeningKitchen._render();
+assert.doesNotMatch(reopeningKitchen._els.statusReason.textContent, /already handling another phone call/i);
+acceptPhoneSnapshot(reopeningKitchen, {{
+  endpoint_id: "kitchen", device_id: "device-kitchen", state: "in_call",
+  call_id: "kitchen-call", direction: "incoming", sequence: 1,
+}});
+reopeningKitchen._render();
+assert.doesNotMatch(reopeningKitchen._els.statusReason.textContent, /already handling another phone call/i);
 const hall = makeCard();
 hall.config = {{
   mode: "ha_softphone",

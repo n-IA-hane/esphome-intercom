@@ -2010,7 +2010,9 @@ class VoipStackCard extends HTMLElement {
     els.nextBtn.style.display = hideContactCycler ? "none" : "";
 
     const browserMediaBusy = softphoneMode && this._otherPhoneHasLocalMedia();
-    if (browserMediaBusy && (showAnswer || showCall) && !statusReason) {
+    // A just-mounted popup has no account identity until its first snapshot.
+    // It may be showing the call already owned by another card in this document.
+    if (browserMediaBusy && this._getSoftphoneEndpointId() && (showAnswer || showCall) && !statusReason) {
       statusReason = "This browser is already handling another phone call.";
     }
     // Lowest priority: an Auto Answer media problem, shown only when nothing
