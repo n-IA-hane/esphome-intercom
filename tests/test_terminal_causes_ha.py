@@ -74,6 +74,8 @@ async def test_remote_final_response_keeps_original_wire_result(browser_lab, mon
         original = phone.respond
         monkeypatch.setattr(phone, "respond", respond)
         phone.final_status = status
+        # Reject every attempt, including the single OPTIONS-profile fallback.
+        phone.auto_answer = True
         phone.answer()
         await finished(lab, session, events, reason, detail=detail, status=status, response=phrase)
     finally:

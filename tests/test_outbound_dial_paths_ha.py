@@ -104,6 +104,9 @@ async def test_inbound_bridge_returns_180_before_shared_attempt_completes(
     trunks, observe_attempt, end
 ):
     lab = trunks
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    entry = config_entry(lab.hass)
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "audio_codecs": ["L16"]})
     phone = lab.phones[0]
     phone.auto_answer = False
     port = phone.transport.get_extra_info("sockname")[1]

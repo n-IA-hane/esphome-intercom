@@ -12,7 +12,6 @@ from custom_components.voip_stack.drivers.ws.participants import find_document_p
 
 from tests import media_negotiation_inputs as media_inputs
 
-import sys
 import errno
 from dataclasses import replace
 
@@ -75,13 +74,13 @@ def _claimed_browser_runtime(hass, call_id, *, owner="ha_softphone"):
 
 
 @contextlib.asynccontextmanager
-async def _connected_pcma_document(*, local_direction="sendrecv", before_ready=None):
+async def _connected_pcma_document(*, local_direction="sendrecv", before_ready=None, max_frame_ms=0):
     """Run a real SIP audio leg and a granted document on separate media ports."""
     from .socket_document_test_inputs import SocketBrowser, connected_socket_document, owned_sip_client_runtime
     from .sip_peer_sockets import bind_media_pair
 
     _load_audio_ws_runtime_module()
-    pcma = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20)
+    pcma = sdp.RtpPcmFormat(8, "PCMA", 8000, 1, 20, max_frame_ms=max_frame_ms)
     event = sdp.RtpDtmfFormat(101, 8000, frozenset(range(16)))
     remote = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     remote.bind(("127.0.0.1", 0))
@@ -226,7 +225,7 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(view._browser_audio_message_limit(session), 4096)
 
     async def test_browser_playout_plc_fades_out_and_recovers_without_a_step(self) -> None:
-        audio_frames = _load_intercom_module("drivers.ws.audio_ws_frames")
+        _load_intercom_module("drivers.ws.audio_ws_frames")
         pcm = b"".join(
             int(12000).to_bytes(2, "little", signed=True) for _ in range(160)
         )
@@ -1881,7 +1880,8 @@ class SipClientSocketTest(unittest.IsolatedAsyncioTestCase):
         wire = _load_intercom_module("core.media.audio_ws")
         loop = asyncio.get_running_loop()
         l16 = sdp.RtpPcmFormat(96, "L16", 16000, 1, 10)
-        async with _connected_pcma_document() as fixture:
+        # A 161-byte PCMA payload is legal without an explicit 20 ms maximum.
+        async with _connected_pcma_document(max_frame_ms=20) as fixture:
             graph, ws, remote, owner, _events, client = fixture
             self.assertTrue(graph.receipt.current and owner.attachment.current)
             native = asyncio.Queue()

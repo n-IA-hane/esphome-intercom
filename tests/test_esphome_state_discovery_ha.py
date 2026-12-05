@@ -29,7 +29,8 @@ async def test_state_presence_discovers_unknown_route_without_inventing_formats(
     assert not {"host", "sip_port", "sip_transport", "audio_mode", "sip_video_codec", "tx_formats", "rx_formats"} & device.keys()
     assert not device_is_phonebook_available(lab.hass, device)
     profile = sip_target_rtp_audio_profile(None)
-    assert {fmt.encoding for fmt in profile.send_rtp_formats} >= {"L16", "PCMA", "PCMU"}
+    from custom_components.voip_stack.core.codec_policy import available_audio_codecs
+    assert {fmt.encoding for fmt in profile.send_rtp_formats} == {"OPUS", "G722", "PCMA", "PCMU"} & set(available_audio_codecs())
     # A missing/invalid legacy sensor cannot suppress device identity.
     legacy = er.async_get(lab.hass).async_get_or_create(
         "sensor", "esphome", "84c7bb000001-voip_endpoint", config_entry=lab.native,

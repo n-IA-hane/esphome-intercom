@@ -489,6 +489,11 @@ async def test_local_transfer_keeps_legacy_caller_dialog_and_echoed_audio(regist
     if origin == "caller" or represented:
         registrar.update_accounts([*registrar.accounts.values(), SipAccount("legacy", "Legacy", "isolated-test-only")])
     if represented:
+        from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry
+        from custom_components.voip_stack.ha.configuration.store import config_entry
+        _add_phone_subentry(lab.hass, config_entry(lab.hass), title="Legacy", data={
+            "endpoint_id": "legacy", "kind": "sip_account", "name": "Legacy", "username": "legacy",
+            "password": "isolated-test-only", "audio_codecs": ["L16"]})
         lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="legacy", name="Legacy", username="legacy",
                                                    kind="sip_account", availability="available"))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -1249,9 +1254,23 @@ async def test_video_replacement_handoff_failure_compensates_remote_media(regist
     assert video is not None and client.dialog.video_format is not None
     audio_sdp = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Replacement\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
                  f"m=audio {dialog.invite.remote_rtp_port} RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na=sendrecv\r\n").encode()
-    invite = replace(dialog.invite, call_id="video-rollback-replacement", replaces=key,
-                     caller="transfer_a", identified_source_endpoint_id="transfer_a",
-                     remote_sdp=audio_sdp, video_format=None, local_video_format=None)
+    from custom_components.voip_stack.drivers.sip.sip_server_state import _PendingInvite
+    owner = next(endpoint for endpoint in manager._dialog_endpoints()
+        if consultation.call_id in endpoint.active_dialogs)
+    binding, = _integration_services(lab.hass).get("registrar").registered_contacts("transfer_a")
+    address = (binding.source_host, binding.source_port)
+    request = sip.parse_message(sip.build_request("INVITE", dialog.request.uri, [
+        ("Via", f"SIP/2.0/UDP {address[0]}:{address[1]};branch=z9hG4bK-rollback;rport"),
+        ("From", "<sip:transfer_a@127.0.0.1>;tag=rollback"), ("To", dialog.request.header("To")),
+        ("Call-ID", "video-rollback-replacement"), ("CSeq", "1 INVITE"),
+        ("Contact", f"<{binding.contact_uri}>"), ("Replaces", str(key)),
+        ("Content-Type", "application/sdp")], audio_sdp))
+    initial = owner._parse_initial_invite(request, address)
+    initial = replace(initial, authenticated_username="transfer_a", identified_source_endpoint_id="transfer_a")
+    invite = owner._parse_invite(request, address, initial=initial)
+    assert invite is not None
+    owner.pending_invites[invite.call_id] = _PendingInvite(request, address, "rollback-answer", binding.transport,
+        identity=initial, media_contract=invite)
     grant = prepare_replacement_grant(lab.runtime, original_id,
         SipReferTarget("sip:transfer_c@127.0.0.1", key), sip_calls.sip_client_for(lab.calls, source_id))
     from custom_components.voip_stack.pbx.bridge import connection as participation_connection
@@ -1284,6 +1303,7 @@ async def test_video_replacement_handoff_failure_compensates_remote_media(regist
                 await asyncio.sleep(.01)
         assert not list(lab.calls.resource_items("replacement_grant"))
     finally:
+        owner.pending_invites.pop(invite.call_id, None)
         grant.release()
 
 
@@ -1582,6 +1602,9 @@ async def test_internal_transfer_anchors_peer_without_refer_and_preserves_its_bu
 
     lab = trunks
     caller, second, _target = registered_phones
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    update_phone_subentry(lab.hass, config_entry(lab.hass), "bedroom0", {"audio_codecs": ["L16"]})
     legacy = lab.phones[0]
     lab.runtime.endpoints.update("bedroom0", kind=EndpointKind.ESPHOME, availability="available")
     port = legacy.transport.get_extra_info("sockname")[1]

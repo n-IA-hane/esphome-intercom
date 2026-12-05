@@ -107,9 +107,9 @@ class SipProfileTest(unittest.TestCase):
                 list(audio_format.HA_TRUNK_AUDIO_FORMATS),
                 include_common_codecs=True,
             )
-        # None preserves the local catalog; the explicit ordered policy below
-        # preserves the original Opus-first trunk preference when requested.
-        self.assertIn("m=audio 40000 RTP/AVP 96 97 98 9 8 0", body)
+        # The default common-quality order keeps the complete local catalog.
+        # An explicit ordered policy remains authoritative.
+        self.assertIn("m=audio 40000 RTP/AVP 98 9 8 0 96 97", body)
         CodecPolicy=import_module(codec_capabilities.__package__+".codec_policy").CodecPolicy
         with optional_codec_backends({"OPUS","G722"}):
             ordered=media_inputs.build_offer_directional("192.168.1.20","192.168.1.20",40000,

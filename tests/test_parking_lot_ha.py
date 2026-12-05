@@ -1277,6 +1277,7 @@ async def test_audio_parking_pickup_rejects_only_new_jpeg_offer(trunks, monkeypa
     import struct
     from custom_components.voip_stack.core import rtp, sdp, sip
     from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.core.media.capability import MediaCompatibility, DirectionalAudioPreference
     from custom_components.voip_stack.ha.directory.entries import assemble_directory_entries
     from custom_components.voip_stack.ha.composition.parking import get_parking_lot
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint, EndpointKind
@@ -1325,6 +1326,8 @@ async def test_audio_parking_pickup_rejects_only_new_jpeg_offer(trunks, monkeypa
             peer = SipCallClient(local_ip="127.0.0.1", local_name=name, local_uri_user=name,
                 local_sip_port=0, local_rtp_port=audio.getsockname()[1], username=name,
                 auth_username=name, password=PASSWORD, supported_send_formats=tx, supported_recv_formats=rx,
+                audio_compatibility=MediaCompatibility(audio_preference=DirectionalAudioPreference(
+                    send_formats=tuple(tx), receive_formats=tuple(rx))),
                 supported_send_rtp_formats=(sdp.RtpPcmFormat(96, "L16", 48000, 1, 10), sdp.RtpPcmFormat(97, "L16", 16000, 1, 20)),
                 supported_recv_rtp_formats=(sdp.RtpPcmFormat(96, "L16", 48000, 1, 10, max_frame_ms=20), sdp.RtpPcmFormat(97, "L16", 16000, 1, 20, max_frame_ms=20)),
                 local_video_rtp_port=video.getsockname()[1] if index == 1 and picker_video else 0,

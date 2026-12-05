@@ -38,8 +38,11 @@ async def test_cc2_own_receiver_policy_and_g722_wire_clocks_are_independent(sock
             "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
             f"m=audio {phone_socket.getsockname()[1]} RTP/AVP 9\r\na=rtpmap:9 G722/8000/1\r\n"
             f"a=ptime:{remote_ptime}\r\na=sendrecv\r\n")
+    from custom_components.voip_stack.core.media.capability import MediaCompatibility, DirectionalAudioPreference
     selected=media_inputs.negotiate_directional(remote,[AudioFormat(16000,frame_ms=t) for t in [20,10]],
-        [AudioFormat(16000,frame_ms=t) for t in [10,20]])
+        [AudioFormat(16000,frame_ms=t) for t in [10,20]],
+        compatibility=MediaCompatibility(audio_preference=DirectionalAudioPreference(
+            receive_formats=(AudioFormat(16000, frame_ms=20),))))
     assert selected is not None
     answer=sdp.build_answer_directional("127.0.0.1","127.0.0.1",40000,
         selected.send,selected.recv,remote_sdp=remote)

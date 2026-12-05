@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from tests import media_negotiation_inputs as media_inputs
 
+from custom_components.voip_stack.core.media.capability import AnswerOrder, DirectionalAudioPreference, MediaCompatibility
+
 import numpy as np
 
 from .voip_phase1_support import (
@@ -1185,7 +1187,8 @@ class SdpPcmProfileTest(unittest.TestCase):
             "a=ptime:20\r\n"
         )
         preferred = [audio_format.AudioFormat(8000, "s16le", 1, 20)]
-        selected_direction = media_inputs.negotiate_directional(offer, preferred, preferred)
+        selected_direction = media_inputs.negotiate_directional(offer, preferred, preferred,
+            compatibility=MediaCompatibility(answer_order=AnswerOrder.PEER))
         self.assertIsNotNone(selected_direction)
         assert selected_direction is not None
         selected = selected_direction.send
@@ -1212,6 +1215,7 @@ class SdpPcmProfileTest(unittest.TestCase):
             offer,
             preferred,
             preferred,
+            compatibility=MediaCompatibility(answer_order=AnswerOrder.PEER),
         )
         self.assertIsNotNone(selected_direction)
         assert selected_direction is not None
@@ -1244,6 +1248,9 @@ class SdpPcmProfileTest(unittest.TestCase):
             offer,
             list(audio_format.HA_SIP_PCM_FORMATS),
             list(audio_format.HA_SIP_PCM_FORMATS),
+            compatibility=MediaCompatibility(audio_preference=DirectionalAudioPreference(
+                send_formats=(audio_format.AudioFormat(48000, "s16le", 1, 10),),
+                receive_formats=(audio_format.AudioFormat(48000, "s16le", 1, 20),))),
         )
         self.assertIsNotNone(selected)
         assert selected is not None

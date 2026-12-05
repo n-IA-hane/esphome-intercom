@@ -113,7 +113,8 @@ async def make_pbx(hass, *, username, inbound_account, port, remote_port, transp
         hass.config_entries.async_add_subentry(entry, ConfigSubentry(
             subentry_type="phone", title=name, unique_id="phone:" + name,
             data={"kind": "sip_account", "name": name, "username": name,
-                  "password": PASSWORD, "username_source": "user"},
+                  "password": PASSWORD, "username_source": "user",
+                  **({"audio_codecs": ["L16"]} if name in (username, second_username) else {})},
         ))
     remote_account = "from_" + username
     trunk = normalized_trunk_config({"trunk_options_interval": 30,

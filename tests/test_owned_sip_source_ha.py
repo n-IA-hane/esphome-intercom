@@ -20,8 +20,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from custom_components.voip_stack.ha.web import audio_ws_view
-from custom_components.voip_stack.ha.media import media_ports
 from custom_components.voip_stack.drivers.ws.audio_ws_frames import DeferredAudioFrames as DeferredAudioFrames
 from custom_components.voip_stack.core import rtp, sdp
 from custom_components.voip_stack.core.audio_format import AudioFormat
@@ -29,12 +27,10 @@ from custom_components.voip_stack.core.audio_pcm import PcmFrameConverter as Pcm
 from custom_components.voip_stack.core.rtp_payload import RtpPayloadEncoder
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.ha.media.media_connections import bind_local_call_media
-from custom_components.voip_stack.ha.media.media_connections import PreparedMediaConnection
 from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 from custom_components.voip_stack.core.media.rtp_audio_receiver import RtpAudioReceiver
 from custom_components.voip_stack.drivers.sip.sip_rtp_bridge import RtpPeer, SipRtpRelay
-from .test_browser_pcm_edge_ha import WebSocketBoundary
 from .test_queue_call_ha import queue_lab as queue_lab, wait_until
 from .test_trunk_calls_ha import trunks as trunks, lab as lab
 
@@ -522,8 +518,10 @@ async def test_public_uac_transfer_to_browser_keeps_real_sip_peer_and_duplex_aud
                     await asyncio.sleep(max(0, deadline - loop.time()))
 
             sent_format = client.dialog.send_format
+            offered_payload = next(fmt.payload_type for fmt in sdp.offered_pcm_formats(phone.invites[0].body)
+                if (fmt.encoding, fmt.sample_rate, fmt.channels) == ("L16", 16000, 1))
             assert (sent_format.payload_type, sent_format.encoding, sent_format.sample_rate,
-                sent_format.channels, sent_format.frame_ms) == (100, "L16", 16000, 1, 20)
+                sent_format.channels, sent_format.frame_ms) == (offered_payload, "L16", 16000, 1, 20)
             steady = []
             capture_task = asyncio.create_task(capture_tone())
             commands.append(capture_task)
@@ -535,7 +533,7 @@ async def test_public_uac_transfer_to_browser_keeps_real_sip_peer_and_duplex_aud
                         # packet may contain the partial leading quantum. Keep
                         # the input running until 120 ms of complete audio is
                         # measured, within the original three-second bound.
-                        if (packet.payload_type != 100 or len(packet.payload) != 640
+                        if (packet.payload_type != offered_payload or len(packet.payload) != 640
                                 or not all(abs(value + 1230) <= 1 for value in
                                     struct.unpack("!320h", packet.payload))):
                             steady.clear()

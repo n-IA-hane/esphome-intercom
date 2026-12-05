@@ -41,6 +41,10 @@ async def test_100_did_dictionary_exceptions_reach_independent_phones_and_duplex
     listener = ("127.0.0.1", lab.runtime.transport_config["sip_port"])
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
     from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    for index in range(2):
+        update_phone_subentry(hass, config_entry(hass), f"bedroom{index}", {"audio_codecs": ["L16"]})
     registrar = _integration_services(hass).get("registrar")
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(),

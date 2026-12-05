@@ -247,7 +247,7 @@ async def test_phone_dispatch_uses_ha_view_but_keeps_real_sip_hangup(phone_lab):
     endpoint = PhoneEndpoint(endpoint_id="sip:account", name="Account", kind=EndpointKind.SIP_ACCOUNT,
         username="account", device_id="account-device")
     lab.runtime.endpoints.register(endpoint)
-    call = ServiceCall(lab.hass, "voip_stack", "call", {"device_id": "account-device"})
+    call = ServiceCall(lab.hass, "voip_stack", "call", {"device_id": "account-device", "media_client_id": "origin-document"})
     outgoing = await lab.runtime.phones.resolve_source(call, PhoneOperation.ORIGINATE)
     assert outgoing.kind is EndpointKind.BROWSER and outgoing.endpoint_id == endpoint.endpoint_id
     assert lab.runtime.endpoints.get(endpoint.endpoint_id).kind is EndpointKind.SIP_ACCOUNT

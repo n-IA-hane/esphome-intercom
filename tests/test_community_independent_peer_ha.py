@@ -23,6 +23,7 @@ from aiohttp import WSMessage, WSMsgType
 
 from custom_components.voip_stack.core.media.audio_ws import decode_audio_frame, encode_audio_frame
 from custom_components.voip_stack.core.audio_format import parse_audio_format_token
+from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.ha.configuration.contact_config import contact_dicts
 from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
 from custom_components.voip_stack.ha.configuration.store import config_entry
@@ -50,7 +51,8 @@ class BrowserSink(DocumentBoundary):
 async def assert_station_pcm(browser, native, expected, evidence):
     """Keep exact decoder bytes and independently check the native WS clock."""
     wire = native.contract.recv_format
-    assert wire.max_frame_ms >= 40
+    assert not wire.max_frame_ms or wire.max_frame_ms >= 40
+    assert HA_AUDIO_CAPABILITIES.max_receive_packet_ms(wire) >= 40
     capture = parse_audio_format_token(browser.contracts[-1]["tx_format"])
     playback = parse_audio_format_token(browser.contracts[-1]["rx_format"])
     assert (capture.sample_rate, capture.frame_ms) == (48000, 10)

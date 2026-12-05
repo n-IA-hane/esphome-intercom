@@ -100,7 +100,7 @@ async def test_remote_hold_resume_updates_existing_monitor(lab, tmp_path, monkey
     monitor = subscribe(lab.hass, "sensor.hold_source")
     audio = media_socket()
     transport, peer = await lab.hass.loop.create_datagram_endpoint(
-        lambda: HoldPeer(audio.getsockname()[1], audio.getsockname()[1], 0), local_addr=("127.0.0.1", 0))
+        lambda: HoldPeer(audio.getsockname()[1], audio.getsockname()[1], 0, "PCMA"), local_addr=("127.0.0.1", 0))
     port = lab.runtime.transport_config["sip_port"]
     await peer.register(port)
     registered = {row.contact_uri for row in _integration_services(lab.hass).get("registrar").registered_contacts("bedroom1")}

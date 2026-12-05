@@ -29,7 +29,7 @@ from tests.test_phone_state_ha import phones as phones
 pytestmark = pytest.mark.ha
 
 def fmt(rate=16000, *, codec="L16", ms=20, pt=96):
-    return sdp.RtpPcmFormat(pt, codec, rate, 1, ms)
+    return sdp.RtpPcmFormat(pt, codec, rate, 1, ms, max_frame_ms=ms)
 
 
 def peer(wire, host, port, **kwargs):

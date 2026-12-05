@@ -254,6 +254,13 @@ def receiver_preference_policy(policy: LegPolicy, formats) -> LegPolicy:
     existing = policy.compatibility.audio_preference
     if existing is not None and existing.source == "local_profile":
         return policy
+    # An explicit answer order declares the adapter priorities in both directions.
+    if policy.compatibility.answer_order is not AnswerOrder.COMMON:
+        preference = DirectionalAudioPreference(
+            send_formats=policy.send_preferred,
+            receive_formats=policy.receive_preferred)
+        return replace(policy, compatibility=replace(
+            policy.compatibility, audio_preference=preference))
     policy = replace(policy, compatibility=replace(policy.compatibility, audio_preference=None))
     if not formats:
         return policy
@@ -279,7 +286,9 @@ def receiver_preference_policy(policy: LegPolicy, formats) -> LegPolicy:
         requested = replace(pcm, frame_ms=choice.packet_ms) if choice is not None else pcm
         if backend.supports_rtp(replace(wire, frame_ms=requested.frame_ms), receive=True):
             recommended.append((requested.frame_ms != policy.default_packet_ms, index, requested))
-    recommended.sort(key=lambda row: row[:2])
+    # Keep the adapter's declared local geometry priority; the budget only
+    # chooses a feasible packet time within each preferred geometry.
+    recommended.sort(key=lambda row: row[1])
     preference = DirectionalAudioPreference(send_formats=(native_send,),
         receive_formats=tuple(dict.fromkeys(row[2] for row in recommended)), source="receiver_policy")
     return replace(policy, compatibility=replace(policy.compatibility, audio_preference=preference))

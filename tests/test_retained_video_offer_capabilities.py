@@ -8,6 +8,9 @@ frames and do not inherit a retained peer's transcoding offer contract.
 
 from dataclasses import replace
 
+from custom_components.voip_stack.core.codec_capabilities import codec_available
+from custom_components.voip_stack.core.codec_policy import BASELINE_AUDIO_CODECS
+
 from custom_components.voip_stack.pbx.call.phases import LegKind
 
 import pytest
@@ -127,14 +130,12 @@ async def test_outgoing_video_offer_preserves_the_source_technical_contract(
             assert row.profile_level_id in profiles
     assert captured["supported_send_rtp_formats"]
     assert captured["supported_recv_rtp_formats"]
-    assert any(
-        row.encoding == "L16" and row.sample_rate == 16000
-        for row in captured["supported_send_rtp_formats"]
-    )
-    assert any(
-        row.encoding == "L16" and row.sample_rate == 16000
-        for row in captured["supported_recv_rtp_formats"]
-    )
+    # This destination has no Contact audio evidence or configured PCM override.
+    # Its automatic compressed baseline remains independent of source video.
+    expected_audio = tuple(name for name in BASELINE_AUDIO_CODECS
+                           if codec_available(name) and codec_available(name, receive=True))
+    assert tuple(dict.fromkeys(row.encoding for row in captured["supported_send_rtp_formats"])) == expected_audio
+    assert tuple(dict.fromkeys(row.encoding for row in captured["supported_recv_rtp_formats"])) == expected_audio
     # Video policy cannot rewrite or remove the independently valid audio plan.
     audio_only = builder.capture(metadata=metadata, camera=True, global_video=False)
     assert audio_only["video_formats"] == ()

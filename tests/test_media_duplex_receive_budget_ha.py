@@ -13,7 +13,7 @@ import pytest
 
 from custom_components.voip_stack.core import sdp
 from custom_components.voip_stack.core.audio_capabilities import AudioCapabilities, HA_AUDIO_CAPABILITIES
-from custom_components.voip_stack.core.audio_format import AudioFormat, HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
+from custom_components.voip_stack.core.audio_format import AudioFormat
 from .permanent_media_support import make_relay, close_relay
 
 pytestmark = pytest.mark.ha
@@ -48,8 +48,11 @@ def single_format_sdp(rate, channels, *, payload=97, ptime=20, maximum=20, direc
 def test_duplex_receive_48000_stereo20_fits_rx_envelope_with_bounded_tx_fallback():
     """RX3840 fits12KiB; the common stereo mapping has a real5ms/960B sender."""
     body = multiformat_sdp()
+    from custom_components.voip_stack.core.media.capability import MediaCompatibility, DirectionalAudioPreference
     result = media_inputs.negotiate_directional(body, [TX], [AudioFormat(48000, "s16le", 2, 20)],
-        local_capabilities=HA_AUDIO_CAPABILITIES)
+        local_capabilities=HA_AUDIO_CAPABILITIES,
+        compatibility=MediaCompatibility(audio_preference=DirectionalAudioPreference(
+            send_formats=(TX,), receive_formats=(AudioFormat(48000, "s16le", 2, 20),))))
     assert result is not None
     assert (result.send.payload_type, result.send.sample_rate, result.send.channels,
             result.send.frame_ms) == (96, 16000, 1, 20)
@@ -189,8 +192,14 @@ async def test_duplex_l16_udp_preserves_large_receive_packets_and_bounded_transm
     body = ("v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Independent L16 peer\r\n"
         "c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 5000 RTP/AVP 96\r\n"
         f"a=rtpmap:96 L16/{rate}/{channels}\r\na=ptime:{peer_ptime}\r\na=sendrecv\r\n").encode()
-    selected = media_inputs.negotiate_directional(body, list(HA_SIP_PCM_TX_FORMATS), list(HA_SIP_PCM_RX_FORMATS),
-        local_capabilities=HA_AUDIO_CAPABILITIES)
+    from custom_components.voip_stack.core.media.capability import MediaCompatibility, DirectionalAudioPreference
+    # This wire witness declares a fixed sender set and an independent 20 ms receiver.
+    sender = tuple(AudioFormat(rate, "s16le", channels, duration)
+        for duration in ((20, 10) if rate == 44100 else (20, 10, 5)))
+    receiver = (AudioFormat(rate, "s16le", channels, 20),)
+    selected = media_inputs.negotiate_directional(body, list(sender), list(receiver),
+        compatibility=MediaCompatibility(audio_preference=DirectionalAudioPreference(
+            send_formats=sender, receive_formats=receiver)))
     assert selected is not None
     assert (selected.send.frame_ms, selected.recv.frame_ms) == (transmit_ms, 20)
     answer = sdp.build_answer_directional("127.0.0.1", "127.0.0.1", 4000,

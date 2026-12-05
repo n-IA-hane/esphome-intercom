@@ -219,7 +219,9 @@ async def test_public_contact_profiles_survive_storage_and_drive_real_sip_offer(
                 offer = captured[-1]
                 offered = sdp.offered_pcm_formats(offer, optional_mappings=legacy_pcm_compatibility(True).optional_mappings)
                 assert any(item.encoding == "PCM" for item in offered) is pcm
-                assert {"PCMU", "PCMA", "L16"} <= {item.encoding for item in offered}
+                from custom_components.voip_stack.core.codec_policy import available_audio_codecs
+                baseline = {"OPUS", "G722", "PCMA", "PCMU"} & set(available_audio_codecs())
+                assert {item.encoding for item in offered} == baseline | ({"PCM", "L16"} if pcm else set())
                 assert b"a=ptime:20\r\n" in offer
                 assert attempt.client.peer_user_agent == ""
             finally:

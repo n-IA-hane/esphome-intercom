@@ -226,6 +226,7 @@ async def test_accepted_refer_immediate_bye_keeps_opposite_audio_and_application
             assert (retained_media, retained_media.stream.lease,
                 retained_media.transport, retained_media.stream.rtp_socket.fileno(),
                 retained_media.stream.rtcp_socket.fileno(), retained_media.sender) == retained_identity
+            await until(lambda: original_relay._stop_requested)
             assert original_relay._stop_requested
         if transfer is not None:
             assert (await asyncio.wait_for(transfer, 4)).accepted

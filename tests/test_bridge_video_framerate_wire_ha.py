@@ -69,6 +69,10 @@ async def test_receive_only_bridge_negotiates_camera_geometry_before_resizing(
     wire_phases=None, reuse_quantization=False, evidence_path=None,
 ):
     """A receiver-originated real SIP call must resize the opposite RTP path."""
+    # This independent fixture phone implements only the configured L16 codec.
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    update_phone_subentry(lab.hass, config_entry(lab.hass), "bedroom0", {"audio_codecs": ["L16"]})
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     # Match the laboratory fixtures: both transports need the same free port,
     # outside the peer media and OS ephemeral ranges.
@@ -501,6 +505,10 @@ async def test_unknown_jpeg_size_changes_keep_one_dialog_and_restore_passthrough
     pytest.param("sendrecv", None, 2, id="removed-receiver-budget"),
 ])
 async def test_bridge_reoffer_answers_current_receiver_budget(lab, monkeypatch, direction, receiver_limit, expected_invites, caller_fps):
+    # This independent fixture phone implements only the configured L16 codec.
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    update_phone_subentry(lab.hass, config_entry(lab.hass), "bedroom0", {"audio_codecs": ["L16"]})
     await endpoint_runtime.async_stop_sip_endpoint(lab.hass)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, socket.socket() as tcp:
         udp.bind(("127.0.0.1", 0))

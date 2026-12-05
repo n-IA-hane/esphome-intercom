@@ -8,10 +8,14 @@ from ..codec_capabilities import codec_available
 from ..codec_policy import DEFAULT_AUDIO_CODECS
 from ..sdp_types import RtpDtmfFormat, RtpPcmFormat
 from ..rtp_codecs import CODECS
-from .capability import constrain_formats
+from .capability import AnswerOrder, constrain_formats
 from .leg import OfferPlan, audio_preference_rank
 from ..packet_time import PacketTimes, ReceiverBounds, STANDARD_LADDER_MS, choose_transmit_packet_ms
 from ..rtp_payload_map import PayloadMap, TELEPHONE_EVENT
+
+
+class AudioOfferRefusal(ValueError):
+    """The declared capabilities cannot produce an initial audio offer."""
 
 
 def _key(fmt):
@@ -195,7 +199,7 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         local_receive_keys = {_key(fmt) for fmt in local_receive}
         sends = [fmt for fmt in sends if _key(fmt) in local_receive_keys]
     if direction == "sendrecv" and (not sends or not receives):
-        raise ValueError("No enabled audio codec has the required local directions")
+        raise AudioOfferRefusal("No enabled audio codec has the required local directions")
     if direction == "sendonly":
         chosen = sends
     elif direction == "recvonly":
@@ -217,10 +221,16 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         ordered.sort(key=lambda mapping: audio_preference_rank(policy,
             representatives[mapping], receive=True))
     elif policy.codec_order:
-        ordered.sort(key=lambda mapping: policy.codec_order.index(mapping[0])
-                     if mapping[0] in policy.codec_order else len(policy.codec_order))
+        # An opted-in peer-first profile retains its wire mapping preference.
+        # An explicitly configured codec order remains authoritative.
+        profile_mappings = (policy.compatibility.optional_mappings
+            if not policy.codec_order_explicit
+            and policy.compatibility.answer_order is AnswerOrder.PEER_IF_UNCONFIGURED else ())
+        ordered.sort(key=lambda mapping: (mapping not in profile_mappings,
+            policy.codec_order.index(mapping[0])
+            if mapping[0] in policy.codec_order else len(policy.codec_order)))
     if not ordered:
-        raise ValueError("No enabled audio codec has the required local directions")
+        raise AudioOfferRefusal("No enabled audio codec has the required local directions")
     active_receive = [fmt for fmt in receives if _key(fmt) in ordered] if direction != "sendonly" else []
     advertised_receive = ([fmt for fmt in local_receive if _key(fmt) in ordered]
                           if direction == "sendrecv" and (known_send or known_receive)
@@ -244,7 +254,7 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         active_receive = [fmt for fmt in active_receive
                           if not declared_times.get(_key(fmt)) or fmt.frame_ms <= maximum]
         if not active_receive and direction != "sendonly":
-            raise ValueError("Peer transmit packet times exceed the local receive bound")
+            raise AudioOfferRefusal("Peer transmit packet times exceed the local receive bound")
     receiver = capabilities or HA_AUDIO_CAPABILITIES
     # Codec ordering ranks mappings, not the local receiver's packet duration.
     # Explicit RTP rows and complete peer sender evidence remain authoritative.
@@ -286,7 +296,7 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
     packet_ms = (sends[0].frame_ms if direction == "sendonly" else
                  next((value for value in candidates if compatible(value)), 0))
     if active_receive and not packet_ms:
-        raise ValueError("Audio mappings have no common receivable packet time")
+        raise AudioOfferRefusal("Audio mappings have no common receivable packet time")
     events = list(dict.fromkeys([8000, *(clock for _encoding, clock, _channels in ordered)]))
     auxiliary = []
     cn_clock = CODECS["CN"].static_clock_rate

@@ -25,6 +25,16 @@ from .test_automation_originate_ha import lab as lab, assert_call_resources_rele
 pytestmark = pytest.mark.ha
 
 
+@pytest.fixture(autouse=True)
+def rtcp_peer_options_match_its_pcma_answer(monkeypatch):
+    """The Contact advertises the same codec used by this test's SDP answer."""
+    from . import test_automation_originate_ha as originate
+
+    monkeypatch.setattr(originate, "PHONE_CAPABILITIES",
+        originate.PHONE_CAPABILITIES.replace(b"RTP/AVP 96", b"RTP/AVP 8").replace(
+            b"a=rtpmap:96 L16/16000/1", b"a=rtpmap:8 PCMA/8000/1"))
+
+
 @pytest.mark.parametrize("provisional", [True, False], ids=["early-noWS", "answered-noWS"])
 async def test_rtcp_precedes_browser_connection_and_reuses_same_call_resource(
     lab, monkeypatch, aiohttp_client, hass_admin_user, provisional,

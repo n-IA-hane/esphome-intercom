@@ -1621,6 +1621,9 @@ async def test_route_forward_invalidates_real_sip_pickup_before_ordinary_answer_
     runtime = trunks
     entry = config_entry(runtime.hass)
     runtime.hass.config_entries.async_update_entry(entry, data={**entry.data, "parking": {**entry.data["parking"], "enabled": True}})
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    for index in range(2):
+        update_phone_subentry(runtime.hass, entry, f"bedroom{index}", {"audio_codecs": ["L16"]})
     caller, _, picker = registered_phones
     ordinary, alternate = runtime.phones
     ordinary.auto_answer = False

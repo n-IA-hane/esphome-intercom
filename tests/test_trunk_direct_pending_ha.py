@@ -55,6 +55,8 @@ async def test_direct_uri_trunk_cancel_closes_pending_peer_and_can_ring_again(tr
     port = target.transport.get_extra_info('sockname')[1]
     from custom_components.voip_stack.ha.configuration.contact_writer import replace_contacts
     from custom_components.voip_stack.ha.configuration.store import config_entry
+    entry = config_entry(lab.hass)
+    lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "audio_codecs": ["L16"]})
     replace_contacts(lab.hass, config_entry(lab.hass), [{"id": "External contact", "name": "External contact",
         "sip_uri": f"sip:external-contact@127.0.0.1:{port}", "ha_bridge": True}])
     lab.roster.append(RosterEntry('External contact', name='External contact',

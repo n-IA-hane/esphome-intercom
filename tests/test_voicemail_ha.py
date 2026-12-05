@@ -477,9 +477,10 @@ async def test_reinvite_during_voicemail_keeps_recording_at_each_native_rate(mai
         body = ("v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=Phone\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\n"
                 f"m=audio {phone.rtp_socket.getsockname()[1]} RTP/AVP {new_payload}\r\n"
                 f"a=rtpmap:{new_payload} L16/8000\r\na=ptime:20\r\na=sendrecv\r\n").encode()
-        from custom_components.voip_stack.core import sdp
         client = sip_calls.sip_client_for(lab.calls, result["call_id"])
-        selected = media_inputs.negotiate_directional(body, client.supported_send_formats, client.supported_recv_formats)
+        from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
+        selected = media_inputs.negotiate_directional(body, client.supported_send_formats, client.supported_recv_formats,
+            local_capabilities=HA_AUDIO_CAPABILITIES)
         assert selected is not None, (client.supported_send_formats, client.supported_recv_formats)
         phone.transport.sendto(sip.build_request("INVITE", target, headers, body), phone.remote)
         async with asyncio.timeout(2):
@@ -571,7 +572,6 @@ async def test_no_answer_routes_browser_into_mailbox_without_second_sip_call(bro
     from custom_components.voip_stack.core.media.audio_ws import encode_audio_frame
     from custom_components.voip_stack.core.audio_format import parse_audio_format_token
     from unittest.mock import AsyncMock
-    from custom_components import voip_stack
     from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry
     from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 
@@ -779,9 +779,7 @@ async def test_enabled_mailbox_reserves_contact_aliases_and_can_be_reconfigured(
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 async def test_browser_dials_same_mailbox_destination_as_sip_phone(trunks, tmp_path, monkeypatch, hass_admin_user):
-    from unittest.mock import AsyncMock
     from tests.native_document_test_inputs import register_documents, begin_call
-    from custom_components.voip_stack.ha.services import softphone_originate
     from custom_components.voip_stack.pbx.plan.roster import dump_roster_json
     from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 

@@ -59,7 +59,9 @@ def sip_test_account(lab, endpoint_id, *, audio_codecs=None):
 
 @pytest.fixture
 async def trunks(lab, monkeypatch, request):
-    full_runtime = bool(getattr(request, "param", False))
+    options = getattr(request, "param", False)
+    full_runtime = bool(options)
+    audio_codecs = options.get("audio_codecs", ["L16"]) if isinstance(options, dict) else ["L16"]
     if full_runtime:
         from unittest.mock import AsyncMock
         from custom_components.voip_stack.ha.composition import endpoint_runtime
@@ -119,8 +121,8 @@ async def trunks(lab, monkeypatch, request):
             "trunk_enabled": True, "trunk_register": True, "trunk_server": "127.0.0.1",
             "trunk_port": phone.transport.get_extra_info("sockname")[1],
             "trunk_username": identity, "trunk_password": "test-only",
-            # The two reference providers answer with L16/16000 and verify PCM.
-            "trunk_audio_codecs": ["L16"],
+            # Reference providers use L16; explicit witnesses declare their own policy.
+            "trunk_audio_codecs": audio_codecs,
             "trunk_options_interval": 30,
         })
     lab.runtime.trunk_configs = configs

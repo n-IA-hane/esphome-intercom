@@ -374,6 +374,8 @@ class ParkingServices:
     slot = "701"
     def __init__(self):
         self.armed, self.released = [], 0
+    def audio(self, reference):
+        raise AssertionError(f"Empty hold configuration requested content: {reference}")
     def arm_return(self, timeout):
         self.armed.append(timeout)
     def release(self):
@@ -401,6 +403,10 @@ async def test_parking_policy_answers_records_and_expires_through_real_call():
 
 
 class QueueServices:
+    def audio(self, reference):
+        raise AssertionError(f"Empty hold configuration requested content: {reference}")
+    def audio_unavailable(self, error):
+        raise AssertionError("Empty hold configuration produced an audio failure") from error
     def __init__(self, *, gate=None):
         self.gate, self.exits, self.finished, self.released = gate, [], 0, 0
     async def wait_entry(self):

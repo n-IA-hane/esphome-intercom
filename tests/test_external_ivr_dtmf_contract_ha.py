@@ -29,7 +29,9 @@ from .test_trunk_calls_ha import trunks as trunks
 from .test_udp_outbound_flow_ha import PASSWORD, WirePhone, register_phone
 
 
-pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [True], indirect=True)]
+pytestmark = [pytest.mark.ha, pytest.mark.parametrize("trunks", [
+    pytest.param({"audio_codecs": ["PCMA"]}, id="True"),
+], indirect=True)]
 DIGITS = "0123456789*#ABCD"
 
 

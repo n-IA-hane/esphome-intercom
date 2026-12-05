@@ -2,14 +2,15 @@
 
 from dataclasses import replace
 
-def local_answer_order(monkeypatch, *adapters):
+def local_answer_order(monkeypatch, *adapters, audio_preference=None):
     """Supply explicit LOCAL inputs at existing SIP compatibility adapters."""
     from custom_components.voip_stack.core.media.capability import AnswerOrder
 
     native_compatibility = adapters[0].legacy_pcm_compatibility
 
     def compatibility(enabled):
-        return replace(native_compatibility(enabled), answer_order=AnswerOrder.LOCAL)
+        policy = replace(native_compatibility(enabled), answer_order=AnswerOrder.LOCAL)
+        return replace(policy, audio_preference=audio_preference) if audio_preference is not None else policy
 
     for adapter in adapters:
         monkeypatch.setattr(adapter, "legacy_pcm_compatibility", compatibility)

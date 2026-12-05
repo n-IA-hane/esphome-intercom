@@ -15,7 +15,8 @@ CALL_EVENT_PUBLISHERS = {
 }
 LIFECYCLE_ADAPTERS = {"ha/presentation/browser_phone_runtime.py", "ha/presentation/esphome_state_bridge.py"}
 VIEW_WRITERS = {"ha/presentation/browser_phone_runtime.py", "ha/presentation/browser_phone_data.py"}
-VIEW_READERS = {"ha/presentation/browser_phone_projection.py", "ha/presentation/browser_phone_runtime.py", "ha/web/websocket_api.py", "sensor.py"}
+# Account settings returns the canonical projection after persisting its inputs.
+VIEW_READERS = {"ha/presentation/browser_phone_projection.py", "ha/presentation/browser_phone_runtime.py", "ha/web/websocket_api.py", "ha/services/account_policy.py", "sensor.py"}
 VIEW_FIELDS = {
     "call_id", "state", "sip_state", "caller", "callee", "peer_name", "direction",
     "selected_tx_format", "selected_rx_format", "selected_tx_rtp_format", "selected_rx_rtp_format",

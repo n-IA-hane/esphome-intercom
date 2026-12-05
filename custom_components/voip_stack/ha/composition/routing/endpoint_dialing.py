@@ -209,12 +209,17 @@ class EndpointDialer:
                 (1 if invite is not None and source_capabilities is None else 0)
                 if local_rtp_port_index is None else local_rtp_port_index]
             ports.bind_audio_sockets(ports=(local_audio_port,))
-            rtp_audio_profile = sip_target_rtp_audio_profile(
-                member_entry,
-                codec_policy=codec_policy,
-                peer_user_agent=peer_user_agent_override or None,
-                trunk=policy.use_trunk_flow,
-            )
+            from ....core.media.offers import AudioOfferRefusal
+
+            try:
+                rtp_audio_profile = sip_target_rtp_audio_profile(
+                    member_entry,
+                    codec_policy=codec_policy,
+                    peer_user_agent=peer_user_agent_override or None,
+                    trunk=policy.use_trunk_flow,
+                )
+            except AudioOfferRefusal as error:
+                raise PlanAdmissionError(TerminalReason.MEDIA_INCOMPATIBLE, str(error)) from error
             bridge_to_softphone = bool(
                 member_entry is not None
                 and member_entry.sip_uri

@@ -55,6 +55,20 @@ class DirectionalPhone(ContactPeer):
 @pytest.mark.parametrize('narrow_presets',[False,True])
 async def test_registered_trunk20ms_reframes_to_registered_phone10ms(trunks,monkeypatch,tmp_path,narrow_presets):
     from custom_components.voip_stack.drivers.sip.sip_participation_driver import SipLegDriver
+    from dataclasses import replace
+    from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager
+    from custom_components.voip_stack.drivers.sip.sip_listener import SipInitialInvite
+    from custom_components.voip_stack.core.media.capability import DirectionalAudioPreference
+    for endpoint in sip_endpoint_manager(trunks.hass)._dialog_endpoints():
+        authorize = endpoint.invite_authorizer
+        def local_receiver(request, identity, addr, transport, authorize=authorize):
+            initial = authorize(request, identity, addr, transport)
+            if isinstance(initial, SipInitialInvite) and initial.received_via_trunk:
+                return replace(initial, audio_compatibility=replace(initial.audio_compatibility,
+                    audio_preference=DirectionalAudioPreference(
+                        receive_formats=(AudioFormat(48000, "s16le", 1, 20),))))
+            return initial
+        monkeypatch.setattr(endpoint, "invite_authorizer", local_receiver)
     runtime = trunks
     registrar = _integration_services(runtime.hass).get('registrar')
     registrar.enabled = True
@@ -214,7 +228,12 @@ def test_invite_receive_capabilities_are_local_and_survive_replacement():
         ('From','<sip:peer@127.0.0.2>;tag=source'),('To','<sip:phone@127.0.0.1>'),
         ('Call-ID','local-budget'),('CSeq','1 INVITE'),('Contact','<sip:peer@127.0.0.2:5060>'),
         ('Content-Type','application/sdp')],AST_OFFER.encode()))
-    invite=endpoint._parse_invite(request,('127.0.0.2',5060))
+    from custom_components.voip_stack.drivers.sip import sip_server_invite
+    from custom_components.voip_stack.core.media.capability import DirectionalAudioPreference
+    with pytest.MonkeyPatch.context() as patch:
+        local_answer_order(patch, sip_server_invite, audio_preference=DirectionalAudioPreference(
+            receive_formats=(AudioFormat(48000, "s16le", 1, 20),)))
+        invite=endpoint._parse_invite(request,("127.0.0.2",5060))
     assert invite.local_recv_capabilities==local and isinstance(invite.local_recv_capabilities,tuple)
     assert invite.local_audio_capabilities is HA_AUDIO_CAPABILITIES
     copied=replace(invite,cseq='2 INVITE')
@@ -273,7 +292,9 @@ def test_bridge_keeps_admitted_receive_geometry_when_destination_changes_transmi
     # Materialize a real admitted contract, including alternatives, payload
     # history and backend bounds, before the bridge evaluates its own default.
     with pytest.MonkeyPatch.context() as patch:
-        local_answer_order(patch,sip_server_invite)
+        from custom_components.voip_stack.core.media.capability import DirectionalAudioPreference
+        local_answer_order(patch, sip_server_invite, audio_preference=DirectionalAudioPreference(
+            receive_formats=(AudioFormat(source_rate, frame_ms=20),)))
         invite=endpoint._parse_invite(request,('127.0.0.2',5060))
     assert invite is not None and invite.local_audio_capabilities is HA_AUDIO_CAPABILITIES
     assert invite.recv_formats and invite.send_formats and invite.audio_payloads is not None

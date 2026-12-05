@@ -39,6 +39,10 @@ async def test_bridge_prefers_common_audio_without_losing_conversion_fallbacks(
     caller_discovery=None,
 ):
     lab = trunks
+    # This independent fixture phone implements only the configured L16 codec.
+    from custom_components.voip_stack.ha.configuration.phone_config import update_phone_subentry
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    update_phone_subentry(lab.hass, config_entry(lab.hass), "bedroom0", {"audio_codecs": ["L16"]})
     target = lab.phones[0]
     metadata = {"endpoint_id": "bedroom0", "endpoint_kind": "sip_account", "registered": True}
     if known:

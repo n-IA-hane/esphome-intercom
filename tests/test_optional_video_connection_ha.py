@@ -427,7 +427,21 @@ async def test_declined_video_keeps_accepted_codec_change_on_both_audio_directio
     """An independent PCMA answer must change the wire codec, not just SDP state."""
     from .retained_video_peer import VideoPeer
 
+    from custom_components.voip_stack.ha.runtime.entry import sip_registrar
+    from custom_components.voip_stack.ha.directory.directory_runtime import compose_directory_entries
+    from .test_automation_originate_ha import register_shared_phone
+
     state = source_call
+    # The independent picker declares both codecs before publishing a fresh Contact.
+    await register_shared_phone(state.lab, 1, network=True, expires=0)
+    phone = state.lab.phones[1]
+    phone.capabilities = phone.capabilities.replace(b"m=audio 0 RTP/AVP 96\r\n",
+        b"m=audio 0 RTP/AVP 96 8\r\na=rtpmap:8 PCMA/8000/1\r\n")
+    await register_shared_phone(state.lab, 1, network=True)
+    automation = [row for row in state.lab.roster if row.metadata.get("virtual_endpoint") == "automation"]
+    state.lab.roster[:] = [*compose_directory_entries(state.lab.hass, [],
+        sip_registrar(state.lab.hass).registered_roster_entries()), *automation]
+    state.lab.runtime.directory.replace(state.lab.roster)
     await held_video_source(state, monkeypatch)
     picker = VideoPeer(state.lab.phones[1], "JPEG")
     picker.initial_audio_only = True

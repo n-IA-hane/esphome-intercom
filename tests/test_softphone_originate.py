@@ -96,7 +96,9 @@ async def test_static_dahua_contact_builds_full_offer_for_direct_and_trunk(
     audio = sdp.offered_pcm_formats(offer, optional_mappings=legacy_pcm_compatibility(True).optional_mappings)
     assert any(fmt.encoding == "PCMU" for fmt in audio)
     assert any(fmt.encoding == "PCMA" for fmt in audio)
-    assert any(fmt.encoding == "L16" and fmt.sample_rate == 16000 for fmt in audio)
+    # An unconfigured trunk uses the compressed baseline; a direct explicit
+    # PCM profile retains its full native catalog, including standard L16.
+    assert any(fmt.encoding == "L16" and fmt.sample_rate == 16000 for fmt in audio) is (expect_pcm and not via_trunk)
     assert any(fmt.encoding == "PCM" for fmt in audio) is expect_pcm
     assert "a=ptime:20\r\n" in offer
     assert sdp.parse_video_sdp(offer)["direction"] == "recvonly"

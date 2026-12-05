@@ -24,7 +24,7 @@ MEDIA_BOUNDARIES = {
             "drivers/sip/sip_trunk.py", "drivers/sip/sip_client.py", "drivers/sip/sip_client_types.py", "drivers/sip/sip_client_invite.py",
             "drivers/sip/sip_client_offers.py", "drivers/sip/sip_endpoint.py", "drivers/sip/sip_listener.py", "drivers/sip/sip_tcp_server.py",
             "drivers/sip/sip_server_dialogs.py", "drivers/sip/sip_server_invite.py", "drivers/sip/sip_server_state.py",
-            "drivers/sip/sip_server_offers.py", "ha/media/media_signaling.py", "core/dtmf.py",
+            "drivers/sip/sip_server_offers.py", "drivers/sip/sip_udp_io.py", "ha/media/media_signaling.py", "core/dtmf.py",
             "drivers/sip/sip_participation_driver.py", "drivers/sip/sip_port_connection.py", "drivers/sip/video_renegotiation.py",
         ),
         "SIP media offers, committed contracts and SDP answer translation": (
@@ -80,6 +80,7 @@ MEDIA_BOUNDARIES = {
     for module in modules
 }
 READ_ONLY_MEDIA = {
+    "drivers/ws/document_processing.py": "Describe committed document processing without changing its media.",
     "ha/presentation/call_presentation.py": "Render accepted media formats into a view.",
     "ha/diagnostics/pbx_media_diagnostics.py": "Read accepted contract diagnostics.",
     "ha/diagnostics/video_receive_diagnostics.py": "Read counters and port/format diagnostics.",

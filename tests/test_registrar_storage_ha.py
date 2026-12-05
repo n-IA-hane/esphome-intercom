@@ -77,6 +77,9 @@ def test_registrar_scheduler_replaces_old_deadlines_and_retires_expired_contacts
         return cancel
 
     monkeypatch.setattr(endpoint_runtime, "async_call_later", schedule)
+    probes = []
+    monkeypatch.setattr("custom_components.voip_stack.ha.sip.capabilities.schedule_capability_probe",
+        lambda actual_hass, username: probes.append((actual_hass, username)))
     accounts = registrar()
     lease = SipRegistration("Desk", "sip:Desk@127.0.0.2:5062", "127.0.0.2", 5062,
                             "UDP", time.time() + 100, call_id="original-contact")
@@ -94,6 +97,7 @@ def test_registrar_scheduler_replaces_old_deadlines_and_retires_expired_contacts
     (_, callback), = active.values()
     active.clear()
     callback(None)
+    assert probes == [(hass, "Desk")]
     assert list(accounts.registrations) == ["desk#other"]
     (remaining, _), = active.values()
     assert remaining > renewed
