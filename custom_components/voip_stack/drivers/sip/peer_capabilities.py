@@ -63,13 +63,14 @@ def contact_audio_facts(entry, *, peer_user_agent=None):
     return declared_audio_compatibility(entry, profile.audio_compatibility), media.audio
 
 
-def sip_target_rtp_audio_profile(entry, *, codec_policy=None, peer_user_agent=None, trunk=False):
+def sip_target_rtp_audio_profile(entry, *, codec_policy=None, peer_user_agent=None, trunk=False, compatibility=None):
     """Plan a directional offer from the selected physical Contact's immutable evidence."""
     media = entry.sip_contacts.media if entry is not None else ContactMedia()
     options = media.options if media.options is not None and media.options.fresh() else None
     evidence = media.initial_offer_evidence() if options is not None else media.audio
     profile = resolve_peer_media_profile(media, user_agent_override=peer_user_agent)
-    compatibility = declared_audio_compatibility(entry, profile.audio_compatibility)
+    if compatibility is None:
+        compatibility = declared_audio_compatibility(entry, profile.audio_compatibility)
     baseline = negotiator.sip_offer_plan(codec_policy=codec_policy, baseline=True,
         compatibility=compatibility, symmetric_preferences=trunk or profile.is_dahua or profile.include_dahua_pcm,
         match_received_codec=profile.match_received_codec)

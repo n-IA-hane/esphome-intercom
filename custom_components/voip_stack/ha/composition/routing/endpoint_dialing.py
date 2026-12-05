@@ -16,6 +16,7 @@ from ...sip.caller_identity import outbound_identity
 from .endpoint_routing import EndpointRouteResolver
 from ....pbx.plan.peer_media_profile import peer_video_codec
 from ....drivers.sip.peer_capabilities import bridge_audio_profile, sip_target_rtp_audio_profile
+from ....drivers.sip.contact_targets import explicit_udp_address_book_route
 from ....core.media.ports import RtpPortReservation
 from ...media.media_ports import reserve_rtp_ports
 from ....drivers.ws.dial import BrowserLeg
@@ -337,9 +338,7 @@ class EndpointDialer:
                 )
             client = SipCallClient(
                 audio_profile=rtp_audio_profile,
-                compact_direct_udp_invite=bool(member_entry is not None and member_entry.sip_uri
-                    and not member_entry.sip_contacts.registered and not policy.use_trunk_flow
-                    and self.sip_uri_transport(uri).upper() == "UDP"),
+                compact_direct_udp_invite=explicit_udp_address_book_route(member_entry, uri, trunk=policy.use_trunk_flow),
                 audio_rtcp_min_interval=float(self.config["audio_rtcp_min_interval"]),
                 max_forwards=max(0, invite.max_forwards - 1) if invite is not None and invite.max_forwards is not None else 70,
                 call_id=outgoing_call_id,

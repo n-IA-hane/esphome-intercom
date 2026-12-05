@@ -5,9 +5,22 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
+from ...core.sip import SipError, SipUri, parse_sip_uri
 from ...core.sip_contacts import SipContact
 from ...pbx.plan.dial_plan import RingPolicy
 from ...pbx.plan.roster import RosterEntry, find_entry
+
+
+def explicit_udp_address_book_route(entry: RosterEntry | None, target: SipUri, *, trunk: bool) -> bool:
+    """Only a saved, explicitly UDP address receives the static-contact size optimization."""
+    if trunk or entry is None or not entry.sip_uri or entry.sip_contacts.registered:
+        return False
+    try:
+        saved = parse_sip_uri(entry.sip_uri)
+    except SipError:
+        return False
+    return (saved == target and saved.scheme == "sip"
+            and any(key.lower() == "transport" and str(value).lower() == "udp" for key, value in saved.params))
 
 
 @dataclass(frozen=True, slots=True)

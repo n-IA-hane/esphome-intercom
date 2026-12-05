@@ -244,3 +244,11 @@ def test_invalid_size_configuration_is_rejected_before_transport_use(values):
 def test_legacy_defaults_and_pmtu_never_raise_the_udp_limit():
     assert normalized_invite_size_config({}) == {"trunk_allow_large_invite_tcp": False, "trunk_path_mtu": 0}
     assert InviteSizePolicy(path_mtu=65535).udp_limit_exclusive == 1470
+
+
+def test_known_smaller_path_reliable_margin_only_applies_to_a_permitted_unbound_flow():
+    policy = InviteSizePolicy(allow_large_tcp=True, path_mtu=1400)
+    raw = _with_size(_request(), 1200)
+    assert compact_invite(raw, policy=policy).request == raw
+    assert choose_invite_transport(raw, policy=policy, transport="UDP") == "TCP"
+    assert choose_invite_transport(raw, policy=policy, transport="UDP", flow_bound=True) == "UDP"

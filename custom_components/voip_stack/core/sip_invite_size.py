@@ -111,8 +111,14 @@ def choose_invite_transport(
         return selected
     if selected != "UDP":
         raise InviteSizeError("unsupported INVITE signaling transport")
-    if len(request) >= policy.compact_at and policy.allow_large_tcp and not flow_bound:
-        return "TCP"
+    if policy.allow_large_tcp and not flow_bound:
+        # RFC 3261 §18.1.1 reserves room for downstream Via headers when the
+        # path MTU is known. The operator's compaction target remains 1300.
+        threshold = INVITE_COMPACT_AT
+        if policy.path_mtu:
+            threshold = min(threshold, policy.path_mtu - 200)
+        if len(request) >= threshold:
+            return "TCP"
     if len(request) < policy.udp_limit_exclusive:
         return "UDP"
     raise InviteSizeError(

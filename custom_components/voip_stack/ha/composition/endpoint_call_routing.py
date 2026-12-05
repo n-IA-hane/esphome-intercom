@@ -23,7 +23,6 @@ from .forward_runtime import ForwardRuntime
 from .routing.call_forwarder import bind_forward_admission
 from .conference_ringing import ConferenceRingRuntime, ring_configured_conference_members
 from ..configuration.config import trunk_config, trunk_enabled
-from ...core import sdp as sip_sdp
 from ...drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from .routing.endpoint_routing import EndpointRouteResolver
@@ -138,7 +137,8 @@ class EndpointCallRouting:
             return None
         try:
             profile = sip_target_rtp_audio_profile(
-                initial.offer_contact, codec_policy=initial.codec_policy, trunk=trunk
+                initial.offer_contact, codec_policy=initial.codec_policy, trunk=trunk,
+                compatibility=initial.audio_compatibility,
             )
             offer_sdp = media_negotiator.render_offer(
                 profile.plan,
@@ -152,7 +152,7 @@ class EndpointCallRouting:
                 video_direction="inactive",
                 codec_policy=initial.codec_policy,
             )
-        except sip_sdp.SdpError:
+        except ValueError:
             await EndpointTerminationHandler(hass).terminate_reason(
                 initial.call_id,
                 TerminalReason.MEDIA_INCOMPATIBLE,

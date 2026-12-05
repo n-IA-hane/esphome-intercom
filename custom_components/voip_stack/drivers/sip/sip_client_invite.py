@@ -64,12 +64,14 @@ class SipInviteTransactions:
     def _build_sized_pending_invite(self) -> bytes:
         """One body/auth owner for the initial request and every replacement."""
         raw = self._build_pending_invite()
+        if self.signaling_transport != "UDP":
+            return raw
         policy = self._effective_invite_size_policy()
-        if (policy is None and self.compact_direct_udp_invite
-                and self.invite_sent_at is None and self.signaling_transport == "UDP"):
+        if policy is None and self.compact_direct_udp_invite and self.invite_sent_at is None:
             policy = InviteSizePolicy()
         if policy is None:
             return raw
+
         def rebuild(body: bytes) -> tuple[bytes, bytes]:
             self._pending_invite_body = body
             self._local_sdp_body = body.decode("utf-8")
