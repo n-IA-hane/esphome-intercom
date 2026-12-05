@@ -1,7 +1,7 @@
-"""Queues derived from configured phones, with persistent agent intent.
+"""Queues derived from native group declarations, with persistent agent intent.
 
-Membership belongs to phones. This adapter stores declarations and operator
-intent, then renders the single application coordinator's current state.
+The ordered group members feed the single application coordinator. Operator
+intent and statistics are stored independently of the native configuration.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from ....pbx.plan.roster import RosterEntry
 from ....pbx.account.identity import normalize_roster_key
 
 from ...configuration.const import EVENT_QUEUE_CHANGED
+from ...configuration.group_records import group_records, group_subentries
 from ...configuration.queue_storage import _normalized_agent_stats, _storage_mapping, normalize_queue_operations
 
 
@@ -46,8 +47,22 @@ class QueueManager(EntryQueue):
         for callback in tuple(self._listeners):
             callback()
 
-    def reconcile(self, memberships, *, records=None):
+    def reconcile(self, memberships=(), *, records=None):
         """Only persistent declarations create or remove queues, never presence."""
+        if records is not None:
+            definitions = {
+                identity: QueueDefinition(identity, record["name"], tuple(record["members"]),
+                                          record.get("extension", ""))
+                for identity, record in records.items()
+            }
+            policies = {
+                identity: QueuePolicy.from_data({**record["policy"], "agent_order": record["members"],
+                                                 "enabled": record.get("enabled", True)})
+                for identity, record in records.items()
+            }
+            self.replace_catalog(definitions, policies)
+            return
+
         grouped: dict[str, tuple[str, list[str]]] = {}
         for endpoint_id, names in memberships:
             for name in names:
@@ -56,45 +71,38 @@ class QueueManager(EntryQueue):
                     row = grouped.setdefault(key, (name, []))
                     if endpoint_id not in row[1]:
                         row[1].append(endpoint_id)
-        if records is None:
-            wanted = {key: QueueDefinition(key, name, tuple(members), name if name.isdigit() else "")
-                      for key, (name, members) in grouped.items()}
-            if missing := wanted.keys() - self.policies.keys():
-                raise ValueError(f"Queue policies must be configured before reconciliation: {', '.join(sorted(missing))}")
-            wanted_policies = {key: self.policies[key] for key in wanted}
-        else:
-            wanted = {identity: QueueDefinition(identity, record["name"],
-                tuple(grouped.get(normalize_roster_key(record["name"]), ("", []))[1]), record.get("extension", ""))
-                for identity, record in records.items()}
-            wanted_policies = {
-                identity: QueuePolicy.from_data({**record.get("policy", {}), "enabled": record.get("enabled", True)})
-                for identity, record in records.items()
-            }
-        self.replace_catalog(wanted, wanted_policies)
+        wanted = {key: QueueDefinition(key, name, tuple(members), name if name.isdigit() else "")
+                  for key, (name, members) in grouped.items()}
+        if missing := wanted.keys() - self.policies.keys():
+            raise ValueError(f"Queue policies must be configured before reconciliation: {', '.join(sorted(missing))}")
+        self.replace_catalog(wanted, {key: self.policies[key] for key in wanted})
 
     def refresh(self):
-        from ...configuration.group_memberships import iter_phone_queue_memberships
-        from ...configuration.group_config import group_records, reconcile_group_records
+        from ...configuration.group_config import reconcile_group_records
         reconcile_group_records(self.hass, self.entry)
-        self.reconcile(iter_phone_queue_memberships(self.hass, self.entry), records=group_records(self.entry, "queue"))
+        self.reconcile(records=group_records(self.entry, "queue"))
 
     def configure(self, ref, changes):
-        queue = self.resolve(ref)
-        policy = self.policy(ref)
-        updated = QueuePolicy.from_data({**asdict(policy), **changes})
-        queue, updated = self.prepare_policy(ref, updated)
-        ordered = queue.members
         if self.hass is not None:
-            from ...configuration.group_config import group_subentries
+            # A native write is already visible while its HA update listener is pending.
+            self.reconcile(records=group_records(self.entry, "queue"))
+        updated = QueuePolicy.from_data({**asdict(self.policy(ref)), **changes})
+        queue, updated = self.prepare_policy(ref, updated)
+        if self.hass is not None:
             for item in group_subentries(self.entry):
-                if item.data.get("group_id") == queue.queue_id:
-                    saved_policy = asdict(updated)
-                    saved_policy.pop("agent_order", None)
-                    saved_policy.pop("enabled", None)
-                    self.hass.config_entries.async_update_subentry(self.entry, item,
-                        data={**item.data, "members": list(ordered),
-                              "policy": saved_policy, "enabled": updated.enabled})
+                if (item.data.get("group_id") or item.subentry_id) == queue.queue_id:
                     break
+            else:
+                raise ValueError("Unknown queue")
+            data = dict(item.data)
+            if "agent_order" in changes:
+                data["members"] = list(queue.members)
+            if "enabled" in changes:
+                data["enabled"] = updated.enabled
+            policy_fields = {key: getattr(updated, key) for key in changes if key not in {"agent_order", "enabled"}}
+            if policy_fields:
+                data["policy"] = {**data["policy"], **policy_fields}
+            self.hass.config_entries.async_update_subentry(self.entry, item, data=data)
         self.install_policy(queue, updated)
 
     @staticmethod
@@ -220,7 +228,7 @@ class QueueManager(EntryQueue):
 
 async def async_setup_queues(hass, entry):
     from homeassistant.helpers.storage import Store
-    from ...configuration.group_config import async_apply_group_updates, group_records, group_subentries
+    from ...configuration.group_config import async_apply_group_updates
     store = Store(hass, 1, f"voip_stack.queues.{entry.entry_id}")
     data = _storage_mapping(await store.async_load())
     policies = _storage_mapping(data.get("policies"))

@@ -1,7 +1,9 @@
-"""A public account membership action creates its persisted queue policy."""
+"""Native group declarations own queue membership and policy for public actions."""
 
 import pytest
+from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import ServiceCall
+from homeassistant.exceptions import ServiceValidationError
 
 from .test_group_configuration_native_ha import add_account
 from .test_group_configuration_native_ha import custom_integration_path as custom_integration_path
@@ -57,7 +59,6 @@ async def test_public_membership_creates_queue_policy_before_runtime_reads_it(ph
 
 
 async def test_account_unloaded_during_authorization_cannot_create_a_queue(phone_lab, monkeypatch):
-    from homeassistant.exceptions import ServiceValidationError
     from custom_components.voip_stack.ha.configuration.group_records import group_records
     from custom_components.voip_stack.ha.services import service_endpoints
     from custom_components.voip_stack.ha.services.group_membership_commands import async_set_phone_memberships_service
@@ -80,3 +81,87 @@ async def test_account_unloaded_during_authorization_cannot_create_a_queue(phone
         assert group_records(lab.entry) == {}
     finally:
         lab.entry.runtime_data = lab.runtime
+
+
+@pytest.fixture
+async def native_queue(phone_lab):
+    from custom_components.voip_stack.ha.composition.queue.queue_manager import async_setup_queues
+    from custom_components.voip_stack.ha.configuration.group_config import normalize_group_data
+    from custom_components.voip_stack.ha.services.queue import async_configure_queue, async_get_queue_state
+    from custom_components.voip_stack.ha.services.services import async_register_services
+
+    lab = phone_lab
+    for name in ("Alpha", "Bravo", "Charlie"):
+        add_account(lab, name)
+    data = normalize_group_data({"kind": "queue", "name": "Support", "members": ["Bravo", "Alpha"]})
+    row = ConfigSubentry(subentry_type="group", title=data["name"], unique_id="group:" + data["group_id"], data=data)
+    lab.hass.config_entries.async_add_subentry(lab.entry, row)
+    manager = await async_setup_queues(lab.hass, lab.entry)
+    try:
+        await async_register_services(lab.hass, {"configure_queue": async_configure_queue,
+                                                "get_queue_state": async_get_queue_state})
+        yield lab, row, manager
+    finally:
+        await manager.close()
+
+
+async def test_queue_state_uses_native_member_order_over_account_creation_order(native_queue):
+    lab, row, manager = native_queue
+    identity = row.data["group_id"]
+    state = await lab.hass.services.async_call("voip_stack", "get_queue_state", {"queue": identity},
+                                               blocking=True, return_response=True)
+
+    assert [member["phone"] for member in state["members"]] == ["Bravo", "Alpha"]
+    assert state["policy"]["agent_order"] == manager.resolve(identity).members == ("Bravo", "Alpha")
+
+
+async def test_queue_toggle_preserves_pending_native_edits_and_surviving_agent_intent(native_queue):
+    from custom_components.voip_stack.switch import NativeServiceEnabledSwitch
+
+    lab, row, manager = native_queue
+    identity = row.data["group_id"]
+    assert manager.endpoint_departed("Bravo", "previous-call", connected=True)
+    last_ended = manager.last_ended["Bravo"]
+    manager.set_agent_state(identity, "Bravo", "paused", reason="break")
+    manager.set_agent_state(identity, "Alpha", "logged_out")
+    edited = {**row.data, "members": ["Charlie", "Alpha", "Bravo"],
+              "policy": {**row.data["policy"], "max_wait": 29, "strategy": "ordered"}}
+    del edited["policy"]["fallback_disabled"]
+    lab.hass.config_entries.async_update_subentry(lab.entry, row, data=edited)
+    assert "Charlie" not in manager.resolve(identity).members
+    switch = NativeServiceEnabledSwitch(lab.entry, row.subentry_id)
+    switch.hass = lab.hass
+    await switch.async_turn_off()
+
+    assert dict(row.data) == {**edited, "enabled": False}
+    state = await lab.hass.services.async_call("voip_stack", "get_queue_state", {"queue": identity},
+                                               blocking=True, return_response=True)
+    assert state["policy"]["enabled"] is False
+    assert state["policy"]["max_wait"] == 29 and state["policy"]["strategy"] == "ordered"
+    assert [(member["phone"], member["state"], member["pause_reason"]) for member in state["members"]] == [
+        ("Charlie", "available", ""), ("Alpha", "logged_out", ""), ("Bravo", "paused", "break")]
+    assert state["members"][2]["last_ended"] == last_ended
+
+
+async def test_configure_queue_priority_preserves_pending_native_policy_and_appends_members_in_order(native_queue):
+    lab, row, manager = native_queue
+    identity = row.data["group_id"]
+    edited = {**row.data, "members": ["Charlie", "Bravo", "Alpha"], "enabled": False,
+              "policy": {**row.data["policy"], "retry_delay": 4}}
+    lab.hass.config_entries.async_update_subentry(lab.entry, row, data=edited)
+    assert manager.policy(identity).enabled is True
+    await lab.hass.services.async_call("voip_stack", "configure_queue",
+        {"queue": identity, "agent_order": ["Alpha"], "wrap_up": 7}, blocking=True)
+
+    expected_order = ["Alpha", "Charlie", "Bravo"]
+    saved = {**edited, "members": expected_order, "policy": {**edited["policy"], "wrap_up": 7}}
+    assert dict(row.data) == saved
+    assert manager.resolve(identity).members == manager.policy(identity).agent_order == tuple(expected_order)
+    assert manager.policy(identity).enabled is False and manager.policy(identity).retry_delay == 4
+    reduced = {**saved, "members": ["Alpha", "Charlie"]}
+    lab.hass.config_entries.async_update_subentry(lab.entry, row, data=reduced)
+    assert "Bravo" in manager.resolve(identity).members
+    with pytest.raises(ServiceValidationError, match="only configured queue members"):
+        await lab.hass.services.async_call("voip_stack", "configure_queue",
+            {"queue": identity, "agent_order": ["Bravo"], "enabled": True}, blocking=True)
+    assert dict(row.data) == reduced
