@@ -185,7 +185,9 @@ retaining its bitrate limit and any stereo preference. [RFC 7587, section 6.1](h
 When UDP is selected, the PBX sends the entire SIP message as one UDP
 datagram. IP can fragment it to cross a smaller link and the receiving host
 reassembles it. This also applies when a 401 or 407 challenge makes the
-second INVITE larger than the first. In **Advanced settings**, set **Known
+second INVITE larger than the first. If the UDP INVITE is still at or above
+the compaction threshold, the PBX logs a warning once for that transaction
+with its final byte count, CSeq and Call-ID. In **Advanced settings**, set **Known
 signaling path MTU (bytes)** to the IP MTU, or leave it at `0` when unknown.
 
 By default a registered UDP trunk sends the initial INVITE and its

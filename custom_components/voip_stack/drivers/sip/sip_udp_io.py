@@ -1,8 +1,11 @@
-"""Shared bounded UDP ingress protocol for SIP clients and trunks."""
+"""UDP signaling sockets and bounded ingress for SIP clients and trunks."""
 
 from __future__ import annotations
 
 import asyncio
+import errno
+import socket
+import sys
 
 from .sip_capture import capture_io
 
@@ -16,6 +19,34 @@ class SipDatagramQueueProtocol(asyncio.DatagramProtocol):
         self.queue = queue
         self.transport: asyncio.DatagramTransport | None = None
         self.dropped_packets = 0
+
+    async def bind(
+        self, family: socket.AddressFamily, *, allow_fragmentation: bool,
+    ) -> asyncio.DatagramTransport:
+        """Bind the signaling socket and apply its IP policy before first use."""
+        ipv6 = family == socket.AF_INET6
+        transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+            lambda: self, local_addr=("::" if ipv6 else "0.0.0.0", 0), family=family,
+        )
+        if not allow_fragmentation:
+            return transport
+        if sys.platform == "linux":
+            # Linux UAPI IPV6_MTU_DISCOVER / IP_MTU_DISCOVER. Python does
+            # not always expose these constants. Zero selects PMTUDISC_DONT.
+            option = 23 if ipv6 else 10
+        elif ipv6:
+            option = getattr(socket, "IPV6_DONTFRAG", None)
+        else:
+            option = getattr(socket, "IP_DONTFRAG", getattr(socket, "IP_DONTFRAGMENT", None))
+        if option is not None:
+            level = socket.IPPROTO_IPV6 if ipv6 else socket.IPPROTO_IP
+            try:
+                transport.get_extra_info("socket").setsockopt(level, option, 0)
+            except OSError as err:
+                if err.errno not in (errno.ENOPROTOOPT, errno.EOPNOTSUPP):
+                    transport.close()
+                    raise
+        return transport
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self.transport = transport  # type: ignore[assignment]

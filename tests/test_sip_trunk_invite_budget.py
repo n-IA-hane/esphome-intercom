@@ -2,14 +2,70 @@
 
 import asyncio
 import hashlib
+import logging
 import re
 
 import pytest
 
 from .voip_phase1_support import audio_format, sdp, sip, sip_client, sip_trunk
 from custom_components.voip_stack.core.codec_policy import CodecPolicy, available_audio_codecs
+from custom_components.voip_stack.core.media.local_offer import LocalOfferStatus
+from custom_components.voip_stack.core.sip_invite_size import InviteSizePolicy
 from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 from custom_components.voip_stack.drivers.sip.trunk_signaling import reuse_registered_trunk_flow
+
+
+def _check_fragmentation_warnings(caplog, expected_sizes, *, private_values=()):
+    records = [record for record in caplog.records
+               if "IP fragmentation may be needed" in record.getMessage()]
+    assert len(records) == len(expected_sizes)
+    for record, size in zip(records, expected_sizes, strict=True):
+        assert record.levelno == logging.WARNING
+        message = record.getMessage()
+        assert re.search(rf"\bbytes={size}\b", message)
+        assert all(value not in message for value in private_values)
+
+
+@pytest.mark.parametrize(("transport", "path_mtu", "name_length"), [
+    ("UDP", 0, 1550),
+    ("TCP", 0, 1550),
+    ("UDP", 600, 300),
+])
+async def test_initial_invite_fragmentation_warning_counts_transactions(transport, path_mtu, name_length, caplog):
+    invites = []
+    responses = asyncio.Queue()
+
+    def send(raw):
+        request = sip.parse_message(raw)
+        if request.method == "INVITE":
+            invites.append(raw)
+            if transport == "TCP" or len(invites) == 2:
+                responses.put_nowait(sip.build_uas_response(request, 486, "Busy Here", to_tag="peer"))
+
+    client = sip_client.SipCallClient(
+        local_ip="127.0.0.1", local_sip_port=5060, local_rtp_port=41000,
+        local_uri_user="caller", local_name="private-caller-" + "x" * name_length,
+        signaling_transport=transport,
+    )
+    client.invite_size_policy = InviteSizePolicy(path_mtu=path_mtu)
+    client.use_reused_signaling_flow(send=send, responses=responses, close=lambda: None)
+    try:
+        result = await client.invite(target="private-callee", remote_host="127.0.0.1",
+                                     remote_sip_port=5070, delayed_offer=True, timeout=2)
+        assert result == "busy"
+        initial = invites[0]
+        if path_mtu:
+            assert path_mtu - 28 < len(initial) < 1300
+        else:
+            assert len(initial) > 1470
+        if transport == "UDP":
+            assert invites == [initial, initial]
+        else:
+            assert invites == [initial]
+        _check_fragmentation_warnings(caplog, [len(initial)] if transport == "UDP" else [],
+                                      private_values=("private-caller", "private-callee"))
+    finally:
+        await client.close()
 
 
 def _check_digest(request, header, nonce, qop, algorithm):
@@ -32,24 +88,25 @@ def _check_digest(request, header, nonce, qop, algorithm):
 
 @pytest.mark.parametrize(("status", "qop", "route"), [
     *((status, qop, route) for status in (401, 407) for qop in ("auth", "auth-int")
-      for route in ("recvonly-video", "oversize-challenge")),
+      for route in ("recvonly-video", "large-challenge")),
     (407, "auth", "automatic-audio"),
     (407, "auth", "configured-audio"),
 ])
-async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop, route, record_property):
-    oversize = route == "oversize-challenge"
+async def test_trunk_authenticated_invite_uses_the_original_udp_flow(status, qop, route, record_property, caplog):
+    large_retry = route == "large-challenge"
     audio_only = route in {"automatic-audio", "configured-audio"}
     configured = ("G722", "PCMU", "PCMA") if route == "configured-audio" else None
     wire, failures = [], []
     header = "Authorization" if status == 401 else "Proxy-Authorization"
     challenge_name = "WWW-Authenticate" if status == 401 else "Proxy-Authenticate"
-    nonce = "fixture-provider-nonce-" + ("n" * (1600 if oversize else 24))
+    nonce = "fixture-provider-nonce-" + ("n" * (1600 if large_retry else 24))
     algorithm = "SHA-256" if qop == "auth-int" else "MD5"
     challenge = f'Digest realm="provider.example", nonce="{nonce}", opaque="provider-route", algorithm={algorithm}, qop="{qop}"'
 
     class Provider(asyncio.DatagramProtocol):
         def connection_made(self, transport):
             self.transport = transport
+            self.dropped_refresh = False
 
         def datagram_received(self, raw, address):
             try:
@@ -57,20 +114,31 @@ async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop
                 wire.append((request, address, raw))
                 if request.method == "ACK":
                     return
-                if request.method == "INVITE" and not request.header(header):
+                if request.method == "INVITE" and sip.extract_tag(request.header("To")) and not self.dropped_refresh:
+                    self.dropped_refresh = True
+                    return
+                if request.method == "INVITE" and not (request.header(header) or sip.extract_tag(request.header("To"))):
                     response = sip.build_uas_response(
                         request, status, "Unauthorized" if status == 401 else "Proxy Authentication Required",
                         to_tag="provider-challenge", extra_headers=((challenge_name, challenge),),
                     )
                 else:
+                    body = b""
                     if request.method == "INVITE":
-                        _check_digest(request, header, nonce, qop, algorithm)
-                        assert len(raw) < 1470
+                        if not sip.extract_tag(request.header("To")):
+                            _check_digest(request, header, nonce, qop, algorithm)
+                        audio = sdp.offered_pcm_formats(request.body)[0]
+                        video = sdp.offered_video_formats(request.body)
+                        body = sdp.build_answer_directional(
+                            "127.0.0.1", "127.0.0.1", 42000, audio, audio,
+                            remote_sdp=request.body, video_port=42002 if video else 0,
+                            video_format=video[0] if video else None, video_direction="sendonly",
+                        ).encode()
                     extra = (("Contact", f"<sip:line@127.0.0.1:{port}>"), ("Expires", "300")) if request.method == "REGISTER" else ()
                     response = sip.build_uas_response(
                         request, 200, "OK", to_tag="provider-dialog",
                         contact_uri=f"sip:callee@127.0.0.1:{port};transport=udp",
-                        body=request.body if request.method == "INVITE" else b"",
+                        body=body,
                         extra_headers=extra,
                     )
                 self.transport.sendto(response, address)
@@ -126,66 +194,92 @@ async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop
         )
         assert not failures, failures
         invites = [(message, address, raw) for message, address, raw in wire if message.method == "INVITE"]
-        assert len(invites) == (1 if oversize else 2)
+        assert result == "in_call"
+        assert len(invites) == 2
         assert not tcp_attempts
         registered_address = next(address for message, address, _raw in wire if message.method == "REGISTER")
         assert all(address == registered_address for _message, address, _raw in invites)
         assert client.signaling_transport == "UDP"
         assert trunk.transport is original_transport
-        if oversize:
-            assert result == "transport_unreachable"
-            assert not any(message.header(header) for message, _address, _raw in invites)
+        first, final = invites[0][0], invites[1][0]
+        for label, (message, _, raw) in zip(("initial", "authenticated"), invites, strict=True):
+            headers, _, body = raw.partition(b"\r\n\r\n")
+            assert body == message.body
+            digest_bytes = sum(len(line) + 2 for line in headers.split(b"\r\n")
+                if line.lower().startswith((b"authorization:", b"proxy-authorization:")))
+            record_property(f"{label}_sip_bytes", len(raw))
+            record_property(f"{label}_request_line_and_header_bytes", len(headers) + 4)
+            record_property(f"{label}_digest_header_bytes", digest_bytes)
+            lengths = {"session": 0, "audio": 0, "video": 0}
+            section = "session"
+            for line in body.splitlines(keepends=True):
+                if line.startswith(b"m="):
+                    section = line[2:].split(None, 1)[0].decode("ascii")
+                lengths[section] += len(line)
+            for section, length in lengths.items():
+                record_property(f"{label}_sdp_{section}_bytes", length)
+        if audio_only:
+            codecs = configured or ("OPUS", "G722", "PCMA", "PCMU")
+            available = set(available_audio_codecs())
+            expected = [name for name in codecs if name in available]
+            for message, _, raw in invites:
+                assert len(raw) < 1300, f"{route} INVITE is {len(raw)} bytes"
+                assert b"m=video" not in message.body
+                assert [fmt.encoding for fmt in sdp.offered_pcm_formats(message.body)] == expected
+                if "G722" in expected:
+                    assert b"a=rtpmap:9 G722/8000" in message.body
+            record_property("minimum_margin_to_1300", 1300 - max(len(raw) for _, _, raw in invites))
         else:
-            assert result == "in_call"
-            first, final = invites[0][0], invites[1][0]
-            for label, (message, _, raw) in zip(("initial", "authenticated"), invites, strict=True):
-                header, _, body = raw.partition(b"\r\n\r\n")
-                assert body == message.body
-                digest_bytes = sum(len(line) + 2 for line in header.split(b"\r\n")
-                    if line.lower().startswith((b"authorization:", b"proxy-authorization:")))
-                record_property(f"{label}_sip_bytes", len(raw))
-                record_property(f"{label}_request_line_and_header_bytes", len(header) + 4)
-                record_property(f"{label}_digest_header_bytes", digest_bytes)
-                lengths = {"session": 0, "audio": 0, "video": 0}
-                section = "session"
-                for line in body.splitlines(keepends=True):
-                    if line.startswith(b"m="):
-                        section = line[2:].split(None, 1)[0].decode("ascii")
-                    lengths[section] += len(line)
-                for section, length in lengths.items():
-                    record_property(f"{label}_sdp_{section}_bytes", length)
-            if audio_only:
-                codecs = configured or ("OPUS", "G722", "PCMA", "PCMU")
-                available = set(available_audio_codecs())
-                expected = [name for name in codecs if name in available]
-                for message, _, raw in invites:
-                    assert len(raw) < 1300, f"{route} INVITE is {len(raw)} bytes"
-                    assert b"m=video" not in message.body
-                    assert [fmt.encoding for fmt in sdp.offered_pcm_formats(message.body)] == expected
-                    if "G722" in expected:
-                        assert b"a=rtpmap:9 G722/8000" in message.body
-                record_property("minimum_margin_to_1300", 1300 - max(len(raw) for _, _, raw in invites))
-            else:
-                assert all(len(raw) < 1470 for _message, _address, raw in invites)
-                assert b"m=video" in final.body and b"a=recvonly" in final.body
-            assert first.uri == final.uri == target
-            assert "SIP/2.0/UDP" in final.header("Via")
-            for identity in ("From", "To", "Call-ID", "Contact"):
-                assert final.header(identity) == first.header(identity)
-            assert sip.parse_cseq(final.header("CSeq")).number > sip.parse_cseq(first.header("CSeq")).number
-            assert final.body == client._pending_invite_body == client._local_sdp_body.encode()
-            assert final.header("Content-Length") == str(len(final.body))
-            if route == "configured-audio":
-                established = client.dialog
-                refused = await client.async_prepare_video_reinvite(
-                    local_video_rtp_port=0, video_formats=(), expected_dialog=established,
-                    session_refresh=True, extra_headers=(("X-Interop-Note", "x" * 1550),),
-                )
-                assert refused is None and client.dialog is established
-                assert [message for message, _, _ in wire if message.method == "INVITE"] == [first, final]
-            assert await client.terminate(timeout=2) == "remote_hangup"
-            byes = [(message, address) for message, address, _raw in wire if message.method == "BYE"]
-            assert len(byes) == 1 and byes[0][1] == registered_address
+            assert len(invites[0][2]) < 1470
+            assert (len(invites[1][2]) > 1470) is large_retry
+            assert client.dialog.recv_video_format is not None
+            assert client.dialog.remote_video_rtp_port == 42002
+            assert b"m=video" in final.body and b"a=recvonly" in final.body
+        assert first.uri == final.uri == target
+        assert "SIP/2.0/UDP" in final.header("Via")
+        for identity in ("From", "To", "Call-ID", "Contact"):
+            assert final.header(identity) == first.header(identity)
+        assert sip.parse_cseq(final.header("CSeq")).number > sip.parse_cseq(first.header("CSeq")).number
+        assert final.body == client._pending_invite_body == client._local_sdp_body.encode()
+        assert final.header("Content-Length") == str(len(final.body))
+        if route == "configured-audio":
+            established = client.dialog
+            updated = await client.async_prepare_video_reinvite(
+                local_video_rtp_port=0, video_formats=(), expected_dialog=established,
+                session_refresh=True, extra_headers=(("X-Interop-Note", "x" * 1550),),
+            )
+            assert updated is not None and client.commit_prepared_reinvite(established, updated)
+            refreshes = [(message, address, raw) for message, address, raw in wire
+                         if message.method == "INVITE" and sip.extract_tag(message.header("To"))]
+            [(refresh, source, raw), (_, retry_source, retry_raw)] = refreshes
+            assert (retry_source, retry_raw) == (source, raw)
+            assert source == registered_address and len(raw) > 1470
+            assert refresh.header("X-Interop-Note") == "x" * 1550
+            assert refresh.header("Call-ID") == final.header("Call-ID")
+            assert sip.extract_tag(refresh.header("From")) == sip.extract_tag(final.header("From"))
+            assert sip.extract_tag(refresh.header("To")) == "provider-dialog"
+            assert sip.parse_cseq(refresh.header("CSeq")).number > sip.parse_cseq(final.header("CSeq")).number
+            assert updated.send_format == established.send_format and updated.recv_format == established.recv_format
+            record_property("reinvite_bytes", len(raw))
+
+            refused = await client.async_prepare_local_offer(
+                local_video_rtp_port=0, video_formats=(), expected_dialog=updated,
+                session_refresh=True, extra_headers=(("X-Interop-Note", "x" * 65507),),
+            )
+            assert refused.status is LocalOfferStatus.NOT_SENT
+            assert not refused.sent and refused.previous is client.dialog is updated
+            assert [message for message, _, _ in wire if message.method == "INVITE"] == [first, final, refresh, refresh]
+        assert await client.terminate(timeout=2) == "remote_hangup"
+        unique_invites = dict.fromkeys(raw for message, _, raw in wire if message.method == "INVITE")
+        _check_fragmentation_warnings(
+            caplog, [len(raw) for raw in unique_invites if len(raw) >= 1300],
+            private_values=("fixture-provider-nonce", "fixture-only", "provider-route", "Digest ", target,
+                            "original-caller", "X-Interop-Note", "v=0"),
+        )
+        byes = [(message, address) for message, address, _raw in wire if message.method == "BYE"]
+        assert len(byes) == 1 and byes[0][1] == registered_address
+        assert byes[0][0].header("Call-ID") == final.header("Call-ID")
+        assert not tcp_attempts
         await client.close()
         assert not trunk._outbound_dialogs
         assert trunk.transport is original_transport and trunk.ready

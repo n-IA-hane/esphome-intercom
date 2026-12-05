@@ -398,19 +398,14 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 return
             if self._closing or self._closed:
                 raise RuntimeError("SIP client is already closed")
-            loop = asyncio.get_running_loop()
             protocol = SipDatagramQueueProtocol(self.queue)
             family = socket.AF_INET6 if ":" in self._udp_family_host else socket.AF_INET
-            transport, _ = await loop.create_datagram_endpoint(
-                lambda: protocol,
-                local_addr=("::" if family == socket.AF_INET6 else "0.0.0.0", 0),
-                family=family,
-            )
+            transport = await protocol.bind(family, allow_fragmentation=self.invite_size_policy is not None)
             if self._closing or self._closed:
                 transport.close()
                 raise RuntimeError("SIP client closed while starting")
             self.protocol = protocol
-            self.transport = transport  # type: ignore[assignment]
+            self.transport = transport
             sockname = transport.get_extra_info("sockname")
             if sockname and len(sockname) >= 2 and int(sockname[1]) > 0:
                 self.local_sip_port = int(sockname[1])
@@ -2293,6 +2288,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         mailbox.dialog_scoped = dialog_scoped
         def sent():
             sip.mark_sip_event(self, method)
+            if method == "INVITE":
+                self._warn_large_udp_invite(request.raw, request.ids.cseq)
             if on_sent is not None:
                 on_sent()
         try:

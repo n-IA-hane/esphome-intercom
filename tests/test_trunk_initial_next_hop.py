@@ -1,10 +1,41 @@
 """Initial trunk transport discovery is independent of logical URI and dialog routes."""
 
+import socket
+import sys
+
 import pytest
 
 from .voip_phase1_support import _load_intercom_module, sip_client, sip_trunk, sip_resolution
 
 trunk_signaling = _load_intercom_module("drivers.sip.trunk_signaling")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux PMTU socket options")
+@pytest.mark.parametrize("registered", [False, True])
+@pytest.mark.parametrize(("host", "level", "option"), [
+    ("127.0.0.1", socket.IPPROTO_IP, 10),  # Linux IP_MTU_DISCOVER
+    pytest.param("::1", socket.IPPROTO_IPV6, 23,
+                 marks=pytest.mark.skipif(not socket.has_ipv6, reason="IPv6 unavailable")),
+])
+async def test_trunk_udp_socket_permits_ip_fragmentation(host, level, option, registered):
+    trunk = sip_trunk.SipTrunkClient(config=sip_trunk.SipTrunkConfig(
+        enabled=True, register=registered, transport="udp", server=host, port=5060,
+        domain="fixture.test", username="line", auth_username="", password="", expires=300,
+        allowed_ips=(host,), options_interval=0), local_ip=host, local_sip_port=5060)
+    client = sip_client.SipCallClient(local_ip=host, local_name="Caller", local_sip_port=5060,
+        local_rtp_port=41000)
+    try:
+        if registered:
+            await trunk._connect_udp()
+            trunk.registered = True
+        assert trunk_signaling.reuse_registered_trunk_flow(trunk, client) is registered
+        await client._select_initial_signaling_target(host, 5060)
+        owner = trunk if registered else client
+        assert owner.transport.get_extra_info("socket").getsockopt(level, option) == 0
+    finally:
+        await client.close()
+        trunk.registered = False
+        await trunk.stop()
 
 
 @pytest.mark.parametrize("transport", ["UDP", "TCP", "TLS"])

@@ -23,7 +23,6 @@ from ...core.sip_transaction import SIP_T1, SIP_T2, SIP_TIMER_B, SIP_TIMER_F, Si
 import logging
 
 from .sip_client_types import (_is_invite_progress_response, _sip_decline_reason)
-from ...pbx.plan.peer_media_profile import legacy_pcm_compatibility
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -697,12 +696,24 @@ class SipInviteTransactions:
         return None
 
 
+    def _warn_large_udp_invite(self, request: bytes, cseq: int) -> None:
+        if self.signaling_transport != "UDP":
+            return
+        policy = self._effective_invite_size_policy()
+        if policy is not None and len(request) >= policy.compact_at:
+            _LOGGER.warning(
+                "Large SIP INVITE sent on UDP trunk; IP fragmentation may be needed "
+                "(bytes=%d, threshold=%d, cseq=%d, call_id=%s)",
+                len(request), policy.compact_at, cseq, self.dialog_ids.call_id,
+            )
+
     def _new_initial_transaction(
-        self, timeout: float,
+        self, timeout: float, request: bytes,
     ) -> SipClientTransaction[tuple[sip.SipMessage, tuple[str, int]]]:
         transaction = SipClientTransaction(transport=self.signaling_transport, timeout=timeout,
                                            method="INVITE", t1=SIP_T1, t2=SIP_T2)
         self._invite_transaction = transaction
+        self._warn_large_udp_invite(request, self._invite_cseq)
         return transaction
 
 
@@ -717,7 +728,7 @@ class SipInviteTransactions:
                 await self._send_raw(exchange.request, exchange.host, exchange.port)
             except (ConnectionError, OSError, RuntimeError):
                 continue
-            return self._new_initial_transaction(timeout)
+            return self._new_initial_transaction(timeout, exchange.request)
         return None
 
 
@@ -842,7 +853,7 @@ class SipInviteTransactions:
 
 
     async def _exchange_initial_responses(self, exchange: InviteExchange, timeout: float) -> str:
-        transaction = self._new_initial_transaction(timeout)
+        transaction = self._new_initial_transaction(timeout, exchange.request)
         auth_challenges = DigestChallengeTracker()
 
         async def retransmit() -> None:
@@ -913,7 +924,7 @@ class SipInviteTransactions:
                 error = await self._retry_initial_authentication(exchange, msg, addr, auth_challenges)
                 if error is not None:
                     return error
-                transaction = self._new_initial_transaction(timeout)
+                transaction = self._new_initial_transaction(timeout, exchange.request)
                 self._received_provisional = False
                 self._reliable_rseq.clear()
                 continue
@@ -929,6 +940,7 @@ class SipInviteTransactions:
                     return self._transport_failure(err, exchange.target, exchange.host, exchange.port)
                 if retry is not None:
                     exchange.request = retry
+                    self._warn_large_udp_invite(retry, self._invite_cseq)
                     transaction.restart_retransmissions()
                     self._reliable_rseq.clear()
                     continue

@@ -250,7 +250,7 @@ async def test_browser_phone_preference_and_explicit_override_dial_the_selected_
     await dial_browser_trunk(trunks, hass_admin_user, override, index, preferred="work")
 
 
-async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred, expected_failure=""):
+async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred, check_media=None):
     """Use the card's native call service with a registered browser document."""
     from homeassistant.core import ServiceCall, callback
     from custom_components.voip_stack.pbx.account.phone_endpoint import EndpointKind, PhoneEndpoint
@@ -268,11 +268,10 @@ async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred
     context = await register_documents(lab, (phone,), hass_admin_user, ("trunk-owner",))
     tasks = []
     outcome = lab.hass.loop.create_future()
-    field, expected = ("reason", expected_failure) if expected_failure else ("state", "in_call")
 
     @callback
     def observe(event):
-        if event.data.get("endpoint_id") == "browser" and event.data.get(field) == expected and not outcome.done():
+        if event.data.get("endpoint_id") == "browser" and event.data.get("state") == "in_call" and not outcome.done():
             outcome.set_result(event.data["call_id"])
 
     unsubscribe = lab.hass.bus.async_listen(CALL_EVENT, observe)
@@ -285,10 +284,6 @@ async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred
         document = await ready_audio(lab, phone.endpoint_id, "trunk-owner", tasks, command=command)
         await command
         assert await asyncio.wait_for(outcome, 2) == document.media.call_id
-        if expected_failure:
-            await lab.hass.async_block_till_done()
-            assert not lab.calls.sessions and not any(phone.invites for phone in lab.phones)
-            return
         assert len(lab.phones[index].invites) == 1
         assert not lab.phones[1 - index].invites
         wire_id = lab.phones[index].invites[0].header("Call-ID")
@@ -300,6 +295,8 @@ async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred
         assert session.metadata["outbound_trunk_id"] == ("home" if index == 0 else "work")
         assert document_audio_port(find_document_participant(session, phone.endpoint_id)) is document.media.frame_audio
         assert document.media.frame_audio.attachment.current
+        if check_media is not None:
+            await check_media(document)
         await lab.runtime.phones.control(
             ServiceCall(lab.hass, "voip_stack", "hangup", {
                 "device_id": "browser-device", "call_id": call_id}, context=context),
@@ -314,29 +311,32 @@ async def dial_browser_trunk(lab, hass_admin_user, override, index, *, preferred
 
 @pytest.mark.parametrize(("initially_large", "challenge_invite"), [
     (False, True), (True, False), (True, True),
-], ids=["407-growth", "large-initial", "large-initial-oversize-retry"])
+], ids=["407-growth", "large-initial", "large-initial-large-retry"])
 async def test_browser_default_trunk_keeps_registered_udp_on_large_invite(
-    trunks, hass_admin_user, monkeypatch, initially_large, challenge_invite, caplog, record_property,
+    trunks, hass_admin_user, monkeypatch, initially_large, challenge_invite, record_property,
 ):
     from custom_components.voip_stack.core import sdp
     from custom_components.voip_stack.core.sip_auth import verify_digest_authorization
 
     lab = trunks
-    caplog.set_level("INFO", logger="custom_components.voip_stack.sip_client")
     provider = lab.phones[0]
     await async_stop_sip_trunk(lab.hass)
     config = lab.runtime.trunk_configs["home"]
     config.update(trunk_audio_codecs=["G722", "PCMU", "PCMA"], trunk_video_codecs=[])
     if initially_large:
-        # A long, valid logical provider domain grows the request independently of Digest.
-        config["trunk_domain"] = ".".join(["provider" * 7] * 4)
+        # Both registered domains fit DNS limits. The longer one puts the
+        # first INVITE above 1470 even without a Digest challenge.
+        label = "provider" * 7 if challenge_invite else "provider" * 7 + "office"
+        config["trunk_domain"] = ".".join([label] * 4)
     lab.runtime.trunk_config = config
     previous_receive = provider.datagram_received
-    registered_sources, requests = [], []
+    registered_sources, requests, dialog_requests = [], [], []
     nonce = "n" * 420
 
     def receive(raw, address):
         msg = sip.parse_message(raw)
+        if msg.method in {"ACK", "BYE"}:
+            dialog_requests.append((msg, address))
         if msg.method in {"REGISTER", "INVITE"}:
             registering = msg.method == "REGISTER"
             header = "Authorization" if registering else "Proxy-Authorization"
@@ -364,6 +364,33 @@ async def test_browser_default_trunk_keeps_registered_udp_on_large_invite(
         provider.respond(request, provider.remote, 200, body.encode())
         provider.answered.set()
 
+    async def check_pcmu(document):
+        from aiohttp import WSMsgType
+        from types import SimpleNamespace
+        from custom_components.voip_stack.core.media import audio_ws
+
+        capture = document.media.frame_audio.input_format
+        mic = audio_ws.encode_audio_frame(struct.pack("<h", 7932) * (capture.nominal_frame_bytes // 2))
+        offer = sdp.parse_sdp(provider.last_request.body)
+        audio_target = (offer["connection_ip"], offer["media_port"])
+        # G.711 mu-law represents +7932 with 0xa0 and -7932 with 0x20.
+        for sequence in range(10):
+            packet = rtp.RtpPacket(0, sequence, sequence * 160, 87312, b"\x20" * 160)
+            await lab.hass.loop.sock_sendto(provider.rtp_socket, rtp.build_packet(packet), audio_target)
+            for _ in range(2):
+                document.socket.messages.put_nowait(SimpleNamespace(type=WSMsgType.BINARY, data=mic))
+            await asyncio.sleep(.02)
+        async with asyncio.timeout(2):
+            while True:
+                decoded = audio_ws.decode_audio_frame(await document.socket.frames.get())
+                if max(abs(sample + 7932) for sample in memoryview(decoded).cast("h")) <= 2:
+                    break
+            while True:
+                packet = rtp.parse_packet((await provider.audio.get())[0])
+                assert packet.payload_type == 0
+                if packet.payload and packet.payload == b"\xa0" * len(packet.payload):
+                    break
+
     monkeypatch.setattr(provider, "datagram_received", receive)
     monkeypatch.setattr(provider, "answer", answer)
     # A provider may expose TCP but reject calls arriving outside the registered flow.
@@ -378,28 +405,27 @@ async def test_browser_default_trunk_keeps_registered_udp_on_large_invite(
         trunk = sip_trunks(lab.hass)["home"]
         assert await trunk.wait_for_registration(timeout=2)
         registration = trunk.transport
-        oversized_retry = initially_large and challenge_invite
-        await dial_browser_trunk(lab, hass_admin_user, "", 0, preferred="",
-            expected_failure="transport_unreachable" if oversized_retry else "")
+        await dial_browser_trunk(lab, hass_admin_user, "", 0, preferred="", check_media=check_pcmu)
         assert not tcp_connections
-        assert registered_sources and len(requests) == (2 if challenge_invite and not oversized_retry else 1)
+        assert registered_sources and len(requests) == (2 if challenge_invite else 1)
         initial = requests[0]
         assert (initial[2] > 1300) is initially_large
-        assert all(size < 1470 and address == registered_sources[-1] for _, address, size in requests)
+        assert (initial[2] > 1470) is (initially_large and not challenge_invite)
+        assert all(address == registered_sources[-1] for _, address, _ in requests)
         record_property("initial_invite_bytes", initial[2])
         assert not initial[0].header("Proxy-Authorization")
-        if oversized_retry:
-            rejected = re.search(r"SIP INVITE is (\d+) bytes; this UDP flow requires fewer than 1470 bytes", caplog.text)
-            assert rejected and int(rejected[1]) >= 1470
-            record_property("rejected_authenticated_invite_bytes", int(rejected[1]))
-        elif challenge_invite:
+        if challenge_invite:
             retry = requests[1]
             assert retry[2] > 1300 and retry[0].header("Proxy-Authorization")
+            assert (retry[2] > 1470) is initially_large
             record_property("authenticated_invite_bytes", retry[2])
             assert initial[0].header("Call-ID") == retry[0].header("Call-ID")
             assert sip.parse_cseq(retry[0].header("CSeq")).number == sip.parse_cseq(initial[0].header("CSeq")).number + 1
             assert sip.parse_via(retry[0].header("Via")).branch != sip.parse_via(initial[0].header("Via")).branch
-        assert provider.bye.is_set() == (not oversized_retry)
+        assert provider.bye.is_set()
+        assert [msg.method for msg, _ in dialog_requests] == (["ACK", "ACK", "BYE"] if challenge_invite else ["ACK", "BYE"])
+        assert all(address == registered_sources[-1] and msg.header("Call-ID") == initial[0].header("Call-ID")
+                   for msg, address in dialog_requests)
         assert not trunk._outbound_dialogs
         assert trunk.ready and trunk.transport is registration
         assert not lab.runtime.rtp_port_pool.snapshot().used_ports

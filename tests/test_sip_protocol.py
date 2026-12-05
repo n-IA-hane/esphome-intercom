@@ -16,7 +16,6 @@ from .voip_phase1_support import (
     asyncio,
     audio_format,
     contextlib,
-    dtmf,
     patch,
     recorded_tcp_connections,
     sdp,
@@ -449,7 +448,11 @@ class SipProtocolBugFixTest(unittest.TestCase):
                 b"",
             )
         )
-        client._send_invite_error_ack(msg, "192.168.1.30", 5060)
+        async def send_ack():
+            # The transaction retains the ACK on the running loop's timer.
+            client._send_invite_error_ack(msg, "192.168.1.30", 5060)
+
+        asyncio.run(send_ack())
         raw, addr = client.transport.sent[0]  # type: ignore[union-attr]
         parsed = sip.parse_message(raw)
         self.assertEqual(addr, ("192.168.1.30", 5060))

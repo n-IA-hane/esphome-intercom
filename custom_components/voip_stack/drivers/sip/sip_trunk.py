@@ -690,20 +690,16 @@ class SipTrunkClient:
             await self._refresh_udp_trusted_hosts()
         if self.transport is not None:
             return
-        loop = asyncio.get_running_loop()
-        self.protocol = SipDatagramQueueProtocol(self.queue)
+        protocol = SipDatagramQueueProtocol(self.queue)
         candidate = self._registrar_candidate
         assert candidate is not None
         family = socket.AF_INET6 if ":" in candidate.addresses[0] else socket.AF_INET
-        transport, _ = await loop.create_datagram_endpoint(
-            lambda: self.protocol,
-            local_addr=("::" if family == socket.AF_INET6 else "0.0.0.0", 0),
-            family=family,
-        )
+        transport = await protocol.bind(family, allow_fragmentation=True)
         if self._stopped:
             transport.close()
             raise RuntimeError("SIP trunk stopped while opening UDP transport")
-        self.transport = transport  # type: ignore[assignment]
+        self.protocol = protocol
+        self.transport = transport
         sockname = transport.get_extra_info("sockname")
         if not isinstance(sockname, tuple) or len(sockname) < 2 or int(sockname[1]) <= 0:
             self._close_udp_transport()
