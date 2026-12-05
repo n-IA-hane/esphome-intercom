@@ -51,6 +51,11 @@ class _RegistrarExpiryScheduler:
     def _expire(self, _now) -> None:
         self._cancel = None
         self._registrar.expire()
+        from ..sip.capabilities import schedule_capability_probe
+
+        for username in {binding.username for binding in self._registrar.registrations.values()
+                         if binding.capability_probe_due}:
+            schedule_capability_probe(self._hass, username)
         self.reschedule()
 
     def close(self) -> None:

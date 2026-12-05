@@ -146,11 +146,9 @@ async def _async_resolve_browser_call_route(
     trunk_ready = _trunk_enabled(trunk_cfg) and bool(
         trunk_available(trunk)
     )
-    from ..sip.capabilities import wait_for_target_capabilities
+    from ..sip.capabilities import schedule_target_capability_probes
     plan = active_plan(hass)
-    await wait_for_target_capabilities(hass, target)
-    if active_plan(hass) is not plan:
-        raise _service_error("The routing entry changed before lookup", "call_changed_during_operation", call_id="")
+    schedule_target_capability_probes(hass, target)
     try:
         contacts = routing_snapshot(require_runtime_data(hass))
     except ValueError as error:

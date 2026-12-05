@@ -15,7 +15,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
 
-from ...core.sip_contacts import ContactLease
+from ...core.sip_contacts import ContactLease, ContactOptionsEvidence
 from ...core import sip
 from ...core.codec_capabilities import supports_dahua_pcm
 from ...core.sip_auth import parse_digest_challenge, verify_digest_authorization
@@ -107,6 +107,31 @@ class SipRegistration:
     temporary_gruu: str = ""
     capabilities: dict[str, Any] | None = None
     capability_generation: str = field(default_factory=lambda: uuid.uuid4().hex)
+    capability_observed_at: float = 0
+    capability_valid_until: float = 0
+    capability_probe_due: bool = True
+    capability_source_generation: str = ""
+    capability_source_flow: tuple = ()
+    capability_source_user_agent: str = ""
+
+    @property
+    def capabilities_fresh(self) -> bool:
+        return (self.capabilities is not None and time.monotonic() < self.capability_valid_until
+                and self.capability_source_generation == self.capability_generation
+                and self.capability_source_flow == self.flow_key
+                and self.capability_source_user_agent == self.user_agent)
+
+    def capability_fields(self) -> dict[str, Any]:
+        """Export provenance only for an observation of this exact binding."""
+        result = {**(self.capabilities or {}), "sip_capabilities_known": self.capabilities is not None}
+        if self.capabilities_fresh:
+            result["sip_options_evidence"] = {
+                "source": "contact_options", "username": self.username,
+                "uri": self.contact_uri, "generation": self.capability_generation,
+                "flow_key": self.flow_key, "user_agent": self.user_agent,
+                "observed_at": self.capability_observed_at, "valid_until": self.capability_valid_until,
+            }
+        return result
 
     @property
     def flow_key(self) -> tuple:
@@ -1099,8 +1124,18 @@ class SipRegistrar:
                     gruu_epoch=epoch, public_gruu=public_gruu, temporary_gruu=temporary_gruu,
                 )
                 if previous_binding is not None and previous_binding.flow_key == updated_binding.flow_key:
-                    updated_binding.capabilities = previous_binding.capabilities
                     updated_binding.capability_generation = previous_binding.capability_generation
+                    if previous_binding.user_agent == updated_binding.user_agent:
+                        updated_binding.capabilities = previous_binding.capabilities
+                        updated_binding.capability_observed_at = previous_binding.capability_observed_at
+                        updated_binding.capability_valid_until = previous_binding.capability_valid_until
+                        updated_binding.capability_probe_due = previous_binding.capability_probe_due
+                        updated_binding.capability_source_generation = previous_binding.capability_source_generation
+                        updated_binding.capability_source_flow = previous_binding.capability_source_flow
+                        updated_binding.capability_source_user_agent = previous_binding.capability_source_user_agent
+                        if updated_binding.capability_valid_until:
+                            updated_binding.capability_valid_until = min(updated_binding.capability_valid_until,
+                                time.monotonic() + max(0, updated_binding.expires_at - time.time()))
                 next_registrations[key] = updated_binding
 
         self.registrations = next_registrations
@@ -1171,6 +1206,7 @@ class SipRegistrar:
 
     def expire(self) -> bool:
         now = time.time()
+        monotonic = time.monotonic()
         previously_registered = {
             registration.username.casefold(): registration.username
             for registration in self.registrations.values()
@@ -1178,8 +1214,15 @@ class SipRegistrar:
         old = self.registrations
         self.registrations = {key: reg for key, reg in self.registrations.items() if reg.expires_at > now}
         expired = old.keys() - self.registrations.keys()
-        if expired:
-            self._contacts_changed({old[key].username for key in expired})
+        stale = set()
+        for binding in self.registrations.values():
+            if binding.capability_valid_until and binding.capability_valid_until <= monotonic:
+                binding.capabilities = None
+                binding.capability_observed_at = binding.capability_valid_until = 0
+                binding.capability_probe_due = True
+                stale.add(binding.username)
+        if expired or stale:
+            self._contacts_changed({old[key].username for key in expired} | stale)
         still_registered = {
             registration.username.casefold() for registration in self.registrations.values()
         }
@@ -1193,10 +1236,54 @@ class SipRegistrar:
         """Return the nearest live Contact expiry, if registrations exist."""
 
         self.expire()
-        return min(
-            (registration.expires_at for registration in self.registrations.values()),
-            default=None,
-        )
+        now, monotonic = time.time(), time.monotonic()
+        deadlines = [registration.expires_at for registration in self.registrations.values()]
+        deadlines.extend(now + max(0, registration.capability_valid_until - monotonic)
+                         for registration in self.registrations.values() if registration.capability_valid_until)
+        return min(deadlines, default=None)
+
+    def options_source_current(self, evidence: ContactOptionsEvidence) -> bool:
+        """Only the still-current observation may narrow a new initial offer."""
+        return any(binding.contact_uri == evidence.uri
+                   and binding.capability_generation == evidence.generation
+                   and binding.flow_key == evidence.flow_key and binding.user_agent == evidence.user_agent
+                   and binding.capabilities_fresh and binding.capability_observed_at == evidence.observed_at
+                   for binding in self.registered_contacts(evidence.username))
+
+    def options_binding_current(self, evidence: ContactOptionsEvidence) -> bool:
+        """Baseline retry needs the same live flow, not a still-trusted catalog."""
+        return any(binding.contact_uri == evidence.uri
+                   and binding.capability_generation == evidence.generation
+                   and binding.flow_key == evidence.flow_key
+                   for binding in self.registered_contacts(evidence.username))
+
+    def incoming_contact(self, username: str, host: str, port: int, transport: str,
+                         *, contact_uri: str = "") -> RosterEntry | None:
+        """Resolve facts only inside the authenticated source flow, never its sibling."""
+        bindings = [binding for binding in self.registered_contacts(username)
+                    if binding.source_host == host and binding.source_port == int(port)
+                    and binding.transport.upper() == transport.upper()]
+        if len(bindings) > 1 and contact_uri:
+            bindings = [binding for binding in bindings if binding.contact_uri == contact_uri
+                        or binding.advertised_contact_uri == contact_uri]
+        if len(bindings) != 1:
+            return None
+        binding = bindings[0]
+        account = self.accounts.get(username.casefold())
+        if account is None or not account.enabled:
+            return None
+        return self.entry_for_bindings(account, (binding,))
+
+    def discard_options(self, evidence: ContactOptionsEvidence) -> None:
+        for binding in self.registered_contacts(evidence.username):
+            if (binding.contact_uri == evidence.uri and binding.capability_generation == evidence.generation
+                    and binding.flow_key == evidence.flow_key and binding.user_agent == evidence.user_agent
+                    and binding.capability_observed_at == evidence.observed_at):
+                binding.capabilities = None
+                binding.capability_observed_at = binding.capability_valid_until = 0
+                binding.capability_probe_due = False
+                self._contacts_changed({binding.username})
+                return
 
     def roster_entries(self) -> list[RosterEntry]:
         return self.registered_roster_entries()
@@ -1216,50 +1303,51 @@ class SipRegistrar:
             registrations = (selected if selected_user == username else self.registered_contacts(account.username))
             if not registrations:
                 continue
-            registration = registrations[0]
-            entries.append(
-                RosterEntry(
-                    id=account.username,
-                    account_username=account.username,
-                    name=account.roster_name,
-                    sip_uri=registration.contact_uri,
-                    contact_leases=tuple(ContactLease(account.username, binding.contact_uri, binding.capability_generation)
-                                         for binding in registrations),
-                    extension=account.extension,
-                    metadata={
-                        **(registration.capabilities or {}),
-                        "sip_capabilities_known": registration.capabilities is not None,
-                        "sip_transport": registration.transport.lower(),
-                        "registered": True,
-                        "user_agent": registration.user_agent,
+            entries.append(self.entry_for_bindings(account, tuple(registrations)))
+        return entries
+
+    def entry_for_bindings(self, account: SipAccount,
+                           registrations: tuple[SipRegistration, ...]) -> RosterEntry:
+        """Project one account once, also for a single authenticated incoming Contact."""
+        registration = registrations[0]
+        return RosterEntry(
+            id=account.username,
+            account_username=account.username,
+            name=account.roster_name,
+            sip_uri=registration.contact_uri,
+            contact_leases=tuple(ContactLease(account.username, binding.contact_uri, binding.capability_generation)
+                                 for binding in registrations),
+            extension=account.extension,
+            metadata={
+                **registration.capability_fields(),
+                "sip_transport": registration.transport.lower(),
+                "registered": True,
+                "user_agent": registration.user_agent,
+                "sip_profile": (
+                    "dahua"
+                    if supports_dahua_pcm(registration.user_agent)
+                    else ""
+                ),
+                "conference_group": account.conference_group,
+                "conference_ring": bool(account.conference_ring),
+                "ring_group": account.ring_group,
+                "sip_contacts": [
+                    {
+                        **binding.capability_fields(),
+                        "uri": binding.contact_uri,
+                        "transport": binding.transport.lower(),
+                        "q": binding.q,
+                        "user_agent": binding.user_agent,
                         "sip_profile": (
                             "dahua"
-                            if supports_dahua_pcm(registration.user_agent)
+                            if supports_dahua_pcm(binding.user_agent)
                             else ""
                         ),
-                        "conference_group": account.conference_group,
-                        "conference_ring": bool(account.conference_ring),
-                        "ring_group": account.ring_group,
-                        "sip_contacts": [
-                            {
-                                **(binding.capabilities or {}),
-                                "sip_capabilities_known": binding.capabilities is not None,
-                                "uri": binding.contact_uri,
-                                "transport": binding.transport.lower(),
-                                "q": binding.q,
-                                "user_agent": binding.user_agent,
-                                "sip_profile": (
-                                    "dahua"
-                                    if supports_dahua_pcm(binding.user_agent)
-                                    else ""
-                                ),
-                            }
-                            for binding in registrations
-                        ],
-                    },
-                )
-            )
-        return entries
+                    }
+                    for binding in registrations
+                ],
+            },
+        )
 
     def snapshot(self) -> dict[str, Any]:
         self.expire()

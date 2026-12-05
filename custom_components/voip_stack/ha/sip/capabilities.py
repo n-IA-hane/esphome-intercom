@@ -2,19 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from ...drivers.sip.sip_capabilities import probe_contact
 from ..runtime.tasks import create_runtime_task
 from ..runtime.entry import require_runtime_data, sip_endpoint_manager, sip_registrar
 
 
-async def wait_for_target_capabilities(hass, target, *, timeout=0.5):
-    """Wait within one shared budget without taking ownership of registrar probes."""
+def schedule_target_capability_probes(hass, target):
+    """Refresh asynchronously; an unavailable OPTIONS reply never blocks Dial."""
     runtime = require_runtime_data(hass)
     directory = runtime.directory
     registrar = sip_registrar(hass)
-    if directory is None or registrar is None or timeout <= 0:
+    if directory is None or registrar is None:
         return
     try:
         row = directory.resolve(str(target))
@@ -34,12 +33,6 @@ async def wait_for_target_capabilities(hass, target, *, timeout=0.5):
     users = {item.id.casefold() for item in rows if registrar.registered_contacts(item.id)}
     for username in users:
         schedule_capability_probe(hass, username)
-    pending = {task for (username, _generation), task in runtime.capability_probes.items()
-               if username in users and not task.done()}
-    if pending:
-        completed, _ = await asyncio.wait(pending, timeout=min(float(timeout), 0.5))
-        if completed:
-            await asyncio.gather(*completed, return_exceptions=True)
 
 
 def schedule_capability_probe(hass, username):
@@ -55,14 +48,19 @@ def schedule_capability_probe(hass, username):
             runtime.capability_probes.pop(key, None)
     for binding in bindings:
         key = (user, binding.capability_generation)
-        if binding.capabilities is not None or key in runtime.capability_probes:
+        if binding.capabilities_fresh or key in runtime.capability_probes:
             continue
+        binding.capability_probe_due = False
         task = create_runtime_task(hass, async_probe(hass, username, binding.capability_generation))
         runtime.capability_probes[key] = task
 
         def completed(done, key=key):
             if runtime.capability_probes.get(key) is done:
                 runtime.capability_probes.pop(key, None)
+                if (sip_registrar(hass) is registrar
+                        and any(item.capability_generation == key[1] and item.capability_probe_due
+                                for item in registrar.registered_contacts(username))):
+                    schedule_capability_probe(hass, username)
 
         task.add_done_callback(completed)
 
@@ -78,6 +76,9 @@ async def async_probe(hass, username, generation=None, *, refresh: Callable[[], 
 
     if not await probe_contact(registrar, manager, username, generation, current_owners=current_owners):
         return
+    expiry = require_runtime_data(hass).services.get("registrar_expiry")
+    if expiry is not None:
+        expiry.reschedule()
     if refresh is not None:
         await refresh()
     else:
