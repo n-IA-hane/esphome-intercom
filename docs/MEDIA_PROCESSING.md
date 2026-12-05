@@ -38,9 +38,11 @@ retaining the same codec.
 `forwarded` does not mean peer-to-peer networking or zero CPU work. HA may relay
 RTP, rewrite its headers or decode a separate observation/recording copy. Hold
 is projected from actual media directions, so a one-way stream such as music on
-hold does not become falsely inactive. A browser/local PCM adapter currently
-reports `unknown` when its complete processing boundary is not exposed. The
-older internal `direct`/`ha_transcoding` route label is not used as a substitute.
+hold does not become falsely inactive. Between two browser documents the
+sensor follows each direction of the current connection. With the default
+10 ms capture and 20 ms playback, both audio directions show `repacketized`.
+Enabled video directions forward the encoded frames. Adapters whose processing
+is unavailable still report `unknown`.
 
 The first admitted packet, a negotiated format change or a video-processing
 transition can update the sensor. Identical packets do not generate repeated

@@ -26,6 +26,8 @@ from pytest_homeassistant.common import MockUser
 
 from custom_components.voip_stack.ha.web.authorization import _endpoint_permission_entity_ids
 from custom_components.voip_stack.ha.runtime.entity_identity import shared_entity_ids
+from custom_components.voip_stack.ha.diagnostics.pbx_media_diagnostics import account_media_processing
+from custom_components.voip_stack.ha.presentation.phone_state import phone_states
 from custom_components.voip_stack.ha.directory.peer_snapshot import async_build_peer_snapshot as real_peer_snapshot
 from tests.test_automation_originate_ha import lab as lab
 from tests.test_browser_logical_availability_ha import resources
@@ -166,6 +168,12 @@ async def test_HA_session_media_permissions_two_accounts_and_real_reload(
             assert document_audio_port(participant).attachment.current
             grant = session.controllers.document_grant_for(participant.leg_id)
             assert grant.leg is participant and grant.user_id == user_id
+            calls = phone_states(runtime.hass)[endpoint_id]["calls"]
+            state, attributes = account_media_processing(runtime.runtime, endpoint_id, calls)
+            assert state in {"processed", "mixed"}
+            occurrence, = attributes["calls"]
+            assert occurrence["call_id"] == call_id
+            assert occurrence["audio_tx"] == occurrence["audio_rx"] == "repacketized"
         evidence["duplex"] = {"Reception_rx": measure_browser(first, call_id, "rx", 950),
             "Office_rx": measure_browser(second, call_id, "rx", 650),
             "Reception_tx": measure_browser(first, call_id, "tx", 650),

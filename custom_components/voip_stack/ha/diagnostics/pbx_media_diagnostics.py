@@ -32,30 +32,30 @@ def _video_operations(relay):
 
 
 def call_media_processing(runtime, endpoint_id, call):
-    """Return TX/RX relative to this account's exact committed SIP leg.
-
-    A browser/local PCM adapter has additional processing boundaries. Until its
-    owner exposes those operations, report unknown rather than equating a coarse
-    direct route with unchanged media. Never reuse a previous call generation.
-    """
+    """Return TX/RX relative to the account's exact committed participation."""
     unknown = dict.fromkeys(_MEDIA_FIELDS, "unknown")
     owner = runtime.sip
     session = owner.get_session(call["call_id"], generation=call["generation"]) if owner is not None else None
     if session is None or not session.live or call["state"] != "confirmed":
         return unknown
     leg = session.legs.get(call["leg_id"])
-    if (leg is None or leg.endpoint_id != endpoint_id or leg.kind != LegKind.SIP
-            or leg.phase not in {LegPhase.ANSWERED, LegPhase.HELD}
-            or (call["sip_call_id"] and leg.sip_call_id != call["sip_call_id"])):
+    if (leg is None or leg.endpoint_id != endpoint_id
+            or leg.phase not in {LegPhase.ANSWERED, LegPhase.HELD}):
+        return unknown
+    relay = owner.resource_for(session.call_id, "relay")
+    if leg.kind is LegKind.BROWSER:
+        from ...drivers.ws.document_processing import document_pair_processing
+
+        return document_pair_processing(relay, leg) or unknown
+    if leg.kind is not LegKind.SIP or (call["sip_call_id"] and leg.sip_call_id != call["sip_call_id"]):
         return unknown
     sides = [index for index, key in enumerate(("source_endpoint_id", "dest_endpoint_id"))
              if session.metadata.get(key) == endpoint_id]
-    resources = [item.value for item in session.resources if item.name.startswith("relay:")]
     from ...drivers.sip.sip_rtp_bridge import SipRtpRelay
 
-    if len(sides) != 1 or len(resources) != 1 or not isinstance(resources[0], SipRtpRelay):
+    if len(sides) != 1 or not isinstance(relay, SipRtpRelay):
         return unknown
-    audio, video = resources[0].audio_operations, _video_operations(resources[0])
+    audio, video = relay.audio_operations, _video_operations(relay)
     side, reverse = sides[0], 1 - sides[0]
     return dict(zip(_MEDIA_FIELDS, (audio[side], audio[reverse], video[side], video[reverse]), strict=True))
 
