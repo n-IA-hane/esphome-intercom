@@ -31,9 +31,6 @@ pytestmark = pytest.mark.ha
 @pytest.fixture
 async def browser_route_lab(trunks, monkeypatch, hass_admin_user):
     lab = trunks
-    # Both providers in this routing fixture answer only L16/16000.
-    for config in lab.runtime.trunk_configs.values():
-        config["trunk_audio_codecs"] = ["L16"]
     applications = tuple(
         row for row in lab.roster
         if row.metadata.get("virtual_endpoint") == "automation"

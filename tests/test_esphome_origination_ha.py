@@ -54,8 +54,6 @@ async def esp_phones(trunks, monkeypatch):
     entry = config_entry(runtime.hass)
     existing = {str(item.data.get('trunk_id') or item.subentry_id) for item in trunk_subentries(entry)}
     for identity, config in runtime.runtime.trunk_configs.items():
-        # Both independent providers decode and verify 16 kHz linear RTP.
-        config['trunk_audio_codecs'] = ['L16']
         if identity not in existing:
             runtime.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
                 subentry_type='trunk', title=identity, unique_id='trunk:'+identity,
