@@ -70,7 +70,7 @@ def test_codec_permutations_choose_the_same_best_available_common_mapping(role, 
     assert agreed.receive.frame_ms == 20
 
 
-@pytest.mark.parametrize("policy", [None, CodecPolicy.from_config({}, prefix="")])
+@pytest.mark.parametrize("policy", [None, CodecPolicy()])
 def test_unknown_outgoing_baseline_has_only_installed_compressed_codecs(policy):
     plan = negotiator.sip_offer_plan(codec_policy=policy)
     assert tuple(dict.fromkeys(fmt.encoding for fmt in plan.formats)) == AVAILABLE
@@ -165,18 +165,19 @@ def test_complete_disjoint_peer_directions_are_not_forced_into_a_common_mapping(
 
 
 @pytest.mark.parametrize("role", ["uac", "uas"])
-def test_manual_codec_order_and_disabled_rows_outrank_native_preferences(role):
-    policy = CodecPolicy(audio=("PCMU", "G722"))
+@pytest.mark.parametrize("allowed", [("PCMU", "G722"), ("G722", "PCMU")])
+def test_codec_filter_restricts_native_formats_without_ranking_enabled_choices(role, allowed):
+    policy = CodecPolicy(audio=allowed)
     plan = negotiator.sip_offer_plan(codec_policy=policy, compatibility=NATIVE)
     indexed = {fmt.encoding: fmt for fmt in plan.formats}
     agreed = select(role, plan, description([indexed["G722"], indexed["PCMU"]]), policy=policy)
     assert isinstance(agreed, negotiator.LegContract)
-    assert agreed.send.encoding == agreed.receive.encoding == "PCMU"
+    assert agreed.send.encoding == agreed.receive.encoding == "G722"
     assert {fmt.encoding for fmt in agreed.receive_accept} <= {"PCMU", "G722"}
 
 
 def test_an_unordered_codec_filter_does_not_invent_a_manual_priority():
-    policy = CodecPolicy(audio=("G722", "L16"), audio_ordered=False)
+    policy = CodecPolicy(audio=("G722", "L16"))
     plan = negotiator.sip_offer_plan(codec_policy=policy, compatibility=NATIVE)
     wide = next(fmt for fmt in plan.formats if (fmt.encoding, fmt.sample_rate) == ("L16", 48000))
     narrow = next(fmt for fmt in plan.formats if (fmt.encoding, fmt.sample_rate) == ("L16", 16000))
@@ -285,7 +286,7 @@ def test_established_mapping_and_payload_history_survive_a_better_new_codec():
     assert isinstance(rejected, negotiator.Refusal) and "payload 110" in rejected.reason
 
 
-def test_fallback_baseline_still_honors_manual_and_authorized_optional_codecs():
+def test_fallback_baseline_honors_allowed_and_authorized_optional_codecs():
     evidence = PeerEvidence.from_tokens(["L16/16000/1/20"], ["L16/48000/1/10"], complete=True)
     fallback = negotiator.sip_offer_plan(evidence, compatibility=NATIVE, baseline=True)
     assert tuple(dict.fromkeys(fmt.encoding for fmt in fallback.formats)) == AVAILABLE
@@ -293,9 +294,9 @@ def test_fallback_baseline_still_honors_manual_and_authorized_optional_codecs():
     known = MediaCompatibility(optional_mappings=(("PCM", 16000, 1),))
     permitted = negotiator.sip_offer_plan(compatibility=known, baseline=True)
     assert "PCM" in {fmt.encoding for fmt in permitted.formats}
-    manual = negotiator.sip_offer_plan(codec_policy=CodecPolicy(audio=("PCMU",)),
+    filtered = negotiator.sip_offer_plan(codec_policy=CodecPolicy(audio=("PCMU",)),
         compatibility=known, baseline=True)
-    assert {fmt.encoding for fmt in manual.formats} == {"PCMU"}
+    assert {fmt.encoding for fmt in filtered.formats} == {"PCMU"}
 
 
 @pytest.mark.parametrize("role", ["uac", "uas"])

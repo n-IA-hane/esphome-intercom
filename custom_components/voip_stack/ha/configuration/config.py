@@ -82,12 +82,11 @@ def entry_trunk_config(entry: ConfigEntry | None = None) -> dict:
 
 def normalized_trunk_config(data) -> dict:
     """Normalize one persisted trunk independently of its HA storage record."""
-    from ...core.codec_policy import AUDIO_CODECS, VIDEO_CODECS, CodecPolicy, normalize_codec_rows
+    from ...core.codec_policy import AUDIO_CODECS, VIDEO_CODECS, normalize_codecs
     from ...drivers.sip.inbound_identity import normalized_did_config
     from ...pbx.account.identity import identity_text
     from ...drivers.sip.outbound_identity import normalized_outbound_identity_config
-    CodecPolicy.from_config(data)
-    codecs = {key: list(normalize_codec_rows(data[key], supported))
+    codecs = {key: list(normalize_codecs(data[key], supported, allow_empty=key == "trunk_video_codecs"))
               for key, supported in (("trunk_audio_codecs", AUDIO_CODECS), ("trunk_video_codecs", VIDEO_CODECS))
               if data.get(key) is not None}
     from ...drivers.sip.sip_registration_policy import TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD

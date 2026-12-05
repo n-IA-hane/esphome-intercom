@@ -22,11 +22,11 @@ def _key(fmt):
     return fmt.encoding, fmt.sample_rate, fmt.channels
 
 
-def expand_configured_linear_formats(values, formats, codec_policy, *, receive,
+def expand_filtered_linear_formats(values, formats, codec_policy, *, receive,
                                      capabilities=HA_AUDIO_CAPABILITIES, budget=None, default_ms=20):
-    """Expand an explicit PCM-width override through the same dynamic HA backend."""
+    """Supply allowed PCM widths through the dynamic HA backend."""
     values = list(values)
-    if codec_policy is None or not codec_policy.audio_configured or capabilities is None:
+    if codec_policy is None or codec_policy.audio is None or capabilities is None:
         return values
     known = {_key(fmt) for fmt in values}
     for name in codec_policy.audio or ():
@@ -85,10 +85,9 @@ def _catalog(formats, explicit, *, receive, common, capabilities, policy,
                 extra.append(candidate)
         values[:0] = extra
         if capabilities is not None:
-            # Presets rank PCM geometry; an explicit standard PCM codec can
-            # use the dynamic HA converter at another supported sample width.
-            # Unconfigured defaults and explicit RTP rows keep their catalogue.
-            values = expand_configured_linear_formats(values, formats, codec_policy,
+            # A restricted PCM filter can use the dynamic converter at another
+            # supported sample width. Default and explicit RTP catalogues stay.
+            values = expand_filtered_linear_formats(values, formats, codec_policy,
                 receive=receive, capabilities=capabilities, budget=policy.budget,
                 default_ms=policy.default_packet_ms)
             known = {_key(fmt) for fmt in values}
@@ -108,9 +107,8 @@ def _catalog(formats, explicit, *, receive, common, capabilities, policy,
                             fmt = replace(fmt, frame_ms=choice.packet_ms)
                         values.append(fmt)
                     known.add(item.mapping)
-    if policy.codec_order:
-        values.sort(key=lambda fmt: policy.codec_order.index(fmt.encoding)
-                    if fmt.encoding in policy.codec_order else len(policy.codec_order))
+    values.sort(key=lambda fmt: DEFAULT_AUDIO_CODECS.index(fmt.encoding)
+                if fmt.encoding in DEFAULT_AUDIO_CODECS else len(DEFAULT_AUDIO_CODECS))
     allowed = policy.encodings if policy.encodings is not None else frozenset(DEFAULT_AUDIO_CODECS)
     backend = capabilities or HA_AUDIO_CAPABILITIES
     return [fmt for fmt in values if fmt.encoding in allowed and fmt.encoding in CODECS
@@ -220,15 +218,13 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         representatives = {_key(fmt): fmt for fmt in (*receives, *sends)}
         ordered.sort(key=lambda mapping: audio_preference_rank(policy,
             representatives[mapping], receive=True))
-    elif policy.codec_order:
+    else:
         # An opted-in peer-first profile retains its wire mapping preference.
-        # An explicitly configured codec order remains authoritative.
         profile_mappings = (policy.compatibility.optional_mappings
-            if not policy.codec_order_explicit
-            and policy.compatibility.answer_order is AnswerOrder.PEER_IF_UNCONFIGURED else ())
+            if policy.compatibility.answer_order is AnswerOrder.PEER_IF_UNCONFIGURED else ())
         ordered.sort(key=lambda mapping: (mapping not in profile_mappings,
-            policy.codec_order.index(mapping[0])
-            if mapping[0] in policy.codec_order else len(policy.codec_order)))
+            DEFAULT_AUDIO_CODECS.index(mapping[0])
+            if mapping[0] in DEFAULT_AUDIO_CODECS else len(DEFAULT_AUDIO_CODECS)))
     if not ordered:
         raise AudioOfferRefusal("No enabled audio codec has the required local directions")
     active_receive = [fmt for fmt in receives if _key(fmt) in ordered] if direction != "sendonly" else []
@@ -300,7 +296,11 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
     events = list(dict.fromkeys([8000, *(clock for _encoding, clock, _channels in ordered)]))
     auxiliary = []
     cn_clock = CODECS["CN"].static_clock_rate
+    declared_cn = (evidence is not None and any(item.mapping == ("CN", cn_clock, 1)
+        for item in (*evidence.sends, *evidence.receives)))
+    allowed_cn = codec_policy is not None and codec_policy.audio is not None and "CN" in codec_policy.audio
     if (policy.encodings and "CN" in policy.encodings
+            and (declared_cn or allowed_cn)
             and any((clock, channels) == (cn_clock, 1) for _name, clock, channels in ordered)):
         if ((direction == "recvonly" or codec_available("CN"))
                 and (direction == "sendonly" or codec_available("CN", receive=True))):

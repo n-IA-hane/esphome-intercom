@@ -1,4 +1,4 @@
-"""Codec preference must not replace the declared local receive packet time."""
+"""Automatic codec selection keeps the declared local receive packet time."""
 
 from dataclasses import replace
 
@@ -15,22 +15,14 @@ from custom_components.voip_stack.core.media.bridge import plan_browser_audio
 from custom_components.voip_stack.core.sdp_types import RtpPcmFormat
 
 
-def home_policy():
-    # Native saved HOME policy, preserving its codec order and disabled rows.
-    return CodecPolicy.from_config({"audio_codecs": [
-        {"codec": codec, "enabled": codec not in {"G723", "CN"}}
-        for codec in ("OPUS", "G722", "PCMA", "PCMU", "L16", "L24", "PCM", "G723", "CN")
-    ]}, prefix="")
-
-
 def write_offer(plan):
     return render_offer(plan, "192.0.2.1", "192.0.2.1", 40000,
         audio_direction="sendrecv", audio_rtcp=False, video_port=0, video_formats=(),
         video_direction="inactive", codec_policy=None)
 
 
-def test_saved_codec_order_preserves_declared_receive_packet_preference():
-    plan = negotiator.sip_offer_plan(codec_policy=home_policy())
+def test_automatic_offer_preserves_declared_receive_packet_preference():
+    plan = negotiator.sip_offer_plan(codec_policy=CodecPolicy())
     offer = write_offer(plan)
     assert plan.audio[0] == ("OPUS", 48000, 2)
     assert sdp.offered_pcm_formats(offer)[0].encoding == "OPUS"
@@ -77,7 +69,7 @@ def test_browser_internal_receive_profile_keeps_ten_ms():
 
 def test_send_only_offer_does_not_depend_on_receive_preference():
     pcm = AudioFormat(16000, frame_ms=10)
-    options = dict(codec_policy=home_policy(), capabilities=HA_AUDIO_CAPABILITIES,
+    options = dict(codec_policy=CodecPolicy(), capabilities=HA_AUDIO_CAPABILITIES,
         common=True, direction="sendonly")
     first = negotiator.create_offer([pcm], [replace(pcm, frame_ms=20)], **options)
     second = negotiator.create_offer([pcm], [replace(pcm, frame_ms=40)], **options)

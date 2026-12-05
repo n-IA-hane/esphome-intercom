@@ -12,16 +12,15 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class CallOrigin:
-    """Immutable ingress facts, including any explicitly admitted codec account."""
+    """Immutable ingress facts used by routing and permissions."""
 
     ingress: str = ""
     origin: str = ""
     inbound_trunk_id: str = ""
-    codec_account_id: str = ""
 
     def __post_init__(self) -> None:
         for key, value in (("ingress", self.ingress), ("origin", self.origin),
-                           ("inbound_trunk_id", self.inbound_trunk_id), ("codec_account_id", self.codec_account_id)):
+                           ("inbound_trunk_id", self.inbound_trunk_id)):
             if not isinstance(value, str):
                 raise TypeError("Routing origin fields must be strings")
 

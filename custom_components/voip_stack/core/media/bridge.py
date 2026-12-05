@@ -167,9 +167,7 @@ def plan_bridge_offer(
         )
         plan = replace(plan, match_received_codec=match_received_codec)
     compatibility = plan.compatibility
-    if not plan.send_formats or compatibility.audio_preference is not None or (
-        codec_policy is not None and codec_policy.audio_ordered
-    ):
+    if not plan.send_formats or compatibility.audio_preference is not None:
         return plan
     source_key = (source.encoding, source.sample_rate, source.channels)
     preferred = _pcm_shape(plan.send_formats[0])

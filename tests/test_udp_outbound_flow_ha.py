@@ -123,6 +123,12 @@ async def wire_lab(trunks, request):
     from custom_components.voip_stack.ha.runtime.entry import sip_endpoint_manager, sip_registrar
 
     lab = trunks
+    # This wire fixture implements only L16, including an immediate call
+    # before OPTIONS. Declare that test policy on its native parent entry.
+    from custom_components.voip_stack.ha.configuration.store import config_entry
+    entry = config_entry(lab.hass)
+    if entry is not None and entry.data.get("audio_codecs") != ["L16"]:
+        lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "audio_codecs": ["L16"]})
     registrar = sip_registrar(lab.hass)
     registrar.enabled = True
     registrar.update_accounts([*registrar.accounts.values(), SipAccount("outbound-phone", "Wire phone", PASSWORD)])
@@ -201,12 +207,6 @@ async def call_from_document(lab, endpoint, document_id, context, resources, dat
 
 
 async def register_phone(wire, *, username="outbound-phone", outbound=True, phone=None, discover=True, cseq=1, contact_uri="", expires=120):
-    # This wire fixture implements only L16, including an immediate call
-    # before OPTIONS. Declare that test policy on its native parent entry.
-    from custom_components.voip_stack.ha.configuration.store import config_entry
-    entry = config_entry(wire.lab.hass)
-    if entry is not None and entry.data.get("audio_codecs") != ["L16"]:
-        wire.lab.hass.config_entries.async_update_entry(entry, data={**entry.data, "audio_codecs": ["L16"]})
     phone = phone or wire.a
     uri = f"sip:127.0.0.1:{wire.listener[1]}"
     contact = f"<{contact_uri or sip.SipUri(username, *phone.address)}>"

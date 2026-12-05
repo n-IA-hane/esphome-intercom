@@ -64,7 +64,7 @@ def test_absent_policy_and_default_catalogue_retain_frozen_wire_bytes(
         for receive in (False, True)
     ):
         pytest.skip("The frozen common-codec oracle requires actual G722/Opus backends")
-    policy = CodecPolicy.from_config({}, prefix="") if configured_absent else None
+    policy = CodecPolicy.from_config({}) if configured_absent else None
     assert_frozen_audio_wire(body(policy, common=common), expected)
 
 
@@ -165,42 +165,14 @@ def test_explicit_rtp_mapping_and_fmtp_remain_exact_without_linear_expansion():
         )
 
 
-@pytest.mark.parametrize("ordered", [False, True])
-def test_legacy_constructor_l24_override_does_not_depend_on_ordering(ordered):
-    policy = CodecPolicy(audio=("L24",), audio_ordered=ordered)
-    assert policy.audio_configured is True
-    assert {
-        fmt.encoding
-        for fmt in sdp.offered_pcm_formats(
-            body(policy, local_capabilities=HA_AUDIO_CAPABILITIES)
-        )
-    } == {"L24"}
+def test_linear_trunk_filter_offers_only_the_enabled_encoding():
+    policy = CodecPolicy(audio=("L24",))
+    assert {fmt.encoding for fmt in sdp.offered_pcm_formats(
+        body(policy, local_capabilities=HA_AUDIO_CAPABILITIES))} == {"L24"}
 
 
-def test_policy_provenance_normalizes_constructor_and_preserves_inheritance():
-    from dataclasses import replace
-    from custom_components.voip_stack.core.codec_policy import DEFAULT_AUDIO_CODECS
 
-    absent = CodecPolicy.from_config({}, prefix="")
-    assert absent.audio == DEFAULT_AUDIO_CODECS and absent.audio_configured is False
-    assert CodecPolicy() == CodecPolicy(audio_configured=False)
-    assert CodecPolicy(audio=("L24",)) == CodecPolicy(
-        audio=("L24",), audio_configured=True
-    )
-    parent = CodecPolicy.from_config({"audio_codecs": ["L24"]}, prefix="")
-    inherited = CodecPolicy.from_config({}, parent, prefix="")
-    assert inherited.audio == ("L24",) and inherited.audio_configured is True
-    assert CodecPolicy.from_config({}, absent, prefix="").audio_configured is False
-    explicit_default = CodecPolicy(absent.audio, absent.video, False, False)
-    assert explicit_default.audio_configured is True
-    assert explicit_default != absent
-    assert explicit_default == replace(absent, audio_configured=True)
-    assert "L24" in {
-        fmt.encoding
-        for fmt in sdp.offered_pcm_formats(
-            body(explicit_default, local_capabilities=HA_AUDIO_CAPABILITIES)
-        )
-    }
+
 
 
 @pytest.mark.parametrize(
@@ -274,52 +246,25 @@ def test_complete_peer_cannot_replace_explicit_local_payload_or_fmtp():
         )
 
 
-def test_runtime_trunk_policy_keeps_absence_inheritance_and_unordered_constructor():
+def test_runtime_trunk_flow_preserves_its_codec_filters():
     from types import SimpleNamespace
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
-    from custom_components.voip_stack.drivers.sip.sip_trunk import SipTrunkConfig
     from custom_components.voip_stack.ha.configuration.trunk_client import trunk_client_config
     from custom_components.voip_stack.drivers.sip.trunk_signaling import reuse_registered_trunk_flow
     from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
-    from dataclasses import fields
 
-    absent = trunk_client_config(normalized_trunk_config({"trunk_options_interval": 30, }))
-    assert absent.audio_configured is False
-    parent = CodecPolicy.from_config({"audio_codecs": ["L24"]}, prefix="")
-    inherited = trunk_client_config(normalized_trunk_config({"trunk_options_interval": 30, }), parent=parent)
-    assert inherited.audio_codecs == ("L24",) and inherited.audio_configured is True
-    raw = {
-        field.name: getattr(absent, field.name)
-        for field in fields(absent)
-        if field.name not in {"audio_codecs", "audio_ordered", "audio_configured"}
-    }
-    direct_default = SipTrunkConfig(**raw)
-    assert (
-        direct_default.audio_codecs is None and direct_default.audio_configured is False
-    )
-    direct = SipTrunkConfig(**raw, audio_codecs=("L24",), audio_ordered=False)
-    assert direct.audio_codecs == ("L24",) and direct.audio_configured is True
-    for config, expected in (
-        (absent, False),
-        (inherited, True),
-        (direct, True),
-        (direct_default, False),
-    ):
-        client = SipCallClient(
-            local_ip="127.0.0.1",
-            local_name="Trunk",
-            local_sip_port=5060,
-            local_rtp_port=40000,
-        )
+    for raw in ({"trunk_options_interval": 30},
+                {"trunk_options_interval": 30, "trunk_audio_codecs": ["L24"], "trunk_video_codecs": []}):
+        config = trunk_client_config(normalized_trunk_config(raw))
+        client = SipCallClient(local_ip="127.0.0.1", local_name="Trunk",
+            local_sip_port=5060, local_rtp_port=40000)
         assert not reuse_registered_trunk_flow(SimpleNamespace(config=config), client)
-        assert client.codec_policy.audio_configured is expected
-        if expected:
-            assert {
-                fmt.encoding
-                for fmt in sdp.offered_pcm_formats(
-                    body(client.codec_policy, local_capabilities=HA_AUDIO_CAPABILITIES)
-                )
-            } == {"L24"}
+        assert client.codec_policy.audio == config.audio_codecs
+        assert client.codec_policy.video == config.video_codecs
+        if raw.get("trunk_audio_codecs") == ["L24"]:
+            assert {fmt.encoding for fmt in sdp.offered_pcm_formats(
+                body(client.codec_policy, local_capabilities=HA_AUDIO_CAPABILITIES))} == {"L24"}
+
 
 
 @pytest.mark.parametrize("configured_absent", [False, True])
@@ -341,7 +286,7 @@ def test_dynamic_default_offer_keeps_independent_baseline_wire_bytes(
         for receive in (False, True)
     ):
         pytest.skip("The frozen baseline requires actual G722/Opus backends")
-    policy = CodecPolicy.from_config({}, prefix="") if configured_absent else None
+    policy = CodecPolicy.from_config({}) if configured_absent else None
     assert_frozen_audio_wire(
         body(policy, common=common, local_capabilities=HA_AUDIO_CAPABILITIES),
         expected,

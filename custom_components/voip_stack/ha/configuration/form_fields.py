@@ -1,6 +1,101 @@
 """Native field helpers shared by the entry and subentry editors."""
 
-from homeassistant.helpers.selector import NumberSelector, NumberSelectorConfig
+import json
+from collections.abc import Mapping
+
+import voluptuous as vol
+from homeassistant.data_entry_flow import section
+from homeassistant.helpers.selector import NumberSelector, NumberSelectorConfig, SelectSelector
+
+from ...pbx.account.phone_policy import PhoneDestination
+
+_ROUTE_PREFIX = "voip_stack:route:"
+
+
+def flatten_form_sections(values, sections):
+    """Native sections change presentation while persisted field names stay flat."""
+    result = dict(values)
+    for name, allowed in sections.items():
+        nested = result.pop(name, {})
+        if not isinstance(nested, Mapping) or set(nested) - set(allowed):
+            raise ValueError(name)
+        if any(key in result and result[key] != value for key, value in nested.items()):
+            raise ValueError(name)
+        result.update(nested)
+    return result
+
+
+class SectionedSchema(vol.Schema):
+    """Present native sections while one existing flat schema validates input."""
+
+    def __init__(self, schema, sections, *, errors=None, error_key="invalid_section"):
+        self.flat_schema = schema
+        self.sections = {name: set(fields) for name, fields in sections.items()}
+        self.error_key = error_key
+        grouped = {}
+        remaining = dict(schema.schema)
+        for name, fields in self.sections.items():
+            children = {key: value for key, value in remaining.items()
+                        if (key.schema if isinstance(key, vol.Marker) else key) in fields}
+            for key in children:
+                remaining.pop(key)
+            if children:
+                grouped[vol.Optional(name)] = section(vol.Schema(children), {
+                    "collapsed": not any(key in (errors or {}) for key in fields | {name}),
+                })
+        super().__init__({**remaining, **grouped})
+
+    def __call__(self, data):
+        if not isinstance(data, Mapping):
+            return self.flat_schema(data)
+        try:
+            values = flatten_form_sections(data, self.sections)
+        except ValueError as error:
+            raise vol.Invalid(self.error_key, path=[str(error)]) from error
+        return self.flat_schema(values)
+
+
+def phone_route_value(destination, own_targets=()):
+    """Keep editor actions distinct from literal directory names and numbers."""
+    if destination is None:
+        return _ROUTE_PREFIX + "none"
+    if destination.kind == "hangup":
+        return _ROUTE_PREFIX + "hangup"
+    if destination.kind == "voicemail" and destination.target in own_targets:
+        return _ROUTE_PREFIX + "voicemail"
+    return _ROUTE_PREFIX + json.dumps([destination.kind.value, destination.target], separators=(",", ":"))
+
+
+def phone_route_destination(value, own_target):
+    """Decode only form values; persisted policies keep their existing shape."""
+    if value == _ROUTE_PREFIX + "none":
+        return None
+    if value == _ROUTE_PREFIX + "hangup":
+        return PhoneDestination("hangup")
+    if value == _ROUTE_PREFIX + "voicemail":
+        return PhoneDestination("voicemail", own_target)
+    if value.startswith(_ROUTE_PREFIX):
+        raw = json.loads(value.removeprefix(_ROUTE_PREFIX))
+        if not isinstance(raw, list) or len(raw) != 2 or raw[0] not in {"contact", "voicemail"}:
+            raise ValueError("Select a call destination")
+        return PhoneDestination(raw[0], raw[1])
+    return PhoneDestination("contact", value)
+
+
+def phone_route_selector(destinations, current, own_targets, labels, *, selected_label=None):
+    """One native menu for no rule, mailbox, termination or ordinary routing."""
+    options = [{"value": _ROUTE_PREFIX + action, "label": labels[action]}
+               for action in ("none", "voicemail", "hangup")]
+    for row in destinations:
+        options.append({"value": phone_route_value(PhoneDestination("contact", row["value"])),
+                        "label": row["label"]})
+    selected = phone_route_value(current, own_targets)
+    if current is not None and selected not in {row["value"] for row in options}:
+        label = selected_label or next((row["label"] for row in destinations if row["value"] == current.target), current.target)
+        if current.kind == "voicemail":
+            label = labels["mailbox_for"].format(name=label)
+        options.append({"value": selected, "label": label})
+    return SelectSelector({"options": options, "custom_value": True, "mode": "dropdown"})
 
 
 def _group_route_values(*values: object) -> list[str]:

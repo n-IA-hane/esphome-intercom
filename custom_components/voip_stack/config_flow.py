@@ -35,8 +35,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .ha.configuration.config_validation import entry_route_mappings as _entry_route_mappings
-from .ha.configuration.codec_policy_form import codec_form_fields, normalize_codec_form
-from .core.codec_capabilities import preload_codec_capabilities
+from .ha.configuration.codec_settings import without_codec_preferences
 from homeassistant.data_entry_flow import Optional as visible_optional, Required as visible_required, section
 from .pbx.plan.trunk_policy import EXTERNAL_CALL_BLOCKED_ENDPOINTS
 from .ha.configuration.config_validation import (
@@ -153,8 +152,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         current_entry, _existing = self._current_entry_data()
         if current_entry is not None:
             data = {**current_entry.data, **data}
-        for key in getattr(self, "_codec_inherited_keys", ()):
-            data.pop(key, None)
+        data = without_codec_preferences(data)
         for feature in ("parking", "voicemail"):
             if feature in data:
                 settings = dict(data[feature])
@@ -356,7 +354,6 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         _current_entry, existing = self._current_entry_data()
         if _current_entry is not None and self.source == SOURCE_USER:
             return self.async_abort(reason="single_instance_allowed")
-        await self.hass.async_add_executor_job(preload_codec_capabilities)
         defaults = {
             "default_ringing_timeout": existing.get("default_ringing_timeout", INITIAL_RINGING_TIMEOUT),
             CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES: existing.get(CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, DEFAULT_MAX_DIALOG_SUBSCRIPTION_EXPIRES),
@@ -406,14 +403,13 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                     NumberSelectorConfig(min=0, max=3600, step=0.1, mode="box", unit_of_measurement="s")),
                 vol.Required(CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES, default=defaults[CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES]): NumberSelector(
                     NumberSelectorConfig(min=60, max=3600, step=1, mode="box", unit_of_measurement="s")),
-                **codec_form_fields(existing),
                 vol.Optional("advanced"): section(vol.Schema(_pbx_advanced_fields(existing)), {"collapsed": True}),
             }
         )
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            user_input = dict(user_input)
+            user_input = without_codec_preferences(user_input)
             try:
                 _apply_pbx_advanced(user_input, existing)
             except (ValueError, TypeError, OverflowError):
@@ -429,8 +425,6 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors[CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES] = "subscription_expiry_invalid"
             else:
                 user_input[CONF_MAX_DIALOG_SUBSCRIPTION_EXPIRES] = int(lease)
-            codec_errors, _inherited = normalize_codec_form(user_input, user_input, existing)
-            errors.update(codec_errors)
             # Number selectors hand floats; coerce to int once on the boundary.
             for k in ("sip_port", "rtp_port"):
                 user_input[k] = int(user_input[k])

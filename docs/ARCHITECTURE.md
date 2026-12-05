@@ -603,7 +603,7 @@ bounded payload identity history so a previously used payload cannot silently
 become a different codec. Codec switches discard incomplete converted audio
 from the previous format and preserve the destination RTP clock.
 
-This changes HA media handling, not ESP firmware or codec preference lists.
+This changes HA media handling, not ESP firmware or trunk codec allowlists.
 
 
 ## Phone state and call pickup

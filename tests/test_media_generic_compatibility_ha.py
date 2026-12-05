@@ -6,7 +6,7 @@ from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABI
 from custom_components.voip_stack.core.audio_format import AudioFormat, HA_TRUNK_AUDIO_FORMATS
 from custom_components.voip_stack.core.codec_policy import CodecPolicy
 from custom_components.voip_stack.core.media import negotiator
-from custom_components.voip_stack.core.media.capability import AnswerOrder, MediaCompatibility
+from custom_components.voip_stack.core.media.capability import AnswerOrder, DirectionalAudioPreference, MediaCompatibility
 from custom_components.voip_stack.pbx.plan.peer_media_profile import resolve_peer_media_profile
 
 pytestmark = pytest.mark.ha
@@ -27,13 +27,13 @@ def test_generic_mapping_preferences_reproduce_the_contact_adapter_wire_contract
     assert next(fmt for fmt in plans[0].formats if fmt.encoding == "PCM").audio_format == AudioFormat(16000, frame_ms=20)
 
 
-@pytest.mark.parametrize("order,configured,encoding", [
+@pytest.mark.parametrize("order,filtered,encoding", [
     (AnswerOrder.LOCAL, False, "L16"),
     (AnswerOrder.PEER, False, "PCMA"),
     (AnswerOrder.PEER_IF_UNCONFIGURED, False, "PCMA"),
-    (AnswerOrder.PEER_IF_UNCONFIGURED, True, "L16"),
+    (AnswerOrder.PEER_IF_UNCONFIGURED, True, "PCMA"),
 ])
-def test_answer_precedence_is_explicit_and_preserves_configured_preference(order, configured, encoding):
+def test_answer_precedence_preserves_peer_preference_with_an_allowed_codec_filter(order, filtered, encoding):
     answer = ("v=0\r\no=peer 1 1 IN IP4 192.0.2.2\r\ns=call\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\n"
         "m=audio 40000 RTP/AVP 8 96\r\na=rtpmap:8 PCMA/8000\r\na=rtpmap:96 L16/16000\r\n"
         "a=ptime:20\r\na=maxptime:20\r\na=sendrecv\r\n")
@@ -41,8 +41,10 @@ def test_answer_precedence_is_explicit_and_preserves_configured_preference(order
     preferred = (AudioFormat(16000), AudioFormat(8000))
     result = negotiator.apply_answer(offer, answer, preferred, preferred,
         capabilities=HA_AUDIO_CAPABILITIES,
-        codec_policy=CodecPolicy(audio=("L16", "PCMA")) if configured else None,
-        compatibility=MediaCompatibility(answer_order=order))
+        codec_policy=CodecPolicy(audio=("L16", "PCMA")) if filtered else None,
+        compatibility=MediaCompatibility(answer_order=order,
+            audio_preference=DirectionalAudioPreference(
+                send_formats=preferred, receive_formats=preferred)))
     assert isinstance(result, negotiator.LegContract)
     assert result.send.encoding == encoding
     assert result.receive.sample_rate == 16000

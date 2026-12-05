@@ -12,7 +12,18 @@ from .group_config import (
     INITIAL_RING_STEP_TIMEOUT, group_members, normalize_group_data, validate_group_namespace,
 )
 from .group_memberships import iter_phone_memberships
+from .form_fields import SectionedSchema
 from ...apps.queue.policy import QUEUE_DURATION_LIMITS
+
+GROUP_FORM_SECTIONS = {
+    "settings": {"extension", "enabled", "keep_empty"},
+    "ringing": {"strategy", "inherit_ringing_timeout", "overall_timeout", "ring_timeout", "step_timeout",
+                "retry_delay", "no_agent_wait", "wrap_up", "auto_pause_after"},
+    "capacity": {"max_waiting", "max_wait"},
+    "fallbacks": {"fallback", "fallback_full", "fallback_timeout", "fallback_no_agents",
+                  "fallback_disabled", "fallback_removed"},
+    "hold_audio": {"hold_media", "clear_hold_media"},
+}
 
 
 def destination_options(hass, entry):
@@ -203,4 +214,7 @@ class GroupSubentryFlowHandler(ConfigSubentryFlow):
                 {"media_content_id": values["hold_media"], "media_content_type": "music"} if values.get("hold_media") else vol.UNDEFINED)
             fields[vol.Optional("hold_media", default=media_default)] = MediaSelector({"accept": ["audio/*"]})
             fields[vol.Optional("clear_hold_media", default=False)] = BooleanSelector()
-        return self.async_show_form(step_id="group", errors=errors, data_schema=vol.Schema(fields))
+        expanded_errors = ({**errors, **{name: errors["base"] for name in GROUP_FORM_SECTIONS}}
+                           if "base" in errors else errors)
+        return self.async_show_form(step_id="group", errors=errors, data_schema=SectionedSchema(
+            vol.Schema(fields), GROUP_FORM_SECTIONS, errors=expanded_errors, error_key="invalid_group"))

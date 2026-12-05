@@ -22,11 +22,9 @@ def reuse_registered_trunk_flow(
             path_mtu=getattr(trunk.config, "path_mtu", 0),
         )
         # A committed offer plan already carries the effective route/profile.
-        # Legacy callers still inherit the trunk's policy at this boundary.
+        # Legacy callers use the trunk's allowed-codec filter at this boundary.
         if getattr(client, "audio_offer_plan", None) is None:
-            client.set_codec_policy(CodecPolicy(trunk.config.audio_codecs, trunk.config.video_codecs,
-                getattr(trunk.config, "audio_ordered", True), getattr(trunk.config, "video_ordered", True),
-                getattr(trunk.config, "audio_configured", None)))
+            client.set_codec_policy(CodecPolicy(trunk.config.audio_codecs, trunk.config.video_codecs))
         client.media_ip = trunk.config.outbound_media_address or client.local_ip
         if getattr(trunk.config, "server", ""):
             client.initial_next_hop = (trunk.config.server, int(trunk.config.port))

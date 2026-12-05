@@ -1,4 +1,4 @@
-"""Explicit codec-origin facts reach real common Dial preparation without I/O.
+"""Routing origin facts do not override automatic media or trunk allowlists.
 
 Configuration, routing, Call ownership, SIP client construction and media-format
 selection are production collaborators. Only RTP reservation binding is an
@@ -18,6 +18,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.voip_stack.pbx.call.phases import LegKind
+from custom_components.voip_stack.core.codec_policy import BASELINE_AUDIO_CODECS, DEFAULT_AUDIO_CODECS, available_audio_codecs
 from custom_components.voip_stack.ha.composition.routing.endpoint_dialing import EndpointDialer, OutboundLegPolicy
 from custom_components.voip_stack.pbx.account.endpoint_registry import EndpointRegistry
 from custom_components.voip_stack.ha.composition.routing.endpoint_routing import EndpointRouteResolver
@@ -42,6 +43,7 @@ from tests.support.reference_driver import PortDriver
 
 
 pytestmark = pytest.mark.ha
+AUTO_AUDIO = set(BASELINE_AUDIO_CODECS) & set(available_audio_codecs())
 
 
 @dataclass
@@ -138,38 +140,16 @@ def reserve(lab):
 
 
 @pytest.mark.parametrize(
-    "origin,source_audio,destination_audio,trunk_audio,use_trunk,expected",
-    [
-        pytest.param(None, ["PCMA"], None, None, False, "PCMU", id="absent-origin"),
-        pytest.param(CallOrigin(), ["PCMA"], None, None, False, "PCMU", id="empty-origin"),
-        pytest.param(
-            CallOrigin("trunk", "origin", "line"), ["PCMA"], None,
-            None, False, "PCMU", id="external-lookalike-origin",
-        ),
-        pytest.param(
-            CallOrigin(codec_account_id="origin"), ["PCMA"], None,
-            None, False, "PCMA", id="admitted-origin",
-        ),
-        pytest.param(
-            CallOrigin(codec_account_id="origin"), ["L24"], None,
-            None, False, "L24", id="admitted-l24-origin",
-        ),
-        pytest.param(
-            CallOrigin(codec_account_id="origin"), ["PCMA"], ["L16"],
-            None, False, "L16", id="destination-over-origin",
-        ),
-        pytest.param(
-            CallOrigin(codec_account_id="origin"), ["PCMA"], ["L24"],
-            ["L16"], True, "L16", id="trunk-exclusive",
-        ),
-        pytest.param(
-            CallOrigin(codec_account_id="origin"), ["PCMA"], ["L24"],
-            None, True, "PCMU", id="trunk-inherits-global-only",
-        ),
-    ],
+    "source_audio,destination_audio,trunk_audio,use_trunk,expected",
+    [(None, None, None, False, None),
+     (["PCMA"], None, None, False, None),
+     (["L24"], None, None, False, None),
+     (["PCMA"], ["L16"], None, False, None),
+     (["PCMA"], ["L24"], ["L16"], True, ("L16",)),
+     (["PCMA"], ["L24"], None, True, DEFAULT_AUDIO_CODECS)],
 )
-async def test_common_builder_uses_only_explicit_codec_origin(
-    codec_lab, origin, source_audio, destination_audio, trunk_audio, use_trunk, expected,
+async def test_common_builder_ignores_retired_account_preferences_and_preserves_trunk_filter(
+    codec_lab, source_audio, destination_audio, trunk_audio, use_trunk, expected,
 ):
     lab = codec_lab
     configure_account(lab, "origin", audio=source_audio)
@@ -182,7 +162,7 @@ async def test_common_builder_uses_only_explicit_codec_origin(
     reservation = reserve(lab)
     offer = lab.dialer.prepare_outbound_leg(
         member=destination.id, peers=[], roster_entries=[destination],
-        local_name="origin", origin=origin, port_reservation=reservation,
+        local_name="origin", port_reservation=reservation,
         policy=OutboundLegPolicy(
             local_uri_user="origin", reuse_registered_flow=False,
             use_trunk_flow=use_trunk, trunk_id="line" if use_trunk else "",
@@ -193,10 +173,11 @@ async def test_common_builder_uses_only_explicit_codec_origin(
     try:
         assert offer.endpoint_id == "destination"
         assert offer.client.local_name == "origin"
-        assert offer.client.codec_policy.audio == (expected,)
-        assert offer.client.codec_policy.video == ("JPEG",)
-        assert {item.encoding for item in offer.client.supported_send_rtp_formats} == {expected}
-        assert {item.encoding for item in offer.client.supported_recv_rtp_formats} == {expected}
+        assert offer.client.codec_policy.audio == expected
+        assert offer.client.codec_policy.video is None
+        encodings = {"L16"} if trunk_audio == ["L16"] else AUTO_AUDIO
+        assert {item.encoding for item in offer.client.supported_send_rtp_formats} == encodings
+        assert {item.encoding for item in offer.client.supported_recv_rtp_formats} == encodings
         assert offer.ports is reservation
         assert [item.port for item in lab.sockets] == [12000, 12001]
         assert all(item.closes == 0 for item in lab.sockets)
@@ -211,21 +192,22 @@ async def test_common_builder_uses_only_explicit_codec_origin(
     assert not lab.entry.runtime_data.rtp_port_pool.snapshot().lease_counts
 
 
-async def test_destination_inherits_each_medium_from_the_admitted_origin(codec_lab):
+async def test_retired_account_media_fields_do_not_restrict_automatic_destinations(codec_lab):
     lab = codec_lab
     configure_account(lab, "origin", audio=["PCMA"], video=[])
     configure_account(lab, "destination", video=["H264"])
     destination = target()
     offer = lab.dialer.prepare_outbound_leg(
         member=destination.id, peers=[], roster_entries=[destination],
-        local_name="Caller", origin=CallOrigin(codec_account_id="origin"),
+        local_name="Caller",
         port_reservation=reserve(lab),
         policy=OutboundLegPolicy(reuse_registered_flow=False, allow_video=False),
     )
     assert offer is not None
     try:
-        assert offer.client.codec_policy.audio == ("PCMA",)
-        assert offer.client.codec_policy.video == ("H264",)
+        assert offer.client.codec_policy.audio is None
+        assert offer.client.codec_policy.video is None
+        assert {item.encoding for item in offer.client.supported_send_rtp_formats} == AUTO_AUDIO
         assert offer.endpoint_id == "destination"
     finally:
         await async_close_outbound_leg(offer)
@@ -236,7 +218,7 @@ async def test_forward_preparation_preserves_the_exact_origin_fact(codec_lab, sh
     lab = codec_lab
     configure_account(lab, "origin", audio=["L24"])
     registry = lab.registry
-    origin = CallOrigin("extension", "ha", codec_account_id="origin")
+    origin = CallOrigin("extension", "ha")
     session = registry.upsert(
         "retained-call", state="ringing", owner="router", source_endpoint_id="origin",
     )
@@ -268,7 +250,7 @@ async def test_forward_preparation_preserves_the_exact_origin_fact(codec_lab, sh
     prepared = []
 
     def prepare(**kwargs):
-        assert kwargs["origin"] is origin
+        assert "origin" not in kwargs
         reservation = reserve(lab)
         offer = lab.dialer.prepare_outbound_leg(port_reservation=reservation, **kwargs)
         prepared.append(offer)
@@ -293,8 +275,8 @@ async def test_forward_preparation_preserves_the_exact_origin_fact(codec_lab, sh
         assert [offer.endpoint_id for offer in prepared] == (
             ["destination", "second"] if shape == "group" else ["destination"]
         )
-        assert all(offer.client.codec_policy.audio == ("L24",) for offer in prepared)
-        assert all({item.encoding for item in offer.client.supported_send_rtp_formats} == {"L24"}
+        assert all(offer.client.codec_policy.audio is None for offer in prepared)
+        assert all({item.encoding for item in offer.client.supported_send_rtp_formats} == AUTO_AUDIO
                    for offer in prepared)
         assert session.routing_origin is origin
         assert session.legs[participant.leg_id] is participant and participant.driver is driver
@@ -318,11 +300,12 @@ async def test_forward_preparation_preserves_the_exact_origin_fact(codec_lab, sh
 
 
 @pytest.mark.parametrize("admitted", [False, True], ids=["absent-origin", "admitted-origin"])
-async def test_pickup_candidate_keeps_the_existing_dial_codec_origin(codec_lab, monkeypatch, admitted):
+async def test_pickup_candidate_keeps_existing_dial_origin_without_codec_authority(codec_lab, monkeypatch, admitted):
     from homeassistant.core import ServiceCall
     from custom_components.voip_stack.ha.directory import peer_snapshot
     from custom_components.voip_stack.ha.directory import entries as directory_entries
     from custom_components.voip_stack.core.audio_format import AudioFormat
+    from custom_components.voip_stack.pbx.call.media_capabilities import SourceMediaCapabilities
     from custom_components.voip_stack.pbx.dial.dial_attempt import DialAttempt
     from custom_components.voip_stack.pbx.dial.dial_fork import LegCloseMode
     from custom_components.voip_stack.pbx.dial.pickup_admission import PickupAdmission
@@ -331,7 +314,7 @@ async def test_pickup_candidate_keeps_the_existing_dial_codec_origin(codec_lab, 
 
     lab = codec_lab
     configure_account(lab, "origin", audio=["L24"])
-    origin = CallOrigin("extension", "ha", codec_account_id="origin" if admitted else "")
+    origin = CallOrigin("extension", "ha") if admitted else CallOrigin()
     session = lab.registry.upsert(
         "existing-dial", state="ringing", owner="router",
         caller="Origin", source_endpoint_id="origin",
@@ -342,7 +325,8 @@ async def test_pickup_candidate_keeps_the_existing_dial_codec_origin(codec_lab, 
         session.call_id, "", 0, native_format, native_format,
         caller="Origin", routing_caller="origin", source_host="192.0.2.10",
     )
-    owner = DialAttempt(session, offers=DocumentOffers(current=lambda _offer: False), invite=source)
+    owner = DialAttempt(session, offers=DocumentOffers(current=lambda _offer: False), invite=source,
+        source_capabilities=SourceMediaCapabilities((native_format,), (native_format,)))
     monkeypatch.setattr(peer_snapshot, "async_build_peer_snapshot", AsyncMock(return_value=[]))
     monkeypatch.setattr(directory_entries, "registered_roster_entries", lambda _hass: [target()])
     observed_origins = []
@@ -363,8 +347,8 @@ async def test_pickup_candidate_keeps_the_existing_dial_codec_origin(codec_lab, 
     prepared_offer = await receiver.prepare(operation)
     candidate, offer = prepared_offer.candidate, prepared_offer.payload
     try:
-        assert offer.client.codec_policy.audio == (("L24",) if admitted else ("PCMU",))
-        assert observed_origins == [origin]
+        assert offer.client.codec_policy.audio is None
+        assert observed_origins == [None]
         assert offer.endpoint_id == endpoint.endpoint_id == "destination"
         assert owner.attempts == [offer]
         assert session.artifacts.dial_attempt is owner and owner.accepting
@@ -387,11 +371,12 @@ async def test_pickup_candidate_keeps_the_existing_dial_codec_origin(codec_lab, 
     assert not lab.entry.runtime_data.rtp_port_pool.snapshot().lease_counts
 
 
-def test_codec_origin_is_typed_and_immutable():
-    origin = CallOrigin(codec_account_id="origin")
+def test_routing_origin_is_typed_and_has_no_codec_preference_field():
+    origin = CallOrigin("extension", "ha", "line")
     with pytest.raises(FrozenInstanceError):
-        origin.codec_account_id = "destination"
+        origin.inbound_trunk_id = "replacement"
     with pytest.raises(TypeError, match="Routing origin fields must be strings"):
-        CallOrigin(codec_account_id={"endpoint_id": "origin"})
-    assert CallOrigin().codec_account_id == ""
-    assert "codec_account_id" not in origin.as_metadata()
+        CallOrigin(ingress={"endpoint_id": "origin"})
+    assert "codec_account_id" not in CallOrigin.__dataclass_fields__
+    assert not hasattr(origin, "codec_account_id")
+    assert origin.as_metadata() == {"ingress": "extension", "origin": "ha", "inbound_trunk_id": "line"}

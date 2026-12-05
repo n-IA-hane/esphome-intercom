@@ -174,7 +174,7 @@ def test_cn_is_auxiliary_and_new_primary_codecs_do_not_change_saved_defaults():
     optional = RtpPcmFormat(4, "G723", 8000, 1, 30)
     assert policy.CodecPolicy().audio_formats((optional, primary, cn)) == (primary,)
     with pytest.raises(ValueError, match="primary"):
-        policy.CodecPolicy.from_config({"audio_codecs": ["CN"]}, prefix="")
+        policy.CodecPolicy.from_config({"trunk_audio_codecs": ["CN"]})
 
 
 def test_rtp_envelopes_use_codeword_quanta_and_tagged_frame_sizes():

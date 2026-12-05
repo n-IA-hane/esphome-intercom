@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from functools import partial
 import logging
 import time
 import uuid
@@ -11,7 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 
 from ..runtime.phonebook import async_refresh_directory as _refresh_directory
-from ..configuration.codec_settings import effective_codec_policy
+from ...core.codec_policy import CodecPolicy
 from ..configuration.const import CONF_REGISTRAR_ENABLED, CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND, CONF_VIDEO_TRANSCODING
 from ...core.audio_format import HA_SIP_PCM_FORMATS, HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
 from ..sip.in_dialog import call_digits
@@ -21,7 +20,7 @@ from ..runtime.tasks import create_runtime_task
 from .runtime_composition import compose_call_runtime
 from .routing.endpoint_routing import EndpointRouteResolver
 from ..sip.endpoint_termination import EndpointTerminationHandler
-from ..runtime.entry import endpoint_directory, require_runtime_data, runtime_data, sip_endpoint_manager
+from ..runtime.entry import require_runtime_data, runtime_data, sip_endpoint_manager
 from ..sip.ingress import SipIngressPolicy
 from ..configuration.store import sip_accounts as _sip_accounts
 
@@ -75,7 +74,6 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
     from ...drivers.sip.sip_endpoint import SipEndpointManager
     from ...drivers.sip.sip_registrar import SipRegistrar
     from ..sip.signaling import enable_reused_tcp_connection, uri_transport
-    from ..services.softphone_termination import async_terminate_sip_bridge_session
     from ..configuration.entry import config_entry
 
     runtime = require_runtime_data(hass)
@@ -225,7 +223,7 @@ async def async_start_sip_endpoint(hass: HomeAssistant) -> bool:
             on_invite=routing.on_invite,
             on_offerless_invite=routing.on_offerless_invite,
             codec_policy_resolver=ingress.codec_policy_for_invite,
-            codec_policy=effective_codec_policy(hass),
+            codec_policy=CodecPolicy(),
             invite_identity_resolver=ingress.identity_for_invite,
             invite_authorizer=ingress.authorize_initial_invite,
             on_terminated=endpoint_termination.handle,

@@ -224,7 +224,6 @@ class ForwardOperation:
             ),
             invite=invite,
             source_call_id=self.source.call_id,
-            origin=self.source.session.routing_origin,
             source_capabilities=self.source.media_capabilities,
             roster_entry_override=decision.entry,
             policy=OutboundLegPolicy(

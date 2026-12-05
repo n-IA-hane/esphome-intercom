@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from homeassistant.core import HomeAssistant
 
-from ...configuration.codec_settings import effective_codec_policy
+from ...configuration.codec_settings import trunk_codec_policy
+from ....core.codec_policy import CodecPolicy
 from ...configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_TRANSCODING
 from ...runtime.tasks import create_runtime_task
 from ....drivers.sip.inbound_identity import inbound_from_uri
@@ -24,7 +25,6 @@ from ....drivers.sip.outbound_attempts import OutboundLeg
 from ....pbx.plan.pbx_routing import roster_entry_for_target
 from ....pbx.call.causes import TerminalReason
 from ....pbx.plan.errors import PlanAdmissionError
-from ....pbx.call.origin import CallOrigin
 from ....pbx.plan.directory_aliases import peer_for_target
 from ....pbx.plan.peer import sip_uri_for_peer
 from ...runtime.entry import preferred_browser_phone, sip_trunk
@@ -139,7 +139,6 @@ class EndpointDialer:
         order: int = 0,
         invite: SipInvite | None = None,
         source_call_id: str = "",
-        origin: CallOrigin | None = None,
         source_capabilities=None,
         port_reservation: RtpPortReservation | None = None,
         roster_entry_override: RosterEntry | None = None,
@@ -147,8 +146,6 @@ class EndpointDialer:
     ) -> OutboundLeg | None:
         """Build one outbound SIP leg without starting its transaction."""
 
-        if origin is not None and not isinstance(origin, CallOrigin):
-            raise TypeError("Outbound codec inheritance requires CallOrigin")
         policy = policy or OutboundLegPolicy()
         resolved_uri, peer_target, member_entry = self.sip_uri_for_member(
             member,
@@ -182,10 +179,8 @@ class EndpointDialer:
             raise PlanAdmissionError(TerminalReason.BUSY,
                 "A discovered peer cannot be called back on its incoming signaling socket")
         target_endpoint = self.route_resolver.logical_endpoint(member, peers, roster_entries)
-        codec_policy = effective_codec_policy(self.hass,
-            endpoint_id=endpoint_id_override or (target_endpoint.endpoint_id if target_endpoint is not None else ""),
-            fallback_endpoint_id=origin.codec_account_id if origin is not None else "",
-            trunk_id=policy.trunk_id if policy.use_trunk_flow else None)
+        codec_policy = (trunk_codec_policy(self.hass, trunk_id=policy.trunk_id or "")
+                        if policy.use_trunk_flow else CodecPolicy())
         registration_only = (getattr(invite, "authenticated_username", "")
                              and not getattr(invite, "received_via_trunk", False)
                              and not getattr(invite, "identified_source_endpoint_id", ""))

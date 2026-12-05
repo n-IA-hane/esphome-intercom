@@ -74,8 +74,42 @@ class PhoneEndpointSettingText(PhoneEndpointEntity, TextEntity):
     async def async_set_value(self, value: str) -> None:
         from .ha.services.account_policy import async_set_account_settings
 
+        field = self.entity_description.key
+        if field in {"queues", "ring_group", "conference_group"}:
+            from .ha.configuration.entry import config_entry
+            from .ha.configuration.phone_config import phone_subentry_by_endpoint_id, phone_subentry_data
+            from .ha.configuration.group_records import group_records, project_phone_memberships
+            from .pbx.account.identity import normalize_roster_key
+            from .pbx.account.membership import membership_names
+
+            entry = config_entry(self.hass)
+            row = phone_subentry_by_endpoint_id(entry, self.endpoint.endpoint_id) if entry is not None else None
+            if row is not None:
+                parser_field = "queues" if field == "queues" else "ring_group"
+                requested = membership_names(parser_field, value)
+                current = project_phone_memberships(entry, self.endpoint.endpoint_id, phone_subentry_data(row))
+                if requested == membership_names(parser_field, current.get(field)):
+                    return
+                if field == "conference_group":
+                    from .ha.configuration.config_validation import entry_route_mappings
+
+                    known = {normalize_roster_key(name): name
+                        for item in entry_route_mappings(entry, entry.data)
+                        for name in membership_names("ring_group", item.get(field) or (item.get("metadata") or {}).get(field))}
+                else:
+                    kind = "queue" if field == "queues" else "ring"
+                    known = {normalize_roster_key(group["name"]): group["name"]
+                             for group in group_records(entry, kind).values()}
+                if any(normalize_roster_key(name) not in known for name in requested):
+                    raise ValueError("Select an existing group; create new groups in the group editor")
+                value = ", ".join(known[normalize_roster_key(name)] for name in requested)
+                if field != "queues":
+                    from .ha.presentation.browser_phone_data import _clean_group_name
+
+                    if _clean_group_name(value) != value:
+                        raise ValueError("Edit this membership in the native group editor")
         await async_set_account_settings(
             self.hass,
             endpoint_id=self.endpoint.endpoint_id,
-            **{self.entity_description.key: value},
+            **{field: value},
         )

@@ -4,12 +4,15 @@ Media sections come from captured offer/answers; identities and addresses use
 RFC5737 documentation space. No device kind participates in selection.
 """
 
+from dataclasses import replace
+
 import pytest
 
 from custom_components.voip_stack.core import sdp, sip
 from custom_components.voip_stack.core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from custom_components.voip_stack.core.audio_format import AudioFormat
-from custom_components.voip_stack.core.codec_policy import CodecPolicy, DEFAULT_AUDIO_CODECS
+from custom_components.voip_stack.core.codec_policy import CodecPolicy
+from custom_components.voip_stack.core.rtp_capabilities import PeerEvidence
 from custom_components.voip_stack.core.media import negotiator
 from custom_components.voip_stack.core.media.capability import AnswerOrder, MediaCompatibility
 from custom_components.voip_stack.drivers.sip.peer_capabilities import SipAudioCapabilityProfile
@@ -34,16 +37,17 @@ OFFER = "\r\n".join((
 
 ANSWER = "\r\n".join((
     "v=0", "o=- 2 1 IN IP4 192.0.2.2", "s=Call", "c=IN IP4 192.0.2.2", "t=0 0",
-    "m=audio 40000 RTP/AVP 96 9 97 108 109", "b=RS:0", "b=RR:0",
+    "m=audio 40000 RTP/AVP 9 96 97 108 109", "b=RS:0", "b=RR:0",
     "a=rtpmap:96 L16/48000/1", "a=rtpmap:9 G722/8000/1", "a=rtpmap:97 L16/16000/1",
     "a=rtpmap:108 telephone-event/48000", "a=fmtp:108 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15",
     "a=rtpmap:109 telephone-event/16000", "a=fmtp:109 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15",
     "a=ptime:10", "a=maxptime:20", "a=sendrecv", ""))
 
-LINEAR_ANSWER = ANSWER.replace("RTP/AVP 96 9 97 108 109", "RTP/AVP 96 97 108 109").replace(
+LINEAR_ANSWER = ANSWER.replace("RTP/AVP 9 96 97 108 109", "RTP/AVP 96 97 108 109").replace(
     "a=rtpmap:9 G722/8000/1\r\n", "")
-POLICY = CodecPolicy.from_config({"audio_codecs": list(DEFAULT_AUDIO_CODECS)}, prefix="")
-PROFILE = SipAudioCapabilityProfile.from_plan(negotiator.sip_offer_plan(codec_policy=POLICY))
+POLICY = CodecPolicy()
+EVIDENCE = replace(PeerEvidence.from_options(sdp.options_capabilities(ANSWER)), complete=True)
+PROFILE = SipAudioCapabilityProfile.from_plan(negotiator.sip_offer_plan(EVIDENCE, codec_policy=POLICY))
 
 
 def applied(answer=ANSWER, *, policy=POLICY, compatibility=MediaCompatibility(), established=None,
@@ -82,9 +86,9 @@ async def answered_driver(answer, offer=OFFER):
 
 @pytest.mark.parametrize("answer,offer,payload,encoding,rate", [(ANSWER, OFFER, 9, "G722", 8000),
     (LINEAR_ANSWER, OFFER.replace("m=audio 40020", "m=audio 40018"), 96, "L16", 48000)], ids=["mixed", "linear"])
-async def test_receiver_first_answer_mapping_wins_while_saved_policy_orders_offer(answer, offer, payload, encoding, rate):
+async def test_receiver_first_answer_mapping_wins_with_automatic_selection(answer, offer, payload, encoding, rate):
     result = await answered_driver(answer, offer)
-    assert POLICY.audio_ordered and POLICY.audio_configured
+    assert POLICY.audio is None
     assert (result.send_format.payload_type, result.send_format.encoding,
         result.send_format.sample_rate, result.send_format.frame_ms, result.send_format.max_frame_ms) == (
             payload, encoding, rate, 10, 20)
@@ -94,7 +98,7 @@ async def test_receiver_first_answer_mapping_wins_while_saved_policy_orders_offe
 
 @pytest.mark.parametrize("enabled,encoding,rate", [(["G722"], "G722", 8000), (["L16"], "L16", 48000)])
 def test_answer_preference_keeps_configured_codec_allowlist_and_receiver_bound(enabled, encoding, rate):
-    selected = applied(policy=CodecPolicy.from_config({"audio_codecs": enabled}, prefix=""))
+    selected = applied(policy=CodecPolicy(audio=tuple(enabled)))
     assert isinstance(selected, negotiator.LegContract)
     assert (selected.send.encoding, selected.send.sample_rate, selected.send.frame_ms,
         selected.send.max_frame_ms) == (encoding, rate, 10, 20)
@@ -103,12 +107,11 @@ def test_answer_preference_keeps_configured_codec_allowlist_and_receiver_bound(e
 
 
 async def test_another_receiver_can_prefer_its_16000_mapping_without_forcing_both_directions():
-    answer = ANSWER.replace("RTP/AVP 96 9 97 108 109", "RTP/AVP 97 9 96 108 109")
+    answer = ANSWER.replace("RTP/AVP 9 96 97 108 109", "RTP/AVP 97 9 96 108 109")
     result = await answered_driver(answer)
-    # This fixture has a saved manual G722-before-L16 order. Reordering the
-    # answer cannot override it; automatic receiver preferences are separate.
+    # This receiver declares its preferred PCM geometry on the actual answer.
     assert (result.send_format.payload_type, result.send_format.encoding,
-        result.send_format.sample_rate, result.send_format.frame_ms) == (9, "G722", 8000, 10)
+        result.send_format.sample_rate, result.send_format.frame_ms) == (97, "L16", 16000, 10)
     assert any(fmt.sample_rate == 48000 and fmt.frame_ms == 20 for fmt in result.recv_formats)
 
 
@@ -126,9 +129,10 @@ def test_first_answer_mapping_must_fit_the_actual_transmit_envelope():
 
 
 def test_new_answer_preference_does_not_replace_an_established_mapping():
-    initial = applied(compatibility=MediaCompatibility(answer_order=AnswerOrder.LOCAL))
+    allowed = CodecPolicy(audio=("G722",))
+    initial = applied(policy=allowed, compatibility=MediaCompatibility(answer_order=AnswerOrder.LOCAL))
     assert isinstance(initial, negotiator.LegContract) and initial.send.encoding == "G722"
-    refreshed = applied(established=initial)
+    refreshed = applied(policy=allowed, established=initial)
     assert isinstance(refreshed, negotiator.LegContract)
     assert refreshed.send == initial.send and refreshed.receive == initial.receive
 
@@ -154,11 +158,12 @@ def test_incoming_receiver_preference_uses_the_same_original_media_offer():
 
 
 def test_explicit_local_order_and_established_incoming_mapping_remain_stable():
+    allowed = CodecPolicy(audio=("G722",))
     initial = negotiator.answer_offer(ANSWER, PROFILE.send_formats, PROFILE.recv_formats,
-        codec_policy=POLICY, capabilities=HA_AUDIO_CAPABILITIES,
+        codec_policy=allowed, capabilities=HA_AUDIO_CAPABILITIES,
         compatibility=MediaCompatibility(answer_order=AnswerOrder.LOCAL))
     assert isinstance(initial, negotiator.LegContract) and initial.send.encoding == "G722"
     refreshed = negotiator.answer_offer(ANSWER, PROFILE.send_formats, PROFILE.recv_formats,
-        codec_policy=POLICY, capabilities=HA_AUDIO_CAPABILITIES, established=initial)
+        codec_policy=allowed, capabilities=HA_AUDIO_CAPABILITIES, established=initial)
     assert isinstance(refreshed, negotiator.LegContract)
     assert refreshed.send == initial.send and refreshed.receive == initial.receive

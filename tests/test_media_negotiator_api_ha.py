@@ -45,8 +45,8 @@ def test_a_receive_only_leg_uses_its_receive_budget_not_its_transmit_budget():
     assert (projected.recv.sample_rate, projected.recv.channels) == (44100, 2)
 
 
-def test_explicit_codec_order_is_applied_before_quality_tie_breaks():
-    """Saved codec order filters choices; the default transmitter follows the peer."""
+def test_trunk_codec_filter_does_not_override_automatic_native_quality():
+    """A filter excludes encodings without assigning an order of preference."""
     offer = description("m=audio 5000 RTP/AVP 96 8\na=rtpmap:96 L16/48000/1\na=ptime:10")
     result = negotiator.answer_offer(offer, [PCM16_20], [PCM16_20],
         capabilities=HA_AUDIO_CAPABILITIES, codec_policy=CodecPolicy(audio=("PCMA", "L16")))

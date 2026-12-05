@@ -560,13 +560,6 @@
       "review": "explicit proposed owner; inspect boundary findings before moving",
       "target": "drivers/sip/call_transfer.py"
     },
-    "codec_policy_form.py": {
-      "component": "ha.configuration",
-      "layer": "ha",
-      "responsibility": "Native HA forms for the existing codec policy storage contract.",
-      "review": "explicit proposed owner; inspect boundary findings before moving",
-      "target": "ha/configuration/codec_policy_form.py"
-    },
     "codec_settings.py": {
       "component": "ha.configuration",
       "layer": "ha",

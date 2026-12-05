@@ -43,18 +43,15 @@ class LegPolicy:
     default_packet_ms: int = 20
     budget: int = 1200
     encodings: frozenset[str] | None = None
-    codec_order: tuple[str, ...] = ()
     # None is a dynamic backend; a tuple is an explicit fixed local capability.
     send_capabilities: tuple[AudioFormat, ...] | None = None
     receive_capabilities: tuple[AudioFormat, ...] | None = None
     capabilities: AudioCapabilities | None = HA_AUDIO_CAPABILITIES
-    codec_policy_explicit: bool = False
     compatibility: MediaCompatibility = MediaCompatibility()
     evidence: PeerEvidence | None = None
     send_preferred: tuple[AudioFormat, ...] = ()
     receive_preferred: tuple[AudioFormat, ...] = ()
     receive_preference_bytes: int = UDP_SAFE_PAYLOAD_BYTES
-    codec_order_explicit: bool = False
 
 
 PHONE_POLICY = LegPolicy(
@@ -177,9 +174,8 @@ def _receivable_as_offered(fmt: RtpPcmFormat, policy: LegPolicy) -> bool:
             and (policy.capabilities or HA_AUDIO_CAPABILITIES).supports_rtp(fmt, receive=True))
 
 
-def _codec_rank(policy: LegPolicy, fmt: RtpPcmFormat) -> int:
-    order = policy.codec_order or DEFAULT_AUDIO_CODECS
-    return order.index(fmt.encoding) if fmt.encoding in order else len(order)
+def _codec_rank(fmt: RtpPcmFormat) -> int:
+    return DEFAULT_AUDIO_CODECS.index(fmt.encoding) if fmt.encoding in DEFAULT_AUDIO_CODECS else len(DEFAULT_AUDIO_CODECS)
 
 
 def _native_formats(policy: LegPolicy, *, receive: bool) -> tuple[AudioFormat, ...]:
@@ -197,12 +193,10 @@ def _native_rank(policy: LegPolicy, fmt: RtpPcmFormat, *, receive: bool) -> int 
 
 
 def audio_preference_rank(policy: LegPolicy, fmt: RtpPcmFormat, *, receive: bool) -> tuple[int, int, int, int]:
-    """Rank a feasible mapping with manual policy before explicit native PCM."""
+    """Rank a feasible mapping by automatic quality and declared PCM geometry."""
     native = _native_rank(policy, fmt, receive=receive)
     geometry = _rank(policy.receive_rank if receive else policy.send_rank, fmt)
-    if policy.codec_order_explicit:
-        return 0, _codec_rank(policy, fmt), native if native is not None else 1000, geometry
-    return (0, 0, native, geometry) if native is not None else (1, _codec_rank(policy, fmt), 0, geometry)
+    return (0, 0, native, geometry) if native is not None else (1, _codec_rank(fmt), 0, geometry)
 
 
 def _common_selection(policy: LegPolicy, formats, established: LegContract | None) -> bool:
@@ -254,8 +248,8 @@ def receiver_preference_policy(policy: LegPolicy, formats) -> LegPolicy:
     existing = policy.compatibility.audio_preference
     if existing is not None and existing.source == "local_profile":
         return policy
-    # An explicit answer order declares the adapter priorities in both directions.
-    if policy.compatibility.answer_order is not AnswerOrder.COMMON:
+    # LOCAL explicitly declares the adapter priorities in both directions.
+    if policy.compatibility.answer_order is AnswerOrder.LOCAL:
         preference = DirectionalAudioPreference(
             send_formats=policy.send_preferred,
             receive_formats=policy.receive_preferred)
@@ -295,11 +289,9 @@ def receiver_preference_policy(policy: LegPolicy, formats) -> LegPolicy:
 
 
 def _prefer_peer_transmit(policy: LegPolicy, established: LegContract | None) -> bool:
-    """Use peer preference for a new transmitter, preserving explicit ordering."""
+    """Use the peer's declared preference for a new transmitter."""
     order = policy.compatibility.answer_order
-    return established is None and (order is AnswerOrder.PEER or (
-        order is AnswerOrder.PEER_IF_UNCONFIGURED
-        and not policy.codec_policy_explicit))
+    return established is None and order in {AnswerOrder.PEER, AnswerOrder.PEER_IF_UNCONFIGURED}
 
 
 def _same_payload(left: RtpPcmFormat, right: RtpPcmFormat) -> bool:
@@ -425,8 +417,7 @@ def answer_offer(
     candidates = peer_receives if needs_send else peer_sends
     common_selection = needs_send and needs_receive and _common_selection(policy, offered, established)
     if needs_send and _prefer_peer_transmit(policy, established):
-        send_candidates = (sorted(candidates, key=lambda fmt: _codec_rank(policy, fmt))
-                           if policy.codec_order_explicit else candidates)
+        send_candidates = candidates
         trace.append("P1 prefer the peer's first feasible offered mapping")
     else:
         send_candidates = sorted(candidates, key=lambda fmt: (
@@ -570,8 +561,7 @@ def apply_answer(local_offer_sdp, answer_sdp, policy: LegPolicy, *,
         send_candidates = sorted(answered, key=lambda fmt: (
             _preferred_receiver(fmt, policy, receive_preferred)[0], answered.index(fmt)))
     elif directional and _prefer_peer_transmit(policy, established):
-        send_candidates = (sorted(peer_receives, key=lambda fmt: _codec_rank(policy, fmt))
-                           if policy.codec_order_explicit else peer_receives)
+        send_candidates = peer_receives
         trace.append("P1 prefer the peer's first feasible answered mapping")
     elif directional:
         send_candidates = sorted(peer_receives, key=lambda fmt: (

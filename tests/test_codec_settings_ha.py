@@ -1,4 +1,4 @@
-"""Canonical codec settings reach existing SIP ingress and outbound owners."""
+"""Automatic phone negotiation remains separate from trunk codec allowlists."""
 
 import asyncio
 from types import SimpleNamespace
@@ -34,22 +34,22 @@ def configure(lab, account_audio=None):
     return entry
 
 
-@pytest.mark.parametrize("account_audio,expected", [(None, ("PCMU",)), (["PCMA"], ("PCMA",))])
-async def test_registered_ingress_inherits_global_and_account_codec_rows(lab, account_audio, expected):
+@pytest.mark.parametrize("account_audio", [None, ["PCMA"]])
+async def test_registered_ingress_ignores_retired_global_and_account_codec_rows(lab, account_audio):
     entry = configure(lab, account_audio)
     policy = SipIngressPolicy(lab.hass, {}, "127.0.0.1", None)
     initial = SimpleNamespace(received_via_trunk=False, identified_source_endpoint_id="codec",
                               authenticated_username="codec")
     selected = policy.codec_policy_for_invite(initial)
-    assert selected.audio == expected and selected.video == ()
-    assert selected.audio_ordered and selected.video_ordered
+    assert selected.audio is None and selected.video is None
+    assert not hasattr(selected, "audio_ordered") and not hasattr(selected, "video_ordered")
     assert entry.data["audio_codecs"][1]["enabled"] is False
 
 
 @pytest.mark.parametrize("account_audio,destination_audio,expected", [
-    (None, None, "PCMU"), (["PCMA"], None, "PCMA"), (["PCMA"], ["L16"], "L16"),
+    (None, None, "L16"), (["PCMA"], None, "L16"), (["PCMA"], ["L16"], "L16"),
 ])
-async def test_browser_outbound_sdp_uses_effective_account_codec_policy(
+async def test_browser_outbound_sdp_uses_contact_capabilities_despite_retired_preferences(
     lab, monkeypatch, hass_admin_user, account_audio, destination_audio, expected,
 ):
     from custom_components.voip_stack.ha.services import softphone_originate
@@ -118,22 +118,29 @@ async def test_browser_outbound_sdp_uses_effective_account_codec_policy(
     assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
-@pytest.mark.parametrize("audio,expected", [(None, ("PCMU",)), (["PCMA"], ("PCMA",))])
-async def test_trunk_policy_inherits_global_media_without_mutating_storage(lab, audio, expected):
-    from custom_components.voip_stack.ha.configuration.codec_settings import effective_codec_policy
+@pytest.mark.parametrize("audio", [None, ["PCMA"]])
+async def test_trunk_policy_keeps_only_its_own_allowlists_without_mutating_storage(lab, audio):
+    from copy import deepcopy
+    from custom_components.voip_stack.core.codec_policy import DEFAULT_AUDIO_CODECS
+    from custom_components.voip_stack.ha.configuration.codec_settings import trunk_codec_policy
     from custom_components.voip_stack.ha.configuration.config import normalized_trunk_config
 
     configure(lab)
-    raw = {} if audio is None else {"trunk_audio_codecs": audio}
+    raw = {"trunk_video_codecs": []}
+    if audio is not None:
+        raw["trunk_audio_codecs"] = audio
     line = normalized_trunk_config(raw)
+    before = deepcopy(line)
     lab.runtime.trunk_configs["line"] = line
-    selected = effective_codec_policy(lab.hass, trunk_id="line")
-    assert selected.audio == expected and selected.video == ()
-    assert selected.audio_ordered and selected.video_ordered
-    assert "trunk_video_codecs" not in line
+    selected = trunk_codec_policy(lab.hass, trunk_id="line")
+    assert selected.audio == (DEFAULT_AUDIO_CODECS if audio is None else ("PCMA",))
+    assert selected.video == ()
+    assert line == before
+    if audio is None:
+        assert "trunk_audio_codecs" not in line
 
 
-async def test_sip_target_leg_uses_destination_account_codec_policy(lab, monkeypatch):
+async def test_sip_target_leg_uses_contact_capabilities_instead_of_retired_account_preferences(lab, monkeypatch):
     from .test_automation_originate_ha import dial
 
     entry = configure(lab)
@@ -153,24 +160,20 @@ async def test_sip_target_leg_uses_destination_account_codec_policy(lab, monkeyp
     monkeypatch.setattr(peer, "answer", answer)
     context = Context()
     await dial(lab, context)
-    assert {item.encoding for item in sdp.offered_pcm_formats(peer.invites[-1].body)} == {"PCMA"}
+    assert {item.encoding for item in sdp.offered_pcm_formats(peer.invites[-1].body)} == {"L16"}
     await lab.hass.services.async_call("voip_stack", "hangup", {}, blocking=True, context=context)
     assert not lab.calls.sessions and not lab.runtime.rtp_port_pool.snapshot().used_ports
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-@pytest.mark.parametrize("registered_phones", [{"l16": ("transfer_b",)}], indirect=True)
+@pytest.mark.parametrize("registered_phones", [{"l16": ("transfer_b",),
+    "audio_codecs": {"transfer_b": "L16/16000/1"}}], indirect=True)
 async def test_registered_pcma_source_reaches_l16_destination_without_policy_intersection(trunks, registered_phones, tmp_path):
     import wave
     import numpy as np
     from .test_sip_phone_transfers_ha import assert_peer_audio_tones
 
     lab = trunks
-    entry = config_entry(lab.hass)
-    for identity, codec in (("transfer_a", "PCMA"), ("transfer_b", "L16")):
-        account = next(row for row in entry.subentries.values() if row.data.get("username") == identity)
-        lab.hass.config_entries.async_update_subentry(entry, account,
-            data={**account.data, "audio_codecs": [codec]})
     caller, target, _other = registered_phones
     try:
         await asyncio.to_thread(caller.dial, "transfer_b")

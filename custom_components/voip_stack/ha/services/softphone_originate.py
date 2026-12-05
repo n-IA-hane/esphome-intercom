@@ -260,7 +260,7 @@ async def _async_start_browser_route(call, resolved, *, endpoint_id, browser_end
         outbound_trunk_id=resolved.trunk_selection.identity)
     session.set_routing(
         origin=CallOrigin(
-            ingress="extension", origin="ha", codec_account_id=endpoint_id
+            ingress="extension", origin="ha"
         ),
         permissions=CallPermissions((endpoint_id, *resolved.policy_endpoint_ids)),
     )

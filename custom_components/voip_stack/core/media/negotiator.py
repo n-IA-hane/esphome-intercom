@@ -23,7 +23,7 @@ from ..sdp_audio_facts import (
     offered_dtmf_formats,
     answer_audio_projection,
 )
-from ..codec_policy import CodecPolicy, DEFAULT_AUDIO_CODECS, BASELINE_AUDIO_CODECS
+from ..codec_policy import AUDIO_CODECS, CodecPolicy, DEFAULT_AUDIO_CODECS, BASELINE_AUDIO_CODECS
 from ..audio_capabilities import AudioCapabilities
 from ..audio_format import AudioFormat
 from ..sdp_composer import SdpOfferDescription, serialize_offer
@@ -131,7 +131,7 @@ def policy_for_leg(
     send = tuple(send_formats)
     receive = tuple(receive_formats)
     enabled = codec_policy.audio if codec_policy is not None else None
-    allowed = DEFAULT_AUDIO_CODECS if enabled is None else enabled
+    allowed = AUDIO_CODECS if enabled is None else enabled
     widths = {
         PcmFormat.S16LE: 16,
         PcmFormat.S24LE: 24,
@@ -155,12 +155,6 @@ def policy_for_leg(
         if capabilities is not None
         else 1200,
         encodings=frozenset(allowed),
-        codec_order=(tuple(enabled)
-                     if enabled is not None and codec_policy.audio_ordered and codec_policy.audio_configured
-                     else DEFAULT_AUDIO_CODECS),
-        codec_policy_explicit=bool(codec_policy.audio_configured)
-        if codec_policy is not None
-        else False,
         send_capabilities=send if capabilities is None else None,
         receive_capabilities=receive if capabilities is None else None,
         capabilities=capabilities,
@@ -168,8 +162,6 @@ def policy_for_leg(
         evidence=evidence,
         send_preferred=send,
         receive_preferred=receive,
-        codec_order_explicit=bool(codec_policy is not None and codec_policy.audio_configured
-                                  and codec_policy.audio_ordered),
     )
 
 
@@ -353,7 +345,7 @@ def sip_offer_plan(
     match_received_codec=False,
     baseline: bool = False,
 ):
-    """Plan a SIP offer; an explicit fallback baseline never overrides manual policy."""
+    """Plan a SIP offer from peer evidence and unordered allowed-codec filters."""
     from ..audio_capabilities import HA_AUDIO_CAPABILITIES
     from ..audio_format import (
         HA_SIP_PCM_TX_FORMATS,
@@ -364,18 +356,20 @@ def sip_offer_plan(
     unknown_peer = evidence is None or not (
         evidence.sends or evidence.receives or evidence.complete
         or evidence.send_geometry_complete or evidence.receive_geometry_complete)
-    manual = codec_policy is not None and codec_policy.audio_configured
+    restricted = (codec_policy is not None and codec_policy.audio is not None
+                  and frozenset(codec_policy.audio) != frozenset(DEFAULT_AUDIO_CODECS))
     profile_codecs = tuple(dict.fromkeys(mapping[0] for mapping in compatibility.optional_mappings))
-    if profile_codecs and not manual and codec_policy is not None and codec_policy.audio is not None:
+    if unknown_peer and not restricted and (codec_policy is None or codec_policy.audio is None):
+        codec_policy = replace(codec_policy or CodecPolicy(), audio=DEFAULT_AUDIO_CODECS)
+    if profile_codecs and not restricted and codec_policy is not None and codec_policy.audio is not None:
         codec_policy = replace(codec_policy,
             audio=tuple(dict.fromkeys((*codec_policy.audio, *profile_codecs))))
-    if (not manual and (baseline or unknown_peer and compatibility.audio_preference is None
+    if (not restricted and (baseline or unknown_peer and compatibility.audio_preference is None
                         and not profile_codecs)):
         allowed = (codec_policy.audio if codec_policy is not None and codec_policy.audio is not None
                    else DEFAULT_AUDIO_CODECS)
         codec_policy = replace(codec_policy or CodecPolicy(),
-            audio=tuple(codec for codec in (*BASELINE_AUDIO_CODECS, *profile_codecs) if codec in allowed),
-            audio_ordered=True, audio_configured=False)
+            audio=tuple(codec for codec in (*BASELINE_AUDIO_CODECS, *profile_codecs) if codec in allowed))
         if baseline:
             evidence = None
     send = HA_TRUNK_AUDIO_FORMATS if symmetric_preferences else HA_SIP_PCM_TX_FORMATS

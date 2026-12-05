@@ -15,8 +15,6 @@
           "experimental_sip_video": "SIP-Video für das Home Assistant-Softphone aktivieren",
           "sip_registrar_enabled": "Lokale SIP-Konten aktivieren",
           "trunk_enabled": "Optionalen SIP-Trunk aktivieren",
-          "audio_codecs": "Audio codec preference",
-          "video_codecs": "Video codec preference",
           "default_ringing_timeout": "Standard-Klingeldauer",
           "max_dialog_subscription_expires": "Maximale BLF-Abonnementdauer"
         },
@@ -30,8 +28,6 @@
           "media_capture": "Zeichnet ausdrücklich private Anrufmedien auf: bis zu 15 Sekunden je HA-Softphone-Richtung und 8 Sekunden je Relay-Abschnitt, gespeichert als WAV/JSON in Medien > Lokale Medien > voip_stack > debug (oder im ersten konfigurierten Medienverzeichnis; Modus 0700) und begrenzt auf 24 Dateien / 64 MiB. Nur für Diagnoseaufzeichnungen aktivieren.",
           "experimental_sip_video": "Erlaubt optionales Video für kompatible Geräte und Verbindungen. H.264, VP8 und JPEG im Browser erfordern einen sicheren Kontext und einen kompatiblen Browser. Bei ESP hängt die Unterstützung vom konfigurierten Gerät und Codec-Profil ab: unterstützte S3-Profile mit Display empfangen JPEG; P4-Profile können JPEG oder H.264 verwenden. Reine Audio- und Kameraprofile behalten ihre jeweiligen Grenzen.",
           "sip_registrar_enabled": "Akzeptiert REGISTER von lokalen SIP-Endpunkten wie VoIP-Telefonen, Zoiper, Linphone oder baresip über Konten, die von VoIP Stack verwaltet werden.",
-          "audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-          "video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
           "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
           "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts."
@@ -125,8 +121,8 @@
           "trunk_inbound_default_target": "Eingehendes Ziel",
           "automation_routing_enabled": "Automatisierungen die Auswahl des eingehenden Ziels erlauben",
           "trunk_allowed_ips": "Erlaubte eingehende IP-Adressen",
-          "trunk_audio_codecs": "Audio codec preference",
-          "trunk_video_codecs": "Video codec preference",
+          "trunk_audio_codecs": "Erlaubte Audiocodecs",
+          "trunk_video_codecs": "Erlaubte Videocodecs",
           "trunk_outbound_media_address": "IPv4-Medienadresse für ausgehende Anrufe",
           "trunk_media_nat": "Media NAT traversal",
           "trunk_did_source": "Called number source",
@@ -134,8 +130,6 @@
           "trunk_did_fixed": "Fixed called number",
           "trunk_did_fallbacks": "Alternative sources in priority order",
           "trunk_did_prefix_rules": "Ordered prefix replacements",
-          "trunk_audio_codecs_inherit": "Use integration audio codecs",
-          "trunk_video_codecs_inherit": "Use integration video codecs",
           "trunk_caller_id_policy": "Ausgehende Anruferidentität",
           "trunk_caller_id": "Anrufernummer des Trunks",
           "trunk_caller_name": "Anrufername des Trunks",
@@ -152,12 +146,10 @@
           "trunk_register_expires": "REGISTER-Ablauf in Sekunden.",
           "trunk_outbound_proxy": "Optionaler Proxy-Host oder sip:host:port, der als nächster Signalisierungs-Hop verwendet wird.",
           "trunk_allowed_ips": "Jede erlaubte Quell-IP oder jedes CIDR-Netz einzeln eingeben. Diese können vom ausgehenden Server abweichen. Ohne Registrierung erforderlich.",
-          "trunk_audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-          "trunk_video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
+          "trunk_audio_codecs": "Nur ausgewählte Audiocodecs dürfen für diesen Trunk ausgehandelt werden. Die Auswahlreihenfolge ist keine Präferenz: VoIP Stack wählt das beste gemeinsame Format anhand der gemeldeten Fähigkeiten. Mindestens einen Audiocodec auswählen.",
+          "trunk_video_codecs": "Nur ausgewählte Videocodecs dürfen für diesen Trunk ausgehandelt werden. Eine leere Liste deaktiviert Video auf dieser Leitung. Kompatible Endpunkte und eine aktivierte Videoverbindung sind weiterhin erforderlich.",
           "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
           "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-          "trunk_audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-          "trunk_video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
           "trunk_caller_id_policy": "Die Trunk-Identität ersetzt den Anrufer. Die Anruferidentität verwendet die öffentliche Kontonummer, falls konfiguriert. Der Kontobenutzername dient internen Verbindungen zwischen Telefonanlagen. Digest-Zugangsdaten und Contact bleiben getrennt. Weitergeleitete Trunk-Anrufe behalten in den beiden Anrufermodi ihren ursprünglichen From.",
           "trunk_caller_id": "Allgemeine Nummer nur für die Trunk-Identität. Leer verwendet den Trunk-Benutzernamen. Authentifizierung und Zielnummer bleiben unverändert.",
           "trunk_caller_name": "Allgemeiner Anzeigename für die Trunk-Identität. Leer verwendet deren Anrufernummer.",
@@ -365,27 +357,19 @@
           "physical_bindings": "Zugeordnete physische Telefone",
           "auto_answer": "Automatische Rufannahme im Browser",
           "send_video": "Video aus dem Browser senden",
-          "audio_codecs": "Audio codec preference",
-          "audio_codecs_inherit": "Use integration audio codecs",
-          "video_codecs": "Video codec preference",
-          "video_codecs_inherit": "Use integration video codecs",
           "queues": "Warteschlangen",
-          "forward_action": "Always route calls",
-          "forward_to": "Always destination",
-          "busy_action": "When busy",
-          "busy_to": "Busy destination",
-          "unavailable_action": "When unavailable",
-          "unavailable_to": "Unavailable destination",
           "ringing_timeout": "No-answer ringing limit",
-          "no_answer_action": "When unanswered",
-          "no_answer_to": "No-answer destination",
-          "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen"
+          "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen",
+          "forward_route": "Immer",
+          "busy_route": "Wenn besetzt",
+          "unavailable_route": "Wenn nicht verfügbar",
+          "no_answer_route": "Wenn niemand antwortet"
         },
         "data_description": {
           "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
           "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
           "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-          "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout."
+          "no_answer_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter."
         }
       },
       "esphome_enrollment": {
@@ -460,7 +444,6 @@
       "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
       "phone_provisioning_url_unavailable": "Es ist keine automatische URL für die Telefonkonfiguration verfügbar. Konfiguriere eine HTTPS-URL für Home Assistant, gib eine vom Telefon erreichbare HTTPS-URL ein oder erlaube HTTP ausdrücklich im lokalen Netzwerk.",
       "phone_provisioning_disabled": "Die Provisionierung ist ausgeschaltet. Aktiviere sie unter VoIP Stack > Neu konfigurieren > Telefonerkennung und Provisionierung und kehre hierher zurück.",
-      "codecs_invalid": "Select supported codecs once each and keep at least one enabled audio codec.",
       "managed_esphome_missing": "Select a connected ESPHome phone whose managed SIP account was removed.",
       "phone_policy_invalid": "Choose a ringing time from 0 to 3600 seconds. Zero means unlimited.",
       "subscription_expiry_invalid": "Choose a whole number from 60 to 3600 seconds for the BLF lease.",
@@ -519,76 +502,58 @@
             "physical_bindings": "Zugeordnete physische Telefone",
             "auto_answer": "Automatische Rufannahme im Browser",
             "send_video": "Video aus dem Browser senden",
-            "audio_codecs": "Audio codec preference",
-            "audio_codecs_inherit": "Use integration audio codecs",
-            "video_codecs": "Video codec preference",
-            "video_codecs_inherit": "Use integration video codecs",
             "queues": "Warteschlangen",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
             "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen",
             "outbound_caller_id": "Öffentliche ausgehende Anrufernummer",
-            "outbound_caller_name": "Ausgehender Anrufername"
+            "outbound_caller_name": "Ausgehender Anrufername",
+            "forward_route": "Immer",
+            "busy_route": "Wenn besetzt",
+            "unavailable_route": "Wenn nicht verfügbar",
+            "no_answer_route": "Wenn niemand antwortet"
           },
           "data_description": {
             "voicemail_enabled": "Beim Deaktivieren werden Nachrichten, Dateien, PIN und Mailbox-Einstellungen dauerhaft gelöscht. Erneutes Aktivieren erstellt eine leere Mailbox.",
             "auto_answer": "Nimmt eingehende Anrufe automatisch an, wenn ein verbundener Browser die Mikrofonberechtigung besitzt.",
             "send_video": "Angeschlossene Browserkamera standardmäßig senden, wenn Video ausgehandelt und die Berechtigung verfügbar ist.",
-            "audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-            "audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-            "video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
-            "video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
             "ring_group": "Vorhandene Rufgruppen auswählen oder Namen eingeben. Die Gruppenverwaltung verwaltet die gespeicherten Mitglieder und deren Reihenfolge.",
             "queues": "Vorhandene Warteschlangen auswählen oder Namen eingeben. Die Warteschlangenverwaltung verwaltet den Status und die Reihenfolge ihrer Mitglieder.",
             "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "forward_to": "Choose a directory destination or enter a username, number or SIP address.",
-            "busy_to": "Used by the selected busy action.",
-            "unavailable_to": "Used by the selected unavailable action.",
-            "no_answer_to": "Forwarding uses a directory destination or manual address. Voicemail requires an enabled mailbox account.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout.",
             "outbound_caller_id": "Optionale öffentliche Durchwahl für Trunks mit Anruferidentität. Kontobenutzername und gespeicherte Geräte- und Entitäts-IDs bleiben unverändert. Trunks mit Kontobenutzernamen ignorieren diese Nummer.",
-            "outbound_caller_name": "Optionaler Name für Trunks mit Anruferidentität. Leer behält den Anrufernamen des Kontos."
+            "outbound_caller_name": "Optionaler Name für Trunks mit Anruferidentität. Leer behält den Anrufernamen des Kontos.",
+            "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
+            "busy_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
+            "unavailable_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
+            "no_answer_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter."
           }
         },
         "reconfigure": {
           "title": "Telefon neu konfigurieren",
           "data": {
             "queues": "Warteschlangen",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
             "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen",
             "outbound_caller_id": "Öffentliche ausgehende Anrufernummer",
-            "outbound_caller_name": "Ausgehender Anrufername"
+            "outbound_caller_name": "Ausgehender Anrufername",
+            "forward_route": "Immer",
+            "busy_route": "Wenn besetzt",
+            "unavailable_route": "Wenn nicht verfügbar",
+            "no_answer_route": "Wenn niemand antwortet"
           },
           "data_description": {
             "ring_group": "Vorhandene Rufgruppen auswählen oder Namen eingeben. Die Gruppenverwaltung verwaltet die gespeicherten Mitglieder und deren Reihenfolge.",
             "queues": "Vorhandene Warteschlangen auswählen oder Namen eingeben. Die Warteschlangenverwaltung verwaltet den Status und die Reihenfolge ihrer Mitglieder.",
             "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "forward_to": "Choose a directory destination or enter a username, number or SIP address.",
-            "busy_to": "Used by the selected busy action.",
-            "unavailable_to": "Used by the selected unavailable action.",
-            "no_answer_to": "Forwarding uses a directory destination or manual address. Voicemail requires an enabled mailbox account.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout.",
             "outbound_caller_id": "Optionale öffentliche Durchwahl für Trunks mit Anruferidentität. Kontobenutzername und gespeicherte Geräte- und Entitäts-IDs bleiben unverändert. Trunks mit Kontobenutzernamen ignorieren diese Nummer.",
-            "outbound_caller_name": "Optionaler Name für Trunks mit Anruferidentität. Leer behält den Anrufernamen des Kontos."
+            "outbound_caller_name": "Optionaler Name für Trunks mit Anruferidentität. Leer behält den Anrufernamen des Kontos.",
+            "forward_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
+            "busy_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
+            "unavailable_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter.",
+            "no_answer_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter."
           }
         }
       },
@@ -603,7 +568,6 @@
         "phone_line_occupied": "Diese physische Leitung ist bereits einem anderen Konto zugeordnet.",
         "phone_line_has_keys": "Tasten dieser Leitung vor dem Entfernen der Zuordnung neu zuweisen oder entfernen.",
         "invalid_phone_configuration": "Check the phone configuration and selected references.",
-        "codecs_invalid": "Select supported codecs once each and keep at least one enabled audio codec.",
         "phone_groups_invalid": "Gültige Gruppennamen innerhalb der zulässigen Länge eingeben.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
@@ -697,8 +661,8 @@
             "trunk_inbound_default_target": "Eingehendes Ziel",
             "automation_routing_enabled": "Automatisierungen die Auswahl des eingehenden Ziels erlauben",
             "trunk_allowed_ips": "Erlaubte eingehende IP-Adressen",
-            "trunk_audio_codecs": "Audio codec preference",
-            "trunk_video_codecs": "Video codec preference",
+            "trunk_audio_codecs": "Erlaubte Audiocodecs",
+            "trunk_video_codecs": "Erlaubte Videocodecs",
             "trunk_outbound_media_address": "IPv4-Medienadresse für ausgehende Anrufe",
             "trunk_media_nat": "Media NAT traversal",
             "trunk_did_source": "Called number source",
@@ -706,8 +670,6 @@
             "trunk_did_fixed": "Fixed called number",
             "trunk_did_fallbacks": "Alternative sources in priority order",
             "trunk_did_prefix_rules": "Ordered prefix replacements",
-            "trunk_audio_codecs_inherit": "Use integration audio codecs",
-            "trunk_video_codecs_inherit": "Use integration video codecs",
             "trunk_caller_id_policy": "Ausgehende Anruferidentität",
             "trunk_caller_id": "Anrufernummer des Trunks",
             "trunk_caller_name": "Anrufername des Trunks",
@@ -724,12 +686,10 @@
             "trunk_register_expires": "REGISTER-Ablauf in Sekunden.",
             "trunk_outbound_proxy": "Optionaler Proxy-Host oder sip:host:port, der als nächster Signalisierungs-Hop verwendet wird.",
             "trunk_allowed_ips": "Jede erlaubte Quell-IP oder jedes CIDR-Netz einzeln eingeben. Diese können vom ausgehenden Server abweichen. Ohne Registrierung erforderlich.",
-            "trunk_audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-            "trunk_video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
+            "trunk_audio_codecs": "Nur ausgewählte Audiocodecs dürfen für diesen Trunk ausgehandelt werden. Die Auswahlreihenfolge ist keine Präferenz: VoIP Stack wählt das beste gemeinsame Format anhand der gemeldeten Fähigkeiten. Mindestens einen Audiocodec auswählen.",
+            "trunk_video_codecs": "Nur ausgewählte Videocodecs dürfen für diesen Trunk ausgehandelt werden. Eine leere Liste deaktiviert Video auf dieser Leitung. Kompatible Endpunkte und eine aktivierte Videoverbindung sind weiterhin erforderlich.",
             "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
             "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-            "trunk_audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-            "trunk_video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
             "trunk_caller_id_policy": "Die Trunk-Identität ersetzt den Anrufer. Die Anruferidentität verwendet die öffentliche Kontonummer, falls konfiguriert. Der Kontobenutzername dient internen Verbindungen zwischen Telefonanlagen. Digest-Zugangsdaten und Contact bleiben getrennt. Weitergeleitete Trunk-Anrufe behalten in den beiden Anrufermodi ihren ursprünglichen From.",
             "trunk_caller_id": "Allgemeine Nummer nur für die Trunk-Identität. Leer verwendet den Trunk-Benutzernamen. Authentifizierung und Zielnummer bleiben unverändert.",
             "trunk_caller_name": "Allgemeiner Anzeigename für die Trunk-Identität. Leer verwendet deren Anrufernummer.",
@@ -983,27 +943,19 @@
             "physical_bindings": "Zugeordnete physische Telefone",
             "auto_answer": "Automatische Rufannahme im Browser",
             "send_video": "Video aus dem Browser senden",
-            "audio_codecs": "Audio codec preference",
-            "audio_codecs_inherit": "Use integration audio codecs",
-            "video_codecs": "Video codec preference",
-            "video_codecs_inherit": "Use integration video codecs",
             "queues": "Warteschlangen",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
-            "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen"
+            "inherit_ringing_timeout": "Klingeldauer der Telefonanlage übernehmen",
+            "forward_route": "Immer",
+            "busy_route": "Wenn besetzt",
+            "unavailable_route": "Wenn nicht verfügbar",
+            "no_answer_route": "Wenn niemand antwortet"
           },
           "data_description": {
             "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout."
+            "no_answer_route": "Keine Regel, Anrufbeantworter, Anruf beenden oder ein Telefonbuchziel wählen oder eine Nummer beziehungsweise SIP-Adresse eingeben. Ein ausgewähltes Ziel leitet den Anruf weiter."
           }
         },
         "reconfigure": {
@@ -1243,12 +1195,6 @@
         "binding": "Physical phone and line"
       }
     },
-    "codec_order": {
-      "fields": {
-        "codec": "Codec",
-        "enabled": "Enabled"
-      }
-    },
     "group_members": {
       "fields": {
         "device": {
@@ -1273,14 +1219,6 @@
         "pattern": "Regular expression"
       }
     },
-    "phone_forward_action": {
-      "options": {
-        "none": "No rule",
-        "forward": "Forward",
-        "voicemail": "Voicemail",
-        "hangup": "End call"
-      }
-    },
     "trunk_caller_id_policy": {
       "options": {
         "trunk": "Trunk-Identität (Anrufer ersetzen)",
@@ -1299,6 +1237,14 @@
         "ring": "Rufgruppe",
         "queue": "Warteschlange",
         "paging": "Durchsagegruppe"
+      }
+    },
+    "phone_route": {
+      "options": {
+        "none": "Keine Regel",
+        "voicemail": "Anrufbeantworter",
+        "hangup": "Anruf beenden",
+        "mailbox_for": "Anrufbeantworter von {name}"
       }
     }
   },

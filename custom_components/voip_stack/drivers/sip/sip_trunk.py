@@ -25,6 +25,7 @@ from .sip_registration_policy import TRUNK_OPTIONS_FIELD
 from .sip_capture import send_sip_datagram
 
 from ...core import sip
+from ...core.codec_policy import DEFAULT_AUDIO_CODECS
 from ...core.sip_transport import bind_flow_usage, default_tls_context
 from ...core.sip_auth import DigestChallengeTracker, build_digest_authorization
 from ...core.sip_resolution import SipServerResolver, SipServerTarget
@@ -98,13 +99,10 @@ class SipTrunkConfig:
     allowed_ips: tuple[str, ...] = ()
     inbound_account: str = ""
     registration_id: int = 1
-    audio_codecs: tuple[str, ...] | None = None
+    audio_codecs: tuple[str, ...] | None = DEFAULT_AUDIO_CODECS
     video_codecs: tuple[str, ...] | None = None
     outbound_media_address: str = ""
     media_nat_mode: str = ""
-    audio_ordered: bool = True
-    video_ordered: bool = True
-    audio_configured: bool | None = None
     allow_large_invite_tcp: bool = False
     path_mtu: int = 0
 
@@ -113,8 +111,6 @@ class SipTrunkConfig:
 
         TRUNK_OPTIONS_FIELD.validate(self.options_interval)
         InviteSizePolicy(allow_large_tcp=self.allow_large_invite_tcp, path_mtu=self.path_mtu)
-        if self.audio_configured is None:
-            object.__setattr__(self, "audio_configured", self.audio_codecs is not None)
 
 
 @dataclass(slots=True)
@@ -935,8 +931,7 @@ class SipTrunkClient:
             on_invite=manager.on_invite,
             invite_identity_resolver=getattr(manager, "invite_identity_resolver", None),
             invite_authorizer=getattr(manager, "invite_authorizer", None),
-            codec_policy_resolver=lambda _initial: CodecPolicy(self.config.audio_codecs, self.config.video_codecs,
-                self.config.audio_ordered, self.config.video_ordered, self.config.audio_configured),
+            codec_policy_resolver=lambda _initial: CodecPolicy(self.config.audio_codecs, self.config.video_codecs),
             on_offerless_invite=getattr(manager, "on_offerless_invite", None),
             on_terminated=manager.on_terminated,
             on_register=getattr(manager, "on_register", None),

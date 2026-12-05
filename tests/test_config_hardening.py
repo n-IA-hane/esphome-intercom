@@ -114,20 +114,7 @@ def test_registered_service_ui_text_has_native_translations(path: Path) -> None:
 def _load_disabled_trunk_data():
     """Load the pure config helper without importing Home Assistant."""
 
-    import sys
-    from types import ModuleType
-    from unittest.mock import patch
-
     from .voip_phase1_support import PKG_NAME, _load_intercom_module
-
-    # Import the complete production normalizer. Its UI selector imports are
-    # irrelevant to this pure configuration witness and are never exercised.
-    flow = ModuleType("homeassistant.data_entry_flow")
-    flow.Optional = vol.Optional
-    selectors = ModuleType("homeassistant.helpers.selector")
-    selectors.BooleanSelector = selectors.ObjectSelector = selectors.SelectSelector = object
-    with patch.dict(sys.modules, {flow.__name__: flow, selectors.__name__: selectors}):
-        normalize_codec_form = _load_intercom_module("ha.configuration.codec_policy_form").normalize_codec_form
 
     config_tree = ast.parse(TRUNK_FORM.read_text())
     helper = next(
@@ -138,10 +125,12 @@ def _load_disabled_trunk_data():
     const_namespace = vars(_load_intercom_module("ha.configuration.const"))
     namespace = {
         "__name__": f"{PKG_NAME}.config_flow",
-        "__package__": PKG_NAME,
+        "__package__": f"{PKG_NAME}.ha.configuration",
         "Mapping": dict,
         "Any": object,
-        "normalize_codec_form": normalize_codec_form,
+        "CodecPolicy": _load_intercom_module("core.codec_policy").CodecPolicy,
+        "DEFAULT_AUDIO_CODECS": _load_intercom_module("core.codec_policy").DEFAULT_AUDIO_CODECS,
+        "VIDEO_CODECS": _load_intercom_module("core.codec_policy").VIDEO_CODECS,
         "normalized_invite_size_config": _load_intercom_module("core.sip_invite_size").normalized_invite_size_config,
         **const_namespace,
     }

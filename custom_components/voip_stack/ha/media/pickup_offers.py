@@ -60,7 +60,6 @@ async def prepare_sip_pickup_offer(
         invite=owner.invite,
         source_capabilities=owner.source_capabilities,
         source_call_id=session.call_id,
-        origin=session.routing_origin,
         endpoint_id_override=endpoint.endpoint_id,
     )
     if attempt is None:

@@ -192,7 +192,7 @@ class SipPhoneCallback:
         )
         try:
             session.set_routing(
-                origin=CallOrigin(ingress="extension", origin="ha", codec_account_id=endpoint.endpoint_id),
+                origin=CallOrigin(ingress="extension", origin="ha"),
                 permissions=CallPermissions((endpoint.endpoint_id,)),
             )
             bind_service_call_controller(registry, session.call_id, call, endpoint_id=phone.endpoint_id)

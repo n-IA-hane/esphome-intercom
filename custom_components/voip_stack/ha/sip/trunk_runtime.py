@@ -76,7 +76,6 @@ async def async_reconcile_trunks(hass: HomeAssistant, entry) -> None:
     """Adopt validated replacements without reloading other phones or trunks."""
     from ..configuration.config import async_advertise_host
     from ..configuration.trunk_config import entry_trunk_configs, entry_default_trunk, sync_trunk_devices, clear_removed_trunk_default
-    from ...core.codec_policy import CodecPolicy
 
     runtime = runtime_data(hass)
     if runtime is None or runtime.sip is None:
@@ -88,11 +87,10 @@ async def async_reconcile_trunks(hass: HomeAssistant, entry) -> None:
         from ..diagnostics.configuration_issues import async_sync_trunk_default_issue
         async_sync_trunk_default_issue(hass, configs, default)
         sync_trunk_devices(hass, entry)
-        parent = CodecPolicy.from_config(entry.data, prefix="")
         current_clients = sip_trunks(hass)
         if configs == runtime.trunk_configs and default == runtime.default_trunk_id and all(
             not trunk_enabled(cfg) or ((client := current_clients.get(identity)) is not None
-                                      and client.config == trunk_client_config(cfg, parent=parent))
+                                      and client.config == trunk_client_config(cfg))
             for identity, cfg in configs.items()
         ):
             return
@@ -104,11 +102,11 @@ async def async_reconcile_trunks(hass: HomeAssistant, entry) -> None:
         try:
             for identity, cfg in configs.items():
                 old = clients.pop(identity, None)
-                if old is not None and trunk_enabled(cfg) and old.config == trunk_client_config(cfg, parent=parent):
+                if old is not None and trunk_enabled(cfg) and old.config == trunk_client_config(cfg):
                     continue
                 pending_name = f"pending_trunk:{identity}"
                 candidate = runtime.services.get(pending_name)
-                if candidate is not None and (not trunk_enabled(cfg) or candidate.config != trunk_client_config(cfg, parent=parent)):
+                if candidate is not None and (not trunk_enabled(cfg) or candidate.config != trunk_client_config(cfg)):
                     await candidate.stop()
                     runtime.services.release(pending_name, candidate)
                     candidate = None

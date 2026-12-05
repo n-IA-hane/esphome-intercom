@@ -1,4 +1,4 @@
-"""Manual audio policy failures use the public call and forward boundaries."""
+"""Unsupported trunk filters use the public call and forward failure boundaries."""
 
 import asyncio
 import socket
@@ -20,7 +20,65 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
-async def test_public_forward_rejects_nonproducible_manual_policy_and_reuses_call(trunks, monkeypatch, hass_admin_user):
+@pytest.mark.parametrize("origin", ["automation", "browser"])
+async def test_public_call_rejects_nonproducible_trunk_filter_and_releases_resources(
+    trunks, monkeypatch, hass_admin_user, origin,
+):
+    from homeassistant.core import Context, callback
+    from custom_components.voip_stack.ha.configuration.const import CALL_EVENT
+
+    runtime = trunks
+    home = sip_trunk(runtime.hass, "home")
+    available = offers.codec_available
+    monkeypatch.setattr(offers, "codec_available", lambda name, *, receive=False:
+        False if name == "L24" and not receive else available(name, receive=receive))
+    runtime.runtime.trunk_configs["home"].update(trunk_audio_codecs=["L24"])
+    home.config = trunk_client_config(runtime.runtime.trunk_configs["home"])
+    data = {"destination": "External", "trunk_id": "home"}
+    if origin == "browser":
+        source = PhoneEndpoint("filter-browser", "Filter browser", EndpointKind.BROWSER,
+            username="filter-browser", device_id="filter-browser-device", availability="available")
+        runtime.runtime.endpoints.register(source)
+        context = await register_documents(runtime, (source,), hass_admin_user, ("filter-document",))
+        data.update(device_id=source.device_id, media_client_id="filter-document")
+    else:
+        context = Context()
+        data["source_automation"] = "Wakeup-Caller"
+    events = []
+
+    @callback
+    def observe(event):
+        events.append(dict(event.data))
+
+    unsubscribe = runtime.hass.bus.async_listen(CALL_EVENT, observe)
+    try:
+        if origin == "automation":
+            with pytest.raises(ServiceValidationError):
+                await runtime.hass.services.async_call("voip_stack", "call", data,
+                    blocking=True, return_response=True, context=context)
+        else:
+            try:
+                response = await runtime.hass.services.async_call("voip_stack", "call", data,
+                    blocking=True, return_response=True, context=context)
+            except ServiceValidationError:
+                pass
+            else:
+                # Browser Call acknowledges admission. Its later preparation
+                # failure must publish the same typed terminal cause.
+                call_id = response["call"]["call_id"]
+                async with asyncio.timeout(3):
+                    while not any(row.get("call_id") == call_id
+                                  and row.get("terminal_reason") == "media_incompatible" for row in events):
+                        await asyncio.sleep(0)
+    finally:
+        unsubscribe()
+    assert not runtime.phones[0].invites
+    assert not home._outbound_dialogs
+    assert_call_resources_released(runtime)
+
+
+@pytest.mark.parametrize("trunks", [True], indirect=True)
+async def test_public_forward_rejects_nonproducible_trunk_filter_and_reuses_call(trunks, monkeypatch, hass_admin_user):
     runtime = trunks
     source = PhoneEndpoint("manual-codec-browser", "Manual codec browser", EndpointKind.BROWSER,
         username="manual-codec-browser", device_id="manual-codec-browser-device", availability="available")

@@ -453,22 +453,19 @@ async def test_native_flow_live_listener_adopts_new_trunk_and_creates_sensor(has
     assert not peer.contacts
 
 
-async def test_global_codec_change_reconciles_inherited_clients(hass, catalog):
+async def test_retired_global_codec_fields_do_not_replace_trunk_clients(hass, catalog):
     from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
 
     assert await async_start_sip_trunk(hass, local_ip="127.0.0.1")
     previous = sip_trunks(hass)
     try:
-        assert all(not client.config.audio_ordered for client in previous.values())
         hass.config_entries.async_update_entry(catalog, data={**catalog.data,
             "audio_codecs": [{"codec": "PCMU", "enabled": True}, {"codec": "PCMA", "enabled": False}],
             "video_codecs": []})
         await async_reconcile_trunks(hass, catalog)
         current = sip_trunks(hass)
         assert current.keys() == previous.keys()
-        assert all(client.config.audio_codecs == ("PCMU",) and client.config.video_codecs == ()
-                   and client.config.audio_ordered and client.config.video_ordered for client in current.values())
-        assert all(not client.ready for client in previous.values())
+        assert all(current[key] is previous[key] and current[key].ready for key in current)
         assert all("trunk_audio_codecs" not in item.data for item in catalog.subentries.values())
     finally:
         await async_stop_sip_trunk(hass)
@@ -497,7 +494,6 @@ async def test_sensor_exists_while_saved_trunk_waits_for_runtime_adoption(hass, 
 @pytest.mark.parametrize('remaining', [0, 1, 2])
 async def test_removing_default_clears_saved_and_runtime_selection_without_failover(hass,catalog,monkeypatch,remaining):
     from custom_components.voip_stack.ha.sip.trunk_runtime import async_reconcile_trunks
-    from custom_components.voip_stack.ha.directory import peer_snapshot
     monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host",AsyncMock(return_value='127.0.0.1'))
     records=list(catalog.subentries.values())
     if remaining==0:
@@ -518,7 +514,6 @@ async def test_removing_default_clears_saved_and_runtime_selection_without_failo
 
 async def test_native_subentry_delete_notifies_runtime_and_repairs_selection(hass,catalog,monkeypatch):
     from custom_components.voip_stack.ha.composition.config_entry_runtime import async_config_entry_updated
-    from custom_components.voip_stack.ha.directory import peer_snapshot
     from custom_components.voip_stack.ha.composition import mailbox as mailbox_observers
     from homeassistant.helpers import issue_registry as ir
     monkeypatch.setattr("custom_components.voip_stack.ha.configuration.config.async_advertise_host",AsyncMock(return_value='127.0.0.1'))
@@ -607,7 +602,6 @@ async def test_native_first_trunk_offers_default_choice_and_persists_it(
 
 @pytest.mark.parametrize("edited,sole", [("home", True), ("home", False), ("work", False)])
 async def test_native_trunk_uncheck_clears_only_its_own_default(hass, catalog, monkeypatch, edited, sole):
-    from custom_components.voip_stack.ha.directory import peer_snapshot
     from custom_components.voip_stack.ha.configuration import trunk_flow
 
     if sole:
@@ -665,7 +659,7 @@ async def test_trunk_flow_persists_codec_choices_and_preserves_them_when_disable
     assert result['type']=='create_entry'
     identity=result['data']['trunk_id']
     try:
-        assert result['data']['trunk_audio_codecs']==[{'codec':'PCMU','enabled':True}]
+        assert result['data']['trunk_audio_codecs']==['PCMU']
         assert result['data']['trunk_video_codecs']==[]
         await hass.async_block_till_done()
         assert sip_trunk(hass,identity).config.audio_codecs==('PCMU',)
@@ -677,7 +671,7 @@ async def test_trunk_flow_persists_codec_choices_and_preserves_them_when_disable
             'name':'Limited codecs','trunk_enabled':False,'trunk_register':True,'make_default':False})
         assert result['type']=='abort'
         await hass.async_block_till_done()
-        assert catalog.subentries[record.subentry_id].data['trunk_audio_codecs']==[{'codec':'PCMU','enabled':True}]
+        assert catalog.subentries[record.subentry_id].data['trunk_audio_codecs']==['PCMU']
         assert catalog.subentries[record.subentry_id].data['trunk_video_codecs']==[]
         assert catalog.subentries[record.subentry_id].data['trunk_outbound_media_address']=='198.51.100.22'
     finally:

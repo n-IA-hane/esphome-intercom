@@ -8,7 +8,6 @@ from homeassistant.core import HomeAssistant
 from .const import CONF_INITIAL_PHONE_CREATED, CONF_AUTOMATION_ROUTING_ENABLED, CONF_TRUNK_DTMF_ENABLED, CONF_TRUNK_DTMF_TIMEOUT_MS, CONF_TRUNK_INBOUND_MODE, DOMAIN, TRUNK_INBOUND_MODE_DIRECT, TRUNK_INBOUND_MODE_DTMF
 from .phone_config import async_ensure_phone_subentries, async_load_legacy_default_phone_overrides
 from ..runtime.entry import VoipStackConfigEntry
-from .contact_config import contact_dicts
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -167,6 +166,8 @@ async def async_migrate_entry(
             return False
         from .trunk_config import async_complete_trunk_menu_notices
         await async_complete_trunk_menu_notices(hass, config_entry)
+    from .codec_settings import async_remove_retired_codec_preferences
+    async_remove_retired_codec_preferences(hass, config_entry)
     return True
 
 

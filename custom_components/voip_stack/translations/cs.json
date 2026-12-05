@@ -15,8 +15,6 @@
           "experimental_sip_video": "Povolit SIP video pro Home Assistant softphone",
           "sip_registrar_enabled": "Povolit lokální účty SIP",
           "trunk_enabled": "Povolit volitelný SIP trunk",
-          "audio_codecs": "Audio codec preference",
-          "video_codecs": "Video codec preference",
           "default_ringing_timeout": "Výchozí doba vyzvánění",
           "max_dialog_subscription_expires": "Maximální platnost předplatného BLF"
         },
@@ -30,8 +28,6 @@
           "media_capture": "Explicitně zaznamenává zvuk soukromých hovorů: až 15 sekund pro každý směr HA-softphonu a 8 sekund pro každou větev přenosu. Data se ukládají jako WAV/JSON do Média > Místní média > voip_stack > debug (nebo do prvního nakonfigurovaného adresáře médií; režim 0700) a promazávají se na limit 24 souborů / 64 MiB. Ponechte zakázané, pokud zrovna neshromažďujete diagnostický vzorek.",
           "experimental_sip_video": "Povolí volitelné video pro kompatibilní zařízení a trasy. H.264, VP8 a JPEG v prohlížeči vyžadují zabezpečený kontext a kompatibilní prohlížeč. U ESP závisí podpora na nastaveném zařízení a profilu kodeku: podporované profily S3 s displejem přijímají JPEG; profily P4 mohou používat JPEG nebo H.264. Profily pouze pro zvuk a pouze pro kameru si zachovávají svá omezení.",
           "sip_registrar_enabled": "Přijímat REGISTER z lokálních SIP koncových bodů, jako jsou VoIP telefony, Zoiper, Linphone nebo baresip, pomocí účtů spravovaných službami VoIP Stack.",
-          "audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-          "video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
           "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
           "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts."
@@ -125,8 +121,8 @@
           "trunk_inbound_default_target": "Cíl příchozích hovorů",
           "automation_routing_enabled": "Povolit automatizacím vybrat příchozí cíl",
           "trunk_allowed_ips": "Povolené příchozí IP adresy",
-          "trunk_audio_codecs": "Audio codec preference",
-          "trunk_video_codecs": "Video codec preference",
+          "trunk_audio_codecs": "Povolené zvukové kodeky",
+          "trunk_video_codecs": "Povolené video kodeky",
           "trunk_outbound_media_address": "IPv4 adresa médií pro odchozí hovory",
           "trunk_media_nat": "Media NAT traversal",
           "trunk_did_source": "Called number source",
@@ -134,8 +130,6 @@
           "trunk_did_fixed": "Fixed called number",
           "trunk_did_fallbacks": "Alternative sources in priority order",
           "trunk_did_prefix_rules": "Ordered prefix replacements",
-          "trunk_audio_codecs_inherit": "Use integration audio codecs",
-          "trunk_video_codecs_inherit": "Use integration video codecs",
           "trunk_caller_id_policy": "Identita odchozího volajícího",
           "trunk_caller_id": "Číslo volajícího trunku",
           "trunk_caller_name": "Jméno volajícího trunku",
@@ -152,12 +146,10 @@
           "trunk_register_expires": "Doba platnosti registrace (REGISTER) v sekundách.",
           "trunk_outbound_proxy": "Volitelný proxy server (hostname nebo sip:host:port) použitý jako další skok (next hop) pro signalizaci.",
           "trunk_allowed_ips": "Zadejte každou povolenou zdrojovou IP adresu nebo CIDR síť samostatně. Ty se mohou lišit od odchozího serveru. Vyžadováno u trunků bez registrace.",
-          "trunk_audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-          "trunk_video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
+          "trunk_audio_codecs": "Na tomto trunku lze vyjednat pouze vybrané zvukové kodeky. Pořadí výběru neurčuje přednost: VoIP Stack volí nejlepší společný formát podle oznámených schopností protistrany. Vyberte alespoň jeden zvukový kodek.",
+          "trunk_video_codecs": "Na tomto trunku lze vyjednat pouze vybrané video kodeky. Prázdný seznam vypne video na této lince. Nadále jsou nutné kompatibilní koncové body a povolená video cesta.",
           "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
           "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-          "trunk_audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-          "trunk_video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
           "trunk_caller_id_policy": "Identita trunku přepíše volajícího. Identita volajícího použije veřejné číslo účtu, je-li nastaveno. Uživatelské jméno účtu slouží pro vnitřní linky mezi ústřednami. Přihlašovací údaje Digest a Contact zůstávají oddělené. Přesměrované hovory z trunku v obou režimech volajícího zachovají původní From.",
           "trunk_caller_id": "Společné číslo používané pouze pro identitu trunku. Prázdná hodnota použije uživatelské jméno trunku. Nemění ověřování ani volané číslo.",
           "trunk_caller_name": "Společné zobrazované jméno pro identitu trunku. Prázdná hodnota použije jeho číslo volajícího.",
@@ -365,27 +357,19 @@
           "physical_bindings": "Přiřazené fyzické telefony",
           "auto_answer": "Automaticky přijmout v prohlížeči",
           "send_video": "Odesílat video z prohlížeče",
-          "audio_codecs": "Audio codec preference",
-          "audio_codecs_inherit": "Use integration audio codecs",
-          "video_codecs": "Video codec preference",
-          "video_codecs_inherit": "Use integration video codecs",
           "queues": "Queues",
-          "forward_action": "Always route calls",
-          "forward_to": "Always destination",
-          "busy_action": "When busy",
-          "busy_to": "Busy destination",
-          "unavailable_action": "When unavailable",
-          "unavailable_to": "Unavailable destination",
           "ringing_timeout": "No-answer ringing limit",
-          "no_answer_action": "When unanswered",
-          "no_answer_to": "No-answer destination",
-          "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny"
+          "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny",
+          "forward_route": "Vždy",
+          "busy_route": "Při obsazení",
+          "unavailable_route": "Při nedostupnosti",
+          "no_answer_route": "Při nezvednutí"
         },
         "data_description": {
           "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
           "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
           "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-          "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout."
+          "no_answer_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor."
         }
       },
       "esphome_enrollment": {
@@ -460,7 +444,6 @@
       "invalid_phone_key_order": "Choose each existing key exactly once.",
       "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
       "phone_provisioning_disabled": "Zřizování je vypnuté. Zapněte je v nastavení integrace VoIP Stack a poté se vraťte sem.",
-      "codecs_invalid": "Select supported codecs once each and keep at least one enabled audio codec.",
       "managed_esphome_missing": "Select a connected ESPHome phone whose managed SIP account was removed.",
       "phone_policy_invalid": "Choose a ringing time from 0 to 3600 seconds. Zero means unlimited.",
       "subscription_expiry_invalid": "Choose a whole number from 60 to 3600 seconds for the BLF lease.",
@@ -519,76 +502,58 @@
             "physical_bindings": "Přiřazené fyzické telefony",
             "auto_answer": "Automaticky přijmout v prohlížeči",
             "send_video": "Odesílat video z prohlížeče",
-            "audio_codecs": "Audio codec preference",
-            "audio_codecs_inherit": "Use integration audio codecs",
-            "video_codecs": "Video codec preference",
-            "video_codecs_inherit": "Use integration video codecs",
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
             "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny",
             "outbound_caller_id": "Veřejné číslo odchozího volajícího",
-            "outbound_caller_name": "Jméno odchozího volajícího"
+            "outbound_caller_name": "Jméno odchozího volajícího",
+            "forward_route": "Vždy",
+            "busy_route": "Při obsazení",
+            "unavailable_route": "Při nedostupnosti",
+            "no_answer_route": "Při nezvednutí"
           },
           "data_description": {
             "voicemail_enabled": "Vypnutím trvale odstraníte zprávy, soubory, PIN a nastavení schránky. Opětovné zapnutí vytvoří prázdnou schránku.",
             "auto_answer": "Automaticky přijmout hovor, pokud má připojený prohlížeč oprávnění k mikrofonu.",
             "send_video": "Ve výchozím nastavení odesílat obraz z kamery připojeného prohlížeče, pokud je vyjednáno video a je k dispozici oprávnění.",
-            "audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-            "audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-            "video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
-            "video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
             "ring_group": "Choose existing ring groups or enter names. The native group owns its ordered members.",
             "queues": "Choose existing queues or enter names. Queue state and order remain with the native queue.",
             "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "forward_to": "Choose a directory destination or enter a username, number or SIP address.",
-            "busy_to": "Used by the selected busy action.",
-            "unavailable_to": "Used by the selected unavailable action.",
-            "no_answer_to": "Forwarding uses a directory destination or manual address. Voicemail requires an enabled mailbox account.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout.",
             "outbound_caller_id": "Volitelné veřejné přímé číslo pro trunky s identitou volajícího. Uživatelské jméno a uložená ID zařízení a entit se nemění. Trunky používající uživatelské jméno toto číslo ignorují.",
-            "outbound_caller_name": "Volitelné jméno pro trunky s identitou volajícího. Prázdná hodnota zachová jméno účtu."
+            "outbound_caller_name": "Volitelné jméno pro trunky s identitou volajícího. Prázdná hodnota zachová jméno účtu.",
+            "forward_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
+            "busy_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
+            "unavailable_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
+            "no_answer_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor."
           }
         },
         "reconfigure": {
           "title": "Překonfigurovat telefon",
           "data": {
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
             "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny",
             "outbound_caller_id": "Veřejné číslo odchozího volajícího",
-            "outbound_caller_name": "Jméno odchozího volajícího"
+            "outbound_caller_name": "Jméno odchozího volajícího",
+            "forward_route": "Vždy",
+            "busy_route": "Při obsazení",
+            "unavailable_route": "Při nedostupnosti",
+            "no_answer_route": "Při nezvednutí"
           },
           "data_description": {
             "ring_group": "Choose existing ring groups or enter names. The native group owns its ordered members.",
             "queues": "Choose existing queues or enter names. Queue state and order remain with the native queue.",
             "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "forward_to": "Choose a directory destination or enter a username, number or SIP address.",
-            "busy_to": "Used by the selected busy action.",
-            "unavailable_to": "Used by the selected unavailable action.",
-            "no_answer_to": "Forwarding uses a directory destination or manual address. Voicemail requires an enabled mailbox account.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout.",
             "outbound_caller_id": "Volitelné veřejné přímé číslo pro trunky s identitou volajícího. Uživatelské jméno a uložená ID zařízení a entit se nemění. Trunky používající uživatelské jméno toto číslo ignorují.",
-            "outbound_caller_name": "Volitelné jméno pro trunky s identitou volajícího. Prázdná hodnota zachová jméno účtu."
+            "outbound_caller_name": "Volitelné jméno pro trunky s identitou volajícího. Prázdná hodnota zachová jméno účtu.",
+            "forward_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
+            "busy_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
+            "unavailable_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor.",
+            "no_answer_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor."
           }
         }
       },
@@ -603,7 +568,6 @@
         "phone_line_occupied": "Tato fyzická linka je již přiřazena jinému účtu.",
         "phone_line_has_keys": "Před odebráním přiřazení změňte nebo odstraňte tlačítka používající tuto linku.",
         "invalid_phone_configuration": "Check the phone configuration and selected references.",
-        "codecs_invalid": "Select supported codecs once each and keep at least one enabled audio codec.",
         "phone_groups_invalid": "Choose valid group names within the supported length.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
@@ -697,8 +661,8 @@
             "trunk_inbound_default_target": "Cíl příchozích hovorů",
             "automation_routing_enabled": "Povolit automatizacím vybrat příchozí cíl",
             "trunk_allowed_ips": "Povolené příchozí IP adresy",
-            "trunk_audio_codecs": "Audio codec preference",
-            "trunk_video_codecs": "Video codec preference",
+            "trunk_audio_codecs": "Povolené zvukové kodeky",
+            "trunk_video_codecs": "Povolené video kodeky",
             "trunk_outbound_media_address": "IPv4 adresa médií pro odchozí hovory",
             "trunk_media_nat": "Media NAT traversal",
             "trunk_did_source": "Called number source",
@@ -706,8 +670,6 @@
             "trunk_did_fixed": "Fixed called number",
             "trunk_did_fallbacks": "Alternative sources in priority order",
             "trunk_did_prefix_rules": "Ordered prefix replacements",
-            "trunk_audio_codecs_inherit": "Use integration audio codecs",
-            "trunk_video_codecs_inherit": "Use integration video codecs",
             "trunk_caller_id_policy": "Identita odchozího volajícího",
             "trunk_caller_id": "Číslo volajícího trunku",
             "trunk_caller_name": "Jméno volajícího trunku",
@@ -724,12 +686,10 @@
             "trunk_register_expires": "Doba platnosti registrace (REGISTER) v sekundách.",
             "trunk_outbound_proxy": "Volitelný proxy server (hostname nebo sip:host:port) použitý jako další skok (next hop) pro signalizaci.",
             "trunk_allowed_ips": "Zadejte každou povolenou zdrojovou IP adresu nebo CIDR síť samostatně. Ty se mohou lišit od odchozího serveru. Vyžadováno u trunků bez registrace.",
-            "trunk_audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-            "trunk_video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
+            "trunk_audio_codecs": "Na tomto trunku lze vyjednat pouze vybrané zvukové kodeky. Pořadí výběru neurčuje přednost: VoIP Stack volí nejlepší společný formát podle oznámených schopností protistrany. Vyberte alespoň jeden zvukový kodek.",
+            "trunk_video_codecs": "Na tomto trunku lze vyjednat pouze vybrané video kodeky. Prázdný seznam vypne video na této lince. Nadále jsou nutné kompatibilní koncové body a povolená video cesta.",
             "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
             "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-            "trunk_audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-            "trunk_video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
             "trunk_caller_id_policy": "Identita trunku přepíše volajícího. Identita volajícího použije veřejné číslo účtu, je-li nastaveno. Uživatelské jméno účtu slouží pro vnitřní linky mezi ústřednami. Přihlašovací údaje Digest a Contact zůstávají oddělené. Přesměrované hovory z trunku v obou režimech volajícího zachovají původní From.",
             "trunk_caller_id": "Společné číslo používané pouze pro identitu trunku. Prázdná hodnota použije uživatelské jméno trunku. Nemění ověřování ani volané číslo.",
             "trunk_caller_name": "Společné zobrazované jméno pro identitu trunku. Prázdná hodnota použije jeho číslo volajícího.",
@@ -983,27 +943,19 @@
             "physical_bindings": "Přiřazené fyzické telefony",
             "auto_answer": "Automaticky přijmout v prohlížeči",
             "send_video": "Odesílat video z prohlížeče",
-            "audio_codecs": "Audio codec preference",
-            "audio_codecs_inherit": "Use integration audio codecs",
-            "video_codecs": "Video codec preference",
-            "video_codecs_inherit": "Use integration video codecs",
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
-            "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny"
+            "inherit_ringing_timeout": "Dědit dobu vyzvánění z ústředny",
+            "forward_route": "Vždy",
+            "busy_route": "Při obsazení",
+            "unavailable_route": "Při nedostupnosti",
+            "no_answer_route": "Při nezvednutí"
           },
           "data_description": {
             "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout."
+            "no_answer_route": "Vyberte žádné pravidlo, hlasovou schránku, ukončení hovoru nebo cíl z telefonního seznamu, případně zadejte číslo či SIP adresu. Výběr cíle přesměruje hovor."
           }
         },
         "reconfigure": {
@@ -1243,12 +1195,6 @@
         "binding": "Physical phone and line"
       }
     },
-    "codec_order": {
-      "fields": {
-        "codec": "Codec",
-        "enabled": "Enabled"
-      }
-    },
     "group_members": {
       "fields": {
         "device": {
@@ -1273,14 +1219,6 @@
         "pattern": "Regular expression"
       }
     },
-    "phone_forward_action": {
-      "options": {
-        "none": "No rule",
-        "forward": "Forward",
-        "voicemail": "Voicemail",
-        "hangup": "End call"
-      }
-    },
     "trunk_caller_id_policy": {
       "options": {
         "trunk": "Identita trunku (přepsat volajícího)",
@@ -1299,6 +1237,14 @@
         "ring": "Vyzváněcí skupina",
         "queue": "Fronta hovorů",
         "paging": "Skupina hlášení"
+      }
+    },
+    "phone_route": {
+      "options": {
+        "none": "Žádné pravidlo",
+        "voicemail": "Hlasová schránka",
+        "hangup": "Ukončit hovor",
+        "mailbox_for": "Hlasová schránka: {name}"
       }
     }
   },

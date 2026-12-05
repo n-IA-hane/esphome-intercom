@@ -8,7 +8,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.selector import BooleanSelector, TextSelector
 
 from .config import normalized_trunk_config
-from ...core.codec_policy import CodecPolicy
+from .codec_settings import RETIRED_CODEC_PREFERENCE_KEYS, RETIRED_TRUNK_CODEC_INHERIT_KEYS
 from .trunk_form import TrunkFormMixin, _disabled_trunk_data
 from .config import async_advertise_host
 from ..runtime.entry import runtime_data, sip_trunk
@@ -31,6 +31,13 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
 
     def _current_entry_data(self):
         return self._get_entry(), {**(self._current.data if self._current else {}), **self._draft}
+
+    def _stored_trunk_password(self, existing):
+        """A blank edit keeps the saved credential, never a failed candidate's draft."""
+        if self._current is None:
+            return ""
+        current = self._get_entry().subentries.get(self._current.subentry_id, self._current)
+        return str(current.data.get("trunk_password") or "")
 
     async def async_step_reconfigure(self, user_input=None):
         self._current = self._get_reconfigure_subentry()
@@ -57,7 +64,7 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
                 if not user_input.get("trunk_enabled", True):
                     return self._store_entry(_disabled_trunk_data({}, previous))
                 return await self.async_step_trunk()
-        return self.async_show_form(step_id="user", errors=errors, data_schema=vol.Schema({
+        return self.async_show_form(step_id="user", errors=errors, last_step=False, data_schema=vol.Schema({
             vol.Required("name", default=previous.get("name", "")): TextSelector(),
             vol.Required("trunk_enabled", default=previous.get("trunk_enabled", True)): BooleanSelector(),
             vol.Required("trunk_register", default=previous.get("trunk_register", True)): BooleanSelector(),
@@ -79,7 +86,7 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             from .trunk_config import LEGACY_TRUNK_MENU_KEYS
             # Reconfiguration owns the normalized form fields. Keep native
             # migration provenance and fields stored by other versions.
-            replaced = LEGACY_TRUNK_MENU_KEYS | {
+            replaced = LEGACY_TRUNK_MENU_KEYS | RETIRED_CODEC_PREFERENCE_KEYS | RETIRED_TRUNK_CODEC_INHERIT_KEYS | {
                 "trunk_inbound_unknown_target", "trunk_audio_codecs", "trunk_video_codecs",
             }
             current = entry.subentries[self._current.subentry_id]
@@ -98,8 +105,7 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             configs[self._identity] = cfg
             validate_static_trunk_sources(configs)
             old = sip_trunk(self.hass, self._identity)
-            parent = CodecPolicy.from_config(self._get_entry().data, prefix="")
-            if old is not None and old.config == trunk_client_config(cfg, parent=parent) and old.ready:
+            if old is not None and old.config == trunk_client_config(cfg) and old.ready:
                 return self._store_entry(data)
             if old is not None and trunk_has_calls(self.hass, self._identity, old):
                 raise ValueError("trunk_in_use")
@@ -140,9 +146,8 @@ class TrunkSubentryFlowHandler(TrunkFormMixin, ConfigSubentryFlow):
             entry = self.hass.config_entries.async_get_entry(self.handler[0])
             configs = entry_trunk_configs(entry) if entry is not None else {}
             runtime = runtime_data(self.hass)
-            parent = CodecPolicy.from_config(entry.data, prefix="") if entry is not None else None
             if (self._saved and runtime is not None and runtime.sip is not None
-                    and self._identity in configs and trunk_client_config(configs[self._identity], parent=parent) == candidate.config):
+                    and self._identity in configs and trunk_client_config(configs[self._identity]) == candidate.config):
                 name = f"pending_trunk:{self._identity}"
                 previous = runtime.services.get(name)
                 if previous is candidate or runtime.services.get(f"trunk:{self._identity}") is candidate:

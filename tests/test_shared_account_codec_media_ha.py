@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 
 from custom_components.voip_stack.core.codec_capabilities import codec_directions
-from custom_components.voip_stack.ha.configuration.codec_settings import effective_codec_policy
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 from custom_components.voip_stack.ha.configuration.store import config_entry
@@ -134,28 +133,9 @@ async def test_shared_account_codec_winner_media_and_reuse(
     lab = canonical_browser
     endpoint_id = lab.browser_endpoint_id
     entry = config_entry(lab.hass)
-    # Each optional codec is explicitly enabled for this isolated test only.
-    data = {**entry.data, "video_codecs": []}
-    if mixed_defaults:
-        data.pop("audio_codecs", None)
-    else:
-        data["audio_codecs"] = [case.name]
-    lab.hass.config_entries.async_update_entry(entry, data=data)
+    # Phones negotiate from the registered Contact's actual OPTIONS and SDP.
+    # No account/global codec setting participates in this route.
     assert "audio_codecs" not in lab.browser_subentry.data
-    effective = effective_codec_policy(lab.hass, endpoint_id=endpoint_id)
-    if mixed_defaults:
-        assert set(effective.audio) == {
-            "PCMU",
-            "PCMA",
-            "G722",
-            "OPUS",
-            "L16",
-            "L24",
-            "PCM",
-        }
-        assert not effective.audio_ordered
-    else:
-        assert effective.audio == (case.name,)
     lab.runtime.endpoints.update(endpoint_id, name="Home reception")
     registrar = _integration_services(lab.hass).get("registrar")
     shared = lab.browser_subentry.data
@@ -183,10 +163,8 @@ async def test_shared_account_codec_winner_media_and_reuse(
     evidence = {
         "codec": case.name,
         "backend_directions": directions,
-        "isolated_enabled_policy": list(effective.audio),
         "config_entry_audio_policy": entry.data.get("audio_codecs", "absent/default"),
-        "account_audio_policy": shared.get("audio_codecs", "absent/inherited"),
-        "effective_audio_policy": effective.audio,
+        "account_audio_policy": shared.get("audio_codecs", "absent/automatic"),
         "mixed_default_offer": mixed_defaults,
         "peer_encoder": "external FFmpeg",
         "peer_decoder": "external FFmpeg named RTP demuxer",

@@ -2,6 +2,7 @@
 
 from custom_components.voip_stack.pbx.plan.roster import RosterEntry as ContactEntry
 from custom_components.voip_stack.drivers.sip import peer_capabilities
+from custom_components.voip_stack.pbx.call.phases import LegKind
 
 from types import SimpleNamespace
 from functools import partial
@@ -16,7 +17,6 @@ ha_exceptions.ConfigEntryError = getattr(
     RuntimeError,
 )
 
-from custom_components.voip_stack.pbx.call.phases import LegKind
 from custom_components.voip_stack.ha.composition.routing import endpoint_dialing  # noqa: E402
 from custom_components.voip_stack.ha.composition.routing import endpoint_routing  # noqa: E402
 from custom_components.voip_stack.pbx.plan.peer import Peer  # noqa: E402
@@ -63,9 +63,10 @@ def test_contact_receiver_ceiling_does_not_invent_fixed_transmit_quanta():
 def test_contact_geometry_alone_does_not_narrow_the_engine_offer(known):
     profile = peer_capabilities.sip_target_rtp_audio_profile(binding_capabilities(known=known))
     encodings = {fmt.encoding for fmt in profile.send_rtp_formats}
-    assert {"PCMA", "PCMU", "L16"} <= encodings
-    assert any(fmt.sample_rate == 48000 for fmt in profile.send_rtp_formats)
-    assert any(fmt.sample_rate == 16000 for fmt in profile.recv_rtp_formats)
+    assert {"PCMA", "PCMU"} <= encodings
+    assert any(fmt.audio_format.sample_rate == 48000 for fmt in profile.send_rtp_formats)
+    assert any(fmt.audio_format.sample_rate == 16000 for fmt in profile.recv_rtp_formats)
+    assert ("L16" in encodings) is known
 
 
 def test_invalid_backend_shape_is_not_promoted_from_discovery():
@@ -82,7 +83,7 @@ def test_invalid_backend_shape_is_not_promoted_from_discovery():
 def test_empty_discovery_keeps_engine_preferences_and_truthful_alternatives():
     profile = peer_capabilities.sip_target_rtp_audio_profile(None)
     assert profile.send_rtp_formats[0].sample_rate == 48000
-    assert {fmt.sample_rate for fmt in profile.recv_rtp_formats} >= {16000, 48000}
+    assert {fmt.audio_format.sample_rate for fmt in profile.recv_rtp_formats} >= {16000, 48000}
 
 
 def test_account_username_remains_the_route_when_an_extension_is_also_set(
@@ -358,30 +359,32 @@ def test_endpoint_kind_uses_the_same_engine_media_plan(monkeypatch, endpoint_kin
     client._prepare_initial_offer(delayed_offer=False, audio_direction="sendrecv")
     body = client._local_sdp_body
     assert "x-voip-stack" not in body
-    assert {fmt.sample_rate for fmt in sdp.offered_pcm_formats(body)} >= {16000, 48000}
+    assert {fmt.audio_format.sample_rate for fmt in sdp.offered_pcm_formats(body)} >= {16000, 48000}
 
 
 @pytest.mark.parametrize("disabled", ["", "global", "account", "route", "codecs"])
 def test_audio_only_counterpart_does_not_replace_target_video_admission(monkeypatch, disabled):
     from custom_components.voip_stack.core import sdp
     from custom_components.voip_stack.core.codec_policy import CodecPolicy
+    from custom_components.voip_stack.ha.configuration import config as configuration
     from custom_components.voip_stack.drivers.sip.sip_client import SipCallClient
     from custom_components.voip_stack.pbx.plan.roster import RosterEntry
 
     dialer, created, _ = _dialer(monkeypatch)
     dialer.config[endpoint_dialing.CONF_SIP_VIDEO] = disabled != "global"
-    policy = CodecPolicy(video=() if disabled == "codecs" else ("H264",))
-    monkeypatch.setattr(endpoint_dialing, "effective_codec_policy", lambda *_args, **_kwargs: policy)
+    monkeypatch.setattr(configuration, "trunk_config", lambda *_args, **_kwargs:
+        {"trunk_video_codecs": []} if disabled == "codecs" else {})
     entry = RosterEntry("video-peer", sip_uri="sip:video-peer@192.0.2.31",
         metadata={"sip_video_codec": "" if disabled == "account" else "h264"})
     leg = dialer.prepare_outbound_leg(member=entry.id, peers=[], roster_entries=[entry],
         local_name="Audio caller", port_reservation=SimpleNamespace(
             ports=(12000, 12002), release=Mock(), bind_audio_sockets=Mock()),
         invite=SimpleNamespace(video_format=None, max_forwards=None,
-            routing_caller="audio-source", received_via_trunk=False,
+            caller="Audio caller", routing_caller="audio-source", received_via_trunk=False,
             send_format=RtpPcmFormat(96, "L16", 16000, 1, 20),
             recv_format=RtpPcmFormat(96, "L16", 16000, 1, 20)),
-        policy=endpoint_dialing.OutboundLegPolicy(allow_video=disabled != "route"))
+        policy=endpoint_dialing.OutboundLegPolicy(allow_video=disabled != "route",
+            use_trunk_flow=disabled == "codecs"))
     assert leg is not None
     client = SipCallClient(**created)
     assert bool(client.admitted_video_formats) is (not disabled)
@@ -418,7 +421,7 @@ def test_failed_external_leg_keeps_caller_owned_reservation(
     reservation.release.assert_not_called()
 
 
-def test_unregistered_sip_peer_offers_opus_without_losing_pcm10(monkeypatch):
+def test_unregistered_sip_peer_offers_installed_automatic_baseline(monkeypatch):
     """Registration must not decide codec support for an otherwise unknown SIP peer."""
     from custom_components.voip_stack.core import sdp
     from custom_components.voip_stack.core.codec_capabilities import codec_available
@@ -439,7 +442,7 @@ def test_unregistered_sip_peer_offers_opus_without_losing_pcm10(monkeypatch):
     offer = client._local_sdp_body
     formats = sdp.offered_pcm_formats(offer)
     assert any(f.encoding == "OPUS" for f in formats)
-    assert any(f.encoding == "L16" and f.sample_rate == 32000 for f in formats)
+    assert {f.encoding for f in formats} == {"OPUS", "G722", "PCMA", "PCMU"}
     assert sdp.parse_sdp(offer)["ptime"] == 20
     assert "x-voip-stack" not in offer
 

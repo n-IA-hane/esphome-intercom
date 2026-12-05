@@ -6,13 +6,11 @@ from custom_components.voip_stack.ha.runtime.entry import integration_services a
 from tests.terminal_test_inputs import legacy_intent_from
 
 import asyncio
-from dataclasses import replace
 import json
 import re
 
 import pytest
 
-from custom_components.voip_stack.ha.configuration.codec_settings import effective_codec_policy
 from custom_components.voip_stack.core import sip
 from custom_components.voip_stack.pbx.call.termination import TerminationIntent
 from custom_components.voip_stack.ha.configuration.store import config_entry
@@ -57,7 +55,7 @@ class NoOptionsPeer(CodecPeer):
 
 @pytest.mark.parametrize("trunks", [True], indirect=True)
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 30}], indirect=True)
-async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options(
+async def test_public_dialer_ignores_retired_global_codec_list_for_unknown_peer(
     canonical_browser,
     tmp_path,
     socket_enabled,
@@ -79,15 +77,12 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
             "video_codecs": [],
         },
     )
-    policy = effective_codec_policy(lab.hass, endpoint_id=lab.browser_endpoint_id)
-    assert policy.audio == ("L24",)
     assert "audio_codecs" not in lab.browser_subentry.data
-    peer = NoOptionsPeer(next(case for case in CASES if case.name == "L24"))
+    peer = NoOptionsPeer(next(case for case in CASES if case.name == "G722"))
     action = None
     evidence = {
         "config_entry_audio_codecs": entry.data["audio_codecs"],
         "account_override": "absent/inherited",
-        "effective_audio": policy.audio,
         "peer_registered": False,
         "peer_options_answers": 0,
     }
@@ -114,16 +109,8 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
         # A service admission can finish before its native outgoing offer.
         await until(lambda: peer.offered.is_set())
         if peer.offered.is_set():
-            mapping = re.search(rb"a=rtpmap:\d+ L24/(\d+)(?:/(\d+))?", peer.offers[0])
+            mapping = re.search(rb"a=rtpmap:\d+ G722/8000(?:/1)?", peer.offers[0])
             if mapping:
-                # The unknown UA chooses an actual offered mapping. The
-                # enabled-codec contract imposes no private RTP geometry.
-                peer.case = replace(
-                    peer.case,
-                    clock=int(mapping[1]),
-                    pcm_rate=int(mapping[1]),
-                    channels=int(mapping[2] or b"1"),
-                )
                 await peer.accept()
             else:
                 invite, address = peer.current
@@ -143,7 +130,7 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
             if not raw.startswith(b"SIP/2.0")
         ]
         assert evidence["service_error"] is None, evidence
-        assert len(peer.offers) == 1 and b"L24/" in peer.offers[0], evidence
+        assert len(peer.offers) == 1 and b"G722/" in peer.offers[0] and b"L24/" not in peer.offers[0], evidence
         await asyncio.wait_for(peer.acked.wait(), 3)
     finally:
         (tmp_path / "unknown-l24.json").write_text(
@@ -167,7 +154,7 @@ async def test_public_dialer_offers_explicit_l24_to_unknown_peer_without_options
 @pytest.mark.parametrize("logical_browser", [{"ringing_timeout": 30}], indirect=True)
 @pytest.mark.parametrize("policy_source", ["global", "account"])
 @pytest.mark.browser_real
-async def test_unknown_l24_public_card_call_has_independent_duplex_media(
+async def test_unknown_peer_public_card_call_ignores_retired_lists_and_keeps_duplex_media(
     canonical_browser,
     hass_ws_client,
     hass_admin_user,
@@ -204,14 +191,10 @@ async def test_unknown_l24_public_card_call_has_independent_duplex_media(
                 "video_codecs": [],
             },
         )
-    policy = effective_codec_policy(lab.hass, endpoint_id=lab.browser_endpoint_id)
-    assert policy.audio == ("L24",) and policy.audio_configured
-    peer = NoOptionsPeer(next(case for case in CASES if case.name == "L24"))
+    peer = NoOptionsPeer(next(case for case in CASES if case.name == "G722"))
     card = Card()
     evidence = {
         "policy_source": policy_source,
-        "effective_audio": policy.audio,
-        "audio_configured": policy.audio_configured,
     }
     try:
         await lab.hass.loop.create_datagram_endpoint(
@@ -224,7 +207,8 @@ async def test_unknown_l24_public_card_call_has_independent_duplex_media(
         await card.command("dial", destination=destination)
         await asyncio.wait_for(peer.offered.wait(), 5)
         body = peer.offers[-1]
-        assert re.search(rb"a=rtpmap:\d+ L24/16000/1", body), body.decode()
+        assert re.search(rb"a=rtpmap:\d+ G722/8000(?:/1)?", body), body.decode()
+        assert b"L24/" not in body
         await peer.accept()
         await until(lambda: next(iter(lab.calls.sessions.values())).state == "in_call")
         phone = await public_phone(lab)
@@ -247,7 +231,7 @@ async def test_unknown_l24_public_card_call_has_independent_duplex_media(
             peer.case, peer.received, peer.receive_sdp, tmp_path / "peer-receive"
         )
         evidence["peer_tone"] = measure_tone(decoded, 16000, 650)
-        assert evidence["wire_to_peer"]["payload_bytes"] == [960]
+        assert evidence["wire_to_peer"]["payload_bytes"] == [160]
         assert evidence["wire_to_peer"]["actual_packet_ms"] == [20]
         assert not any(raw.startswith(b"OPTIONS ") for raw in peer.signalling)
         await card.command("hangup")

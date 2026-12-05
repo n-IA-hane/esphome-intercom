@@ -1355,7 +1355,7 @@ async def test_permanent_esphome_device_removal_purges_mailbox(mailbox_lab):
         remove()
 
 
-@pytest.mark.parametrize("via_flow", [False, True])
+@pytest.mark.parametrize("via_flow", [False, True, "section"])
 async def test_disabling_mailbox_deletes_only_its_messages_and_recreates_empty(
     mailbox_lab, custom_integrations, via_flow,
 ):
@@ -1378,9 +1378,15 @@ async def test_disabling_mailbox_deletes_only_its_messages_and_recreates_empty(
         form = await lab.hass.config_entries.subentries.async_init(
             (entry.entry_id, "phone"), context={"source": "reconfigure", "subentry_id": child.subentry_id},
         )
-        result = await lab.hass.config_entries.subentries.async_configure(
-            form["flow_id"], {**form["data_schema"]({}), "voicemail_enabled": False},
-        )
+        values = form["data_schema"]({})
+        if via_flow == "section":
+            from custom_components.voip_stack.ha.configuration.phone_flow import ACCOUNT_FORM_SECTIONS
+            for name, fields in ACCOUNT_FORM_SECTIONS.items():
+                values[name] = {key: values.pop(key) for key in fields if key in values}
+            values["settings"]["voicemail_enabled"] = False
+        else:
+            values["voicemail_enabled"] = False
+        result = await lab.hass.config_entries.subentries.async_configure(form["flow_id"], values)
         assert result["type"] == "abort"
     else:
         await lab.hass.services.async_call("voip_stack", "set_voicemail_settings", {

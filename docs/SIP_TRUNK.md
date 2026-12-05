@@ -142,12 +142,16 @@ codecs**. These selections apply to incoming and outgoing calls on that line.
 Each trunk has independent settings; local ESP and browser calls keep their
 own capabilities.
 
-With automatic settings, VoIP Stack offers the installed codecs from Opus,
-G.722, PCMA and PCMU, in that order. On a new call it prefers the best common
-codec in both directions. Set the trunk list to the order your provider requires.
-For example, a voice-only provider may require PCMA and PCMU with video disabled.
-An explicit list, including one inherited from the account configuration, keeps
-its restrictions on every attempt.
+VoIP Stack automatically negotiates the best common format for each leg from
+the peer's declared capabilities. Global and per-account codec preference lists
+are not needed. Current Contact OPTIONS can narrow a phone's initial offer;
+phones without usable OPTIONS still negotiate through ordinary SDP offer/answer.
+
+The trunk selections are filters, not a preference order. Their order never
+forces a lower-quality codec. For example, a voice-only provider may require
+only PCMA and PCMU with video disabled. Only selected codecs are permitted on
+that trunk, including later media updates and any fallback attempt. The default
+initial trunk offer contains the available Opus, G.722, PCMA and PCMU codecs.
 
 - At least one audio codec must be selected. A call also needs an actual
   codec in common with the peer and the local media path. Selecting a codec
@@ -157,8 +161,8 @@ its restrictions on every attempt.
 - On video-capable calls, **Send Camera** controls transmission. With the
   camera off, the phone can still negotiate video reception (`recvonly`).
   Enabling the camera during the call updates its sending direction.
-- The selections are allowlists. Existing codec preferences, RTP payload
-  mappings, clock rates and supported H.264 profiles determine the offer.
+- The selections are allowlists. RTP payload mappings, clock rates, supported
+  H.264 profiles and the peer's declared capabilities determine the offer.
 - DTMF telephone events are negotiated separately from the audio codec list.
 - PCM refers to the existing Dahua PCM compatibility format. L16 and L24 are
   separate RTP encodings; their names are not interchangeable.

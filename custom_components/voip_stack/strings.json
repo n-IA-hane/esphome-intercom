@@ -15,8 +15,6 @@
           "experimental_sip_video": "Enable SIP video for the Home Assistant softphone",
           "sip_registrar_enabled": "Enable local SIP accounts",
           "trunk_enabled": "Enable optional SIP trunk",
-          "audio_codecs": "Audio codec preference",
-          "video_codecs": "Video codec preference",
           "default_ringing_timeout": "Default ringing time",
           "max_dialog_subscription_expires": "Maximum BLF subscription lease"
         },
@@ -31,8 +29,6 @@
           "experimental_sip_video": "Allow optional video for compatible endpoints and routes. Browser H.264, VP8 and JPEG require a secure context and a compatible browser. ESP support follows the configured device and codec profile: supported S3 display profiles receive JPEG; P4 profiles can use JPEG or H.264. Audio-only and camera-only profiles retain their respective limits.",
           "sip_registrar_enabled": "Accept REGISTER from local SIP endpoints such as VoIP phones, Zoiper, Linphone or baresip using accounts managed by VoIP Stack services.",
           "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts.",
-          "audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-          "video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
           "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate."
         },
@@ -125,8 +121,8 @@
           "trunk_inbound_default_target": "Incoming destination",
           "automation_routing_enabled": "Allow automations to select the inbound destination",
           "trunk_allowed_ips": "Allowed incoming IP addresses",
-          "trunk_audio_codecs": "Audio codec preference",
-          "trunk_video_codecs": "Video codec preference",
+          "trunk_audio_codecs": "Allowed audio codecs",
+          "trunk_video_codecs": "Allowed video codecs",
           "trunk_outbound_media_address": "Outbound media IPv4 address",
           "trunk_media_nat": "Media NAT traversal",
           "trunk_did_source": "Called number source",
@@ -134,8 +130,6 @@
           "trunk_did_fixed": "Fixed called number",
           "trunk_did_fallbacks": "Alternative sources in priority order",
           "trunk_did_prefix_rules": "Ordered prefix replacements",
-          "trunk_audio_codecs_inherit": "Use integration audio codecs",
-          "trunk_video_codecs_inherit": "Use integration video codecs",
           "trunk_caller_id_policy": "Outgoing caller identity",
           "trunk_caller_id": "Trunk caller number",
           "trunk_caller_name": "Trunk caller name",
@@ -154,12 +148,10 @@
           "trunk_inbound_default_target": "Select the receiving phone by name, or enter a group, extension or Automation contact. This destination receives calls when the called number has no phonebook match. A routing automation can override the selected destination.",
           "automation_routing_enabled": "Allow a routing automation to override the selected called number or configured destination before ringing. For an interactive keypad menu, select an Automation contact as the incoming destination.",
           "trunk_allowed_ips": "Enter each permitted source IP or CIDR network separately. These may differ from the outbound server. Required without registration.",
-          "trunk_audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-          "trunk_video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
+          "trunk_audio_codecs": "Only selected audio codecs may be negotiated on this trunk. Selection order does not set a preference: VoIP Stack chooses the best common format from the peer's declared capabilities. Keep at least one audio codec.",
+          "trunk_video_codecs": "Only selected video codecs may be negotiated on this trunk. An empty list disables video on this line. Compatible endpoints and an enabled video path are still required.",
           "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
           "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-          "trunk_audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-          "trunk_video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
           "trunk_caller_id_policy": "Choose the trunk identity to rewrite the caller, the caller identity to use the account's public number when configured, or the account username for private inter-PBX calls. Digest credentials and Contact stay separate. Forwarded incoming trunk calls preserve their original From in the two caller modes.",
           "trunk_caller_id": "Generic number used only when the trunk identity is selected. Empty uses the trunk username. Does not change authentication or the called number.",
           "trunk_caller_name": "Generic display name used with the trunk identity. Empty uses its caller number.",
@@ -365,27 +357,19 @@
           "physical_bindings": "Associated physical phones",
           "auto_answer": "Auto answer in the browser",
           "send_video": "Send video from the browser",
-          "audio_codecs": "Audio codec preference",
-          "audio_codecs_inherit": "Use integration audio codecs",
-          "video_codecs": "Video codec preference",
-          "video_codecs_inherit": "Use integration video codecs",
           "queues": "Queues",
-          "forward_action": "Always route calls",
-          "forward_to": "Always destination",
-          "busy_action": "When busy",
-          "busy_to": "Busy destination",
-          "unavailable_action": "When unavailable",
-          "unavailable_to": "Unavailable destination",
           "ringing_timeout": "No-answer ringing limit",
-          "no_answer_action": "When unanswered",
-          "no_answer_to": "No-answer destination",
-          "inherit_ringing_timeout": "Inherit PBX ringing time"
+          "inherit_ringing_timeout": "Inherit PBX ringing time",
+          "forward_route": "Always route calls",
+          "busy_route": "When busy",
+          "unavailable_route": "When unavailable",
+          "no_answer_route": "When unanswered"
         },
         "data_description": {
           "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
           "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
           "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-          "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout."
+          "no_answer_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call."
         }
       },
       "esphome_enrollment": {
@@ -460,7 +444,6 @@
       "invalid_phone_key_order": "Choose each existing key exactly once.",
       "invalid_phone_admin_credentials": "Enter valid administrative credentials for this phone.",
       "phone_provisioning_disabled": "Provisioning is off. To manage this phone, enable provisioning under VoIP Stack > Reconfigure > Phone discovery and provisioning, then return here.",
-      "codecs_invalid": "Select supported codecs once each and keep at least one enabled audio codec.",
       "managed_esphome_missing": "Select a connected ESPHome phone whose managed SIP account was removed.",
       "phone_policy_invalid": "Choose a ringing time from 0 to 3600 seconds. Zero means unlimited.",
       "subscription_expiry_invalid": "Choose a whole number from 60 to 3600 seconds for the BLF lease.",
@@ -519,76 +502,58 @@
             "physical_bindings": "Associated physical phones",
             "auto_answer": "Auto answer in the browser",
             "send_video": "Send video from the browser",
-            "audio_codecs": "Audio codec preference",
-            "audio_codecs_inherit": "Use integration audio codecs",
-            "video_codecs": "Video codec preference",
-            "video_codecs_inherit": "Use integration video codecs",
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
             "inherit_ringing_timeout": "Inherit PBX ringing time",
             "outbound_caller_id": "Public outbound caller number",
-            "outbound_caller_name": "Outbound caller name"
+            "outbound_caller_name": "Outbound caller name",
+            "forward_route": "Always route calls",
+            "busy_route": "When busy",
+            "unavailable_route": "When unavailable",
+            "no_answer_route": "When unanswered"
           },
           "data_description": {
             "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
             "auto_answer": "Automatically answer when an attached browser has microphone permission.",
             "send_video": "Send an attached browser camera by default when video is negotiated and permission is available.",
-            "audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-            "audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-            "video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
-            "video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
             "ring_group": "Choose existing ring groups or enter names. The native group owns its ordered members.",
             "queues": "Choose existing queues or enter names. Queue state and order remain with the native queue.",
             "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "forward_to": "Choose a directory destination or enter a username, number or SIP address.",
-            "busy_to": "Used by the selected busy action.",
-            "unavailable_to": "Used by the selected unavailable action.",
-            "no_answer_to": "Forwarding uses a directory destination or manual address. Voicemail requires an enabled mailbox account.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout.",
             "outbound_caller_id": "Optional public direct number used by trunks configured for caller identity. The account username and saved device/entity IDs stay unchanged. Trunks using account username ignore this public number.",
-            "outbound_caller_name": "Optional name presented by trunks configured for caller identity. Empty keeps the account's calling name."
+            "outbound_caller_name": "Optional name presented by trunks configured for caller identity. Empty keeps the account's calling name.",
+            "forward_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call.",
+            "busy_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call.",
+            "unavailable_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call.",
+            "no_answer_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call."
           }
         },
         "reconfigure": {
           "title": "Reconfigure phone",
           "data": {
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
             "inherit_ringing_timeout": "Inherit PBX ringing time",
             "outbound_caller_id": "Public outbound caller number",
-            "outbound_caller_name": "Outbound caller name"
+            "outbound_caller_name": "Outbound caller name",
+            "forward_route": "Always route calls",
+            "busy_route": "When busy",
+            "unavailable_route": "When unavailable",
+            "no_answer_route": "When unanswered"
           },
           "data_description": {
             "ring_group": "Choose existing ring groups or enter names. The native group owns its ordered members.",
             "queues": "Choose existing queues or enter names. Queue state and order remain with the native queue.",
             "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "forward_to": "Choose a directory destination or enter a username, number or SIP address.",
-            "busy_to": "Used by the selected busy action.",
-            "unavailable_to": "Used by the selected unavailable action.",
-            "no_answer_to": "Forwarding uses a directory destination or manual address. Voicemail requires an enabled mailbox account.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout.",
             "outbound_caller_id": "Optional public direct number used by trunks configured for caller identity. The account username and saved device/entity IDs stay unchanged. Trunks using account username ignore this public number.",
-            "outbound_caller_name": "Optional name presented by trunks configured for caller identity. Empty keeps the account's calling name."
+            "outbound_caller_name": "Optional name presented by trunks configured for caller identity. Empty keeps the account's calling name.",
+            "forward_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call.",
+            "busy_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call.",
+            "unavailable_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call.",
+            "no_answer_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call."
           }
         }
       },
@@ -603,7 +568,6 @@
         "phone_line_occupied": "That physical line is already assigned to another account.",
         "phone_line_has_keys": "Reassign or remove keys using this line before removing the association.",
         "invalid_phone_configuration": "Check the phone configuration and selected references.",
-        "codecs_invalid": "Select supported codecs once each and keep at least one enabled audio codec.",
         "phone_groups_invalid": "Choose valid group names within the supported length.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
@@ -697,8 +661,8 @@
             "trunk_inbound_default_target": "Incoming destination",
             "automation_routing_enabled": "Allow automations to select the inbound destination",
             "trunk_allowed_ips": "Allowed incoming IP addresses",
-            "trunk_audio_codecs": "Audio codec preference",
-            "trunk_video_codecs": "Video codec preference",
+            "trunk_audio_codecs": "Allowed audio codecs",
+            "trunk_video_codecs": "Allowed video codecs",
             "trunk_outbound_media_address": "Outbound media IPv4 address",
             "trunk_media_nat": "Media NAT traversal",
             "trunk_did_source": "Called number source",
@@ -706,8 +670,6 @@
             "trunk_did_fixed": "Fixed called number",
             "trunk_did_fallbacks": "Alternative sources in priority order",
             "trunk_did_prefix_rules": "Ordered prefix replacements",
-            "trunk_audio_codecs_inherit": "Use integration audio codecs",
-            "trunk_video_codecs_inherit": "Use integration video codecs",
             "trunk_caller_id_policy": "Outgoing caller identity",
             "trunk_caller_id": "Trunk caller number",
             "trunk_caller_name": "Trunk caller name",
@@ -726,12 +688,10 @@
             "trunk_inbound_default_target": "Select the receiving phone by name, or enter a group, extension or Automation contact. This destination receives calls when the called number has no phonebook match. A routing automation can override the selected destination.",
             "automation_routing_enabled": "Allow a routing automation to override the selected called number or configured destination before ringing. For an interactive keypad menu, select an Automation contact as the incoming destination.",
             "trunk_allowed_ips": "Enter each permitted source IP or CIDR network separately. These may differ from the outbound server. Required without registration.",
-            "trunk_audio_codecs": "Drag rows into preference order. Disable a row to exclude that codec while keeping its position. Keep at least one enabled audio codec. A call requires a codec supported by both endpoints.",
-            "trunk_video_codecs": "Drag rows into preference order and enable the codecs this route may use. Clear the list or disable every row for audio-only calls. Video still requires compatible endpoints and an enabled video path.",
+            "trunk_audio_codecs": "Only selected audio codecs may be negotiated on this trunk. Selection order does not set a preference: VoIP Stack chooses the best common format from the peer's declared capabilities. Keep at least one audio codec.",
+            "trunk_video_codecs": "Only selected video codecs may be negotiated on this trunk. An empty list disables video on this line. Compatible endpoints and an enabled video path are still required.",
             "trunk_outbound_media_address": "Used only in manual mode. HA IPv4 address reachable by the PBX, with RTP/RTCP ports reachable without port translation.",
             "trunk_media_nat": "Automatic discovers RTP/RTCP addresses and ports using Home Assistant STUN servers. Direct uses routed networking. Manual uses the IPv4 override.",
-            "trunk_audio_codecs_inherit": "Use the integration audio codec order and enabled choices. Turn this off to save a separate policy.",
-            "trunk_video_codecs_inherit": "Use the integration video codec order and enabled choices. Turn this off to save a separate video policy, including audio-only calls.",
             "trunk_caller_id_policy": "Choose the trunk identity to rewrite the caller, the caller identity to use the account's public number when configured, or the account username for private inter-PBX calls. Digest credentials and Contact stay separate. Forwarded incoming trunk calls preserve their original From in the two caller modes.",
             "trunk_caller_id": "Generic number used only when the trunk identity is selected. Empty uses the trunk username. Does not change authentication or the called number.",
             "trunk_caller_name": "Generic display name used with the trunk identity. Empty uses its caller number.",
@@ -983,27 +943,19 @@
             "physical_bindings": "Associated physical phones",
             "auto_answer": "Auto answer in the browser",
             "send_video": "Send video from the browser",
-            "audio_codecs": "Audio codec preference",
-            "audio_codecs_inherit": "Use integration audio codecs",
-            "video_codecs": "Video codec preference",
-            "video_codecs_inherit": "Use integration video codecs",
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
-            "inherit_ringing_timeout": "Inherit PBX ringing time"
+            "inherit_ringing_timeout": "Inherit PBX ringing time",
+            "forward_route": "Always route calls",
+            "busy_route": "When busy",
+            "unavailable_route": "When unavailable",
+            "no_answer_route": "When unanswered"
           },
           "data_description": {
             "voicemail_enabled": "Disabling this mailbox permanently deletes its messages, files, PIN and mailbox settings. Enabling it again creates an empty mailbox.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout."
+            "no_answer_route": "Choose no rule, voicemail, end the call, a directory destination, or enter a number or SIP address. Selecting a destination forwards the call."
           }
         },
         "reconfigure": {
@@ -1243,12 +1195,6 @@
         "binding": "Physical phone and line"
       }
     },
-    "codec_order": {
-      "fields": {
-        "codec": "Codec",
-        "enabled": "Enabled"
-      }
-    },
     "group_members": {
       "fields": {
         "device": {
@@ -1273,14 +1219,6 @@
         "pattern": "Regular expression"
       }
     },
-    "phone_forward_action": {
-      "options": {
-        "none": "No rule",
-        "forward": "Forward",
-        "voicemail": "Voicemail",
-        "hangup": "End call"
-      }
-    },
     "trunk_caller_id_policy": {
       "options": {
         "trunk": "Trunk identity (rewrite caller)",
@@ -1299,6 +1237,14 @@
         "ring": "Ring group",
         "queue": "Call queue",
         "paging": "Announcement group"
+      }
+    },
+    "phone_route": {
+      "options": {
+        "none": "No rule",
+        "voicemail": "Voicemail",
+        "hangup": "End the call",
+        "mailbox_for": "Voicemail for {name}"
       }
     }
   },

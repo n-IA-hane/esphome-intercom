@@ -198,10 +198,7 @@ class ForwardGroup:
                 registry=registry,
                 endpoint_registry=self.endpoints,
                 browser_legs_for_member=self.operation.runtime.browser_legs_for_member,
-                prepare_outbound_leg=partial(
-                    self.operation.runtime.prepare_outbound_leg,
-                    origin=self.operation.source.session.routing_origin,
-                ),
+                prepare_outbound_leg=self.operation.runtime.prepare_outbound_leg,
                 logical_endpoint_for_member=self.operation.runtime.route_resolver.logical_endpoint,
             )
             from ....pbx.plan.routing import RouteAction

@@ -1,4 +1,4 @@
-"""Optional codec discovery runs outside HA's event loop at each cold entry."""
+"""Configuration stays passive; runtime codec discovery uses HA's executor."""
 
 import threading
 from unittest.mock import AsyncMock
@@ -58,6 +58,12 @@ async def test_cold_setup_and_codec_forms_do_not_find_native_libraries_in_event_
             flow._current_entry_data = lambda: (None, {})
             result = await (flow.async_step_user() if surface == "global" else flow.async_step_trunk())
             assert result["type"] == "form"
+        if surface in {"global", "trunk", "account"}:
+            # These forms no longer inspect or configure codec preferences.
+            # The runtime, rather than a preceding UI visit, owns discovery.
+            assert not searched
+            monkeypatch.setattr(voip_stack, "_async_setup_shared", AsyncMock())
+            assert await voip_stack.async_setup(hass, {})
         assert searched and loop_thread not in searched
         search_count = len(searched)
         cache_misses = codec_capabilities.codec_available.cache_info().misses

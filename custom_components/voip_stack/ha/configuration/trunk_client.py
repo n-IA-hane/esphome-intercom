@@ -18,12 +18,12 @@ from .const import (
 )
 
 
-def trunk_client_config(cfg: dict, *, parent=None):
+def trunk_client_config(cfg: dict):
     """Normalize the signaling settings which require a new client."""
     from ...drivers.sip.sip_trunk import SipTrunkConfig
     from ...core.codec_policy import CodecPolicy
 
-    codecs = CodecPolicy.from_config(cfg, parent=parent)
+    codecs = CodecPolicy.from_config(cfg)
 
     return SipTrunkConfig(
         enabled=True,
@@ -45,9 +45,6 @@ def trunk_client_config(cfg: dict, *, parent=None):
         media_nat_mode=str(cfg.get("trunk_media_nat") or ""),
         audio_codecs=codecs.audio,
         video_codecs=codecs.video,
-        audio_ordered=codecs.audio_ordered,
-        video_ordered=codecs.video_ordered,
-        audio_configured=codecs.audio_configured,
         allow_large_invite_tcp=cfg.get("trunk_allow_large_invite_tcp", False),
         path_mtu=cfg.get("trunk_path_mtu", 0),
     )
@@ -56,17 +53,13 @@ def trunk_client_config(cfg: dict, *, parent=None):
 def create_trunk_client(hass: HomeAssistant, cfg: dict, *, local_ip: str, trunk_id: str = ""):
     """Construct one client for startup or validation; the caller owns adoption."""
     from ...drivers.sip.sip_trunk import SipTrunkClient
-    from ...core.codec_policy import CodecPolicy
-    from .entry import config_entry
 
     from homeassistant.helpers.dispatcher import async_dispatcher_send
     from ..runtime.entry import sip_trunk
     from .trunk_config import TRUNK_UPDATE_SIGNAL
 
-    entry = config_entry(hass)
-    parent = CodecPolicy.from_config(entry.data, prefix="") if entry is not None else None
     client = SipTrunkClient(
-        config=trunk_client_config(cfg, parent=parent), local_ip=local_ip,
+        config=trunk_client_config(cfg), local_ip=local_ip,
         local_sip_port=int(transport_config(hass)["sip_port"]), trunk_id=trunk_id,
     )
 

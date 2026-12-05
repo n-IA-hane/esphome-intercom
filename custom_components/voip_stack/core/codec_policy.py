@@ -10,11 +10,11 @@ AUDIO_CODECS = DEFAULT_AUDIO_CODECS + tuple(name for name in CODECS if name not 
 VIDEO_CODECS = ("H264", "VP8", "JPEG", "H263", "H263P", "H265")
 
 
-def normalize_codec_rows(value, supported):
-    """Preserve one canonical ordered form, including disabled choices."""
+def normalize_codecs(value, supported, *, allow_empty=False):
+    """Read an unordered allowlist, including legacy enabled/disabled rows."""
     if not isinstance(value, (list, tuple)):
         raise ValueError("Select codecs from the supported list")
-    rows, seen = [], set()
+    enabled_codecs, seen = set(), set()
     for item in value:
         legacy = isinstance(item, str)
         if legacy:
@@ -30,13 +30,10 @@ def normalize_codec_rows(value, supported):
                 continue
             raise ValueError("Select each codec only once")
         seen.add(codec)
-        rows.append({"codec": codec, "enabled": enabled})
-    return tuple(rows)
-
-
-def normalize_codecs(value, supported, *, allow_empty=False):
-    result = tuple(row["codec"] for row in normalize_codec_rows(value, supported) if row["enabled"])
-    if (not result and not allow_empty) or any(item not in supported for item in result):
+        if enabled:
+            enabled_codecs.add(codec)
+    result = tuple(codec for codec in supported if codec in enabled_codecs)
+    if not result and not allow_empty:
         raise ValueError("Select at least one supported audio codec" if not allow_empty else "Select supported video codecs")
     if not allow_empty and all(CODECS.get(item) is not None and CODECS[item].auxiliary for item in result):
         raise ValueError("Select at least one supported primary audio codec")
@@ -56,40 +53,23 @@ def available_video_codecs():
 
 @dataclass(frozen=True, slots=True)
 class CodecPolicy:
-    """None preserves existing capabilities; an empty video list disables video."""
+    """Unordered codec filters; None keeps automatic selection."""
 
     audio: tuple[str, ...] | None = None
     video: tuple[str, ...] | None = None
-    audio_ordered: bool = True
-    video_ordered: bool = True
-    # Runtime provenance, never a persisted setting. Legacy constructors with
-    # an audio tuple are overrides even when their order is not authoritative.
-    audio_configured: bool | None = None
-
-    def __post_init__(self):
-        if self.audio_configured is None:
-            object.__setattr__(self, "audio_configured", self.audio is not None)
 
     def audio_formats(self, formats):
-        allowed = self.audio if self.audio is not None else DEFAULT_AUDIO_CODECS
-        chosen = tuple(item for item in formats if item.encoding.upper() in allowed)
-        return tuple(sorted(chosen, key=lambda item: self.audio.index(item.encoding.upper()))) if self.audio is not None and self.audio_ordered else chosen
+        allowed = self.audio if self.audio is not None else AUDIO_CODECS
+        return tuple(item for item in formats if item.encoding.upper() in allowed)
 
     def video_formats(self, formats):
-        chosen = tuple(item for item in formats if self.video is None or item.encoding.upper() in self.video)
-        return tuple(sorted(chosen, key=lambda item: self.video.index(item.encoding.upper()))) if self.video is not None and self.video_ordered else chosen
+        return tuple(item for item in formats if self.video is None or item.encoding.upper() in self.video)
 
     @classmethod
-    def from_config(cls, config, parent=None, *, prefix="trunk_"):
+    def from_config(cls, config):
         values = {}
         for media, supported in (("audio", AUDIO_CODECS), ("video", VIDEO_CODECS)):
-            raw = config.get(prefix + media + "_codecs")
-            if raw is None:
-                values[media] = getattr(parent, media) if parent is not None else (DEFAULT_AUDIO_CODECS if media == "audio" else supported)
-                values[media + "_ordered"] = getattr(parent, media + "_ordered") if parent is not None else False
-            else:
-                values[media] = normalize_codecs(raw, supported, allow_empty=media == "video")
-                values[media + "_ordered"] = True
-            if media == "audio":
-                values["audio_configured"] = (parent.audio_configured if parent is not None else False) if raw is None else True
+            raw = config.get("trunk_" + media + "_codecs")
+            values[media] = (normalize_codecs(raw, supported, allow_empty=media == "video")
+                             if raw is not None else DEFAULT_AUDIO_CODECS if media == "audio" else None)
         return cls(**values)

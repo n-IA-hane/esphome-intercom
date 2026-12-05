@@ -14,14 +14,14 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 from .config_validation import entry_route_mappings as _entry_route_mappings
-from .codec_policy_form import codec_form_fields, normalize_codec_form
-from ...core.codec_capabilities import preload_codec_capabilities
+from ...core.codec_policy import (
+    AUDIO_CODECS, DEFAULT_AUDIO_CODECS, VIDEO_CODECS, CodecPolicy, normalize_codecs,
+)
 from ...core.sip_invite_size import (
     TRUNK_ALLOW_LARGE_INVITE_TCP,
     TRUNK_PATH_MTU,
     normalized_invite_size_config,
 )
-from homeassistant.data_entry_flow import section
 from ...drivers.sip.trunk_identity import trusted_networks
 from .const import (
     CONF_AUTOMATION_ROUTING_ENABLED,
@@ -42,7 +42,18 @@ from .const import (
     DOMAIN,
     VOIP_STACK_SIP_PORT,
 )
-from .form_fields import _group_route_values, _port_selector
+from .form_fields import SectionedSchema, _group_route_values, _port_selector, flatten_form_sections
+
+TRUNK_FORM_SECTIONS = {
+    "connection": {CONF_TRUNK_TRANSPORT, CONF_TRUNK_PORT, CONF_TRUNK_DOMAIN,
+                   CONF_TRUNK_AUTH_USERNAME, CONF_TRUNK_EXPIRES, CONF_TRUNK_OUTBOUND_PROXY},
+    "incoming": {"trunk_did_source", "trunk_did_header", "trunk_did_fixed",
+                 "trunk_did_fallbacks", "trunk_did_prefix_rules", "trunk_inbound_account",
+                 CONF_TRUNK_ALLOWED_IPS, CONF_AUTOMATION_ROUTING_ENABLED},
+    "identity": {"trunk_caller_id_policy", "trunk_caller_id", "trunk_caller_name"},
+    "media": {"trunk_media_nat", "trunk_outbound_media_address", "trunk_audio_codecs", "trunk_video_codecs"},
+    "advanced": {"trunk_options_interval", TRUNK_ALLOW_LARGE_INVITE_TCP, TRUNK_PATH_MTU},
+}
 
 
 def _trunk_target_choices(hass, entry, existing):
@@ -114,14 +125,18 @@ def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
             CONF_PHONEBOOK_CONTACTS: legacy_value(CONF_PHONEBOOK_CONTACTS, []),
         }
     )
-    codec_errors, _inherited = normalize_codec_form(data, {}, existing, prefix="trunk_", inherit=True)
-    if codec_errors:
-        raise ValueError("trunk_codecs_invalid")
+    codecs = CodecPolicy.from_config(existing)
+    data["trunk_audio_codecs"] = list(codecs.audio if codecs.audio is not None else DEFAULT_AUDIO_CODECS)
+    data["trunk_video_codecs"] = list(codecs.video if codecs.video is not None else VIDEO_CODECS)
     return data
 
 
 class TrunkFormMixin:
     """Registered/static forms for native trunk entries."""
+
+    def _stored_trunk_password(self, existing):
+        """Legacy entry editors retain their existing opaque credential."""
+        return str(existing.get(CONF_TRUNK_PASSWORD) or "")
 
     async def async_step_trunk_mode(self, user_input=None):
         _entry, existing = self._current_entry_data()
@@ -130,6 +145,7 @@ class TrunkFormMixin:
             return await self.async_step_trunk()
         return self.async_show_form(
             step_id="trunk_mode",
+            last_step=False,
             data_schema=vol.Schema(
                 {
                     vol.Required(
@@ -144,8 +160,9 @@ class TrunkFormMixin:
         from .inbound_identity_form import did_form_fields, validate_did_form
         from .trunk_identity_form import trunk_identity_fields, validate_trunk_identity_form
 
-        await self.hass.async_add_executor_job(preload_codec_capabilities)
         _current_entry, existing = self._current_entry_data()
+        stored_password = self._stored_trunk_password(existing)
+        codecs = CodecPolicy.from_config(existing)
         target_choices, target_default = _trunk_target_choices(self.hass, _current_entry, existing)
         from .trunk_destination_selector import trunk_destination_projection, trunk_destination_value
         if (CONF_TRUNK_INBOUND_DEFAULT_TARGET not in existing
@@ -166,7 +183,7 @@ class TrunkFormMixin:
             CONF_TRUNK_DOMAIN: existing.get(CONF_TRUNK_DOMAIN, ""),
             CONF_TRUNK_USERNAME: existing.get(CONF_TRUNK_USERNAME, ""),
             CONF_TRUNK_AUTH_USERNAME: existing.get(CONF_TRUNK_AUTH_USERNAME, ""),
-            CONF_TRUNK_PASSWORD: existing.get(CONF_TRUNK_PASSWORD, ""),
+            CONF_TRUNK_PASSWORD: "",
             CONF_TRUNK_EXPIRES: existing.get(CONF_TRUNK_EXPIRES, 300),
             CONF_TRUNK_OUTBOUND_PROXY: existing.get(CONF_TRUNK_OUTBOUND_PROXY, ""),
             CONF_TRUNK_INBOUND_DEFAULT_TARGET: target_default,
@@ -177,15 +194,13 @@ class TrunkFormMixin:
         from ...drivers.sip.sip_registration_policy import TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD
         schema = vol.Schema(
             {
-                vol.Optional("advanced"): section(vol.Schema({
-                    vol.Required(TRUNK_OPTIONS_INTERVAL, default=existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)):
-                        NumberSelector(NumberSelectorConfig(min=TRUNK_OPTIONS_FIELD.minimum,
-                            max=TRUNK_OPTIONS_FIELD.maximum, step=1, mode="box", unit_of_measurement="s")),
-                    vol.Required(TRUNK_ALLOW_LARGE_INVITE_TCP, default=existing.get(TRUNK_ALLOW_LARGE_INVITE_TCP, False)):
-                        BooleanSelector(),
-                    vol.Required(TRUNK_PATH_MTU, default=existing.get(TRUNK_PATH_MTU, 0)):
-                        NumberSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box", unit_of_measurement="B")),
-                }), {"collapsed": True}),
+                vol.Required(TRUNK_OPTIONS_INTERVAL, default=existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)):
+                    NumberSelector(NumberSelectorConfig(min=TRUNK_OPTIONS_FIELD.minimum,
+                        max=TRUNK_OPTIONS_FIELD.maximum, step=1, mode="box", unit_of_measurement="s")),
+                vol.Required(TRUNK_ALLOW_LARGE_INVITE_TCP, default=existing.get(TRUNK_ALLOW_LARGE_INVITE_TCP, False)):
+                    BooleanSelector(),
+                vol.Required(TRUNK_PATH_MTU, default=existing.get(TRUNK_PATH_MTU, 0)):
+                    NumberSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box", unit_of_measurement="B")),
                 **did_form_fields(existing),
                 vol.Optional("trunk_media_nat", default=existing.get("trunk_media_nat") or (
                     "manual" if existing.get("trunk_outbound_media_address") else "auto"
@@ -196,8 +211,14 @@ class TrunkFormMixin:
                     "trunk_outbound_media_address",
                     default=existing.get("trunk_outbound_media_address", ""),
                 ): TextSelector(),
-                **codec_form_fields(existing, prefix="trunk_", inherit=True,
-                                    parent=_current_entry.data if _current_entry is not None else {}),
+                vol.Required("trunk_audio_codecs", default=list(
+                    codecs.audio if codecs.audio is not None else DEFAULT_AUDIO_CODECS)):
+                    SelectSelector(SelectSelectorConfig(options=list(AUDIO_CODECS), multiple=True,
+                        translation_key="trunk_audio_codecs")),
+                vol.Required("trunk_video_codecs", default=list(
+                    codecs.video if codecs.video is not None else VIDEO_CODECS)):
+                    SelectSelector(SelectSelectorConfig(options=list(VIDEO_CODECS), multiple=True,
+                        translation_key="trunk_video_codecs")),
                 vol.Required(
                     CONF_TRUNK_TRANSPORT, default=defaults[CONF_TRUNK_TRANSPORT]
                 ): SelectSelector(
@@ -218,7 +239,7 @@ class TrunkFormMixin:
                 vol.Optional(
                     CONF_TRUNK_AUTH_USERNAME, default=defaults[CONF_TRUNK_AUTH_USERNAME]
                 ): TextSelector(),
-                vol.Required(
+                (vol.Optional if stored_password else vol.Required)(
                     CONF_TRUNK_PASSWORD, default=defaults[CONF_TRUNK_PASSWORD]
                 ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
                 vol.Required(
@@ -262,16 +283,24 @@ class TrunkFormMixin:
         errors: dict[str, str] = {}
         if user_input is not None:
             user_input = dict(user_input)
-            advanced = user_input.pop("advanced", {})
+            if any(name in user_input for name in TRUNK_FORM_SECTIONS):
+                try:
+                    user_input = flatten_form_sections(user_input, TRUNK_FORM_SECTIONS)
+                except ValueError as error:
+                    errors[str(error)] = "trunk_section_invalid"
+                    user_input = {key: value for key, value in user_input.items()
+                                  if key not in TRUNK_FORM_SECTIONS}
+            for key, default in defaults.items():
+                user_input.setdefault(key, default)
             try:
                 user_input[TRUNK_OPTIONS_INTERVAL] = TRUNK_OPTIONS_FIELD.validate(
-                    advanced.get(TRUNK_OPTIONS_INTERVAL, user_input.get(TRUNK_OPTIONS_INTERVAL,
-                        existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default))))
+                    user_input.get(TRUNK_OPTIONS_INTERVAL,
+                        existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)))
             except (ValueError, TypeError, AttributeError):
-                errors["advanced"] = "advanced_policy_invalid"
+                errors[TRUNK_OPTIONS_INTERVAL] = "advanced_policy_invalid"
             try:
                 invite_size_values = {
-                    key: advanced.get(key, user_input.get(key, existing.get(key, default)))
+                    key: user_input.get(key, existing.get(key, default))
                     for key, default in ((TRUNK_ALLOW_LARGE_INVITE_TCP, False), (TRUNK_PATH_MTU, 0))
                 }
                 mtu = invite_size_values[TRUNK_PATH_MTU]
@@ -279,7 +308,7 @@ class TrunkFormMixin:
                     invite_size_values[TRUNK_PATH_MTU] = int(mtu)
                 user_input.update(normalized_invite_size_config(invite_size_values))
             except (ValueError, TypeError, AttributeError):
-                errors["advanced"] = "advanced_policy_invalid"
+                errors[TRUNK_PATH_MTU] = "advanced_policy_invalid"
             try:
                 user_input[CONF_TRUNK_INBOUND_DEFAULT_TARGET] = trunk_destination_value(
                     user_input.get(CONF_TRUNK_INBOUND_DEFAULT_TARGET, target_default),
@@ -320,7 +349,7 @@ class TrunkFormMixin:
             # SIP digest credentials are opaque. Leading/trailing whitespace is
             # uncommon but valid and must survive a reconfigure unchanged.
             user_input[CONF_TRUNK_PASSWORD] = str(
-                user_input.get(CONF_TRUNK_PASSWORD) or ""
+                user_input.get(CONF_TRUNK_PASSWORD) or stored_password
             )
             if not user_input[CONF_TRUNK_SERVER]:
                 errors["base"] = "trunk_server_required"
@@ -350,10 +379,15 @@ class TrunkFormMixin:
             elif media_mode == "manual" and not media_address:
                 errors["trunk_outbound_media_address"] = "trunk_media_address_invalid"
             user_input["trunk_media_nat"] = media_mode
-            codec_errors, inherited = normalize_codec_form(user_input, user_input, existing,
-                prefix="trunk_", inherit=True, error_key="trunk_codecs_invalid")
-            errors.update(codec_errors)
-            self._codec_inherited_keys = inherited
+            for key, supported, default in (("trunk_audio_codecs", AUDIO_CODECS, DEFAULT_AUDIO_CODECS),
+                                             ("trunk_video_codecs", VIDEO_CODECS, VIDEO_CODECS)):
+                try:
+                    user_input[key] = list(normalize_codecs(
+                        user_input.get(key, existing.get(key, default)), supported,
+                        allow_empty=key == "trunk_video_codecs"))
+                except ValueError:
+                    errors[key] = "trunk_codecs_invalid"
+                user_input.pop(key + "_inherit", None)
             if not errors:
                 data = dict(self._base_input or {})
                 data[CONF_TRUNK_ENABLED] = True
@@ -367,7 +401,19 @@ class TrunkFormMixin:
                     await self.async_set_unique_id(DOMAIN)
                     self._abort_if_unique_id_configured()
                 return await self._async_store_trunk(data)
-        return self.async_show_form(step_id="trunk", data_schema=schema, errors=errors)
+        display_errors = dict(errors)
+        for field, error in errors.items():
+            for name, fields in TRUNK_FORM_SECTIONS.items():
+                if field in fields:
+                    display_errors.setdefault(name, error)
+        if errors and user_input is not None:
+            # Keep editable suggestions while never sending a stored credential back.
+            schema = self.add_suggested_values_to_schema(schema, {
+                key: value for key, value in user_input.items() if key != CONF_TRUNK_PASSWORD
+            })
+        return self.async_show_form(step_id="trunk", data_schema=SectionedSchema(
+            schema, TRUNK_FORM_SECTIONS, errors=display_errors, error_key="trunk_section_invalid"),
+            errors=display_errors)
 
 
     async def _async_store_trunk(self, data):

@@ -343,7 +343,7 @@ async def test_actual_standard_offer_has_10_ms_wideband_sip_and_rtp(hass,socket_
         destination.close()
 
 
-def test_automatic_common_codec_order_and_explicit_user_order_in_sdp():
+def test_automatic_common_codec_order_is_independent_of_trunk_filter_order():
     local=[AudioFormat(rate,"s16le",1,10) for rate in [48000,16000,8000]]
     options=dict(include_common_codecs=True)
     default=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,**options)
@@ -352,7 +352,9 @@ def test_automatic_common_codec_order_and_explicit_user_order_in_sdp():
     default_formats = sdp.offered_pcm_formats(default)
     assert default_formats[0].encoding == "OPUS"
     assert [fmt.sample_rate for fmt in default_formats if fmt.encoding == "L16"] == [48000, 16000, 8000]
-    assert list(dict.fromkeys(fmt.encoding for fmt in sdp.offered_pcm_formats(ordered))) == ["PCMU", "L16", "OPUS"]
+    assert list(dict.fromkeys(fmt.encoding for fmt in sdp.offered_pcm_formats(ordered))) == ["OPUS", "PCMU", "L16"]
+    assert ordered == media_inputs.build_offer_directional("127.0.0.1", "127.0.0.1",40000,local,local,
+        codec_policy=CodecPolicy(audio=("OPUS", "L16", "PCMU")),**options)
     wide=sdp.RtpPcmFormat(96,"L16",48000,1,10)
     opus=sdp.RtpPcmFormat(110,"OPUS",48000,2,10,fmtp="stereo=0;maxaveragebitrate=24000")
     explicit=media_inputs.build_offer_directional("127.0.0.1","127.0.0.1",40000,local,local,

@@ -15,8 +15,6 @@
           "experimental_sip_video": "Abilita video SIP per il softphone Home Assistant",
           "sip_registrar_enabled": "Abilita account softphone SIP locali",
           "trunk_enabled": "Abilita trunk SIP opzionale",
-          "audio_codecs": "Preferenza codec audio",
-          "video_codecs": "Preferenza codec video",
           "default_ringing_timeout": "Durata squillo predefinita",
           "max_dialog_subscription_expires": "Durata massima sottoscrizione BLF"
         },
@@ -30,8 +28,6 @@
           "media_capture": "Registra esplicitamente audio privato delle chiamate: fino a 15 secondi per direzione del softphone HA e 8 secondi per tratta relay, salvati come WAV/JSON in Media > Contenuti multimediali locali > voip_stack > debug (o nella prima cartella multimediale configurata; permessi 0700) e limitati a 24 file / 64 MiB. Mantienilo disabilitato salvo durante una cattura diagnostica.",
           "experimental_sip_video": "Abilita il video opzionale per dispositivi e percorsi compatibili. H.264, VP8 e JPEG nel browser richiedono un contesto sicuro e un browser compatibile. Sugli ESP il supporto dipende dal dispositivo e dal profilo codec configurato: i profili S3 con display supportati ricevono JPEG; i profili P4 possono usare JPEG o H.264. I profili solo audio e solo camera mantengono i rispettivi limiti.",
           "sip_registrar_enabled": "Accetta REGISTER da softphone locali come Zoiper, Linphone o baresip usando account gestiti dai servizi VoIP Stack.",
-          "audio_codecs": "Trascina le righe in ordine di preferenza. Disattiva una riga per escludere il codec mantenendone la posizione. Mantieni almeno un codec audio attivo. La chiamata richiede un codec supportato da entrambi gli interlocutori.",
-          "video_codecs": "Trascina le righe in ordine di preferenza e attiva i codec consentiti. Svuota la lista o disattiva tutte le righe per chiamate solo audio. Il video richiede interlocutori compatibili e un percorso video abilitato.",
           "default_ringing_timeout": "Seconds for future calls that inherit the PBX policy. Initially filled with 120 and stored as ordinary configuration. Zero means unlimited. Account and per-call overrides take precedence; active calls keep their current deadline.",
           "max_dialog_subscription_expires": "Maximum dialog/BLF lease, from 60 to 3600 seconds. The initial value remains 60. Longer leases reduce periodic renewals; state changes still notify immediately. A shorter phone request is honored. SIP registration expiry is separate.",
           "trunk_enabled": "Show provider/PBX trunk settings. When disabled, no trunk registration or external route starts."
@@ -125,8 +121,8 @@
           "trunk_inbound_default_target": "Destinazione in ingresso",
           "automation_routing_enabled": "Consenti alle automazioni di scegliere la destinazione in ingresso",
           "trunk_allowed_ips": "Indirizzi IP autorizzati in ingresso",
-          "trunk_audio_codecs": "Preferenza codec audio",
-          "trunk_video_codecs": "Preferenza codec video",
+          "trunk_audio_codecs": "Codec audio permessi",
+          "trunk_video_codecs": "Codec video permessi",
           "trunk_outbound_media_address": "Indirizzo IPv4 media per le chiamate uscenti",
           "trunk_media_nat": "Gestione NAT dei media",
           "trunk_did_source": "Sorgente numero chiamato",
@@ -134,8 +130,6 @@
           "trunk_did_fixed": "Numero chiamato fisso",
           "trunk_did_fallbacks": "Sorgenti alternative in ordine di priorita",
           "trunk_did_prefix_rules": "Sostituzioni dei prefissi in ordine",
-          "trunk_audio_codecs_inherit": "Usa i codec audio dell'integrazione",
-          "trunk_video_codecs_inherit": "Usa i codec video dell'integrazione",
           "trunk_caller_id_policy": "Identità del chiamante in uscita",
           "trunk_caller_id": "Numero chiamante del trunk",
           "trunk_caller_name": "Nome chiamante del trunk",
@@ -152,12 +146,10 @@
           "trunk_register_expires": "Scadenza REGISTER in secondi.",
           "trunk_outbound_proxy": "Proxy opzionale o sip:host:port usato come next hop di signaling.",
           "trunk_allowed_ips": "Inserisci separatamente ogni IP sorgente o rete CIDR autorizzati. Possono differire dal server in uscita. Obbligatori senza registrazione.",
-          "trunk_audio_codecs": "Trascina le righe in ordine di preferenza. Disattiva una riga per escludere il codec mantenendone la posizione. Mantieni almeno un codec audio attivo. La chiamata richiede un codec supportato da entrambi gli interlocutori.",
-          "trunk_video_codecs": "Trascina le righe in ordine di preferenza e attiva i codec consentiti. Svuota la lista o disattiva tutte le righe per chiamate solo audio. Il video richiede interlocutori compatibili e un percorso video abilitato.",
+          "trunk_audio_codecs": "Solo i codec audio selezionati possono essere negoziati su questo trunk. L'ordine della selezione non imposta una preferenza: VoIP Stack sceglie il miglior formato comune dalle capacità dichiarate dall'interlocutore. Mantieni almeno un codec audio.",
+          "trunk_video_codecs": "Solo i codec video selezionati possono essere negoziati su questo trunk. Una lista vuota disabilita il video sulla linea. Servono comunque interlocutori compatibili e un percorso video abilitato.",
           "trunk_outbound_media_address": "Usato solo in modalita manuale. Indirizzo IPv4 di HA raggiungibile dal PBX, con porte RTP/RTCP raggiungibili senza traduzione.",
           "trunk_media_nat": "Automatico rileva indirizzo e porte RTP/RTCP usando i server STUN di Home Assistant. Diretto usa la rete instradata. Manuale usa l'override IPv4.",
-          "trunk_audio_codecs_inherit": "Usa ordine e attivazione dei codec audio configurati nell'integrazione. Disattiva per salvare una scelta separata.",
-          "trunk_video_codecs_inherit": "Usa ordine e attivazione dei codec video configurati nell'integrazione. Disattiva per salvare una scelta video separata, comprese le chiamate solo audio.",
           "trunk_caller_id_policy": "L'identità del trunk riscrive il chiamante. L'identità del chiamante usa il numero pubblico dell'account, se configurato. Lo username dell'account serve per gli interni tra centralini. Credenziali Digest e Contact restano separati. Nei due modi chiamante, le chiamate inoltrate da un trunk conservano il From originale.",
           "trunk_caller_id": "Numero generico usato solo quando è selezionata l'identità del trunk. Vuoto usa lo username del trunk. Non modifica autenticazione o numero chiamato.",
           "trunk_caller_name": "Nome generico usato con l'identità del trunk. Vuoto usa il relativo numero chiamante.",
@@ -365,27 +357,19 @@
           "physical_bindings": "Telefoni fisici associati",
           "auto_answer": "Risposta automatica nel browser",
           "send_video": "Invia video dal browser",
-          "audio_codecs": "Preferenza codec audio",
-          "audio_codecs_inherit": "Usa i codec audio dell'integrazione",
-          "video_codecs": "Preferenza codec video",
-          "video_codecs_inherit": "Usa i codec video dell'integrazione",
           "queues": "Queues",
-          "forward_action": "Always route calls",
-          "forward_to": "Always destination",
-          "busy_action": "When busy",
-          "busy_to": "Busy destination",
-          "unavailable_action": "When unavailable",
-          "unavailable_to": "Unavailable destination",
           "ringing_timeout": "No-answer ringing limit",
-          "no_answer_action": "When unanswered",
-          "no_answer_to": "No-answer destination",
-          "inherit_ringing_timeout": "Eredita durata squillo del PBX"
+          "inherit_ringing_timeout": "Eredita durata squillo del PBX",
+          "forward_route": "Sempre",
+          "busy_route": "Se occupato",
+          "unavailable_route": "Se non disponibile",
+          "no_answer_route": "Se non risponde"
         },
         "data_description": {
           "voicemail_enabled": "Disabilitando questa casella elimini definitivamente messaggi, file, PIN e impostazioni della casella. Riabilitandola crei una casella vuota.",
           "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
           "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-          "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout."
+          "no_answer_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata."
         }
       },
       "esphome_enrollment": {
@@ -460,7 +444,6 @@
       "invalid_phone_key_order": "Seleziona ogni tasto esistente esattamente una volta.",
       "invalid_phone_admin_credentials": "Inserisci credenziali amministrative valide per questo telefono.",
       "phone_provisioning_disabled": "Il provisioning è disattivato. Per gestire questo telefono, abilitalo da VoIP Stack > Riconfigura > Rilevamento e provisioning telefoni, poi torna qui.",
-      "codecs_invalid": "Seleziona ogni codec supportato una sola volta e mantieni almeno un codec audio attivo.",
       "managed_esphome_missing": "Select a connected ESPHome phone whose managed SIP account was removed.",
       "phone_policy_invalid": "Choose a ringing time from 0 to 3600 seconds. Zero means unlimited.",
       "subscription_expiry_invalid": "Choose a whole number from 60 to 3600 seconds for the BLF lease.",
@@ -519,76 +502,58 @@
             "physical_bindings": "Telefoni fisici associati",
             "auto_answer": "Risposta automatica nel browser",
             "send_video": "Invia video dal browser",
-            "audio_codecs": "Preferenza codec audio",
-            "audio_codecs_inherit": "Usa i codec audio dell'integrazione",
-            "video_codecs": "Preferenza codec video",
-            "video_codecs_inherit": "Usa i codec video dell'integrazione",
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
             "inherit_ringing_timeout": "Eredita durata squillo del PBX",
             "outbound_caller_id": "Numero pubblico chiamante in uscita",
-            "outbound_caller_name": "Nome chiamante in uscita"
+            "outbound_caller_name": "Nome chiamante in uscita",
+            "forward_route": "Sempre",
+            "busy_route": "Se occupato",
+            "unavailable_route": "Se non disponibile",
+            "no_answer_route": "Se non risponde"
           },
           "data_description": {
             "voicemail_enabled": "Disabilitando questa casella elimini definitivamente messaggi, file, PIN e impostazioni della casella. Riabilitandola crei una casella vuota.",
             "auto_answer": "Risponde automaticamente quando un browser collegato dispone del permesso microfono.",
             "send_video": "Invia per impostazione predefinita la videocamera del browser quando il video è negoziato e il permesso è disponibile.",
-            "audio_codecs": "Trascina le righe in ordine di preferenza. Disattiva una riga per escludere il codec mantenendone la posizione. Mantieni almeno un codec audio attivo. La chiamata richiede un codec supportato da entrambi gli interlocutori.",
-            "audio_codecs_inherit": "Usa ordine e attivazione dei codec audio configurati nell'integrazione. Disattiva per salvare una scelta separata.",
-            "video_codecs": "Trascina le righe in ordine di preferenza e attiva i codec consentiti. Svuota la lista o disattiva tutte le righe per chiamate solo audio. Il video richiede interlocutori compatibili e un percorso video abilitato.",
-            "video_codecs_inherit": "Usa ordine e attivazione dei codec video configurati nell'integrazione. Disattiva per salvare una scelta video separata, comprese le chiamate solo audio.",
             "ring_group": "Choose existing ring groups or enter names. The native group owns its ordered members.",
             "queues": "Choose existing queues or enter names. Queue state and order remain with the native queue.",
             "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "forward_to": "Choose a directory destination or enter a username, number or SIP address.",
-            "busy_to": "Used by the selected busy action.",
-            "unavailable_to": "Used by the selected unavailable action.",
-            "no_answer_to": "Forwarding uses a directory destination or manual address. Voicemail requires an enabled mailbox account.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout.",
             "outbound_caller_id": "Numero diretto pubblico facoltativo per i trunk impostati sull'identità del chiamante. Username e identificativi salvati di dispositivo ed entità non cambiano. I trunk impostati sullo username ignorano questo numero pubblico.",
-            "outbound_caller_name": "Nome facoltativo per i trunk impostati sull'identità del chiamante. Vuoto mantiene il nome chiamante dell'account."
+            "outbound_caller_name": "Nome facoltativo per i trunk impostati sull'identità del chiamante. Vuoto mantiene il nome chiamante dell'account.",
+            "forward_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata.",
+            "busy_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata.",
+            "unavailable_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata.",
+            "no_answer_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata."
           }
         },
         "reconfigure": {
           "title": "Riconfigura telefono",
           "data": {
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
             "inherit_ringing_timeout": "Eredita durata squillo del PBX",
             "outbound_caller_id": "Numero pubblico chiamante in uscita",
-            "outbound_caller_name": "Nome chiamante in uscita"
+            "outbound_caller_name": "Nome chiamante in uscita",
+            "forward_route": "Sempre",
+            "busy_route": "Se occupato",
+            "unavailable_route": "Se non disponibile",
+            "no_answer_route": "Se non risponde"
           },
           "data_description": {
             "ring_group": "Choose existing ring groups or enter names. The native group owns its ordered members.",
             "queues": "Choose existing queues or enter names. Queue state and order remain with the native queue.",
             "conference_group": "Choose a current conference name or enter a name for an ad-hoc conference.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "forward_to": "Choose a directory destination or enter a username, number or SIP address.",
-            "busy_to": "Used by the selected busy action.",
-            "unavailable_to": "Used by the selected unavailable action.",
-            "no_answer_to": "Forwarding uses a directory destination or manual address. Voicemail requires an enabled mailbox account.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout.",
             "outbound_caller_id": "Numero diretto pubblico facoltativo per i trunk impostati sull'identità del chiamante. Username e identificativi salvati di dispositivo ed entità non cambiano. I trunk impostati sullo username ignorano questo numero pubblico.",
-            "outbound_caller_name": "Nome facoltativo per i trunk impostati sull'identità del chiamante. Vuoto mantiene il nome chiamante dell'account."
+            "outbound_caller_name": "Nome facoltativo per i trunk impostati sull'identità del chiamante. Vuoto mantiene il nome chiamante dell'account.",
+            "forward_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata.",
+            "busy_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata.",
+            "unavailable_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata.",
+            "no_answer_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata."
           }
         }
       },
@@ -603,7 +568,6 @@
         "phone_line_occupied": "Questa linea fisica è già assegnata a un altro account.",
         "phone_line_has_keys": "Riassegna o rimuovi i tasti che usano questa linea prima di eliminare l'associazione.",
         "invalid_phone_configuration": "Controlla la configurazione del telefono e i riferimenti selezionati.",
-        "codecs_invalid": "Seleziona ogni codec supportato una sola volta e mantieni almeno un codec audio attivo.",
         "phone_groups_invalid": "Choose valid group names within the supported length.",
         "phone_policy_invalid": "Choose a valid action and ringing time.",
         "phone_forward_loop": "Choose a destination outside this account forwarding chain.",
@@ -697,8 +661,8 @@
             "trunk_inbound_default_target": "Destinazione in ingresso",
             "automation_routing_enabled": "Consenti alle automazioni di scegliere la destinazione in ingresso",
             "trunk_allowed_ips": "Indirizzi IP autorizzati in ingresso",
-            "trunk_audio_codecs": "Preferenza codec audio",
-            "trunk_video_codecs": "Preferenza codec video",
+            "trunk_audio_codecs": "Codec audio permessi",
+            "trunk_video_codecs": "Codec video permessi",
             "trunk_outbound_media_address": "Indirizzo IPv4 media per le chiamate uscenti",
             "trunk_media_nat": "Gestione NAT dei media",
             "trunk_did_source": "Sorgente numero chiamato",
@@ -706,8 +670,6 @@
             "trunk_did_fixed": "Numero chiamato fisso",
             "trunk_did_fallbacks": "Sorgenti alternative in ordine di priorita",
             "trunk_did_prefix_rules": "Sostituzioni dei prefissi in ordine",
-            "trunk_audio_codecs_inherit": "Usa i codec audio dell'integrazione",
-            "trunk_video_codecs_inherit": "Usa i codec video dell'integrazione",
             "trunk_caller_id_policy": "Identità del chiamante in uscita",
             "trunk_caller_id": "Numero chiamante del trunk",
             "trunk_caller_name": "Nome chiamante del trunk",
@@ -724,12 +686,10 @@
             "trunk_register_expires": "Scadenza REGISTER in secondi.",
             "trunk_outbound_proxy": "Proxy opzionale o sip:host:port usato come next hop di signaling.",
             "trunk_allowed_ips": "Inserisci separatamente ogni IP sorgente o rete CIDR autorizzati. Possono differire dal server in uscita. Obbligatori senza registrazione.",
-            "trunk_audio_codecs": "Trascina le righe in ordine di preferenza. Disattiva una riga per escludere il codec mantenendone la posizione. Mantieni almeno un codec audio attivo. La chiamata richiede un codec supportato da entrambi gli interlocutori.",
-            "trunk_video_codecs": "Trascina le righe in ordine di preferenza e attiva i codec consentiti. Svuota la lista o disattiva tutte le righe per chiamate solo audio. Il video richiede interlocutori compatibili e un percorso video abilitato.",
+            "trunk_audio_codecs": "Solo i codec audio selezionati possono essere negoziati su questo trunk. L'ordine della selezione non imposta una preferenza: VoIP Stack sceglie il miglior formato comune dalle capacità dichiarate dall'interlocutore. Mantieni almeno un codec audio.",
+            "trunk_video_codecs": "Solo i codec video selezionati possono essere negoziati su questo trunk. Una lista vuota disabilita il video sulla linea. Servono comunque interlocutori compatibili e un percorso video abilitato.",
             "trunk_outbound_media_address": "Usato solo in modalita manuale. Indirizzo IPv4 di HA raggiungibile dal PBX, con porte RTP/RTCP raggiungibili senza traduzione.",
             "trunk_media_nat": "Automatico rileva indirizzo e porte RTP/RTCP usando i server STUN di Home Assistant. Diretto usa la rete instradata. Manuale usa l'override IPv4.",
-            "trunk_audio_codecs_inherit": "Usa ordine e attivazione dei codec audio configurati nell'integrazione. Disattiva per salvare una scelta separata.",
-            "trunk_video_codecs_inherit": "Usa ordine e attivazione dei codec video configurati nell'integrazione. Disattiva per salvare una scelta video separata, comprese le chiamate solo audio.",
             "trunk_caller_id_policy": "L'identità del trunk riscrive il chiamante. L'identità del chiamante usa il numero pubblico dell'account, se configurato. Lo username dell'account serve per gli interni tra centralini. Credenziali Digest e Contact restano separati. Nei due modi chiamante, le chiamate inoltrate da un trunk conservano il From originale.",
             "trunk_caller_id": "Numero generico usato solo quando è selezionata l'identità del trunk. Vuoto usa lo username del trunk. Non modifica autenticazione o numero chiamato.",
             "trunk_caller_name": "Nome generico usato con l'identità del trunk. Vuoto usa il relativo numero chiamante.",
@@ -983,27 +943,19 @@
             "physical_bindings": "Telefoni fisici associati",
             "auto_answer": "Risposta automatica nel browser",
             "send_video": "Invia video dal browser",
-            "audio_codecs": "Preferenza codec audio",
-            "audio_codecs_inherit": "Usa i codec audio dell'integrazione",
-            "video_codecs": "Preferenza codec video",
-            "video_codecs_inherit": "Usa i codec video dell'integrazione",
             "queues": "Queues",
-            "forward_action": "Always route calls",
-            "forward_to": "Always destination",
-            "busy_action": "When busy",
-            "busy_to": "Busy destination",
-            "unavailable_action": "When unavailable",
-            "unavailable_to": "Unavailable destination",
             "ringing_timeout": "No-answer ringing limit",
-            "no_answer_action": "When unanswered",
-            "no_answer_to": "No-answer destination",
-            "inherit_ringing_timeout": "Eredita durata squillo del PBX"
+            "inherit_ringing_timeout": "Eredita durata squillo del PBX",
+            "forward_route": "Sempre",
+            "busy_route": "Se occupato",
+            "unavailable_route": "Se non disponibile",
+            "no_answer_route": "Se non risponde"
           },
           "data_description": {
             "voicemail_enabled": "Disabilitando questa casella elimini definitivamente messaggi, file, PIN e impostazioni della casella. Riabilitandola crei una casella vuota.",
             "inherit_ringing_timeout": "Use the PBX value when no per-call override exists. Turn off inheritance to store an explicit duration, including 0 for unlimited.",
             "ringing_timeout": "Seconds before the no-answer action when inheritance is disabled. Zero is unlimited. The no-answer destination can be configured independently.",
-            "no_answer_action": "Optional fallback when ringing expires. Without a fallback, the call ends with no_answer. It does not need a separate account timeout."
+            "no_answer_route": "Scegli nessuna regola, segreteria, termina la chiamata, una destinazione della rubrica oppure inserisci un numero o indirizzo SIP. Scegliere una destinazione equivale a inoltrare la chiamata."
           }
         },
         "reconfigure": {
@@ -1243,12 +1195,6 @@
         "binding": "Telefono fisico e linea"
       }
     },
-    "codec_order": {
-      "fields": {
-        "codec": "Codec",
-        "enabled": "Attivo"
-      }
-    },
     "group_members": {
       "fields": {
         "device": {
@@ -1273,14 +1219,6 @@
         "pattern": "Regular expression"
       }
     },
-    "phone_forward_action": {
-      "options": {
-        "none": "No rule",
-        "forward": "Forward",
-        "voicemail": "Voicemail",
-        "hangup": "End call"
-      }
-    },
     "trunk_caller_id_policy": {
       "options": {
         "trunk": "Identità del trunk (riscrive il chiamante)",
@@ -1299,6 +1237,14 @@
         "ring": "Gruppo di squillo",
         "queue": "Coda di chiamata",
         "paging": "Gruppo annunci"
+      }
+    },
+    "phone_route": {
+      "options": {
+        "none": "Nessuna regola",
+        "voicemail": "Segreteria",
+        "hangup": "Termina la chiamata",
+        "mailbox_for": "Segreteria di {name}"
       }
     }
   },

@@ -69,8 +69,12 @@ async def exchange(script, *, policy=None, known=True, observation_current=True)
     steps = iter(script)
 
     async def read(_timeout):
+        if transport.is_closing():
+            raise ConnectionError("Fixture signaling transport is closed")
         step = next(steps, 'timeout')
         if step == 'timeout':
+            # The socket boundary waits for its deadline before reporting no data.
+            await asyncio.sleep(_timeout)
             return None
         requests = [sip.parse_message(data) for data, _address in raw
                     if sip.parse_message(data).method == 'INVITE']
@@ -100,6 +104,7 @@ async def exchange(script, *, policy=None, known=True, observation_current=True)
                 'pending': client._pending_invite_body, 'local': client._local_sdp_body.encode(),
                 'dialog': client.dialog, 'rtp_port': media.getsockname()[1]}
     finally:
+        transport.close()
         await client.close()
         media.close()
 

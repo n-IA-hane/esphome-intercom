@@ -116,18 +116,12 @@ class SipIngressPolicy:
             trunk_config=lambda identity: trunk_config(self.hass, trunk_id=identity) if identity else trunk_config(self.hass))
 
     def codec_policy_for_invite(self, initial: SipInitialInvite) -> CodecPolicy:
-        from ..configuration.codec_settings import effective_codec_policy
+        from ..configuration.codec_settings import trunk_codec_policy
         from ...core.codec_policy import CodecPolicy
         try:
             classified = self.classify(initial)
         except ValueError:
             return CodecPolicy()  # The routing boundary rejects ambiguous sources.
         if classified.received_via_trunk:
-            return effective_codec_policy(self.hass, trunk_id=classified.trunk_id or "")
-        endpoint_id = classified.identified_source_endpoint_id
-        if not endpoint_id and classified.authenticated_username:
-            from ..runtime.entry import endpoint_directory
-
-            endpoint = endpoint_directory(self.hass).by_username(classified.authenticated_username)
-            endpoint_id = endpoint.endpoint_id if endpoint is not None else ""
-        return effective_codec_policy(self.hass, endpoint_id=endpoint_id)
+            return trunk_codec_policy(self.hass, trunk_id=classified.trunk_id or "")
+        return CodecPolicy()

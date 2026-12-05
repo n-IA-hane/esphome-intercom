@@ -238,9 +238,17 @@ def account_physical_bindings(entry, endpoint_id):
             if line["endpoint_id"] == endpoint_id]
 
 
-def account_physical_bindings_form_rows(rows):
-    return [{"binding": json.dumps([str(row["phone_id"]), str(row["slot"])], separators=(",", ":")),
-             "transport": str(row.get("transport") or "udp")} for row in rows]
+def account_physical_bindings_form_rows(rows, *, options=None):
+    """Keep the binding wire value separate from its server-derived row label."""
+    labels = {option["value"]: option["label"] for option in options or ()}
+    result = []
+    for row in rows:
+        binding = json.dumps([str(row["phone_id"]), str(row["slot"])], separators=(",", ":"))
+        form = {"binding": binding, "transport": str(row.get("transport") or "udp")}
+        if binding in labels:
+            form["_label"] = labels[binding]
+        result.append(form)
+    return result
 
 
 def account_physical_bindings_from_form(rows):
@@ -251,7 +259,7 @@ def account_physical_bindings_from_form(rows):
         if not isinstance(row, dict):
             raise ValueError("invalid_phone_bindings")
         if "binding" in row:
-            if set(row) - {"binding", "transport"}:
+            if set(row) - {"binding", "transport", "_label"}:
                 raise ValueError("invalid_phone_bindings")
             try:
                 pair = json.loads(row["binding"])
@@ -260,8 +268,8 @@ def account_physical_bindings_from_form(rows):
             if not isinstance(pair, list) or len(pair) != 2 or any(not isinstance(value, str) for value in pair):
                 raise ValueError("invalid_phone_bindings")
             result.append({"phone_id": pair[0], "slot": pair[1], "transport": str(row.get("transport") or "udp")})
-        elif set(row) <= {"phone_id", "slot", "transport"} and {"phone_id", "slot"} <= set(row):
-            result.append(dict(row))
+        elif set(row) <= {"phone_id", "slot", "transport", "_label"} and {"phone_id", "slot"} <= set(row):
+            result.append({key: value for key, value in row.items() if key != "_label"})
         else:
             raise ValueError("invalid_phone_bindings")
     return result
@@ -291,7 +299,7 @@ async def async_account_physical_binding_options(hass, entry, endpoint_id):
 
 
 def account_physical_bindings_selector(entry, *, options=None):
-    from homeassistant.helpers.selector import ObjectSelector, SelectSelector
+    from homeassistant.helpers.selector import ConstantSelector, ObjectSelector, SelectSelector
 
     class CompatibleBindingsSelector(ObjectSelector):
         def __call__(self, data):
@@ -300,14 +308,19 @@ def account_physical_bindings_selector(entry, *, options=None):
                 form = account_physical_bindings_form_rows(account_physical_bindings_from_form(data))
             except ValueError as error:
                 raise Invalid("invalid_phone_bindings") from error
-            return super().__call__(form)
+            validated = super().__call__(form)
+            return account_physical_bindings_form_rows(
+                account_physical_bindings_from_form(validated), options=options)
 
     if options is None:
         options = [{"value": row["binding"], "label": phone["name"] + " (" + line["slot"] + ")"}
             for phone in physical_phone_records(entry).values() for line in phone["lines"]
             for row in account_physical_bindings_form_rows([{"phone_id": phone["phone_id"], "slot": line["slot"]}])]
-    return CompatibleBindingsSelector({"multiple": True, "label_field": "binding",
+    return CompatibleBindingsSelector({"multiple": True, "label_field": "_label",
         "translation_key": "account_physical_bindings", "fields": {
+            # HA requires label_field in fields. A blank constant supplies no
+            # editable input; the row metadata is always derived on the server.
+            "_label": {"selector": ConstantSelector({"value": ""})},
             "binding": {"required": True, "selector": SelectSelector({"options": options})},
             "transport": {"selector": SelectSelector({"options": list(PHYSICAL_LINE_TRANSPORTS)})},
         }})
