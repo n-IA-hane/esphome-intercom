@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from ...drivers.ws.runtime import BrowserMediaRuntime
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant
 
 from .. import DOMAIN
 from ...pbx.account.browser_documents import BrowserDocuments
@@ -24,6 +24,7 @@ from .command_receipts import CommandReceipts
 from .ports import AutomationCommands, NativeDeviceLookup, PagingCommands, PhonebookRuntimePort
 
 if TYPE_CHECKING:
+    from homeassistant.core import ServiceCall
     from .phone_commands import OriginateRequest, PhoneActionResult, PhoneHandle
     from .phone_profile_catalog import PhoneProfileCatalog
     from ...pbx.plan.plan import Plan

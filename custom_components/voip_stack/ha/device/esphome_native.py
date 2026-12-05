@@ -11,31 +11,17 @@ static checking so that standard SIP phones can load independently.
 
 from __future__ import annotations
 
-from ..runtime.esphome_inventory import runtime_for_entry
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..runtime.esphome_inventory import (
+    connected, connection_is_current, connection_scope, runtime_for_entry, service_inventory,
+)
+
 if TYPE_CHECKING:
     from aioesphomeapi import APIClient, UserService
-    from homeassistant.components.esphome.entry_data import RuntimeEntryData
-
-
-def connected(runtime: RuntimeEntryData | None) -> bool:
-    return getattr(runtime, "available", False) and getattr(
-        getattr(runtime, "client", None), "is_connected", False
-    )
-
-
-def connection_scope(runtime: RuntimeEntryData) -> tuple[RuntimeEntryData, APIClient]:
-    """Identity used by public HA text-entity membership delivery."""
-    return runtime, runtime.client
-
-
-def connection_is_current(scope: tuple[RuntimeEntryData, APIClient]) -> bool:
-    runtime, client = scope
-    return runtime.client is client
+    from ..runtime.esphome_inventory import RuntimeEntryData
 
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
@@ -48,15 +34,14 @@ class ProvisioningActions:
 
     @classmethod
     def capture(cls, runtime: RuntimeEntryData) -> ProvisioningActions:
-        return cls(runtime, runtime.client, runtime.services)
+        return cls(*connection_scope(runtime), service_inventory(runtime))
 
     def current(self, origin) -> bool:
         return (
             runtime_for_entry(origin) is self._runtime
-            and self._runtime.client is self._client
-            and self._runtime.services is self._services
-            and self._runtime.available
-            and self._client.is_connected
+            and connection_is_current((self._runtime, self._client))
+            and service_inventory(self._runtime) is self._services
+            and connected(self._runtime)
         )
 
     def same_owner(self, previous: ProvisioningActions | None) -> bool:

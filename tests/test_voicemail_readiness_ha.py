@@ -16,6 +16,34 @@ from .test_automation_originate_ha import lab as lab
 pytestmark = pytest.mark.ha
 
 
+async def test_voicemail_voice_lookup_uses_the_loaded_tts_engine(hass, monkeypatch):
+    from homeassistant.components import tts
+    from homeassistant.setup import async_setup_component
+    from custom_components.voip_stack.ha.configuration.voicemail_config import prompt_languages, voice_engine
+
+    identity = "tts.mailbox_test"
+    assert voice_engine(hass, identity) is None
+    assert await async_setup_component(hass, "tts", {"tts": []})
+
+    class MailboxVoice(tts.TextToSpeechEntity):
+        _attr_name = "Mailbox test voice"
+        _attr_default_language = "it"
+        _attr_supported_languages = ["it", "ja"]
+
+    entity = MailboxVoice()
+    entity.entity_id = identity
+    await hass.data[tts.DATA_COMPONENT].async_add_entities([entity])
+    assert voice_engine(hass, identity) is entity
+    assert prompt_languages(entity) == ["it"]
+    entity._attr_available = False
+    assert voice_engine(hass, identity) is None
+    assert voice_engine(hass, "tts.missing") is None
+
+    legacy = tts.Provider()
+    monkeypatch.setattr(tts, "get_engine_instance", lambda owner, provider: legacy if provider == "legacy" else None)
+    assert voice_engine(hass, "legacy") is legacy
+
+
 @pytest.mark.parametrize("scenario", ["ready_after_six_seconds", "never_ready", "answer_stalled", "hangup"])
 async def test_menu_readiness_budget_and_call_cleanup(lab, monkeypatch, scenario):
     terminal = []

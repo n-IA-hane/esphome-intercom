@@ -12,7 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from ..configuration.const import DOMAIN
 from ..runtime.ports import NativeDeviceLookup
 from ..runtime.entry import runtime_data
-from ..runtime.esphome_inventory import entity_role, slugify_route_id
+from ..runtime.esphome_inventory import connected, device_info, entity_role, runtime_for_entry, slugify_route_id
 
 
 class VoipDeviceResolver(NativeDeviceLookup):
@@ -46,8 +46,8 @@ class VoipDeviceResolver(NativeDeviceLookup):
                 continue
             if provisioner is not None and provisioner.is_removed(origin.entry_id, device_id):
                 continue
-            native = getattr(origin, "runtime_data", None)
-            info = getattr(native, "device_info", None)
+            native = runtime_for_entry(origin)
+            info = device_info(native)
             node_name = str(getattr(info, "name", "") or origin.data.get("device_name") or "")
             route_id = slugify_route_id(node_name) or self._route_id_from_device(device)
             entities = self._collect_entities(entities_by_device[device_id])
@@ -59,8 +59,7 @@ class VoipDeviceResolver(NativeDeviceLookup):
                 "route_id": route_id, "api_host": str(origin.data.get("host") or ""),
                 "esphome_id": self._device_esphome_id(device), "entities": entities,
                 "camera_entity_id": entities.get("camera", ""),
-                "api_available": bool(getattr(native, "available", False)
-                    and getattr(getattr(native, "client", None), "is_connected", False)),
+                "api_available": connected(native),
             })
         return result
 

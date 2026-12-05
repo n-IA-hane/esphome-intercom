@@ -55,7 +55,7 @@ def async_sync_esphome_action_issue(hass: HomeAssistant, device: dict) -> None:
         return
     issue_id = f"{ESPHOME_ACTION_ISSUE_PREFIX}{device_id}"
     from homeassistant.helpers import device_registry as dr
-    from ..runtime.esphome_inventory import device_info, normalize_mac, runtime_for_entry, verified_action_names
+    from ..runtime.esphome_inventory import device_info, normalize_mac, runtime_for_entry, verified_actions
     hardware = dr.async_get(hass).async_get(device_id)
     if hardware is None:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
@@ -71,9 +71,10 @@ def async_sync_esphome_action_issue(hass: HomeAssistant, device: dict) -> None:
                             for kind, value in hardware.connections)
     except ValueError:
         return
-    if not owns_hardware or verified_action_names(origin, mac) is None:
+    actions = verified_actions(origin, mac) if owns_hardware else None
+    if actions is None:
         return
-    services = {service.name: service for service in native.services.values()}
+    services = {service.name: service for service in actions.values()}
     missing = tuple(name for name, expected in _PHONE_ACTIONS.items()
         if name not in services or tuple((arg.name, int(arg.type)) for arg in services[name].args) != expected)
     if not missing:

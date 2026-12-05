@@ -21,11 +21,12 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from ..configuration.config import transport_config
 from ..configuration.const import CONF_REGISTRAR_ENABLED
-from ..runtime.esphome_inventory import entity_role, slugify_route_id
+from ..runtime.esphome_inventory import (
+    connected, connection_is_current, connection_scope, device_info, entity_role, runtime_for_entry, slugify_route_id,
+)
 from ..configuration.device_selection import account_device_fields
 from ..configuration.change_signature import entry_configuration_signature
-from .esphome_native import ProvisioningActions, connected, connection_is_current, connection_scope
-from ..runtime.esphome_inventory import device_info, runtime_for_entry
+from .esphome_native import ProvisioningActions
 from ..runtime.tasks import create_runtime_task
 from ...pbx.account.endpoint_registry import EndpointCollisionError
 from ..configuration.managed_phones import (CONF_ESPHOME_ENROLLMENTS, MANAGED_ACCOUNT_ID,

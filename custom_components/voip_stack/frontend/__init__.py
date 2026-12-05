@@ -37,7 +37,6 @@ class JSModuleRegistration:
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
-        self.lovelace = hass.data.get("lovelace")
 
     async def async_register(self) -> None:
         """Register static path and Lovelace resource."""
@@ -75,18 +74,7 @@ class JSModuleRegistration:
                 require_admin=True, embed_iframe=False,
             )
 
-        if self.lovelace is None:
-            _LOGGER.warning("Lovelace data not available, skipping resource registration")
-            return
-
-        # HA 2026.2+ renamed .mode → .resource_mode
-        mode = getattr(self.lovelace, "resource_mode",
-                       getattr(self.lovelace, "mode", None))
-
-        if mode == "storage":
-            await self._async_register_resource()
-        else:
-            _LOGGER.debug("Lovelace mode is %s, skipping auto-registration", mode)
+        await self._async_register_resource()
 
     async def _async_register_path(self) -> None:
         """Register the static HTTP path for frontend files."""
@@ -100,7 +88,11 @@ class JSModuleRegistration:
 
     async def _async_register_resource(self) -> None:
         """Register or update the Lovelace resource for the card."""
-        resources = self.lovelace.resources
+        from ..ha.web.lovelace_adapter import storage_resources
+
+        resources = storage_resources(self.hass)
+        if resources is None:
+            return
 
         # Force load from storage if not loaded yet
         await resources.async_get_info()

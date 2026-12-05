@@ -69,7 +69,6 @@ sip = _load("sip")
 sip_listener = _load("drivers.sip.sip_listener")
 assist_runtime = __import__(f"{PKG_NAME}.ha.assist.assist_pipeline", fromlist=["AssistConversation"])
 from .permanent_media_support import make_audio_leg, attach_runtime  # noqa: E402 - install Home Assistant stubs before production imports
-from custom_components.voip_stack.pbx.call.phases import LegKind
 from custom_components.voip_stack.pbx.runtime.registry import CallRegistry  # noqa: E402 - install Home Assistant stubs before production imports
 from custom_components.voip_stack.drivers.sip.bridge_contract import invite_rtp_peer  # noqa: E402 - install Home Assistant stubs before production imports
 
@@ -131,6 +130,8 @@ def _invite() -> object:
 
 
 def _session(invite=None, *, connected=True, rtp_socket=None, reservation=None) -> object:
+    from custom_components.voip_stack.pbx.call.phases import LegKind
+
     async def complete(_reason: str) -> None:
         return None
 
@@ -592,13 +593,15 @@ def test_call_connected_turn_uses_native_intent_to_tts_pipeline() -> None:
         pipeline_module = types.ModuleType(
             "homeassistant.components.assist_pipeline.pipeline"
         )
-        pipeline_module.AudioSettings = AudioSettings
         pipeline_module.PipelineInput = PipelineInput
         pipeline_module.PipelineRun = PipelineRun
-        pipeline_module.PipelineStage = PipelineStage
-        pipeline_module.async_get_pipeline = lambda _hass, pipeline_id=None: (
+        assist_module = types.ModuleType("homeassistant.components.assist_pipeline")
+        assist_module.AudioSettings = AudioSettings
+        assist_module.PipelineStage = PipelineStage
+        assist_module.async_get_pipeline = lambda _hass, pipeline_id=None: (
             "preferred-pipeline" if pipeline_id is None else pipeline_id
         )
+        sys.modules["homeassistant.components.assist_pipeline"] = assist_module
         sys.modules["homeassistant.components.assist_pipeline.pipeline"] = (
             pipeline_module
         )
@@ -677,17 +680,10 @@ def test_spoken_turn_gates_call_details_without_changing_audio_input() -> None:
         sys.modules["homeassistant.components.stt"] = stt_module
 
         assist_module = types.ModuleType("homeassistant.components.assist_pipeline")
+        assist_module.AudioSettings = AudioSettings
         assist_module.async_pipeline_from_audio_stream = pipeline_from_audio_stream
         components.assist_pipeline = assist_module
         sys.modules["homeassistant.components.assist_pipeline"] = assist_module
-
-        pipeline_module = types.ModuleType(
-            "homeassistant.components.assist_pipeline.pipeline"
-        )
-        pipeline_module.AudioSettings = AudioSettings
-        sys.modules["homeassistant.components.assist_pipeline.pipeline"] = (
-            pipeline_module
-        )
 
         @contextmanager
         def async_get_chat_session(_hass, conversation_id=None):

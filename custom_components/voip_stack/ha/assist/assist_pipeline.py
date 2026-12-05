@@ -1,4 +1,9 @@
-"""HA pipeline turns and VAD/TTS adaptation behind a restricted policy port."""
+"""HA pipeline turns and VAD/TTS adaptation behind a restricted policy port.
+
+The public audio pipeline accepts microphone input. A telephone's text-first
+opening turn needs Core's PipelineRun and PipelineInput, and the speech gate
+uses its VoiceCommandSegmenter to retain the first syllable.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -24,6 +29,14 @@ _SPEECH_GATE_PREROLL_FRAMES = round(1000 / ASSIST_PCM_FORMAT.frame_ms)
 _SPEECH_GATE_START_SECONDS = 0.2
 _SPEECH_GATE_START_PROBABILITY = 0.5
 _CALL_NOISE_SUPPRESSION_LEVEL = 1
+
+
+def configured_pipeline(hass, pipeline_id):
+    """Resolve the configured or preferred Assist pipeline for this phone."""
+    from homeassistant.components.assist_pipeline import async_get_pipeline
+
+    return async_get_pipeline(hass, pipeline_id=None if pipeline_id in {"", "preferred"} else pipeline_id)
+
 
 def _metadata_value(value: str, fallback: str) -> str:
     clean = " ".join(str(value or "").split())[:256]
@@ -185,26 +198,18 @@ class AssistConversation:
 
     async def _run_call_connected_turn(self, conversation_id: str) -> None:
         """Let the selected agent speak first using the native text pipeline input."""
-        from homeassistant.components.assist_pipeline.pipeline import (
-            AudioSettings,
-            PipelineInput,
-            PipelineRun,
-            PipelineStage,
-            async_get_pipeline,
-        )
+        from homeassistant.components.assist_pipeline import AudioSettings, PipelineStage
+        from homeassistant.components.assist_pipeline.pipeline import PipelineInput, PipelineRun
         from homeassistant.helpers import chat_session
 
         self.media.counters["pipeline_runs"] += 1
         turn = self.begin_turn(listen=False)
-        pipeline_id = (
-            None if self.pipeline_id in {"", "preferred"} else self.pipeline_id
-        )
         with chat_session.async_get_chat_session(self.hass, conversation_id) as session:
             await PipelineInput(
                 run=PipelineRun(
                     self.hass,
                     context=self.context,
-                    pipeline=async_get_pipeline(self.hass, pipeline_id=pipeline_id),
+                    pipeline=configured_pipeline(self.hass, self.pipeline_id),
                     start_stage=PipelineStage.INTENT,
                     end_stage=PipelineStage.TTS,
                     event_callback=partial(self._pipeline_event, turn),
@@ -219,10 +224,7 @@ class AssistConversation:
 
     async def _run_audio_turn(self, conversation_id) -> bool:
         from homeassistant.components import stt
-        from homeassistant.components.assist_pipeline import (
-            async_pipeline_from_audio_stream,
-        )
-        from homeassistant.components.assist_pipeline.pipeline import AudioSettings
+        from homeassistant.components.assist_pipeline import AudioSettings, async_pipeline_from_audio_stream
         turn = self.begin_turn(listen=True)
         reader = turn.input
         assert reader is not None

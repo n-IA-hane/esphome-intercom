@@ -1,4 +1,4 @@
-"""Read saved Lovelace declarations for the persistent HA client index.
+"""Access Lovelace's installed card resources and saved dashboard declarations.
 
 This compatibility boundary uses HA 2026.11's LovelaceData dashboard exports.
 HaCardBindings owns persistence and endpoint associations. Reading saved card
@@ -9,11 +9,30 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.components.lovelace.const import LOVELACE_DATA, ConfigNotFound
+from homeassistant.components.lovelace import LOVELACE_DATA
+from homeassistant.components.lovelace.const import ConfigNotFound
 from homeassistant.exceptions import HomeAssistantError
 
 _LOGGER = logging.getLogger("custom_components.voip_stack.ha_bindings")
 _CARD_TYPES = {"custom:voip-stack-card", "custom:voip-stack-dashboard-card"}
+
+
+def _lovelace_data(hass):
+    return hass.data.get(LOVELACE_DATA)
+
+
+def storage_resources(hass):
+    """Return HA's editable resource collection only in Lovelace storage mode."""
+    data = _lovelace_data(hass)
+    if data is None:
+        _LOGGER.warning("Lovelace data not available, skipping resource registration")
+        return None
+    # Older Lovelace versions use mode for both resources and dashboards.
+    mode = getattr(data, "resource_mode", getattr(data, "mode", None))
+    if mode != "storage":
+        _LOGGER.debug("Lovelace mode is %s, skipping auto-registration", mode)
+        return None
+    return data.resources
 
 
 def configured_cards(value, path=""):
@@ -57,7 +76,7 @@ async def async_dashboard_declarations(hass, previous, *, force):
     ``None`` means Lovelace has not exposed a dashboard map yet. The caller
     retains its current index and owns all subsequent persistence and events.
     """
-    data = hass.data.get(LOVELACE_DATA)
+    data = _lovelace_data(hass)
     dashboards = getattr(data, "dashboards", None)
     if not isinstance(dashboards, dict):
         return None

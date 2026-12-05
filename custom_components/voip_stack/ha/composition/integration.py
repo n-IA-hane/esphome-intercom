@@ -254,13 +254,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: VoipStackConfigEntry) ->
         bool(entry.data.get(CONF_ASSIST_INTENTS, False)),
     )
     if assist_cfg[CONF_ASSIST_ENDPOINT_ENABLED]:
-        from homeassistant.components.assist_pipeline.pipeline import async_get_pipeline
+        from ..assist.assist_pipeline import configured_pipeline
 
-        pipeline_id = assist_cfg[CONF_ASSIST_PIPELINE]
-        pipeline = async_get_pipeline(
-            hass,
-            pipeline_id=None if pipeline_id in {"", "preferred"} else pipeline_id,
-        )
+        pipeline = configured_pipeline(hass, assist_cfg[CONF_ASSIST_PIPELINE])
         assist_cfg["name"] = pipeline.name
     if not await _async_start_sip_endpoint(hass):
         raise ConfigEntryError(

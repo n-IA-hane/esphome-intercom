@@ -589,7 +589,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             identity = str(user_input.get("tts_entity_id") or "")
             entity = voice_engine(self.hass, identity)
-            if entity is None or not entity.available:
+            if entity is None:
                 errors["tts_entity_id"] = "voicemail_tts_unavailable"
             elif not prompt_languages(entity):
                 errors["tts_entity_id"] = "voicemail_language_unsupported"
@@ -605,7 +605,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
         from .ha.configuration.voicemail_config import voice_engine, prompt_languages
 
         entity = voice_engine(self.hass, self._voicemail_tts)
-        if entity is None or not entity.available:
+        if entity is None:
             return await self.async_step_voicemail({"tts_entity_id": self._voicemail_tts})
         languages = prompt_languages(entity)
         _entry, existing = self._current_entry_data()
@@ -639,7 +639,7 @@ class VoipStackConfigFlow(ConfigFlow, domain=DOMAIN):
 
         settings = self._base_input["voicemail"]
         entity = voice_engine(self.hass, settings["tts_entity_id"])
-        if entity is None or not entity.available:
+        if entity is None:
             return await self.async_step_voicemail()
         voices = getattr(entity, "async_get_supported_voices", lambda _language: None)(settings["language"]) or []
         choices = [{"value": "", "label": "TTS default voice"},

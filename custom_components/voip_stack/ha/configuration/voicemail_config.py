@@ -8,12 +8,17 @@ IVR_LANGUAGES = frozenset({"en", "it", "de", "pt"})
 
 
 def voice_engine(hass, identity):
-    from homeassistant.components.tts.const import DATA_COMPONENT, DATA_TTS_MANAGER
-    from homeassistant.components.tts.helper import get_engine_instance
+    """Resolve the configured entity or legacy provider through Home Assistant."""
+    from homeassistant.components import tts
 
-    if DATA_COMPONENT not in hass.data or DATA_TTS_MANAGER not in hass.data:
+    try:
+        engine = tts.get_engine_instance(hass, identity)
+    except KeyError:
+        # TTS has not finished setting up its engine lookup.
         return None
-    return get_engine_instance(hass, identity)
+    if isinstance(engine, tts.TextToSpeechEntity) and not engine.available:
+        return None
+    return engine
 
 
 def prompt_languages(engine):
@@ -41,7 +46,7 @@ def require_voicemail_config(hass):
     if not config.get("tts_entity_id") or not config.get("language"):
         raise ServiceValidationError("Configure the voicemail TTS voice and language in VoIP Stack settings")
     entity = voice_engine(hass, config["tts_entity_id"])
-    if entity is None or not entity.available:
+    if entity is None:
         raise ServiceValidationError("The configured voicemail TTS provider is unavailable")
     if not mailbox_routes_available(hass):
         raise ServiceValidationError("Voicemail feature codes conflict with an existing phone, contact or group")

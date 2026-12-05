@@ -1,4 +1,9 @@
-"""Read the native ESPHome identity, verified action declarations and HA entity roles."""
+"""Read native ESPHome identity, action inventory and connection references.
+
+ESPHome's entry runtime owns the API client and advertised actions. Keep its
+version-specific fields here so discovery, Repairs and provisioning use the
+same inventory. Provisioning borrows those exact references for a delivery.
+"""
 
 from __future__ import annotations
 
@@ -7,8 +12,8 @@ import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from aioesphomeapi import DeviceInfo
-    from homeassistant.components.esphome.entry_data import RuntimeEntryData
+    from aioesphomeapi import APIClient, DeviceInfo, UserService
+    from homeassistant.components.esphome.entry_data import RuntimeEntryData as RuntimeEntryData
 
 
 def normalize_mac(value: object) -> str:
@@ -27,25 +32,44 @@ def device_info(runtime: RuntimeEntryData | None) -> DeviceInfo | None:
     return getattr(runtime, "device_info", None)
 
 
-def action_names(runtime: RuntimeEntryData) -> set[str]:
-    return {service.name for service in runtime.services.values()}
+def connected(runtime: RuntimeEntryData | None) -> bool:
+    return bool(getattr(runtime, "available", False)
+                and getattr(getattr(runtime, "client", None), "is_connected", False))
 
 
-def verified_action_names(origin, mac: str) -> set[str] | None:
+def connection_scope(runtime: RuntimeEntryData) -> tuple[RuntimeEntryData, APIClient]:
+    return runtime, runtime.client
+
+
+def connection_is_current(scope: tuple[RuntimeEntryData, APIClient]) -> bool:
+    runtime, client = scope
+    return runtime.client is client
+
+
+def service_inventory(runtime: RuntimeEntryData) -> Mapping[int, UserService]:
+    """Borrow the native mapping so provisioning can detect its replacement."""
+    return runtime.services
+
+
+def verified_actions(origin, mac: str) -> Mapping[int, UserService] | None:
     """Retained inventories survive disconnect, but incomplete or foreign ones cannot decide firmware mode."""
     runtime = runtime_for_entry(origin)
     complete = getattr(runtime, "first_connect_done", None)
     info = device_info(runtime)
-    if complete is None or not complete.is_set() or info is None:
+    if runtime is None or complete is None or not complete.is_set() or info is None:
         return None
     try:
         if normalize_mac(info.mac_address) != normalize_mac(mac):
             return None
-    except ValueError:
+        services = service_inventory(runtime)
+    except (AttributeError, ValueError):
         return None
-    if not isinstance(getattr(runtime, "services", None), Mapping):
-        return None
-    return action_names(runtime)
+    return services if isinstance(services, Mapping) else None
+
+
+def verified_action_names(origin, mac: str) -> set[str] | None:
+    actions = verified_actions(origin, mac)
+    return {action.name for action in actions.values()} if actions is not None else None
 
 
 _ENTITY_ROLE_TOKENS: tuple[tuple[str, tuple[str, ...]], ...] = (
