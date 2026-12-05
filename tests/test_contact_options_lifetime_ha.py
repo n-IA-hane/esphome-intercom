@@ -144,7 +144,8 @@ def test_two_contacts_keep_distinct_pcm_facts_and_do_not_inherit_the_accounts_na
             {'uri': second, 'tx_formats': ['48000:s16le:1:10'], 'rx_formats': ['16000:s16le:1:20']}]}
     leases = (ContactLease('desk', first, 'first'), ContactLease('desk', second, 'second'))
     catalog = SipContactCatalog.from_record('desk', 'desk', first, fields, leases)
-    one, two = catalog.contacts()
+    contacts = {str(contact.uri): contact for contact in catalog.contacts()}
+    one, two = contacts[first], contacts[second]
     assert one.media.send_preference[0].sample_rate == 16000
     assert two.media.send_preference[0].sample_rate == 48000
     fields['sip_contacts'][1] = {'uri': second}
