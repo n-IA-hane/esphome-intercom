@@ -196,7 +196,7 @@ class EndpointCallRouting:
             )
             return delayed_offer_accepted(invite)
 
-        return UasDelayedOfferPlan(offer_sdp, accept_answer, rollback)
+        return UasDelayedOfferPlan(offer_sdp, accept_answer, rollback, audio_plan=profile.plan)
 
     async def local_offer_admission(self, call_id):
         from ...drivers.sip.sip_local_media import admit_local_offer

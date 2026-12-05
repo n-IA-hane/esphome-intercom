@@ -452,6 +452,7 @@ class SipServerOffers:
                     )
                 ),
                 local_offer_sdp=delayed.offer_sdp,
+                initial=delayed.initial_invite,
             )
             if request.body and content_type == "application/sdp"
             else None

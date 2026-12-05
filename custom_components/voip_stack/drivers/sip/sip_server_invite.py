@@ -155,9 +155,10 @@ class SipIncomingInvites:
         """Build and activate one UAS dialog from its authoritative INVITE."""
 
         invite = pending.media_contract or (pending.identity if isinstance(pending.identity, SipInvite) else None)
-        initial_invite = (
-            self._parse_initial_invite(request, addr) if not request.body else None
-        )
+        initial_invite = None
+        if not request.body:
+            initial_invite = (pending.identity if isinstance(pending.identity, SipInitialInvite)
+                              else self._parse_initial_invite(request, addr))
         if pending.identity is not None:
             if invite is not None:
                 invite = replace(invite, **identity_fields(pending.identity),
@@ -216,6 +217,11 @@ class SipIncomingInvites:
         )
         plan = pending.delayed_offer_plan
         if plan is not None:
+            if initial_invite is not None and plan.audio_plan is not None:
+                initial_invite = replace(
+                    initial_invite, audio_offer_plan=plan.audio_plan,
+                    audio_compatibility=plan.audio_plan.compatibility, audio_evidence=plan.audio_plan.evidence,
+                )
             dialog.delayed_offer = _PendingDelayedOffer(
                 request=request,
                 addr=addr,
@@ -1050,6 +1056,12 @@ class SipIncomingInvites:
             audio_compatibility = (current.audio_compatibility if current is not None
                                    else initial.audio_compatibility) or legacy_pcm_compatibility(peer_profile == "dahua")
             audio_evidence = current.audio_evidence if current is not None else initial.audio_evidence
+            saved_plan = current.audio_offer_plan if current is not None else initial.audio_offer_plan
+            send_formats = self.supported_send_formats
+            receive_formats = self.supported_recv_formats
+            if local_offer_sdp and saved_plan is not None:
+                send_formats = tuple(fmt.audio_format for fmt in saved_plan.send_formats)
+                receive_formats = tuple(fmt.audio_format for fmt in saved_plan.receive_formats)
             established = (
                 media_negotiator.LegContract(
                     current.send_format,
@@ -1065,8 +1077,8 @@ class SipIncomingInvites:
                 media_negotiator.apply_answer(
                     local_offer_sdp,
                     request.body,
-                    self.supported_send_formats,
-                    self.supported_recv_formats,
+                    send_formats,
+                    receive_formats,
                     established=established,
                     previous_payloads=current_dialog.audio_payloads
                     if current_dialog is not None
@@ -1187,7 +1199,7 @@ class SipIncomingInvites:
                 send_formats=selected.send_formats,
                 max_forwards=initial.max_forwards,
                 audio_payloads=selected.payloads,
-                audio_offer_plan=current.audio_offer_plan if current is not None else initial.audio_offer_plan,
+                audio_offer_plan=saved_plan,
                 audio_compatibility=audio_compatibility,
                 audio_evidence=audio_evidence,
                 dtmf_direction=selected.dtmf_direction,

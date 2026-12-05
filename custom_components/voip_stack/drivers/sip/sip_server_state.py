@@ -312,6 +312,7 @@ class UasDelayedOfferPlan:
     offer_sdp: str
     accept_answer: DelayedOfferAnswer
     rollback: Callable[[], Awaitable[None]] | None = None
+    audio_plan: OfferPlan | None = None
 
 
 @dataclass(slots=True)
