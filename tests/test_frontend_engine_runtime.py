@@ -407,6 +407,11 @@ await assert.rejects(
   audioPreflight.prepareAudioCall(),
   /Microphone access is unavailable/,
 );
+const noMicrophone = Object.assign(new Error("Requested device not found"), {{name: "NotFoundError"}});
+context.navigator.mediaDevices = {{getUserMedia: async () => {{ throw noMicrophone; }} }};
+await assert.rejects(audioPreflight.prepareAudioCall(), error =>
+  error.cause === noMicrophone && error.message === "The browser did not provide a microphone track.");
+assert.equal(audioPreflight._audioSession.prepared, null);
 let audioTrackStops = 0;
 const preparationOrder=[];
 context.navigator.mediaDevices = {{

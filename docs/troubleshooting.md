@@ -397,6 +397,10 @@ because `navigator.mediaDevices` or `getUserMedia` is unavailable.
 
 - Use Home Assistant through HTTPS or another secure browser context.
 - Grant microphone permission to the browser or Companion app.
+- With a cast dashboard, the **receiver** must expose a microphone to its own
+  browser. Granting access on the phone that started casting does not grant a
+  microphone on the receiver. If the receiver reports no microphone track,
+  answer on a registered phone or a browser with an available microphone.
 - After updating VoIP Stack, restart HA and reset the frontend cache. In the
   Companion app use **Settings > Companion App > Troubleshooting > Reset
   frontend cache**.

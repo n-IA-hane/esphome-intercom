@@ -73,15 +73,24 @@ export class BrowserAudioSession {
 
   async _openAudioInput(deviceId, { exact = false, processing = true } = {}) {
     const selected = String(deviceId || "");
+    const open = id => navigator.mediaDevices.getUserMedia({
+      audio: id || processing ? this._audioCaptureConstraints(id, processing) : true,
+    });
     try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: selected ? this._audioCaptureConstraints(selected, processing) : processing ? this._audioCaptureConstraints("", true) : true,
-      });
+      return await open(selected);
     } catch (err) {
-      if (exact || !selected) throw err;
-      return navigator.mediaDevices.getUserMedia({
-        audio: processing ? this._audioCaptureConstraints("", true) : true,
-      });
+      if (exact || err?.name === "NotAllowedError" || err?.name === "SecurityError") throw err;
+      if (selected) {
+        try {
+          return await open("");
+        } catch (defaultError) {
+          err = defaultError;
+        }
+      }
+      if (err?.name === "NotFoundError" || err?.name === "DevicesNotFoundError") {
+        throw new Error("The browser did not provide a microphone track.", { cause: err });
+      }
+      throw err;
     }
   }
 
