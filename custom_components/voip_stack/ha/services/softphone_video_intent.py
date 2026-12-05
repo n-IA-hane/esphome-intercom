@@ -6,22 +6,27 @@ from ..media.source_offer import compensate_camera_offer
 from ...drivers.ws.frame_ports import document_audio_port
 
 
-from ...drivers.ws.participants import find_document_participant
+from ...drivers.ws.participants import find_document_participant, live_browser_sessions
 
 
 from ...drivers.sip import calls as sip_calls
 from ...drivers.sip.dialog_observations import confirmed_client_for
 from ...drivers.sip.hold import PreparedSipHold
 
-from ...pbx.call.causes import TerminalReason
 from ...pbx.bridge.video import HasConnectionVideoUpgrade
 
 
 import logging
 import inspect
+from dataclasses import dataclass
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 
+from ...pbx.call.claims import EndpointClaimReceipt
+from ...pbx.call.control import CallControl
+from ...pbx.call.facts import CallDocumentControllerGrant
+from ...pbx.call.session import CallLeg
 from ..configuration.config import transport_config
 from ..configuration.const import CONF_SIP_VIDEO, CONF_VIDEO_CAMERA_SEND
 from ...core import sdp
@@ -29,7 +34,8 @@ from ...core.sdp import DEFAULT_VIDEO_FORMATS, browser_video_send_supported
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from ..media.sip_bridge import acquire_leg_video
 from ...drivers.ws.media_session_updates import commit_audio_session_update, commit_video_session_update as commit_video_session_update
-from ..runtime.entry import require_runtime_data
+from ..runtime.entry import call_projection, require_runtime_data
+from ..web.authorization import media_controller_status
 from ..sip.signaling import inbound_sip_dialog
 from ..presentation.browser_phone_data import _ha_softphone_store
 from ...drivers.ws.browser_media_descriptor import browser_media_descriptor, record_browser_media_observation
@@ -42,6 +48,85 @@ from ...drivers.sip.video_renegotiation import (
 
 _LOGGER = logging.getLogger(__name__)
 _ACTIVE_STATES = frozenset({"in_call"})
+
+
+@dataclass(frozen=True, slots=True)
+class CameraIntentTarget:
+    """Keep the original account admission, document and controller through awaits."""
+
+    claim: EndpointClaimReceipt
+    participant: CallLeg
+    control: CallControl
+    document_id: str
+    grant: CallDocumentControllerGrant | None
+    user_id: str
+
+    def current(self) -> bool:
+        session, leg = self.claim.session, self.participant
+        if (not self.claim.current or session.control is not self.control
+                or session.controllers.document_grant_for(leg.leg_id) is not self.grant
+                or leg.media_client_id != self.document_id or leg.state not in _ACTIVE_STATES):
+            return False
+        try:
+            if find_document_participant(session, self.claim.endpoint_id) is not leg:
+                return False
+        except RuntimeError:
+            return False
+        return (not self.user_id or self.grant is not None
+            or media_controller_status(session.state_runtime, session.call_id,
+                self.claim.endpoint_id, self.user_id) == "self")
+
+
+def select_camera_intent_target(
+    hass: HomeAssistant, endpoint_id: str, *, call_id: str = "", expected_generation: int | None = None,
+    media_client_id: str = "", context: Context | None = None,
+) -> CameraIntentTarget | None:
+    """Resolve a live camera once. A browser without an established call only saves its default."""
+    registry = call_projection(hass)
+    if not call_id and media_client_id:
+        if expected_generation is not None:
+            raise ServiceValidationError("Select a call ID with the document's call generation")
+        return None
+    if call_id:
+        session = registry.control_session(call_id) if registry is not None else None
+    else:
+        sessions = live_browser_sessions(registry, endpoint_id) if registry is not None else ()
+        if len(sessions) > 1:
+            raise ServiceValidationError("Choose one current call for this phone")
+        session = next(iter(sessions), None)
+    if (session is None or not session.live or endpoint_id not in session.endpoint_claims
+            or expected_generation is not None and expected_generation != session.generation):
+        if call_id or expected_generation is not None:
+            raise ServiceValidationError("The selected call has ended or changed generation")
+        return None
+    try:
+        participant = find_document_participant(session, endpoint_id)
+    except RuntimeError as err:
+        raise ServiceValidationError("This account has multiple active browser participants") from err
+    if participant is None or participant.state not in _ACTIVE_STATES:
+        if call_id:
+            raise ServiceValidationError("The selected call has no established browser camera")
+        return None
+    if media_client_id and participant.media_client_id != media_client_id:
+        raise ServiceValidationError("This browser does not own the selected call")
+    descriptor = browser_media_descriptor(registry, session.call_id, endpoint_id,
+        document_id=participant.media_client_id)
+    if descriptor is not None and descriptor.get("document_scoped"):
+        # A paging output owns a receive-only document, never an account camera.
+        return None
+    grant = session.controllers.document_grant_for(participant.leg_id)
+    user_id = str(getattr(context, "user_id", "") or "")
+    if grant is not None:
+        if grant.leg is not participant or grant.document_id != participant.media_client_id:
+            raise ServiceValidationError("The browser assigned to this call has changed")
+        if user_id and grant.user_id != user_id:
+            raise Unauthorized(context=context, user_id=user_id)
+    elif user_id and media_controller_status(registry, session.call_id, endpoint_id, user_id) != "self":
+        raise Unauthorized(context=context, user_id=user_id)
+    claim = registry.endpoint_claim_receipt(session.call_id, endpoint_id)
+    if claim is None:
+        raise ServiceValidationError("The phone no longer owns the selected call")
+    return CameraIntentTarget(claim, participant, session.control, participant.media_client_id, grant, user_id)
 
 
 def _video_formats(current: object | None = None, *, camera_send: bool = False) -> tuple:
@@ -74,42 +159,34 @@ async def async_apply_send_video_intent(
     hass: HomeAssistant,
     endpoint_id: str,
     enabled: bool,
+    *,
+    target: CameraIntentTarget | None = None,
 ) -> bool:
     """Apply camera intent without creating a parallel call lifecycle."""
 
-    registry = call_registry(hass)
-    endpoint = require_runtime_data(hass).endpoints.get(endpoint_id)
-    call_id = endpoint.active_call_id if endpoint is not None else ""
-    session = registry.get_session(registry.resolve_session_id(call_id)) if call_id else None
-    participant = find_document_participant(session, endpoint_id) if session is not None else None
-    if (session is None or not session.live or endpoint_id not in session.endpoint_claims
-            or participant is None or participant.state not in _ACTIVE_STATES):
+    if target is None:
+        target = select_camera_intent_target(hass, endpoint_id)
+    if target is None or target.claim.endpoint_id != endpoint_id or not target.current():
         return False
+    registry = call_registry(hass)
+    session, participant = target.claim.session, target.participant
     call_id = session.call_id
-    control = session.control
+    if registry.get_session(call_id, generation=session.generation) is not session:
+        return False
     from ..media.media_camera_authorization import request_camera_send
-    authorization = request_camera_send(hass, session, endpoint_id, enabled)
-    generation = session.generation
+    authorization = request_camera_send(hass, session, endpoint_id, enabled, owns_target=target.current)
     connection = registry.resource_for(call_id, "relay")
     if document_audio_port(participant) is not None and isinstance(connection, HasConnectionVideoUpgrade):
         # OFF has already revoked capture. Wait outside the intention lock,
         # then revalidate this Call and connection before applying the choice.
         await connection.video_upgrade.wait()
     async with session.video_intent_lock:
-        if (
-            registry.get_session(call_id) is not session
-            or not registry.is_generation_current(call_id, generation)
-            or session.control is not control
-            or registry.resource_for(call_id, "relay") is not connection
-            or not session.live or endpoint_id not in session.endpoint_claims
-            or find_document_participant(session, endpoint_id) is not participant
-            or participant.state not in _ACTIVE_STATES
-        ):
+        if not target.current() or registry.resource_for(call_id, "relay") is not connection:
             return False
-        return await _async_apply_send_video_intent(hass, session, endpoint_id, enabled, authorization.admitted())
+        return await _async_apply_send_video_intent(hass, target, enabled, authorization.admitted())
 
 
-async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, session, client, media, authorization):
+async def _async_apply_retained_source_video_intent(hass, target, enabled, client, media, authorization):
     """Publish the complete accepted contract on the existing SIP media leg."""
     from ...core.media.application_source import ApplicationCallSource
     from ...drivers.sip.application_source import application_source_from_dialog
@@ -117,8 +194,8 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
     from ...drivers.sip.sip_endpoint import PreparedEndpointVideoReinvite
 
     registry = call_registry(hass)
-    call_id, generation, control = session.call_id, session.generation, session.control
-    participant = find_document_participant(session, endpoint_id)
+    session, endpoint_id = target.claim.session, target.claim.endpoint_id
+    call_id = session.call_id
     client_leg = sip_calls.client_leg_for(registry, client, call_id=call_id)
     if client_leg is None or client_leg.driver is None:
         return False
@@ -135,17 +212,13 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
     port = int(previous.local_video_rtp_port or 0)
 
     def owns():
-        return (registry.get_session(call_id) is session and session.live
-            and registry.is_generation_current(call_id, generation) and session.control is control
+        return (target.current()
             and browser_media_descriptor(registry, call_id, endpoint_id) is media
             and (not isinstance(media, dict) or media.get("endpoint_id") == endpoint_id)
             and (sip_calls.sip_client_for(registry, call_id) is client or sip_calls.source_sip_client_for(registry, call_id) is client)
             and sip_calls.client_leg_for(registry, client, call_id=call_id) is client_leg
             and client_leg.driver is driver and driver.current()
-            and client_leg.media is owner and owner.audio is audio
-            and endpoint_id in session.endpoint_claims
-            and find_document_participant(session, endpoint_id) is participant
-            and participant is not None and participant.state in _ACTIVE_STATES)
+            and client_leg.media is owner and owner.audio is audio)
 
     async def prepare():
         nonlocal prepared
@@ -251,13 +324,13 @@ async def _async_apply_retained_source_video_intent(hass, endpoint_id, enabled, 
 
 async def _async_apply_send_video_intent(
     hass: HomeAssistant,
-    session,
-    endpoint_id: str,
+    target: CameraIntentTarget,
     enabled: bool,
     authorization,
 ) -> bool:
     """Prepare and publish one camera choice while its call owner is locked."""
 
+    session, endpoint_id = target.claim.session, target.claim.endpoint_id
     call_id = session.call_id
     cfg = transport_config(hass)
     directory = require_runtime_data(hass).endpoints
@@ -271,23 +344,13 @@ async def _async_apply_send_video_intent(
         return False
 
     registry = call_registry(hass)
-    generation = session.generation
-    participant = find_document_participant(session, endpoint_id)
-
     media = browser_media_descriptor(registry, call_id, endpoint_id)
     native: DocumentCameraRelation | None = media.get("native_video") if isinstance(media, dict) else None
     if native is not None:
-        control = session.control
-
         def native_current() -> bool:
             return (
                 native.current
-                and registry.get_session(call_id) is session
-                and registry.is_generation_current(call_id, generation)
-                and session.control is control
-                and find_document_participant(session, endpoint_id) is participant
-                and participant is not None
-                and participant.state in _ACTIVE_STATES
+                and target.current()
                 and browser_media_descriptor(registry, call_id, endpoint_id) is media
                 and media.get("native_video") is native
                 and authorization.current
@@ -307,14 +370,13 @@ async def _async_apply_send_video_intent(
     client = confirmed_client_for(registry, call_id)
     if client is not None:
         return await _async_apply_retained_source_video_intent(
-            hass, endpoint_id, enabled, session, client, media, authorization)
+            hass, target, enabled, client, media, authorization)
 
     media = browser_media_descriptor(registry, call_id, endpoint_id)
     manager, wire_id, _uri = inbound_sip_dialog(require_runtime_data(hass), call_id)
     if not isinstance(media, dict) or manager is None or media.get("invite") is None:
         return False
     previous = media["invite"]
-    session_control = session.control
     candidates = tuple(leg for leg in session.legs.values()
         if (leg.sip_call_id or leg.leg_id) == wire_id)
     if len(candidates) != 1 or candidates[0].driver is None:
@@ -327,15 +389,10 @@ async def _async_apply_send_video_intent(
     audio = owner.audio
 
     def owns():
-        return (registry.get_session(call_id) is session and session.live
-            and registry.is_generation_current(call_id, generation)
-            and session.control is session_control
+        return (target.current()
             and sip_participant.driver is driver and driver.current()
             and sip_participant.media is owner and owner.audio is audio
-            and browser_media_descriptor(registry, call_id, endpoint_id) is media
-            and endpoint_id in session.endpoint_claims
-            and find_document_participant(session, endpoint_id) is participant
-            and participant is not None and participant.state in _ACTIVE_STATES)
+            and browser_media_descriptor(registry, call_id, endpoint_id) is media)
 
     formats = _video_formats()
     stream = None

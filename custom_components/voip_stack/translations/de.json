@@ -175,7 +175,7 @@
             },
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-              "trunk_allow_large_invite_tcp": "Erlaubt einen neuen TCP-Fluss, wenn eine ungebundene UDP-INVITE nach der Kompaktierung noch mindestens 1300 Bytes benötigt oder ein kleineres bekanntes MTU-Limit überschreitet. Registrierte, ausgehende und bereits verwendete Flüsse bleiben unverändert. Eine zu große Anfrage wird vor der Übertragung abgewiesen.",
+              "trunk_allow_large_invite_tcp": "Erlaubt TCP vor dem ersten Versand, wenn der kompakte UDP-INVITE 1300 Byte oder die kleinere Grenze aus Pfad-MTU minus 200 Byte erreicht. Eine normale UDP-Registrierung bleibt aktiv. Outbound-Verbindungen nach RFC 5626 und authentifizierte Wiederholungen behalten ihren Transport.",
               "trunk_path_mtu": "0 bedeutet unbekannt. Andernfalls 576 bis 65535 Bytes für die SIP-Pfad-MTU einschließlich IP- und UDP-Headern eingeben. Dies kann nur das UDP-Anfragelimit senken und ändert keine RTP-Paketzeiten."
             }
           }
@@ -747,7 +747,7 @@
               },
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-                "trunk_allow_large_invite_tcp": "Erlaubt einen neuen TCP-Fluss, wenn eine ungebundene UDP-INVITE nach der Kompaktierung noch mindestens 1300 Bytes benötigt oder ein kleineres bekanntes MTU-Limit überschreitet. Registrierte, ausgehende und bereits verwendete Flüsse bleiben unverändert. Eine zu große Anfrage wird vor der Übertragung abgewiesen.",
+                "trunk_allow_large_invite_tcp": "Erlaubt TCP vor dem ersten Versand, wenn der kompakte UDP-INVITE 1300 Byte oder die kleinere Grenze aus Pfad-MTU minus 200 Byte erreicht. Eine normale UDP-Registrierung bleibt aktiv. Outbound-Verbindungen nach RFC 5626 und authentifizierte Wiederholungen behalten ihren Transport.",
                 "trunk_path_mtu": "0 bedeutet unbekannt. Andernfalls 576 bis 65535 Bytes für die SIP-Pfad-MTU einschließlich IP- und UDP-Headern eingeben. Dies kann nur das UDP-Anfragelimit senken und ändert keine RTP-Paketzeiten."
               }
             }
@@ -3369,7 +3369,7 @@
     },
     "set_send_video": {
       "name": "Kamerabild standardmäßig senden",
-      "description": "Legt fest, ob ein Home-Assistant-Telefon standardmäßig das Kamerabild überträgt.",
+      "description": "Speichert die Kameraeinstellung des Telefons und wendet sie bei einem laufenden Anruf auf den zuständigen Browser an.",
       "fields": {
         "device_id": {
           "name": "Telefon",
@@ -3377,6 +3377,22 @@
         },
         "send_video": {
           "name": "Video senden"
+        },
+        "call_id": {
+          "name": "Anruf-ID"
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Wendet die Kameraeinstellung nur auf diese Generation des ausgewählten Anrufs an."
+        },
+        "media_client_id": {
+          "name": "Browserdokument",
+          "description": "Wählt den Browser aus, der den Anruf führt. Ein Dokument ohne Anruf-ID speichert nur die Voreinstellung."
+        }
+      },
+      "sections": {
+        "advanced": {
+          "name": "Erweiterte Anrufauswahl"
         }
       }
     },
@@ -3447,7 +3463,23 @@
         },
         "send_video": {
           "name": "Video senden",
-          "description": "Sendet standardmäßig das Kamerabild des verbundenen Browsers, wenn Video ausgehandelt wurde und der Browser die Kameraberechtigung hat."
+          "description": "Speichert die Kameraeinstellung des Telefons und wendet sie bei einem laufenden Anruf auf den zuständigen Browser an."
+        },
+        "call_id": {
+          "name": "Anruf-ID"
+        },
+        "expected_generation": {
+          "name": "Anrufgeneration",
+          "description": "Wendet die Kameraeinstellung nur auf diese Generation des ausgewählten Anrufs an."
+        },
+        "media_client_id": {
+          "name": "Browserdokument",
+          "description": "Wählt den Browser aus, der den Anruf führt. Ein Dokument ohne Anruf-ID speichert nur die Voreinstellung."
+        }
+      },
+      "sections": {
+        "advanced": {
+          "name": "Erweiterte Anrufauswahl"
         }
       }
     },

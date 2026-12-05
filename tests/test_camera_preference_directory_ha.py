@@ -19,10 +19,17 @@ from custom_components.voip_stack.ha.composition.phonebook import entry_phoneboo
 from custom_components.voip_stack.ha.runtime.phonebook import async_refresh_directory as refresh_directory
 from custom_components.voip_stack.ha.services import softphone_video_intent
 from custom_components.voip_stack.ha.presentation import browser_phone_data
-from custom_components.voip_stack.ha.presentation import browser_phone_runtime
+from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
+from custom_components.voip_stack.pbx.call.phases import LegKind
 from tests.test_phone_settings_ha import phones as phones
 
 pytestmark = pytest.mark.ha
+
+
+def establish_browser(calls, call_id):
+    calls.observe_leg(call_id, "browser:kitchen", kind=LegKind.BROWSER, role="ha_softphone",
+        projects_account=True, endpoint_id="kitchen", state="in_call")
+    return calls.get_session(call_id).legs["browser:kitchen"]
 
 
 @pytest.fixture
@@ -85,6 +92,7 @@ async def test_first_camera_setting_after_entry_setup_updates_only_selected_acco
     owner.upsert("setup-camera-call", state="in_call", owner="bridge", endpoint_id="kitchen",
         source_endpoint_id="kitchen")
     owner.claim_endpoint("setup-camera-call", "kitchen", role="source")
+    participant = establish_browser(owner, "setup-camera-call")
     before_claims = owner.endpoint_claims_snapshot()
     sync = Mock(wraps=phone_config.sync_registry_from_entry)
     validate = Mock(wraps=phone_config.validate_phone_subentry_data)
@@ -115,7 +123,8 @@ async def test_first_camera_setting_after_entry_setup_updates_only_selected_acco
     mailboxes.assert_not_awaited()
     physical.assert_not_awaited()
     assert {call.kwargs["endpoint_id"] for call in publish.call_args_list} == {"kitchen"}
-    lab.intent.assert_awaited_once_with(hass, "kitchen", True)
+    assert lab.intent.await_count == 1 and lab.intent.await_args.args == (hass, "kitchen", True)
+    assert lab.intent.await_args.kwargs["target"].participant is participant
 
 
 @pytest.mark.parametrize("mutation", ["parent", "options", "other-subentry", "pbx-title"])
@@ -327,7 +336,7 @@ async def camera(hass, phones, monkeypatch):
     owner.claim_endpoint("camera-call", "kitchen", role="source")
     # The minimal shared fixture omits persisted preference defaults. Populate
     # them before taking the baseline; adding defaults is a mixed change.
-    await browser_phone_runtime.async_set_account_settings(
+    await async_set_account_settings(
         hass, endpoint_id="kitchen", send_video=False
     )
     monkeypatch.setattr(updates, "async_refresh_directory", refresh_directory)
@@ -390,6 +399,7 @@ async def camera(hass, phones, monkeypatch):
 async def test_camera_service_persists_publishes_and_keeps_live_intent_without_directory_scan(
     hass, camera
 ):
+    participant = establish_browser(camera.runtime.sip, "camera-call")
     for enabled in (True, False):
         await camera.send(enabled)
         saved = phone_config.phone_subentry_by_endpoint_id(camera.entry, "kitchen")
@@ -404,7 +414,9 @@ async def test_camera_service_persists_publishes_and_keeps_live_intent_without_d
             camera.entry
         )
         camera.publish.assert_any_call(hass, endpoint_id="kitchen")
-        camera.intent.assert_awaited_with(hass, "kitchen", enabled)
+        assert camera.intent.await_args.args == (hass, "kitchen", enabled)
+        assert camera.intent.await_args.kwargs["target"].participant is participant
+    assert camera.intent.await_count == 2
     camera.refresh.assert_not_awaited()
 
 
@@ -574,6 +586,7 @@ async def test_camera_change_keeps_parent_reconciliations(hass, camera, monkeypa
     from custom_components.voip_stack.ha.sip import trunk_runtime
     from custom_components.voip_stack.ha.device import phone_services
 
+    participant = establish_browser(camera.runtime.sip, "camera-call")
     trunks = AsyncMock()
     services = AsyncMock()
     mailboxes = AsyncMock()
@@ -599,7 +612,8 @@ async def test_camera_change_keeps_parent_reconciliations(hass, camera, monkeypa
 
     assert parking_settings(hass)["slots"] == ["701", "702"]
     assert camera.runtime.entry_phone_records["kitchen"]["send_video"] is True
-    camera.intent.assert_awaited_once_with(hass, "kitchen", True)
+    assert camera.intent.await_count == 1 and camera.intent.await_args.args == (hass, "kitchen", True)
+    assert camera.intent.await_args.kwargs["target"].participant is participant
 
 
 async def test_camera_service_keeps_authorization(hass, camera, hass_read_only_user):

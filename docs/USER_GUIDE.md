@@ -503,7 +503,7 @@ The public actions are:
 | `voip_stack.transfer` | Transfer an established call with SIP REFER |
 | `voip_stack.set_dnd` | Change DND on an HA phone |
 | `voip_stack.set_auto_answer` | Persist Auto Answer for an HA phone |
-| `voip_stack.set_send_video` | Persist default camera transmission |
+| `voip_stack.set_send_video` | Save the phone's camera preference and apply it to the browser that owns the current call |
 
 <a id="add-more-home-assistant-phones"></a>
 

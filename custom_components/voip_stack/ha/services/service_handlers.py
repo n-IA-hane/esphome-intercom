@@ -16,7 +16,7 @@ from ..runtime.call_guards import command_occurrence_error, require_command_occu
 from ..runtime.phone_commands import CallControlRequest, OriginateRequest, PhoneOperation
 from ..automation.route_decisions import set_pending_route_decision as _set_pending_route_decision
 from ..runtime.entry import runtime_data as _runtime_data
-from ..presentation.browser_phone_runtime import async_set_account_settings
+from .account_policy import async_set_account_settings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -128,6 +128,8 @@ async def _handle_browser_preference_service(
         hass,
         endpoint_id=endpoint_id,
         **{preference: enabled},
+        context=call.context,
+        **_camera_selectors(call),
     )
     _LOGGER.info(
         "HA softphone endpoint=%s %s set to %s via service",
@@ -143,14 +145,11 @@ async def _handle_set_auto_answer_service(call: ServiceCall) -> None:
 
 async def _handle_set_send_video_service(call: ServiceCall) -> None:
     await _handle_browser_preference_service(call, preference="send_video")
-    endpoint_id, _endpoint = _service_browser_endpoint(call.hass, call, strict=True)
-    from .softphone_video_intent import async_apply_send_video_intent
 
-    await async_apply_send_video_intent(
-        call.hass,
-        endpoint_id,
-        bool(call.data.get("send_video")),
-    )
+
+def _camera_selectors(call: ServiceCall) -> dict:
+    return {key: call.data[key] for key in ("call_id", "expected_generation", "media_client_id")
+        if key in call.data}
 
 
 async def _handle_set_account_settings_service(call: ServiceCall) -> None:
@@ -166,8 +165,12 @@ async def _handle_set_account_settings_service(call: ServiceCall) -> None:
         conference_ring=call.data.get("conference_ring"),
         auto_answer=call.data.get("auto_answer"),
         send_video=call.data.get("send_video"),
+        context=call.context,
+        **_camera_selectors(call),
     )
-    await _refresh_directory(hass)
+    if "send_video" not in call.data or any(field in call.data for field in (
+            "extension", "ring_group", "queues", "conference_group", "conference_ring")):
+        await _refresh_directory(hass)
 
 
 async def _handle_set_phone_settings_service(call: ServiceCall) -> None:

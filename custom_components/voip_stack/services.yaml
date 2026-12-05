@@ -1319,7 +1319,7 @@ set_auto_answer:
         boolean: null
 set_send_video:
   name: Set send video
-  description: Enable or disable camera transmission by default on a Home Assistant phone.
+  description: Save the phone's camera preference and apply it to its owning browser during an established call.
   fields:
     device_id:
       name: Phone
@@ -1335,6 +1335,30 @@ set_send_video:
       required: true
       selector:
         boolean: null
+    advanced:
+      name: Advanced call selection
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          required: false
+          selector:
+            text: null
+        expected_generation:
+          name: Call generation
+          description: Apply the camera setting only to this generation of the selected call.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        media_client_id:
+          name: Browser document
+          description: Select the browser that owns the call. A document without a call ID saves only the default.
+          required: false
+          selector:
+            text: null
 set_phone_settings:
   name: Configure phone routing
   description: Set persistent defaults for future calls to a browser, SIP or ESPHome phone. Omitted fields stay
@@ -1458,11 +1482,34 @@ set_account_settings:
         boolean: null
     send_video:
       name: Send video
-      description: Send an attached browser camera by default when video is negotiated and browser permission is
-        available.
+      description: Save the phone's camera preference and apply it to its owning browser during an established call.
       required: false
       selector:
         boolean: null
+    advanced:
+      name: Advanced call selection
+      collapsed: true
+      fields:
+        call_id:
+          name: Call ID
+          required: false
+          selector:
+            text: null
+        expected_generation:
+          name: Call generation
+          description: Apply the camera setting only to this generation of the selected call.
+          required: false
+          selector:
+            number:
+              min: 0
+              step: 1
+              mode: box
+        media_client_id:
+          name: Browser document
+          description: Select the browser that owns the call. A document without a call ID saves only the default.
+          required: false
+          selector:
+            text: null
 create_account:
   name: Create SIP Account
   description: Create or replace a local SIP account for a standard SIP endpoint registering to Home Assistant.

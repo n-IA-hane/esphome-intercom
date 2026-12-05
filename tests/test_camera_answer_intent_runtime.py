@@ -329,7 +329,9 @@ def test_camera_requested_value_stays_busy_until_media_commit_through_both_gears
         page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
         assert checkbox.is_checked() is requested
         assert page.evaluate("card._els.videoCameraCheckbox.getAttribute('aria-busy')") == "false"
-        assert page.evaluate("cameraRpc.at(-1).data") == {"device_id": "desk-device", "send_video": requested}
+        assert page.evaluate("cameraRpc.at(-1).data") == {"device_id": "desk-device",
+            "send_video": requested, "media_client_id": page.evaluate("engine.mediaClientId"),
+            "call_id": "camera-call", "expected_generation": 7}
         page.evaluate("card._els.settingsBtn.click();card._els.settingsBtn.click()")
         assert page.evaluate("card._els.settingsPanel===commonPanel")
     assert page.evaluate("cameraRpc.length") == 2
@@ -395,12 +397,46 @@ def test_camera_default_only_ack_does_not_wait_for_an_inapplicable_media_update(
     requested = state == "idle"
     page.get_by_label("Send Camera", exact=True).click()
     page.wait_for_function("cameraRpc.length===1")
-    assert page.evaluate("cameraRpc[0].data.send_video") is requested
+    assert page.evaluate("cameraRpc[0].data") == {"device_id": "desk-device", "send_video": requested,
+        "media_client_id": page.evaluate("engine.mediaClientId")}
     page.evaluate("ackRpc()")
     page.wait_for_function("!card._els.videoCameraCheckbox.disabled")
     assert page.evaluate("savedPreference") is requested
     assert page.evaluate("card._els.videoCameraCheckbox.checked") is True
     assert page.evaluate("card._els.videoCameraCheckbox.getAttribute('aria-busy')") == "false"
+
+
+@pytest.mark.browser_real
+@pytest.mark.parametrize("access", ["webview-granted", "webview-denied", "another-document"])
+def test_send_camera_checks_the_document_and_native_camera_permission(camera_pending_page, access):
+    page, _sockets, _hello = camera_pending_page
+    page.evaluate("""async access=>{
+      await video.close();
+      engine._callId=''; engine._endpointId='';
+      push({state:access==='another-document'?'in_call':'idle',
+        media_owner:access==='another-document'?'other':'available',
+        video_active:false,video_direction:'inactive',send_video:false});
+      window.cameraOpens=0;window.probedTracks=[];
+      Object.defineProperty(navigator,'permissions',{configurable:true,value:{
+        query:async()=>({state:'denied'})}});
+      navigator.mediaDevices.getUserMedia=async()=>{
+        cameraOpens++;
+        if(access==='webview-denied')throw new DOMException('Not allowed','NotAllowedError');
+        const stream=cameraSource.captureStream(10);probedTracks.push(...stream.getTracks());return stream;
+      };
+    }""", access)
+    checkbox = page.get_by_label("Send Camera", exact=True)
+    checkbox.click()
+    if access == "webview-granted":
+        page.wait_for_function("cameraRpc.length===1")
+        assert page.evaluate("probedTracks.map(track=>track.readyState)") == ["ended"]
+        assert page.evaluate("cameraRpc[0].data.media_client_id===engine.mediaClientId")
+        page.evaluate("ackRpc()")
+    else:
+        page.wait_for_function("!!card._errorMsg")
+        assert page.evaluate("cameraRpc.length") == 0
+        assert not checkbox.is_checked()
+    assert page.evaluate("cameraOpens") == (0 if access == "another-document" else 1)
 
 
 @pytest.mark.browser_real
@@ -416,7 +452,8 @@ def test_camera_rpc_failure_does_not_leak_feedback_into_the_next_call(camera_pen
     assert not page.get_by_label("Send Camera", exact=True).is_disabled()
     assert not page.get_by_label("Send Camera", exact=True).is_checked()
     assert page.evaluate("card._errorMsg") == ""
-    assert page.evaluate("cameraRpc[0].data") == {"device_id": "desk-device", "send_video": False}
+    assert page.evaluate("cameraRpc[0].data") == {"device_id": "desk-device", "send_video": False,
+        "call_id": "camera-call", "expected_generation": 7, "media_client_id": page.evaluate("engine.mediaClientId")}
 
 
 @pytest.mark.browser_real

@@ -72,6 +72,46 @@ def isolate_listener_integrations(monkeypatch):
     monkeypatch.setattr(physical_phone_runtime, "async_reconcile_physical_phone_runtime", AsyncMock())
 
 
+async def test_camera_action_rejects_ambiguous_calls_before_changing_the_account(phone_lab, hass_admin_user):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import ServiceValidationError
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services
+    from custom_components.voip_stack.ha.entities.endpoint_device import async_ensure_endpoint_device
+    from custom_components.voip_stack.pbx.call.phases import LegKind
+
+    lab = phone_lab
+    row = await account(lab, "desk", "Desk", "301", send_video=False)
+    phone = lab.runtime.endpoints.require("desk")
+    device = async_ensure_endpoint_device(lab.hass, lab.entry, phone, lab.runtime.endpoints)
+    registry = lab.runtime.sip
+    sessions = []
+    for label in ("original", "consultation"):
+        session = registry.upsert(label, state="in_call", owner="ha_softphone",
+            endpoint_id=phone.endpoint_id, source_endpoint_id=phone.endpoint_id)
+        assert registry.claim_endpoint(label, phone.endpoint_id, role="source")
+        registry.observe_leg(label, "document-" + label, kind=LegKind.BROWSER, role="ha_softphone",
+            projects_account=True, endpoint_id=phone.endpoint_id, state="in_call")
+        leg = session.legs["document-" + label]
+        leg.media_client_id = "same-account-browser-" + label
+        registry.bind_document_controller(session, leg,
+            document_id=leg.media_client_id, user_id=hass_admin_user.id)
+        sessions.append(session)
+    await register_native_services(lab.hass)
+    payload = {"device_id": device.id, "send_video": True}
+    context = Context(user_id=hass_admin_user.id)
+    with pytest.raises(ServiceValidationError, match="Choose one current call"):
+        await lab.hass.services.async_call("voip_stack", "set_account_settings", payload,
+            blocking=True, context=context)
+    assert row.data["send_video"] is False
+    assert all(not session.camera_send_authorizations for session in sessions)
+    selected = sessions[1]
+    await lab.hass.services.async_call("voip_stack", "set_account_settings", {**payload,
+        "call_id": selected.call_id, "expected_generation": selected.generation,
+        "media_client_id": "same-account-browser-consultation"}, blocking=True, context=context)
+    assert row.data["send_video"] is True
+    assert not sessions[0].camera_send_authorizations and "desk" in selected.camera_send_authorizations
+
+
 def capture_applied_signatures(lab):
     from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id, phone_subentry_data
     from custom_components.voip_stack.ha.composition.config_entry_runtime import (
@@ -154,7 +194,7 @@ async def test_preference_patch_preserves_native_edit_while_listener_waits(phone
 
 async def test_competing_account_alias_edits_commit_only_one_candidate(phone_lab):
     from custom_components.voip_stack.ha.configuration.phone_config import phone_endpoint_id
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
+    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
 
     lab = phone_lab
     first = await account(lab, "201", "201", "201")
@@ -217,7 +257,7 @@ async def test_existing_ring_group_is_reused_as_membership_but_not_as_account_al
 
 async def test_clearing_conference_membership_clears_ring_without_call_events(phone_lab):
     from custom_components.voip_stack.ha.web.websocket_api import CALL_EVENT
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
+    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
 
     lab = phone_lab
     sub = await account(lab, "201", "201", "201", conference_group="Staff", conference_ring=True)
@@ -432,7 +472,7 @@ async def test_failed_registry_sync_does_not_mark_phone_configuration_applied(ph
 
 async def test_configured_settings_use_the_canonical_entry_before_projection_bootstrap(phone_lab):
     from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
+    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
 
     lab = phone_lab
     sub = _add_phone_subentry(lab.hass, lab.entry, title="Desk", data={"endpoint_id": "desk",
@@ -448,7 +488,7 @@ async def test_configured_settings_use_the_canonical_entry_before_projection_boo
 async def test_unconfigured_settings_have_a_service_error_and_create_no_hidden_configuration(phone_lab):
     from homeassistant.exceptions import ServiceValidationError
     from custom_components.voip_stack.pbx.account.phone_endpoint import PhoneEndpoint
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
+    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
 
     lab = phone_lab
     lab.runtime.endpoints.register(PhoneEndpoint(endpoint_id="retired", name="Retired", kind="sip_account",

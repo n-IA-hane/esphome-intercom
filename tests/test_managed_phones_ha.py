@@ -225,7 +225,7 @@ def account_service_device(lab):
 
 async def test_camera_only_entry_update_does_not_repeat_managed_enrollment(managed, monkeypatch):
     from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
+    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
     from custom_components.voip_stack.ha.device import esphome_provisioning
 
     lab = managed
@@ -253,7 +253,7 @@ async def test_camera_only_entry_update_does_not_repeat_managed_enrollment(manag
 
 async def test_origin_reconnect_pending_enrollment_survives_same_signature_camera_update(managed, monkeypatch):
     from custom_components.voip_stack.ha.configuration.phone_config import _add_phone_subentry, sync_registry_from_entry
-    from custom_components.voip_stack.ha.presentation.browser_phone_runtime import async_set_account_settings
+    from custom_components.voip_stack.ha.services.account_policy import async_set_account_settings
 
     lab = managed
     _add_phone_subentry(lab.hass, lab.entry, title="Camera", data={"kind": "sip_account",

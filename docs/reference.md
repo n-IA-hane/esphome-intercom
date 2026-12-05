@@ -325,8 +325,10 @@ bridge path. Set `send_video: true` to offer the selected browser phone's
 camera when SIP video is enabled. `answer` accepts the same
 `send_video` choice; receiving video never requires it.
 `set_auto_answer` and `set_send_video` persist the selected logical phone's
-defaults and update its native switches. Browser microphone/camera permission
-remains local and is never stored by Home Assistant.
+defaults and update its native switches. Changing Send video through the card,
+dashboard, native switch or account settings also applies the choice to the
+owning browser during an established call. Camera permission remains local to
+that browser. Incoming video is displayed automatically.
 
 `call`, `answer`, `decline`, `hangup`, `forward`, `set_dnd` and
 `set_account_settings` expose one optional `device_id` phone selector. If

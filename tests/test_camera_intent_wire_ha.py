@@ -95,10 +95,9 @@ def observe_camera_offers(monkeypatch, observations):
             "sip_status": outcome.sip_status, "sent": outcome.sent, "reason": outcome.reason})
         return outcome
 
-    async def observe_intent(hass, endpoint_id, enabled):
+    async def observe_intent(hass, endpoint_id, enabled, *, target):
         registry = require_runtime_data(hass).sip
-        endpoint = require_runtime_data(hass).endpoints.require(endpoint_id)
-        session = registry.get_session(registry.resolve_session_id(endpoint.active_call_id))
+        session = target.claim.session
         descriptor = browser_media_descriptor(registry, session.call_id, endpoint_id)
         native = descriptor.get("native_video") if descriptor is not None else None
         record = {"operation": "camera_intent", "enabled": enabled,
@@ -106,7 +105,7 @@ def observe_camera_offers(monkeypatch, observations):
             "native": native is not None, "native_current": native.current if native is not None else None,
             "native_pending": descriptor.get("native_video_pending") if descriptor is not None else None}
         observations.append(record)
-        result = await apply(hass, endpoint_id, enabled)
+        result = await apply(hass, endpoint_id, enabled, target=target)
         record["accepted"] = result
         return result
 

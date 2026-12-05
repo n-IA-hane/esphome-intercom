@@ -5,10 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from homeassistant.core import (
-    HomeAssistant,
-    callback,
-)
+from homeassistant.core import HomeAssistant
 
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from ..runtime.counterpart_display import counterpart_display
@@ -61,40 +58,6 @@ _CLEARABLE_PROJECTION_TEXT_FIELDS = frozenset({
     "video_send_format", "video_receive_format", "selected_tx_format",
     "selected_rx_format", "selected_tx_rtp_format", "selected_rx_rtp_format",
 })
-
-
-async def async_set_account_settings(
-    hass: HomeAssistant,
-    *,
-    endpoint_id: str,
-    extension: object = None,
-    ring_group: object = None,
-    queues: object = None,
-    conference_group: object = None,
-    conference_ring: object = None,
-    auto_answer: object = None,
-    send_video: object = None,
-) -> dict[str, Any]:
-    endpoint_id = _endpoint_store_id(endpoint_id)
-    updates = {}
-    if extension is not None:
-        updates[CONF_PHONE_EXTENSION] = _clean_endpoint_field(extension)
-    if queues is not None:
-        updates[CONF_PHONE_QUEUES] = list(normalize_phone_queues(queues))
-    if ring_group is not None:
-        updates[CONF_PHONE_RING_GROUP] = _clean_group_name(ring_group)
-    if conference_group is not None:
-        updates[CONF_PHONE_CONFERENCE_GROUP] = _clean_group_name(conference_group)
-    if conference_ring is not None:
-        updates[CONF_PHONE_CONFERENCE_RING] = bool(conference_ring)
-    if auto_answer is not None:
-        updates[CONF_PHONE_AUTO_ANSWER] = bool(auto_answer)
-    if send_video is not None:
-        updates[CONF_PHONE_SEND_VIDEO] = bool(send_video)
-    await _async_save_ha_softphone_store(hass, endpoint_id, updates)
-    state = _ha_softphone_state(hass, endpoint_id)
-    _publish_ha_softphone_state(hass, state, endpoint_id=endpoint_id)
-    return state
 
 
 async def _async_shutdown_all(hass: HomeAssistant) -> None:

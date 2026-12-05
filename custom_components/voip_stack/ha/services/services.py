@@ -6,7 +6,7 @@ import math
 
 import voluptuous as vol
 
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import MediaSelector
 
@@ -528,9 +528,15 @@ def _register_account_services(hass: HomeAssistant, handler_for: ActionHandlerFa
         },
         extra=vol.PREVENT_EXTRA,
     )
+    camera_selectors = {
+        vol.Optional("call_id"): SHORT_TEXT,
+        vol.Optional("expected_generation"): SEQUENCE,
+        vol.Optional("media_client_id"): IDENTIFIER_TEXT,
+    }
     set_send_video_schema = vol.Schema(
         {
             **phone_selector_fields,
+            **camera_selectors,
             vol.Required("send_video"): cv.boolean,
         },
         extra=vol.PREVENT_EXTRA,
@@ -538,6 +544,7 @@ def _register_account_services(hass: HomeAssistant, handler_for: ActionHandlerFa
     set_account_settings_schema = vol.Schema(
         {
             **phone_selector_fields,
+            **camera_selectors,
             vol.Optional("extension"): IDENTIFIER_TEXT,
             vol.Optional("ring_group"): SHORT_TEXT,
             vol.Optional("queues"): vol.Any(SHORT_TEXT, [IDENTIFIER_TEXT]),

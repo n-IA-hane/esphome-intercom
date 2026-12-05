@@ -175,7 +175,7 @@
             },
             "data_description": {
               "trunk_options_interval": "0 disabilita le richieste OPTIONS periodiche.",
-              "trunk_allow_large_invite_tcp": "Consenti un nuovo flow TCP se un INVITE UDP senza flow vincolato resta di almeno 1300 byte o supera un limite MTU noto più piccolo dopo la compattazione. I flow registrati, outbound o già usati restano invariati. Una richiesta troppo grande per il proprio flow viene rifiutata prima della trasmissione.",
+              "trunk_allow_large_invite_tcp": "Consente TCP prima del primo invio se l’INVITE UDP compattato raggiunge 1300 byte o, se inferiore, la MTU del percorso meno 200 byte. Una registrazione UDP ordinaria resta attiva. I flussi Outbound RFC 5626 e i tentativi con autenticazione mantengono il trasporto iniziale.",
               "trunk_path_mtu": "0 indica un MTU sconosciuto. Altrimenti inserisci da 576 a 65535 byte per il percorso SIP, inclusi gli header IP e UDP. Può solo ridurre il limite delle richieste UDP e non modifica i tempi dei pacchetti RTP."
             }
           }
@@ -747,7 +747,7 @@
               },
               "data_description": {
                 "trunk_options_interval": "0 disabilita le richieste OPTIONS periodiche.",
-                "trunk_allow_large_invite_tcp": "Consenti un nuovo flow TCP se un INVITE UDP senza flow vincolato resta di almeno 1300 byte o supera un limite MTU noto più piccolo dopo la compattazione. I flow registrati, outbound o già usati restano invariati. Una richiesta troppo grande per il proprio flow viene rifiutata prima della trasmissione.",
+                "trunk_allow_large_invite_tcp": "Consente TCP prima del primo invio se l’INVITE UDP compattato raggiunge 1300 byte o, se inferiore, la MTU del percorso meno 200 byte. Una registrazione UDP ordinaria resta attiva. I flussi Outbound RFC 5626 e i tentativi con autenticazione mantengono il trasporto iniziale.",
                 "trunk_path_mtu": "0 indica un MTU sconosciuto. Altrimenti inserisci da 576 a 65535 byte per il percorso SIP, inclusi gli header IP e UDP. Può solo ridurre il limite delle richieste UDP e non modifica i tempi dei pacchetti RTP."
               }
             }
@@ -3369,7 +3369,7 @@
     },
     "set_send_video": {
       "name": "Imposta invio video",
-      "description": "Attiva o disattiva l'invio predefinito della videocamera su un telefono Home Assistant.",
+      "description": "Salva la preferenza della videocamera del telefono e applicala al browser che gestisce la chiamata in corso.",
       "fields": {
         "device_id": {
           "name": "Telefono",
@@ -3377,6 +3377,22 @@
         },
         "send_video": {
           "name": "Invia video"
+        },
+        "call_id": {
+          "name": "ID chiamata"
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Applica la preferenza della videocamera solo a questa generazione della chiamata selezionata."
+        },
+        "media_client_id": {
+          "name": "Documento del browser",
+          "description": "Seleziona il browser che gestisce la chiamata. Un documento senza ID chiamata salva solo la preferenza predefinita."
+        }
+      },
+      "sections": {
+        "advanced": {
+          "name": "Selezione avanzata della chiamata"
         }
       }
     },
@@ -3447,7 +3463,23 @@
         },
         "send_video": {
           "name": "Invia video",
-          "description": "Invia la videocamera di un browser collegato come impostazione predefinita quando il video è negoziato e il permesso del browser è disponibile."
+          "description": "Salva la preferenza della videocamera del telefono e applicala al browser che gestisce la chiamata in corso."
+        },
+        "call_id": {
+          "name": "ID chiamata"
+        },
+        "expected_generation": {
+          "name": "Generazione della chiamata",
+          "description": "Applica la preferenza della videocamera solo a questa generazione della chiamata selezionata."
+        },
+        "media_client_id": {
+          "name": "Documento del browser",
+          "description": "Seleziona il browser che gestisce la chiamata. Un documento senza ID chiamata salva solo la preferenza predefinita."
+        }
+      },
+      "sections": {
+        "advanced": {
+          "name": "Selezione avanzata della chiamata"
         }
       }
     },

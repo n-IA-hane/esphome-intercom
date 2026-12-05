@@ -411,11 +411,18 @@ not supply audio. See [account availability](USER_GUIDE.md#account-availability-
 
 ### `voip_stack.set_send_video`
 
-Enable or disable default camera transmission on the selected logical HA
-phone. The value is persisted in that phone's config subentry and exposed by
-its native **Send video** switch. Every card bound to the phone sees the same
-setting. Camera permission remains local to whichever browser wins media
-ownership for the call.
+Save the selected HA phone's **Send video** preference. Its native switch,
+card, dashboard and `set_account_settings` share that value. During an
+established browser call, changing it also starts or stops transmission from
+the owning browser, subject to camera permission and the negotiated media.
+Incoming video is displayed automatically when the peer sends it.
+
+An idle phone saves the preference for its next call. When the phone has
+several calls, select the intended `call_id` under Advanced call selection.
+`expected_generation` guards against a replacement call and `media_client_id`
+identifies the owning browser document. A document sent without a call ID
+changes only the default. An authenticated user can change a live camera
+only on a call they control.
 
 ### `voip_stack.set_phone_settings`
 
@@ -480,7 +487,9 @@ Fields:
 - `conference_ring`: whether HA rings when another participant starts one of
   its conference groups.
 - `auto_answer`: persistent Auto Answer preference.
-- `send_video`: persistent default camera-transmission preference.
+- `send_video`: save the camera preference and apply it to the owning browser
+  during an established call. It accepts the same optional call and document
+  selectors as `set_send_video`. Omitting `send_video` leaves the camera alone.
 
 Changing these settings updates the persisted account configuration. The
 entry-owned directory and its coordinator rebuild and deliver the contact

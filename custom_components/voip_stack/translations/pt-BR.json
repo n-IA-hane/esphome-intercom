@@ -175,7 +175,7 @@
             },
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-              "trunk_allow_large_invite_tcp": "Permite um novo fluxo TCP quando um INVITE UDP sem fluxo vinculado ainda precisa de pelo menos 1300 bytes ou excede um limite MTU conhecido menor após a compactação. Fluxos registrados, de saída e já usados permanecem inalterados. Uma solicitação grande demais para seu fluxo falha antes da transmissão.",
+              "trunk_allow_large_invite_tcp": "Permite TCP antes do primeiro envio se o INVITE UDP compactado atingir 1300 bytes ou a MTU do caminho menos 200 bytes, caso esse limite seja menor. Um registro UDP comum permanece ativo. Fluxos Outbound da RFC 5626 e novas tentativas com autenticação mantêm o transporte inicial.",
               "trunk_path_mtu": "0 significa desconhecido. Caso contrário, informe de 576 a 65535 bytes para o MTU do caminho SIP, incluindo os cabeçalhos IP e UDP. Isso só pode reduzir o limite das solicitações UDP e não altera os tempos dos pacotes RTP."
             }
           }
@@ -747,7 +747,7 @@
               },
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-                "trunk_allow_large_invite_tcp": "Permite um novo fluxo TCP quando um INVITE UDP sem fluxo vinculado ainda precisa de pelo menos 1300 bytes ou excede um limite MTU conhecido menor após a compactação. Fluxos registrados, de saída e já usados permanecem inalterados. Uma solicitação grande demais para seu fluxo falha antes da transmissão.",
+                "trunk_allow_large_invite_tcp": "Permite TCP antes do primeiro envio se o INVITE UDP compactado atingir 1300 bytes ou a MTU do caminho menos 200 bytes, caso esse limite seja menor. Um registro UDP comum permanece ativo. Fluxos Outbound da RFC 5626 e novas tentativas com autenticação mantêm o transporte inicial.",
                 "trunk_path_mtu": "0 significa desconhecido. Caso contrário, informe de 576 a 65535 bytes para o MTU do caminho SIP, incluindo os cabeçalhos IP e UDP. Isso só pode reduzir o limite das solicitações UDP e não altera os tempos dos pacotes RTP."
               }
             }
@@ -3369,7 +3369,7 @@
     },
     "set_send_video": {
       "name": "Definir envio de vídeo",
-      "description": "Ativa ou desativa o envio da câmera por padrão em um telefone Home Assistant.",
+      "description": "Salva a preferência de câmera do telefone e a aplica ao navegador responsável pela chamada em andamento.",
       "fields": {
         "device_id": {
           "name": "Telefone",
@@ -3377,6 +3377,22 @@
         },
         "send_video": {
           "name": "Enviar vídeo"
+        },
+        "call_id": {
+          "name": "ID da chamada"
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Aplica a configuração da câmera apenas a esta geração da chamada selecionada."
+        },
+        "media_client_id": {
+          "name": "Documento do navegador",
+          "description": "Seleciona o navegador responsável pela chamada. Um documento sem ID da chamada salva apenas a preferência padrão."
+        }
+      },
+      "sections": {
+        "advanced": {
+          "name": "Seleção avançada de chamada"
         }
       }
     },
@@ -3447,7 +3463,23 @@
         },
         "send_video": {
           "name": "Enviar vídeo",
-          "description": "Envia a câmera de um navegador conectado por padrão quando o vídeo é negociado e há permissão do navegador."
+          "description": "Salva a preferência de câmera do telefone e a aplica ao navegador responsável pela chamada em andamento."
+        },
+        "call_id": {
+          "name": "ID da chamada"
+        },
+        "expected_generation": {
+          "name": "Geração da chamada",
+          "description": "Aplica a configuração da câmera apenas a esta geração da chamada selecionada."
+        },
+        "media_client_id": {
+          "name": "Documento do navegador",
+          "description": "Seleciona o navegador responsável pela chamada. Um documento sem ID da chamada salva apenas a preferência padrão."
+        }
+      },
+      "sections": {
+        "advanced": {
+          "name": "Seleção avançada de chamada"
         }
       }
     },

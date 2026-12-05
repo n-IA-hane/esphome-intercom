@@ -72,7 +72,7 @@ class PhoneEndpointSettingText(PhoneEndpointEntity, TextEntity):
             self.async_write_ha_state()
 
     async def async_set_value(self, value: str) -> None:
-        from .ha.presentation.browser_phone_runtime import async_set_account_settings
+        from .ha.services.account_policy import async_set_account_settings
 
         await async_set_account_settings(
             self.hass,

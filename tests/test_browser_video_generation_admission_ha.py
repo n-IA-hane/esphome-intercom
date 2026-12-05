@@ -32,6 +32,116 @@ pytestmark = pytest.mark.ha
 
 
 @pytest.mark.parametrize("source_call", [True], indirect=True)
+async def test_camera_settings_and_native_switch_control_only_the_owning_document(
+    source_call, hass_admin_user, hass_read_only_user, monkeypatch,
+):
+    from homeassistant.auth.const import GROUP_ID_ADMIN
+    from homeassistant.core import Context
+    from homeassistant.exceptions import ServiceValidationError, Unauthorized
+    from homeassistant.setup import async_setup_component
+    from pytest_homeassistant.common import MockUser
+    from custom_components.voip_stack.ha.composition.native_services import register_native_services
+    from custom_components.voip_stack.ha.configuration import phone_config
+    from custom_components.voip_stack.switch import PhoneEndpointSendVideoSwitch
+    from .test_native_phone_primitives_ha import platform_for
+    from .test_retained_browser_video_handoff_ha import verify_remote_picture
+
+    state = source_call
+    hass, runtime = state.lab.hass, state.lab.runtime
+    call = state.lab.calls.get_session(state.call_id)
+    endpoint = runtime.endpoints.require(state.endpoint.endpoint_id)
+    entry = config_entry(hass)
+    hass.config_entries.async_update_entry(entry, data={**entry.data,
+        CONF_SIP_VIDEO: True, CONF_VIDEO_CAMERA_SEND: True})
+    row = ConfigSubentry(subentry_type="phone", title=endpoint.name,
+        unique_id="phone:" + endpoint.endpoint_id, data={"kind": "browser", "name": endpoint.name,
+            "username": endpoint.endpoint_id, "video_enabled": True, "extension": "360", "send_video": True})
+    hass.config_entries.async_add_subentry(entry, row)
+    await register_native_services(hass)
+    assert await async_setup_component(hass, "switch", {})
+    platform = platform_for(SimpleNamespace(hass=hass, entry=entry), "switch")
+    switch = PhoneEndpointSendVideoSwitch(hass, endpoint, runtime.endpoints)
+    await platform.async_add_entities([switch])
+    port = state.video.port
+    scope = {"device_id": endpoint.device_id}
+    owner = {"call_id": call.call_id, "expected_generation": call.generation,
+             "media_client_id": state.document_id}
+    grant = call.controllers.document_grant_for(state.video.participant_id)
+    assert grant.user_id == state.context.user_id == hass_admin_user.id
+    assert port.document_can_send and port.document_can_receive
+    writer = phone_config.update_phone_subentry
+    writes = []
+
+    def observe_write(hass, entry, identity, updates):
+        writes.append((identity, dict(updates)))
+        return writer(hass, entry, identity, updates)
+
+    monkeypatch.setattr("custom_components.voip_stack.ha.presentation.browser_phone_runtime.update_phone_subentry",
+        observe_write)
+
+    async def setting(name, fields, context=state.context):
+        await hass.services.async_call("voip_stack", name, {**scope, **fields}, blocking=True, context=context)
+
+    async def toggle(enabled, context=state.context):
+        await hass.services.async_call("switch", "turn_on" if enabled else "turn_off",
+            {"entity_id": switch.entity_id}, blocking=True, context=context)
+
+    try:
+        await toggle(False)
+        assert row.data["send_video"] is False
+        assert not port.document_can_send and port.document_can_receive
+        await verify_remote_picture(state)
+        await setting("set_account_settings", {"auto_answer": True})
+        assert row.data["auto_answer"] and not row.data["send_video"]
+        assert not port.document_can_send and port.document_can_receive
+        await setting("set_account_settings", {"send_video": True})
+        assert port.document_can_send and port.document_can_receive
+        assert row.data["send_video"] and row.data["auto_answer"] and row.data["extension"] == "360"
+        await setting("set_send_video", {**owner, "send_video": False})
+        assert not port.document_can_send and port.document_can_receive
+        changed = call.legs[state.video.participant_id].media_observation
+        await setting("set_send_video", {"media_client_id": state.document_id, "send_video": True})
+        assert row.data["send_video"] and not port.document_can_send
+        assert call.legs[state.video.participant_id].media_observation is changed
+        assert writes == [(endpoint.endpoint_id, update) for update in (
+            {"send_video": False}, {"auto_answer": True}, {"send_video": True},
+            {"send_video": False}, {"send_video": True})]
+        before = len(writes)
+        for invalid in ({"call_id": "ended"}, {"expected_generation": call.generation + 1},
+                        {"media_client_id": "another-browser-document"}):
+            with pytest.raises(ServiceValidationError):
+                await setting("set_send_video", {**owner, **invalid, "send_video": True})
+        other_admin = MockUser(groups=[await hass.auth.async_get_group(GROUP_ID_ADMIN)]).add_to_hass(hass)
+        for actor in (other_admin, hass_read_only_user):
+            context = Context(user_id=actor.id)
+            with pytest.raises(Unauthorized):
+                await toggle(True, context)
+            with pytest.raises(Unauthorized):
+                await setting("set_account_settings", {"send_video": True}, context)
+        assert len(writes) == before
+        assert not port.document_can_send and port.document_can_receive
+        assert call.controllers.document_grant_for(state.video.participant_id) is grant
+        await call.video_intent_lock.acquire()
+        queued = asyncio.create_task(toggle(True))
+        replacement = None
+        try:
+            await wait_until(lambda: len(writes) > before)
+            assert not queued.done()
+            replacement = state.lab.calls.bind_document_controller(call, grant.leg,
+                document_id=grant.document_id, user_id=grant.user_id)
+        finally:
+            call.video_intent_lock.release()
+            await asyncio.wait_for(queued, 2)
+            if replacement is not None:
+                assert state.lab.calls.restore_document_controller(replacement)
+        assert not port.document_can_send and port.document_can_receive
+        await toggle(True)
+        assert port.document_can_send and port.document_can_receive
+    finally:
+        await platform.async_reset()
+
+
+@pytest.mark.parametrize("source_call", [True], indirect=True)
 @pytest.mark.parametrize("cancel_waiter", [False, True], ids=["ready-worker", "cancelled-reconnect"])
 async def test_http_video_reconnect_waits_for_pending_generation_ack(
     source_call, monkeypatch, cancel_waiter, hass_admin_user,

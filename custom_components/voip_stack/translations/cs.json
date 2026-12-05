@@ -175,7 +175,7 @@
             },
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-              "trunk_allow_large_invite_tcp": "Povolí nový tok TCP, pokud nesvázaný požadavek UDP INVITE i po zkrácení vyžaduje alespoň 1300 bajtů nebo překračuje menší známý limit MTU. Registrované, odchozí a již použité toky se nemění. Příliš velký požadavek bude odmítnut před odesláním.",
+              "trunk_allow_large_invite_tcp": "Povolí TCP před prvním odesláním, pokud zkrácený UDP INVITE dosáhne 1300 bajtů nebo nižšího limitu MTU trasy minus 200 bajtů. Běžná registrace UDP zůstane aktivní. Toky Outbound dle RFC 5626 a opakované požadavky s ověřením používají původní přenos.",
               "trunk_path_mtu": "0 znamená neznámou hodnotu. Jinak zadejte 576 až 65535 bajtů pro MTU cesty SIP včetně hlaviček IP a UDP. Hodnota může pouze snížit limit požadavku UDP a nemění časování paketů RTP."
             }
           }
@@ -747,7 +747,7 @@
               },
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-                "trunk_allow_large_invite_tcp": "Povolí nový tok TCP, pokud nesvázaný požadavek UDP INVITE i po zkrácení vyžaduje alespoň 1300 bajtů nebo překračuje menší známý limit MTU. Registrované, odchozí a již použité toky se nemění. Příliš velký požadavek bude odmítnut před odesláním.",
+                "trunk_allow_large_invite_tcp": "Povolí TCP před prvním odesláním, pokud zkrácený UDP INVITE dosáhne 1300 bajtů nebo nižšího limitu MTU trasy minus 200 bajtů. Běžná registrace UDP zůstane aktivní. Toky Outbound dle RFC 5626 a opakované požadavky s ověřením používají původní přenos.",
                 "trunk_path_mtu": "0 znamená neznámou hodnotu. Jinak zadejte 576 až 65535 bajtů pro MTU cesty SIP včetně hlaviček IP a UDP. Hodnota může pouze snížit limit požadavku UDP a nemění časování paketů RTP."
               }
             }
@@ -3369,7 +3369,7 @@
     },
     "set_send_video": {
       "name": "Nastavit odesílání videa",
-      "description": "Zapne nebo vypne výchozí přenos kamery na telefonu Home Assistant.",
+      "description": "Uloží nastavení kamery telefonu a během spojeného hovoru ho použije v prohlížeči, který hovor vede.",
       "fields": {
         "device_id": {
           "name": "Telefon",
@@ -3377,6 +3377,22 @@
         },
         "send_video": {
           "name": "Odesílat video"
+        },
+        "call_id": {
+          "name": "ID hovoru"
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Použije nastavení kamery pouze pro tuto generaci vybraného hovoru."
+        },
+        "media_client_id": {
+          "name": "Dokument prohlížeče",
+          "description": "Vybere prohlížeč, který hovor vede. Dokument bez ID hovoru pouze uloží výchozí nastavení."
+        }
+      },
+      "sections": {
+        "advanced": {
+          "name": "Pokročilý výběr hovoru"
         }
       }
     },
@@ -3447,7 +3463,23 @@
         },
         "send_video": {
           "name": "Odesílat video",
-          "description": "Ve výchozím stavu odesílá kameru připojeného prohlížeče, pokud je video sjednáno a prohlížeč má oprávnění."
+          "description": "Uloží nastavení kamery telefonu a během spojeného hovoru ho použije v prohlížeči, který hovor vede."
+        },
+        "call_id": {
+          "name": "ID hovoru"
+        },
+        "expected_generation": {
+          "name": "Generace hovoru",
+          "description": "Použije nastavení kamery pouze pro tuto generaci vybraného hovoru."
+        },
+        "media_client_id": {
+          "name": "Dokument prohlížeče",
+          "description": "Vybere prohlížeč, který hovor vede. Dokument bez ID hovoru pouze uloží výchozí nastavení."
+        }
+      },
+      "sections": {
+        "advanced": {
+          "name": "Pokročilý výběr hovoru"
         }
       }
     },

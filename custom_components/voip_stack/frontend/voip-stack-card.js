@@ -3404,11 +3404,15 @@ class VoipStackCard extends HTMLElement {
     const pending = this._videoCameraPending = {
       next, deviceId: scope.device_id, endpointId: this._getSoftphoneEndpointId(),
       callId: this._sessionCallId(), generation: Number(snapshot.generation || 0),
-      lifecycle: this._lifecycleGeneration, established: isEstablishedCallState(snapshot.state), settled: false,
+      lifecycle: this._lifecycleGeneration, established: isEstablishedCallState(snapshot.state),
+      appliesToCall: snapshot.state === "in_call", settled: false,
     };
     const current = () => this._videoCameraPending === pending && this._videoCameraPendingMatches(pending);
     this._render();
     try {
+      if (pending.appliesToCall && snapshot.media_owner === "other") {
+        throw new Error("Open the browser that owns this call to change its camera.");
+      }
       if (next) {
         const permitted = await voipStackEngine.prepareVideoCameraPermission({endpointId: pending.endpointId});
         if (!current()) return;
@@ -3417,8 +3421,11 @@ class VoipStackCard extends HTMLElement {
         voipStackEngine.recordAutoAnswerMedia("video", true);
       }
       if (!current()) return;
-      pending.appliesToCall = this._softphoneSnapshot?.state === "in_call";
-      await this._hass.callService("voip_stack", "set_send_video", {...scope, send_video: next});
+      await this._hass.callService("voip_stack", "set_send_video", {
+        ...scope, send_video: next, media_client_id: voipStackEngine.mediaClientId,
+        ...(pending.appliesToCall ? {call_id: pending.callId,
+          ...(pending.generation > 0 ? {expected_generation: pending.generation} : {})} : {}),
+      });
       if (!current()) return;
       pending.settled = true;
       const acknowledged = pending.appliesToCall

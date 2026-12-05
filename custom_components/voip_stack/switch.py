@@ -13,7 +13,6 @@ from .ha.entities.endpoint_entity_manager import (
     EndpointEntityManager,
     register_endpoint_entity_manager,
 )
-from .ha.runtime.entry import endpoint_directory
 from .ha.entities.service_entity import NativeServiceEntity, async_setup_native_service_entities
 
 
@@ -126,9 +125,9 @@ class PhoneEndpointSettingSwitch(PhoneEndpointEntity, SwitchEntity):
             self.async_write_ha_state()
 
     async def _async_set(self, enabled: bool) -> None:
-        from .ha.presentation.browser_phone_runtime import async_set_account_settings
+        from .ha.services.account_policy import async_set_account_settings
         await async_set_account_settings(self.hass, endpoint_id=self.endpoint.endpoint_id,
-                                              **{self.entity_description.key: enabled})
+            context=self._context, **{self.entity_description.key: enabled})
 
     async def async_turn_on(self, **kwargs) -> None:
         await self._async_set(True)

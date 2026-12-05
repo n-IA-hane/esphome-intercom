@@ -50,6 +50,7 @@ def _install_ha_fakes() -> None:
         "homeassistant.core", types.ModuleType("homeassistant.core")
     )
     core.HomeAssistant = type("HomeAssistant", (), {})
+    core.ServiceCall = type("ServiceCall", (), {})
     core.callback = lambda fn: fn
 
     device_registry = sys.modules.setdefault(
@@ -68,7 +69,7 @@ def _install_ha_fakes() -> None:
     entity = sys.modules.setdefault(
         "homeassistant.helpers.entity", types.ModuleType("homeassistant.helpers.entity")
     )
-    entity.Entity = type("Entity", (), {})
+    entity.Entity = type("Entity", (), {"_context": None})
     entity.EntityCategory = types.SimpleNamespace(CONFIG="config", DIAGNOSTIC="diagnostic")
     entity_registry = sys.modules.setdefault(
         "homeassistant.helpers.entity_registry",
@@ -490,13 +491,13 @@ def test_browser_phone_setting_entities_share_the_service_settings_writer(
     )
     registry.register(endpoint)
     calls: list[dict[str, object]] = []
-    fake_phone_runtime = types.ModuleType(f"{PKG_NAME}.ha.presentation.browser_phone_runtime")
+    account_policy = types.ModuleType(f"{PKG_NAME}.ha.services.account_policy")
 
     async def async_set_account_settings(_hass, **settings):
         calls.append(settings)
 
-    fake_phone_runtime.async_set_account_settings = async_set_account_settings
-    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.presentation.browser_phone_runtime", fake_phone_runtime)
+    account_policy.async_set_account_settings = async_set_account_settings
+    monkeypatch.setitem(sys.modules, f"{PKG_NAME}.ha.services.account_policy", account_policy)
 
     setting = next(item for item in endpoint_text._SETTINGS if item.key == "ring_group")
     text_entity = endpoint_text.PhoneEndpointSettingText(
@@ -521,13 +522,14 @@ def test_browser_phone_setting_entities_share_the_service_settings_writer(
         None, endpoint, registry
     )
     send_video_switch.hass = text_entity.hass
+    send_video_switch._context = object()
     asyncio.run(send_video_switch.async_turn_on())
 
     assert calls == [
         {"endpoint_id": "kitchen", "ring_group": "Home, Upstairs"},
-        {"endpoint_id": "kitchen", "conference_ring": True},
-        {"endpoint_id": "kitchen", "auto_answer": True},
-        {"endpoint_id": "kitchen", "send_video": True},
+        {"endpoint_id": "kitchen", "conference_ring": True, "context": None},
+        {"endpoint_id": "kitchen", "auto_answer": True, "context": None},
+        {"endpoint_id": "kitchen", "send_video": True, "context": send_video_switch._context},
     ]
 
 

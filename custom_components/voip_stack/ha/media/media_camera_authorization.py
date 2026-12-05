@@ -6,6 +6,7 @@ and compensating answers never grant permission to capture or send a camera.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self
 
@@ -43,6 +44,7 @@ class CameraSendAuthorization:
     requested: bool
     revocation: int
     previous: bool
+    owns_target: Callable[[], bool] | None = None
 
     @property
     def current(self) -> bool:
@@ -50,6 +52,7 @@ class CameraSendAuthorization:
         return (
             self.session.camera_send_authorizations.get(self.endpoint_id) is self.state
             and self.state.revocations == self.revocation
+            and (self.owns_target is None or self.owns_target())
         )
 
     def admitted(self) -> Self:
@@ -62,7 +65,8 @@ class CameraSendAuthorization:
         return self.previous if compensating else True
 
     def apply(self, *, compensating: bool = False, notify_worker: bool = True) -> bool:
-        if self.session.camera_send_authorizations.get(self.endpoint_id) is not self.state:
+        if (self.session.camera_send_authorizations.get(self.endpoint_id) is not self.state
+                or self.owns_target is not None and not self.owns_target()):
             return False
         runtime = require_runtime_data(self.hass)
         registry, call_id = runtime.sip, self.session.call_id
@@ -90,6 +94,7 @@ class CameraSendAuthorization:
 
 def request_camera_send(
     hass: HomeAssistant, session: CallSession, endpoint_id: str, enabled: bool,
+    *, owns_target: Callable[[], bool] | None = None,
 ) -> CameraSendAuthorization:
     runtime = require_runtime_data(hass)
     registry, call_id = runtime.sip, session.call_id
@@ -110,7 +115,7 @@ def request_camera_send(
         state = CameraSendState(owner, previous)
         session.camera_send_authorizations[endpoint_id] = state
     request = CameraSendAuthorization(hass, session, endpoint_id, state,
-        enabled, state.revocations, state.authorized)
+        enabled, state.revocations, state.authorized, owns_target)
     if not enabled:
         state.revocations += 1
         request.revocation = state.revocations
