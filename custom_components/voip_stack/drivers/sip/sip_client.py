@@ -25,6 +25,7 @@ from .sip_client_invite import SipInviteTransactions
 from .peer_capabilities import SipAudioCapabilityProfile
 from ...core.media.capability import MediaCompatibility
 from ...core.rtp_capabilities import PeerEvidence
+from ...core.sip_invite_size import InviteSizePolicy
 from .sip_invite_exchange import SIP_CLIENT_LOGGER as _LOGGER
 from .sip_client_offers import SipLocalOffers
 from .sip_client_requests import SipDialogRequests
@@ -231,7 +232,7 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.options_binding_current: Callable[[], bool] | None = None
         self.invalidate_contact_options: Callable[[], None] | None = None
         # None keeps the established non-trunk transport-size behavior.
-        self.invite_size_policy = None
+        self.invite_size_policy: InviteSizePolicy | None = None
         self.compact_direct_udp_invite = bool(compact_direct_udp_invite)
         self._completed_invite_acks: dict[tuple[int, str], tuple] = {}
         self._options_restriction_active = audio_profile is not None and audio_profile.options is not None

@@ -647,6 +647,13 @@ class SipInviteTransactions:
             self._set_invite_contact(exchange, preserve_identity=self.invite_sent_at is not None)
             self._refresh_pending_invite_authorization(advance_nonce=False)
             exchange.request = self._build_sized_pending_invite()
+            if policy is not None:
+                try:
+                    choose_invite_transport(exchange.request, policy=self._effective_invite_size_policy(),
+                        transport=self.signaling_transport, flow_bound=True)
+                except InviteSizeError as error:
+                    return self._transport_failure(OSError(errno.EMSGSIZE, str(error)),
+                        exchange.target, exchange.host, exchange.port)
             _LOGGER.info("SIP initial request is %s bytes; selected %s per RFC 3261 section 18.1.1",
                          len(exchange.request), self.signaling_transport)
             if self._cancel_requested or self._closing or self._closed:
