@@ -138,8 +138,22 @@ async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop
         else:
             assert result == "in_call"
             first, final = invites[0][0], invites[1][0]
-            for index, (_, _, raw) in enumerate(invites):
-                record_property(("initial", "authenticated")[index] + "_sip_bytes", len(raw))
+            for label, (message, _, raw) in zip(("initial", "authenticated"), invites, strict=True):
+                header, _, body = raw.partition(b"\r\n\r\n")
+                assert body == message.body
+                digest_bytes = sum(len(line) + 2 for line in header.split(b"\r\n")
+                    if line.lower().startswith((b"authorization:", b"proxy-authorization:")))
+                record_property(f"{label}_sip_bytes", len(raw))
+                record_property(f"{label}_request_line_and_header_bytes", len(header) + 4)
+                record_property(f"{label}_digest_header_bytes", digest_bytes)
+                lengths = {"session": 0, "audio": 0, "video": 0}
+                section = "session"
+                for line in body.splitlines(keepends=True):
+                    if line.startswith(b"m="):
+                        section = line[2:].split(None, 1)[0].decode("ascii")
+                    lengths[section] += len(line)
+                for section, length in lengths.items():
+                    record_property(f"{label}_sdp_{section}_bytes", length)
             if audio_only:
                 codecs = configured or ("OPUS", "G722", "PCMA", "PCMU")
                 available = set(available_audio_codecs())

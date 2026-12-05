@@ -1029,4 +1029,10 @@ async def test_outgoing_rtp_bind_failure_releases_call_and_allows_retry(lab, mon
 async def test_registered_phone_still_rejects_malformed_sip(lab):
     malformed = b"INVITE sip:bedroom0@127.0.0.1 SIP/2.0\r\nContent-Length: 0\r\n"
     with pytest.raises(sip.SipError, match="missing CRLF CRLF separator"):
-        lab.phones[0].datagram_received(malformed, ("127.0.0.1", 5060))
+        sip.parse_message(malformed)
+    phone = lab.phones[0]
+    address = ("127.0.0.1", 5060)
+    received = len(phone.requests)
+    phone.datagram_received(malformed, address)
+    assert len(phone.requests) == received
+    assert phone.invalid_datagrams.pop() == (address, len(malformed), malformed[:20].hex())

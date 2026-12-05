@@ -238,7 +238,9 @@ def test_digest_challenge_is_signed_again_on_the_final_compacted_body(status, he
         pytest.fail("INVITE body compaction did not converge")
     final = sip.parse_message(result.request)
     values = dict((key, value.strip('"')) for key, value in re.findall(r'(\w+)=("[^"]*"|[^, ]+)', final.header(header)))
-    md5 = lambda value: hashlib.md5(value if isinstance(value, bytes) else value.encode()).hexdigest()
+    def md5(value):
+        return hashlib.md5(value if isinstance(value, bytes) else value.encode()).hexdigest()
+
     a2 = "INVITE:" + final.uri + (":" + md5(final.body) if qop == "auth-int" else "")
     expected = md5(f'{md5("line:provider.example.org:fixture-only")}:independent-nonce:00000001:fixed-client-nonce:{qop}:{md5(a2)}')
     assert values["response"] == expected

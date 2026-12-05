@@ -352,7 +352,6 @@ async def test_outgoing_automation_shares_audio_owner_and_receives_reply_after_r
 
 
 async def test_outgoing_info_uses_retargeted_dialog_not_the_canonical_call_id(lab):
-    from functools import partial
     from types import SimpleNamespace
     from .test_automation_originate_ha import dial
     from custom_components.voip_stack.ha.composition.routing.call_forwarder import bind_forward_admission
