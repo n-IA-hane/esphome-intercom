@@ -1,7 +1,5 @@
 """Home Assistant boundary for persistent phone routing defaults."""
 
-from dataclasses import replace
-
 from homeassistant.core import ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
@@ -82,22 +80,11 @@ async def async_set_phone_settings(call: ServiceCall) -> None:
     elif "no_answer_to" in call.data:
         raise ServiceValidationError("Select the forward or voicemail no-answer action with its destination")
     try:
-        policy = replace(endpoint.policy, **updates)
+        update_phone_policy(call.hass, entry, endpoint.endpoint_id, updates)
     except ValueError as err:
+        if str(err) == "phone_forward_loop":
+            raise ServiceValidationError("The unconditional forwarding rules form a loop") from err
         raise ServiceValidationError(str(err)) from err
-    visited = {endpoint.endpoint_id}
-    current = policy.always
-    while current is not None and current.kind is DestinationKind.CONTACT:
-        target = registry.resolve(current.target, namespace="endpoint_id")
-        if target is None:
-            target = resolve_public_phone(registry, current.target, directory=directory)
-        if target is None:
-            break
-        if target.endpoint_id in visited:
-            raise ServiceValidationError("The unconditional forwarding rules form a loop")
-        visited.add(target.endpoint_id)
-        current = target.policy.always
-    update_phone_policy(call.hass, entry, endpoint, policy)
     # Use the established ESPHome API delivery path, including remote devices.
     from ..runtime.phonebook import async_refresh_directory as _refresh_directory
 

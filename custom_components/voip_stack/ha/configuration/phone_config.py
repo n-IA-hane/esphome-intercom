@@ -977,9 +977,11 @@ def update_phone_subentry(
 
 
 def update_phone_policy(
-    hass: HomeAssistant, entry: ConfigEntry, endpoint: PhoneEndpoint, policy: PhonePolicy,
+    hass: HomeAssistant, entry: ConfigEntry, endpoint_id: str, updates: Mapping[str, Any],
 ) -> None:
-    """Persist one validated policy and update its existing endpoint snapshot."""
-    if phone_subentry_by_endpoint_id(entry, endpoint.endpoint_id) is None:
+    """Apply the requested fields to the latest policy saved by HA."""
+    subentry = phone_subentry_by_endpoint_id(entry, endpoint_id)
+    if subentry is None:
         raise ValueError("phone configuration is unavailable")
-    update_phone_subentry(hass, entry, endpoint.endpoint_id, {CONF_PHONE_POLICY: policy.as_data()})
+    policy = replace(persisted_phone_policy(subentry.data), **updates)
+    update_phone_subentry(hass, entry, endpoint_id, {CONF_PHONE_POLICY: policy.as_data()})

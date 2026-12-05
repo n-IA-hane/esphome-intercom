@@ -137,6 +137,51 @@ async def test_native_action_persists_defaults_and_keeps_active_call(hass, phone
     phones.push.assert_awaited_once()
 
 
+@pytest.mark.parametrize(("saved_timeout", "timeout_update", "expected_timeout"), [
+    (0, {}, 0),
+    (25, {"ringing_timeout": None}, None),
+    (25, {"ringing_timeout": 0}, 0),
+])
+async def test_settings_after_native_form_preserve_unprojected_policy(
+    hass, phones, saved_timeout, timeout_update, expected_timeout,
+):
+    from homeassistant.config_entries import SOURCE_RECONFIGURE
+    from custom_components.voip_stack.ha.composition import config_entry_runtime
+    from .support.ha_frontend import prepare_frontend_dependency
+
+    hass.config.components.update({"assist_pipeline", "ffmpeg", "http", "lovelace", "media_source", "network", "web_rtc"})
+    prepare_frontend_dependency(hass)
+    account = phone_config.phone_subentry_by_endpoint_id(phones.entry, "kitchen")
+    form = await hass.config_entries.subentries.async_init((phones.entry.entry_id, "phone"),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": account.subentry_id})
+    runtime = phones.entry.runtime_data
+    runtime.entry_phone_signature = config_entry_runtime.entry_phone_signature(phones.entry)
+    remove = phones.entry.add_update_listener(config_entry_runtime.async_config_entry_updated)
+    try:
+        async with runtime.entry_update_lock:
+            result = await hass.config_entries.subentries.async_configure(form["flow_id"], {
+                "name": "Kitchen", "username": "kitchen", "password": account.data["password"],
+                "outbound_caller_name": "Reception", "inherit_ringing_timeout": False,
+                "ringing_timeout": saved_timeout,
+            })
+            assert result["reason"] == "reconfigure_successful"
+            assert account.data["call_policy"]["outbound_caller_name"] == "Reception"
+            assert runtime.entry_update_revision > 0
+            assert phones.registry.require("kitchen").policy == PhonePolicy()
+            await settings(hass, busy_to="Bedroom", **timeout_update)
+    finally:
+        remove()
+        await hass.async_block_till_done()
+
+    stored = phone_config.persisted_phone_policy(account.data)
+    assert stored.outbound_caller_name == "Reception"
+    assert stored.ringing_timeout == expected_timeout
+    assert stored.busy.target == "bedroom"
+    endpoint = phones.registry.require("kitchen")
+    assert endpoint.policy == stored
+    assert not endpoint.active_call_id
+
+
 @pytest.mark.parametrize("destination", ["", "Bedroom"])
 async def test_no_answer_voicemail_uses_an_enabled_mailbox(hass, phones, destination):
     hass.config_entries.async_update_entry(phones.entry, data={"voicemail": {
@@ -196,6 +241,18 @@ async def test_self_and_chained_loops_are_rejected_before_persistence(hass, phon
     with pytest.raises(ServiceValidationError, match="loop"):
         await settings(hass, "device-bedroom", forward_to="Kitchen")
     assert phones.registry.require("bedroom").policy == PhonePolicy()
+
+
+async def test_forwarding_check_uses_a_peers_saved_rule(hass, phones):
+    await settings(hass, "device-bedroom", forward_to="Kitchen")
+    bedroom = phone_config.phone_subentry_by_endpoint_id(phones.entry, "bedroom")
+    hass.config_entries.async_update_subentry(
+        phones.entry, bedroom, data={**bedroom.data, "call_policy": {}},
+    )
+    assert phones.registry.require("bedroom").policy.always.target == "kitchen"
+    await settings(hass, forward_to="Bedroom")
+    assert phones.registry.require("kitchen").policy.always.target == "bedroom"
+    assert phones.registry.require("bedroom").policy.always is None
 
 
 async def test_explicit_phone_selection_is_required(hass, phones):
