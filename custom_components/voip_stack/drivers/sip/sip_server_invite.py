@@ -73,7 +73,8 @@ class SipIncomingInvites:
                     raise sdp.SdpError("changed video requires an explicit media contract")
             validate_answer_contract(sdp.RtpPcmDirection(chosen.send_format, chosen.recv_format,
                 chosen.recv_formats, chosen.send_formats), answer_sdp,
-                events=chosen.dtmf_direction, compatibility=legacy_pcm_compatibility(chosen.peer_profile == "dahua"),
+                events=chosen.dtmf_direction, compatibility=(chosen.audio_compatibility
+                    or legacy_pcm_compatibility(chosen.peer_profile == "dahua")),
                 remote_sdp=pending.request.body)
         except (ValueError, sdp.SdpError) as error:
             _LOGGER.error("SIP answer media contract rejected call_id=%s: %s", chosen.call_id, error)
@@ -1046,6 +1047,9 @@ class SipIncomingInvites:
             local_audio_capabilities = HA_AUDIO_CAPABILITIES
             current_dialog = self.active_dialogs.get(request.header("Call-ID"))
             current = current_dialog.invite if current_dialog is not None else None
+            audio_compatibility = (current.audio_compatibility if current is not None
+                                   else initial.audio_compatibility) or legacy_pcm_compatibility(peer_profile == "dahua")
+            audio_evidence = current.audio_evidence if current is not None else initial.audio_evidence
             established = (
                 media_negotiator.LegContract(
                     current.send_format,
@@ -1068,7 +1072,8 @@ class SipIncomingInvites:
                     if current_dialog is not None
                     else PayloadMap(),
                     codec_policy=codec_policy,
-                    compatibility=legacy_pcm_compatibility(peer_profile == "dahua"),
+                    compatibility=audio_compatibility,
+                    evidence=audio_evidence,
                     capabilities=local_audio_capabilities,
                 )
                 if local_offer_sdp
@@ -1076,7 +1081,8 @@ class SipIncomingInvites:
                     request.body,
                     self.supported_send_formats,
                     self.supported_recv_formats,
-                    compatibility=legacy_pcm_compatibility(peer_profile == "dahua"),
+                    compatibility=audio_compatibility,
+                    evidence=audio_evidence,
                     codec_policy=codec_policy,
                     capabilities=local_audio_capabilities,
                     established=established,
@@ -1181,6 +1187,9 @@ class SipIncomingInvites:
                 send_formats=selected.send_formats,
                 max_forwards=initial.max_forwards,
                 audio_payloads=selected.payloads,
+                audio_offer_plan=current.audio_offer_plan if current is not None else initial.audio_offer_plan,
+                audio_compatibility=audio_compatibility,
+                audio_evidence=audio_evidence,
                 dtmf_direction=selected.dtmf_direction,
                 local_recv_capabilities=tuple(self.supported_recv_formats),
                 local_send_capabilities=tuple(self.supported_send_formats),

@@ -30,9 +30,11 @@ class SipOfferProgress:
         self.final_contract = None
         self._preparations: set[asyncio.Task[PreparedDialogMediaUpdate | None]] = set()
         self.callback = self.prepare
+        self.retry_callback = self.retire_transaction
         if self.client.on_provisional_media is not None:
             raise RuntimeError("The offered leg already has a provisional media owner")
         self.client.on_provisional_media = self.callback
+        self.client.on_initial_invite_retry = self.retry_callback
 
     async def prepare(self, candidate):
         """Keep a provisional READY wait owned by this exact Call operation.
@@ -190,6 +192,13 @@ class SipOfferProgress:
         self.closed = True
         if self.client.on_provisional_media is self.callback:
             self.client.on_provisional_media = None
+        if self.client.on_initial_invite_retry is self.retry_callback:
+            self.client.on_initial_invite_retry = None
+        await self.retire_transaction()
+
+    async def retire_transaction(self):
+        """Drain rejected early media while retaining this Dial, driver and socket."""
+        self.final_contract = None
         preparations = tuple(self._preparations)
         for task in preparations:
             if not task.done():

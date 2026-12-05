@@ -9,6 +9,9 @@ import asyncio
 from ...core.task_runtime import create_deferred_task
 from ...core.worker_tasks import WorkerTasks
 import errno
+from dataclasses import replace
+
+from ...core.sip_invite_size import compact_invite, choose_invite_transport, InviteSizeError, InviteSizePolicy
 from .sip_invite_exchange import InviteExchange
 from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
 from ...core import sdp, sip
@@ -51,6 +54,103 @@ class SipInviteTransactions:
         )
 
 
+    def _effective_invite_size_policy(self):
+        policy = self.invite_size_policy
+        endpoint = self._resolved_signaling_target
+        if policy is not None and endpoint is not None and ":" in str(endpoint[0]) and policy.ip_header_bytes == 20:
+            policy = replace(policy, ip_header_bytes=40)
+        return policy
+
+    def _build_sized_pending_invite(self) -> bytes:
+        """One body/auth owner for the initial request and every replacement."""
+        raw = self._build_pending_invite()
+        policy = self._effective_invite_size_policy()
+        if (policy is None and self.compact_direct_udp_invite
+                and self.invite_sent_at is None and self.signaling_transport == "UDP"):
+            policy = InviteSizePolicy()
+        if policy is None:
+            return raw
+        for _ in range(8):
+            compacted = compact_invite(raw, policy=policy)
+            if compacted.body == self._pending_invite_body:
+                return compacted.request
+            self._pending_invite_body = compacted.body
+            self._local_sdp_body = compacted.body.decode("utf-8")
+            # This request has not been sent. Body normalization does not
+            # consume another nonce count or another SIP transaction.
+            self._refresh_pending_invite_authorization(advance_nonce=False)
+            raw = self._build_pending_invite()
+        raise InviteSizeError("INVITE body did not stabilize before authentication")
+
+    async def _retry_initial_options_profile(self, exchange, message) -> bytes | None:
+        """Replace one rejected optimistic Contact offer, never its call owner."""
+        if (message.status_code != 488 or self.dialog is not None or self._initial_delayed_offer
+                or self.audio_fallback_plan is None or self.audio_profile is None
+                or self.audio_profile.options is None or not self._options_restriction_active or self._retry_after_used
+                or self._cancel_requested or self._closing or self._closed
+                or self.options_binding_current is None or self.options_binding_current() is not True):
+            return None
+        plan = media_negotiator.offer_for_direction(self.audio_fallback_plan, self._pending_audio_direction)
+        current = self.audio_offer_plan
+        if current is not None and (plan.formats, plan.events, plan.packet_ms, plan.maximum_ms) == (
+                current.formats, current.events, current.packet_ms, current.maximum_ms):
+            return None
+        if self.on_initial_invite_retry is not None:
+            await self.on_initial_invite_retry()
+        if self._cancel_requested or self._closing or self._closed:
+            return None
+        if self.options_binding_current() is not True:
+            return None
+        self._retry_after_used = True
+        if self.invalidate_contact_options is not None:
+            self.invalidate_contact_options()
+        self.early_dialogs.clear()
+        self.dialog_ids.remote_tag = ""
+        self.adopt_audio_offer_plan(plan)
+        self.audio_full_offer_plan = self.audio_fallback_plan
+        self._options_restriction_active = False
+        self._initial_sdp_version += 1
+        body = self._render_initial_offer(plan).encode()
+        self._local_sdp_body = body.decode()
+        self._pending_invite_body = body
+        self.dialog_ids.cseq += 1
+        self.dialog_ids.branch = sip.make_branch()
+        self._invite_cseq = self.dialog_ids.cseq
+        self._received_provisional = False
+        self._reliable_rseq.clear()
+        self._refresh_pending_invite_authorization()
+        raw = self._build_sized_pending_invite()
+        policy = self._effective_invite_size_policy()
+        if policy is not None:
+            choose_invite_transport(raw, policy=policy, transport=self.signaling_transport, flow_bound=True)
+        elif self.signaling_transport == "UDP" and len(raw) > SIP_UDP_MAX_REQUEST_BYTES:
+            raise OSError(errno.EMSGSIZE, "SIP fallback exceeds UDP datagram limit")
+        if self._cancel_requested or self._closing or self._closed:
+            return None
+        sip.mark_sip_event(self, "INVITE")
+        await self._send_raw(raw, exchange.host, exchange.port)
+        return raw
+
+    def _replay_completed_invite_ack(self, message, address) -> bool:
+        now = asyncio.get_running_loop().time()
+        for key, value in tuple(self._completed_invite_acks.items()):
+            if value[-1] <= now:
+                self._completed_invite_acks.pop(key, None)
+        try:
+            cseq = sip.parse_cseq(message.header("CSeq"))
+            branch = sip.parse_via(message.header("Via")).branch
+        except (ValueError, sip.SipError):
+            return False
+        previous = self._completed_invite_acks.get((cseq.number, branch))
+        if previous is None or cseq.method != "INVITE":
+            return False
+        raw, host, port, status, tag, _deadline = previous
+        if (message.status_code == status and sip.extract_tag(message.header("To")) == tag
+                and address == (host, port)):
+            self._send_dialog_request(raw, host, port)
+        # A completed old transaction cannot become the replacement winner.
+        return True
+
     async def _retry_invite_after(
         self,
         message: sip.SipMessage,
@@ -75,6 +175,10 @@ class SipInviteTransactions:
             message.status_code,
             message.header("Retry-After"),
         )
+        if self.on_initial_invite_retry is not None:
+            await self.on_initial_invite_retry()
+        self.early_dialogs.clear()
+        self.dialog_ids.remote_tag = ""
         try:
             await asyncio.wait_for(self._invite_abort_event.wait(), timeout=delay)
         except TimeoutError:
@@ -94,7 +198,10 @@ class SipInviteTransactions:
         self._received_provisional = False
         self._cancel_sent = False
         self._refresh_pending_invite_authorization()
-        raw = self._build_pending_invite()
+        raw = self._build_sized_pending_invite()
+        policy = self._effective_invite_size_policy()
+        if policy is not None:
+            choose_invite_transport(raw, policy=policy, transport=self.signaling_transport, flow_bound=True)
         sip.mark_sip_event(self, "INVITE")
         await self._send_raw(raw, remote_host, int(remote_sip_port))
         return raw
@@ -327,6 +434,15 @@ class SipInviteTransactions:
         failure = await self._prepare_initial_media(exchange)
         if failure is not None:
             return failure
+        if self.audio_profile is not None and self.audio_profile.options is not None:
+            if self.options_binding_current is None or self.options_binding_current() is not True:
+                self._invite_transaction_active = False
+                return "cancelled"
+            if (not self.audio_profile.options.fresh() or self.options_source_current is None
+                    or self.options_source_current() is not True):
+                if self.audio_fallback_plan is not None:
+                    self.adopt_audio_offer_plan(self.audio_fallback_plan)
+                self._options_restriction_active = False
         try:
             self._prepare_initial_offer(delayed_offer=delayed_offer, audio_direction=audio_direction)
             exchange.request = self._build_pending_invite()
@@ -421,31 +537,32 @@ class SipInviteTransactions:
         return None
 
 
+    def _render_initial_offer(self, plan) -> str:
+        offer = media_negotiator.render_offer(plan, self.local_ip, self.media_ip, self.local_rtp_port,
+            audio_direction=self._pending_audio_direction, audio_rtcp=self.audio_rtcp_min_interval > 0,
+            video_port=self.local_video_rtp_port, video_formats=self.video_formats,
+            video_direction=self.video_direction, codec_policy=self.codec_policy)
+        offer = self._advertise_media(offer)
+        return sdp.rewrite_sdp_origin(offer, self._sdp_session_id, self._initial_sdp_version)
+
     def _prepare_initial_offer(self, *, delayed_offer: bool, audio_direction: str) -> None:
+        self._pending_audio_direction = audio_direction
+        self._initial_sdp_version = 0
         offer = ""
         if not delayed_offer:
-            offer = media_negotiator.build_offer_directional(
-                self.local_ip,
-                self.media_ip,
-                self.local_rtp_port,
-                self.supported_send_formats,
-                self.supported_recv_formats,
-                include_common_codecs=self.include_common_codecs,
-                compatibility=legacy_pcm_compatibility(self.include_dahua_pcm),
-                audio_rtcp=self.audio_rtcp_min_interval > 0,
-                send_rtp_formats=self.supported_send_rtp_formats,
-                recv_rtp_formats=self.supported_recv_rtp_formats,
-                previous_payloads=self.dialog.audio_payloads if self.dialog is not None else None,
-                codec_policy=self.codec_policy,
-                local_capabilities=HA_AUDIO_CAPABILITIES,
-                video_port=self.local_video_rtp_port,
-                video_format=self.video_format,
-                video_formats=self.video_formats,
-                video_direction=self.video_direction,
-                audio_direction=audio_direction,
-            )
-            offer = self._advertise_media(offer)
-            offer = sdp.rewrite_sdp_origin(offer, self._sdp_session_id, 0)
+            plan = self.audio_offer_plan
+            if plan is None:
+                plan = media_negotiator.create_offer(
+                    self.supported_send_formats, self.supported_recv_formats, self._audio_evidence,
+                    capabilities=HA_AUDIO_CAPABILITIES, codec_policy=self.codec_policy,
+                    send_rtp_formats=self.supported_send_rtp_formats,
+                    recv_rtp_formats=self.supported_recv_rtp_formats,
+                    common=self.include_common_codecs, compatibility=self.audio_compatibility,
+                    previous=self.dialog.audio_payloads if self.dialog is not None else None,
+                    direction=audio_direction)
+            self.audio_full_offer_plan = plan
+            self.audio_offer_plan = media_negotiator.offer_for_direction(plan, audio_direction)
+            offer = self._render_initial_offer(self.audio_offer_plan)
         self._initial_delayed_offer = bool(delayed_offer)
         self._local_sdp_body = offer
         self._pending_invite_body = offer.encode()
@@ -453,9 +570,24 @@ class SipInviteTransactions:
 
 
     async def _prepare_invite_request_transport(self, exchange: InviteExchange) -> str | None:
-        if not exchange.needs_tcp(self.signaling_transport):
+        policy = self._effective_invite_size_policy()
+        if (policy is None and self.compact_direct_udp_invite
+                and self.invite_sent_at is None and self.signaling_transport == "UDP"):
+            exchange.request = self._build_sized_pending_invite()
+        if policy is not None:
+            try:
+                exchange.request = self._build_sized_pending_invite()
+                bound = self.invite_sent_at is not None or self._reused_udp_next_hop is not None
+                selected = choose_invite_transport(exchange.request, policy=policy,
+                    transport=self.signaling_transport, flow_bound=bound)
+            except InviteSizeError as error:
+                return self._transport_failure(OSError(errno.EMSGSIZE, str(error)),
+                    exchange.target, exchange.host, exchange.port)
+            if selected == self.signaling_transport:
+                return None
+        elif not exchange.needs_tcp(self.signaling_transport):
             return None
-        if self._reused_flow_send is not None and (
+        if policy is None and self._reused_flow_send is not None and (
             self._registered_udp_transport or self._reused_udp_next_hop is not None
         ):
             # Preserve the transport of a current authenticated registration,
@@ -514,7 +646,7 @@ class SipInviteTransactions:
                     return self._transport_failure(exchange.selection_error("UDP"), exchange.target, exchange.host, exchange.port)
             self._set_invite_contact(exchange, preserve_identity=self.invite_sent_at is not None)
             self._refresh_pending_invite_authorization(advance_nonce=False)
-            exchange.request = self._build_pending_invite()
+            exchange.request = self._build_sized_pending_invite()
             _LOGGER.info("SIP initial request is %s bytes; selected %s per RFC 3261 section 18.1.1",
                          len(exchange.request), self.signaling_transport)
             if self._cancel_requested or self._closing or self._closed:
@@ -758,6 +890,7 @@ class SipInviteTransactions:
                     self._cancel_transaction.next_retransmit = asyncio.get_running_loop().time() + SIP_T2
                 continue
             if not matches_response(msg, method="INVITE", cseq=self._invite_cseq, branch=self.dialog_ids.branch):
+                self._replay_completed_invite_ack(msg, addr)
                 _LOGGER.debug("SIP response ignored for non-active INVITE transaction")
                 continue
             sip.mark_sip_event(self, "SIP_RESPONSE", int(msg.status_code or 0), msg.reason)
@@ -782,8 +915,10 @@ class SipInviteTransactions:
                     self.last_redirect_contacts = tuple(msg.header_values("Contact"))
                 self._send_invite_error_ack(msg, addr[0], addr[1])
                 try:
-                    retry = await self._retry_invite_after(msg, remote_host=exchange.host, remote_sip_port=exchange.port)
-                except (ConnectionError, OSError, RuntimeError) as err:
+                    retry = await self._retry_initial_options_profile(exchange, msg)
+                    if retry is None:
+                        retry = await self._retry_invite_after(msg, remote_host=exchange.host, remote_sip_port=exchange.port)
+                except (ConnectionError, OSError, RuntimeError, InviteSizeError) as err:
                     return self._transport_failure(err, exchange.target, exchange.host, exchange.port)
                 if retry is not None:
                     exchange.request = retry
@@ -870,6 +1005,12 @@ class SipInviteTransactions:
         if not self._send_dialog_request(raw, host, int(port)):
             _LOGGER.warning("SIP TX ACK final INVITE error dropped: signaling path unavailable")
             return
+        sequence = sip.parse_cseq(msg.header("CSeq"))
+        key = (sequence.number, sip.parse_via(msg.header("Via")).branch)
+        self._completed_invite_acks[key] = (raw, host, int(port), msg.status_code,
+            sip.extract_tag(msg.header("To")), asyncio.get_running_loop().time() + SIP_TIMER_B)
+        while len(self._completed_invite_acks) > 8:
+            self._completed_invite_acks.pop(next(iter(self._completed_invite_acks)))
         sip.mark_sip_event(self, "ACK")
         _LOGGER.debug("SIP TX ACK final INVITE error %s:%s", host, port)
 

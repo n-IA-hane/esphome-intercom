@@ -336,6 +336,10 @@ class EndpointDialer:
                     caller_name=local_name, source_call_id=source_call_id,
                 )
             client = SipCallClient(
+                audio_profile=rtp_audio_profile,
+                compact_direct_udp_invite=bool(member_entry is not None and member_entry.sip_uri
+                    and not member_entry.sip_contacts.registered and not policy.use_trunk_flow
+                    and self.sip_uri_transport(uri).upper() == "UDP"),
                 audio_rtcp_min_interval=float(self.config["audio_rtcp_min_interval"]),
                 max_forwards=max(0, invite.max_forwards - 1) if invite is not None and invite.max_forwards is not None else 70,
                 call_id=outgoing_call_id,
@@ -389,6 +393,17 @@ class EndpointDialer:
             configure_local_contact(self.hass, client)
             if native_video_stream is not None:
                 client.video_stream = native_video_stream
+            if rtp_audio_profile.options is not None:
+                from ...runtime.entry import sip_registrar
+
+                registrar = sip_registrar(self.hass)
+                proof = rtp_audio_profile.options
+                if registrar is not None:
+                    client.options_source_current = lambda: (
+                        sip_registrar(self.hass) is registrar and registrar.options_source_current(proof))
+                    client.options_binding_current = lambda: (
+                        sip_registrar(self.hass) is registrar and registrar.options_binding_current(proof))
+                    client.invalidate_contact_options = lambda: registrar.discard_options(proof)
             if policy.use_trunk_flow:
                 from ....drivers.sip.trunk_media import borrow_pending_media
                 borrow_pending_media(client, ports, video_relay, video_stream=native_video_stream)

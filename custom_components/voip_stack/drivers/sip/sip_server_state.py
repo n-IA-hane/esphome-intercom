@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from ...pbx.plan.roster import RosterEntry
+
 from ...core.rtp_payload_map import PayloadMap
 
 import asyncio
@@ -15,6 +18,9 @@ from ...core.media_address import MediaEndpoint
 from .sip_listener_request import SipRequestResult
 from ...core.audio_format import AudioFormat
 from ...core.audio_capabilities import AudioCapabilities
+from ...core.media.capability import MediaCompatibility
+from ...core.media.leg import OfferPlan
+from ...core.rtp_capabilities import PeerEvidence
 from ...core import sdp, sip, sip_transfer
 from ...core.codec_policy import CodecPolicy
 from ...core.sip_auth import SipDigestCredentials
@@ -102,6 +108,9 @@ class SipInvite:
     send_formats: tuple[sdp.RtpPcmFormat, ...] = ()
     dtmf_direction: sdp.RtpDtmfDirection | None = None
     audio_payloads: PayloadMap | None = None
+    audio_offer_plan: OfferPlan | None = field(default=None, repr=False)
+    audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
+    audio_evidence: PeerEvidence | None = field(default=None, repr=False)
 
     @property
     def selected_format(self) -> sdp.RtpPcmFormat:
@@ -223,6 +232,10 @@ class SipInitialInvite:
     codec_policy: CodecPolicy = CodecPolicy()
     audio_rtcp_min_interval: float = 0
     audio_rtcp_allowed: bool = True
+    audio_offer_plan: OfferPlan | None = field(default=None, repr=False)
+    audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
+    audio_evidence: PeerEvidence | None = field(default=None, repr=False)
+    offer_contact: RosterEntry | None = field(default=None, repr=False)
 
     @property
     def routing_caller(self) -> str:

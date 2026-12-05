@@ -9,6 +9,9 @@ from ...core.media_address import MediaEndpoint
 from ...core.rtp_payload_map import PayloadConflict, PayloadMap, RtpMapping
 from ...core import sdp, sip, sip_transfer
 from ...core.sip_dialog import DialogSignalingState
+from ...core.media.capability import MediaCompatibility
+from ...core.media.leg import OfferPlan
+from ...core.rtp_capabilities import PeerEvidence
 from .sip_udp_io import SipDatagramQueueProtocol
 
 
@@ -79,6 +82,9 @@ class SipDialog(DialogSignalingState):
     match_received_codec: bool = False
     audio_payloads: PayloadMap = field(default_factory=PayloadMap, repr=False)
     video_payloads: PayloadMap = field(default_factory=PayloadMap, repr=False)
+    audio_offer_plan: OfferPlan | None = field(default=None, repr=False)
+    audio_compatibility: MediaCompatibility | None = field(default=None, repr=False)
+    audio_evidence: PeerEvidence | None = field(default=None, repr=False)
     # The previous dialog retains its already discovered destinations until
     # its media owner finalizes or compensates a remotely accepted update.
     _local_media_endpoints: dict | None = field(default=None, repr=False, compare=False)

@@ -129,7 +129,8 @@ class SipServerOffers:
                     fallback=tuple(video_formats),
                 )
             current_audio_formats = tuple(sdp.offered_pcm_formats(
-                current_local_sdp, optional_mappings=legacy_pcm_compatibility(previous.peer_profile == "dahua").optional_mappings,
+                current_local_sdp, optional_mappings=(previous.audio_compatibility
+                    or legacy_pcm_compatibility(previous.peer_profile == "dahua")).optional_mappings,
             ))
             if not current_audio_formats:
                 exchange.blocked_by = LocalOfferBlock.INVALID_OFFER
@@ -265,7 +266,9 @@ class SipServerOffers:
             [fmt.audio_format for fmt in current_audio_formats],
             [fmt.audio_format for fmt in current_audio_formats],
             local_offer_direction=previous.local_audio_direction,
-            compatibility=legacy_pcm_compatibility(previous.peer_profile == "dahua"),
+            compatibility=(previous.audio_compatibility
+                           or legacy_pcm_compatibility(previous.peer_profile == "dahua")),
+            evidence=previous.audio_evidence,
             capabilities=HA_AUDIO_CAPABILITIES,
             previous_payloads=dialog.audio_payloads,
             established=media_negotiator.LegContract(

@@ -22,6 +22,9 @@ from .sip_client_types import (
 from .audio_rtcp import remote_audio_rtcp_fields as remote_audio_rtcp_fields
 from .media_address import MediaAddressError, async_normalize_media_contract
 from .sip_client_invite import SipInviteTransactions
+from .peer_capabilities import SipAudioCapabilityProfile
+from ...core.media.capability import MediaCompatibility
+from ...core.rtp_capabilities import PeerEvidence
 from .sip_invite_exchange import SIP_CLIENT_LOGGER as _LOGGER
 from .sip_client_offers import SipLocalOffers
 from .sip_client_requests import SipDialogRequests
@@ -119,6 +122,10 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         supported_recv_formats: list[AudioFormat] | None = None,
         supported_send_rtp_formats: tuple[sdp.RtpPcmFormat, ...] | None = None,
         supported_recv_rtp_formats: tuple[sdp.RtpPcmFormat, ...] | None = None,
+        audio_profile: SipAudioCapabilityProfile | None = None,
+        audio_compatibility: MediaCompatibility | None = None,
+        audio_evidence: PeerEvidence | None = None,
+        compact_direct_udp_invite: bool = False,
         signaling_transport: str = "UDP",
         auth_username: str = "",
         username: str = "",
@@ -166,6 +173,11 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         # empty list is materially different: directional capability
         # negotiation ran and found no usable format.  Never turn that result
         # back into the broad HA default offer.
+        if audio_profile is not None:
+            supported_send_formats = list(audio_profile.send_formats)
+            supported_recv_formats = list(audio_profile.recv_formats)
+            supported_send_rtp_formats = audio_profile.send_rtp_formats
+            supported_recv_rtp_formats = audio_profile.recv_rtp_formats
         base_formats = (
             list(HA_SIP_PCM_FORMATS)
             if supported_formats is None
@@ -209,6 +221,21 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
             supports_dahua_pcm(self.peer_user_agent)
             if include_dahua_pcm is None else bool(include_dahua_pcm)
         )
+        self.audio_profile = audio_profile
+        self.audio_offer_plan = audio_profile.plan if audio_profile is not None else None
+        self.audio_full_offer_plan = self.audio_offer_plan
+        self.audio_fallback_plan = audio_profile.fallback_plan if audio_profile is not None else None
+        self._audio_compatibility = audio_compatibility or legacy_pcm_compatibility(self.include_dahua_pcm)
+        self._audio_evidence = audio_evidence
+        self.options_source_current: Callable[[], bool] | None = None
+        self.options_binding_current: Callable[[], bool] | None = None
+        self.invalidate_contact_options: Callable[[], None] | None = None
+        # None keeps the established non-trunk transport-size behavior.
+        self.invite_size_policy = None
+        self.compact_direct_udp_invite = bool(compact_direct_udp_invite)
+        self._completed_invite_acks: dict[tuple[int, str], tuple] = {}
+        self._options_restriction_active = audio_profile is not None and audio_profile.options is not None
+        self.on_initial_invite_retry: Callable[[], Awaitable[None]] | None = None
         self.local_video_rtp_port = int(local_video_rtp_port or 0)
         requested_video = self.codec_policy.video_formats(tuple(video_formats or (() if video_format is None else (video_format,))))
         # A future admitted conversation may need video even when this leg's
@@ -660,6 +687,31 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
         self.video_receive_allowed = self.video_receive_allowed and bool(self.video_offer_formats)
         self.video_formats = policy.video_formats(self.video_formats)
         self.video_format = self.video_formats[0] if self.video_formats else None
+
+    @property
+    def audio_compatibility(self):
+        return self.audio_offer_plan.compatibility if self.audio_offer_plan is not None else self._audio_compatibility
+
+    def revision_audio_evidence(self):
+        evidence = self.audio_offer_plan.evidence if self.audio_offer_plan is not None else self._audio_evidence
+        if (evidence is not None and self.audio_profile is not None and self.audio_profile.options is not None
+                and self._options_restriction_active):
+            return replace(evidence, complete=False)
+        return evidence
+
+    @property
+    def audio_evidence(self):
+        if self.dialog is not None:
+            return self.revision_audio_evidence()
+        return self.audio_offer_plan.evidence if self.audio_offer_plan is not None else self._audio_evidence
+
+    def adopt_audio_offer_plan(self, plan) -> None:
+        """Change the pending offer, never its media/socket owner or codec policy."""
+        self.audio_offer_plan = plan
+        self.supported_send_formats = list(dict.fromkeys(fmt.audio_format for fmt in plan.send_formats))
+        self.supported_recv_formats = list(dict.fromkeys(fmt.audio_format for fmt in plan.receive_formats))
+        self.supported_send_rtp_formats = plan.send_formats
+        self.supported_recv_rtp_formats = plan.receive_formats
 
     def use_reused_tcp_connection(
         self,
@@ -1443,7 +1495,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     self.supported_send_formats,
                     self.supported_recv_formats,
                     codec_policy=self.codec_policy,
-                    compatibility=legacy_pcm_compatibility(self.include_dahua_pcm),
+                    compatibility=current.audio_compatibility or self.audio_compatibility,
+                    evidence=current.audio_evidence,
                     capabilities=HA_AUDIO_CAPABILITIES,
                 )
                 if local_offer_sdp
@@ -1451,7 +1504,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                     remote_document,
                     self.supported_send_formats,
                     self.supported_recv_formats,
-                    compatibility=legacy_pcm_compatibility(self.include_dahua_pcm),
+                    compatibility=current.audio_compatibility or self.audio_compatibility,
+                    evidence=current.audio_evidence,
                     codec_policy=self.codec_policy,
                     capabilities=HA_AUDIO_CAPABILITIES,
                     # A delayed initial offer has only a signaling seed.
@@ -2816,7 +2870,8 @@ class SipCallClient(SipInviteTransactions, SipLocalOffers, SipDialogRequests):
                 self.supported_recv_formats,
                 local_offer_direction=current.local_audio_direction,
                 codec_policy=self.codec_policy,
-                compatibility=legacy_pcm_compatibility(self.include_dahua_pcm),
+                compatibility=current.audio_compatibility or self.audio_compatibility,
+                    evidence=current.audio_evidence,
                 capabilities=HA_AUDIO_CAPABILITIES,
                 established=media_negotiator.LegContract(
                     current.send_format,

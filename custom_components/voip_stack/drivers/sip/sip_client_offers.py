@@ -721,7 +721,8 @@ class SipLocalOffers:
                 self.supported_recv_formats,
                 local_offer_direction=local_offer_direction,
                 codec_policy=self.codec_policy,
-                compatibility=legacy_pcm_compatibility(self.include_dahua_pcm),
+                compatibility=self.audio_compatibility,
+                evidence=self.audio_evidence,
                 capabilities=HA_AUDIO_CAPABILITIES,
             )
             selected = media_negotiator.as_direction(selected_audio_contract, answer_document)
@@ -764,6 +765,9 @@ class SipLocalOffers:
         now = asyncio.get_running_loop().time() if session_timer else 0.0
         previous = self.early_dialogs.get(route["remote_tag"]) or self.dialog
         candidate = SipDialog(
+            audio_offer_plan=self.audio_offer_plan,
+            audio_compatibility=self.audio_compatibility,
+            audio_evidence=self.revision_audio_evidence(),
             audio_rtcp_min_interval=self.audio_rtcp_min_interval,
             **dialog_audio_fields(selected, answer_document),
             target=target,
