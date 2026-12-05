@@ -82,8 +82,8 @@ class Phone(asyncio.DatagramProtocol):
         to = request.header("To")
         headers.append(("To", to if ";tag=" in to else to + ";tag=bedroom"))
         if body:
-            port = self.transport.get_extra_info("sockname")[1]
-            headers += [("Content-Type", "application/sdp"), ("Contact", f"<sip:bedroom@127.0.0.1:{port}>")]
+            host, port = self.transport.get_extra_info("sockname")
+            headers += [("Content-Type", "application/sdp"), ("Contact", f"<sip:bedroom@{host}:{port}>")]
         reason = {180: "Ringing", 200: "OK", 486: "Busy Here", 487: "Request Terminated",
                   503: "Service Unavailable", 603: "Decline"}[status]
         self.transport.sendto(sip.build_response(status, reason, headers, body), address)
@@ -116,7 +116,9 @@ class Phone(asyncio.DatagramProtocol):
             self.invalid_datagrams.append((address, len(raw), raw[:20].hex()))
             return
         self.requests.append(request)
-        if request.method == "INVITE":
+        if request.method == "OPTIONS":
+            self.respond(request, address, 200, PHONE_CAPABILITIES)
+        elif request.method == "INVITE":
             self.invites.append(request)
             self.last_request, self.remote = request, address
             self.respond(request, address, 180)
@@ -136,10 +138,10 @@ class Phone(asyncio.DatagramProtocol):
 
     def remote_hangup(self, *, cseq=2):
         request = self.last_request
-        port = self.transport.get_extra_info("sockname")[1]
+        host, port = self.transport.get_extra_info("sockname")
         target = str(sip.parse_sip_uri(request.header("Contact")))
         headers = [
-            ("Via", f"SIP/2.0/UDP 127.0.0.1:{port};branch=z9hG4bK-remote-bye"),
+            ("Via", f"SIP/2.0/UDP {host}:{port};branch=z9hG4bK-remote-bye"),
             ("From", request.header("To") + ";tag=bedroom"),
             ("To", request.header("From")), ("Call-ID", request.header("Call-ID")),
             ("CSeq", f"{cseq} BYE"),
@@ -155,15 +157,17 @@ PHONE_CAPABILITIES = (
 )
 
 
-async def register_shared_phone(lab, index, *, network=False):
+async def register_shared_phone(lab, index, *, network=False, peer=None, contact_user=None, expires=120):
     """Authenticate the existing peer Contact through the production registrar."""
     from custom_components.voip_stack.core.sip_auth import build_digest_authorization
     registrar = _integration_services(lab.hass).get('registrar')
-    peer = lab.phones[index]
+    if peer is None:
+        peer = lab.phones[index]
     address = peer.transport.get_extra_info('sockname')
     username = f'bedroom{index}'
     uri = f"sip:127.0.0.1:{lab.runtime.transport_config['sip_port']}"
-    identity = f'shared-bedroom-registration-{index}'
+    identity = f'shared-bedroom-registration-{secrets.token_hex(8)}'
+    contact = f'sip:{contact_user or username}@{address[0]}:{address[1]}'
     responses = asyncio.Queue()
     if network:
         previous = peer.datagram_received
@@ -171,10 +175,6 @@ async def register_shared_phone(lab, index, *, network=False):
             message = sip.parse_message(raw)
             if message.is_response and message.header('Call-ID') == identity and message.header('CSeq').endswith(' REGISTER'):
                 responses.put_nowait(message)
-            elif message.method == 'OPTIONS':
-                # This reference phone decodes L16/16000. An empty 200 would
-                # identify it as an unknown endpoint and invite baseline codecs.
-                peer.respond(message, remote, 200, PHONE_CAPABILITIES)
             else:
                 previous(raw, remote)
         peer.datagram_received = receive
@@ -183,7 +183,7 @@ async def register_shared_phone(lab, index, *, network=False):
         headers = [('Via', f'SIP/2.0/UDP {address[0]}:{address[1]};branch=z9hG4bK-shared-{index}-{cseq};rport'),
             ('From', f'<sip:{username}@127.0.0.1>;tag=shared-{index}'), ('To', f'<sip:{username}@127.0.0.1>'),
             ('Call-ID', identity), ('CSeq', f'{cseq} REGISTER'),
-            ('Contact', f'<sip:{username}@{address[0]}:{address[1]}>'), ('Expires', '120')]
+            ('Contact', f'<{contact}>'), ('Expires', str(expires))]
         if authorization:
             headers.append(('Authorization', authorization))
         raw = sip.build_request('REGISTER', uri, headers)
@@ -194,18 +194,25 @@ async def register_shared_phone(lab, index, *, network=False):
         result = await registrar.handle_register(sip.parse_message(raw), address, 'UDP')
         return result.status, result.headers
 
-    status, headers = await exchange(1)
-    assert status == 401
-    challenge = next(value for key, value in headers if key.casefold() == 'www-authenticate')
-    authorization = build_digest_authorization(challenge_header=challenge, username=username,
-        password=PHONE_PASSWORD, method='REGISTER', uri=uri)
-    assert (await exchange(2, authorization))[0] == 200
-    assert registrar.registered_contacts(username)
+    try:
+        status, headers = await exchange(1)
+        assert status == 401
+        challenge = next(value for key, value in headers if key.casefold() == 'www-authenticate')
+        authorization = build_digest_authorization(challenge_header=challenge, username=username,
+            password=PHONE_PASSWORD, method='REGISTER', uri=uri)
+        assert (await exchange(2, authorization))[0] == 200
+    finally:
+        if network:
+            peer.datagram_received = previous
+    matching = [b for b in registrar.registered_contacts(username) if b.contact_uri == contact]
+    if expires == 0:
+        assert not matching
+        return
+    assert len(matching) == 1
     if network:
-        # A REGISTER response may arrive before the separate OPTIONS response.
-        # Build the fixture's directory only after this Contact has replied.
+        # A replacement Contact negotiates its own capabilities after REGISTER.
         async with asyncio.timeout(3):
-            while not any(binding.capabilities for binding in registrar.registered_contacts(username)):
+            while not matching[0].capabilities_fresh:
                 await asyncio.sleep(.01)
 
 

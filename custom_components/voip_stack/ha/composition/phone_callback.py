@@ -167,7 +167,7 @@ class SipPhoneCallback:
         if not contacts:
             raise ServiceValidationError("The calling phone has no registered SIP contact")
         destination = request.destination.strip()
-        if destination.casefold() in {alias.casefold() for alias in endpoint.route_aliases()}:
+        if destination.casefold() in {alias.casefold() for alias in endpoint.route_aliases}:
             raise ServiceValidationError("The calling phone cannot call itself")
         from ...pbx.plan.pbx_routing import roster_entry_for_target
 

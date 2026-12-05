@@ -1,17 +1,18 @@
 """Phone callbacks retain their first real SIP leg before admitting a destination."""
 
 import asyncio
+from contextlib import closing
 
 import pytest
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 
 from custom_components.voip_stack.core import sip
-from custom_components.voip_stack.core.sip_auth import build_digest_authorization
 from custom_components.voip_stack.ha.runtime.entry import integration_services
 
 from .test_automation_originate_ha import (
-    PHONE_PASSWORD,
+    Phone,
+    register_shared_phone,
     assert_call_resources_released,
     lab as lab,
 )
@@ -51,35 +52,12 @@ async def _hangup(lab, session, **extra):
 
 async def _replace_contact_user(lab, user, *, peer_index=0, keep_original=False):
     """Use authenticated REGISTERs to replace the Contact, keeping its AOR."""
-    registrar = integration_services(lab.hass).get("registrar")
-    address = lab.phones[peer_index].transport.get_extra_info("sockname")
-    uri = f"sip:127.0.0.1:{lab.runtime.transport_config['sip_port']}"
-
-    async def register(contact, expires, call_id):
-        def request(cseq, authorization=""):
-            headers = [
-                ("Via", f"SIP/2.0/UDP {address[0]}:{address[1]};branch=z9hG4bK-callback-{call_id}-{cseq};rport"),
-                ("From", "<sip:bedroom0@127.0.0.1>;tag=callback-registration"),
-                ("To", "<sip:bedroom0@127.0.0.1>"), ("Call-ID", call_id),
-                ("CSeq", f"{cseq} REGISTER"), ("Contact", f"<{contact}>"),
-                ("Expires", str(expires)),
-            ]
-            if authorization:
-                headers.append(("Authorization", authorization))
-            return sip.parse_message(sip.build_request("REGISTER", uri, headers))
-
-        challenge = await registrar.handle_register(request(1), address, "UDP")
-        assert challenge.status == 401
-        authorization = build_digest_authorization(
-            challenge_header=next(value for key, value in challenge.headers if key.lower() == "www-authenticate"),
-            username="bedroom0", password=PHONE_PASSWORD, method="REGISTER", uri=uri,
-        )
-        assert (await registrar.handle_register(request(2, authorization), address, "UDP")).status == 200
-
+    peer = lab.phones[peer_index]
     if not keep_original:
-        await register(f"sip:bedroom0@{address[0]}:{address[1]}", 0, "callback-remove-contact")
+        await register_shared_phone(lab, 0, peer=peer, network=True, expires=0)
     if user is not None:
-        await register(f"sip:{user}@{address[0]}:{address[1]}", 120, "callback-add-contact")
+        await register_shared_phone(lab, 0, peer=peer, network=True, contact_user=user)
+    registrar = integration_services(lab.hass).get("registrar")
     contacts = registrar.registered_contacts("bedroom0")
     if user is None:
         assert contacts == ()
@@ -147,25 +125,33 @@ async def test_callback_retains_the_original_account_external_call_restriction(t
     from custom_components.voip_stack.pbx.call.causes import TerminalReason
 
     lab = trunks
-    caller, outgoing = lab.phones
-    caller.auto_answer = False
-    endpoint = lab.runtime.endpoints.require("bedroom0")
-    await lab.hass.services.async_call("voip_stack", "set_external_call_access", {
-        "device_id": endpoint.account_device_id or endpoint.device_id, "allowed": False,
-    }, blocking=True, context=Context())
-    result = await _start(lab, destination="External", trunk_id="work")
-    session = lab.calls.get_session(result["call"]["call_id"])
-    await asyncio.wait_for(caller.invited.wait(), 2)
-    assert not outgoing.invites
-    caller.answer()
-    await asyncio.wait_for(session.terminated.wait(), 2)
-    assert session.termination_intent.reason is TerminalReason.FORBIDDEN
-    assert not outgoing.invites
-    assert len(caller.invites) == 1
-    assert len([request for request in caller.requests if request.method == "BYE"]) == 1
-    assert session.metadata["caller_number"] == "bedroom0"
-    assert session.metadata["called_number_raw"] == "External"
-    assert_call_resources_released(lab)
+    home_provider, work_provider = lab.phones
+    # The trunk fixture uses both original peer sockets as service providers.
+    # Register the local caller on a separate socket from either upstream.
+    await register_shared_phone(lab, 0, network=True, expires=0)
+    transport, caller = await lab.hass.loop.create_datagram_endpoint(
+        lambda: Phone(home_provider.rtp_socket), local_addr=("127.0.0.2", 0)
+    )
+    with closing(transport):
+        await register_shared_phone(lab, 0, peer=caller, network=True)
+        caller.auto_answer = False
+        endpoint = lab.runtime.endpoints.require("bedroom0")
+        await lab.hass.services.async_call("voip_stack", "set_external_call_access", {
+            "device_id": endpoint.account_device_id or endpoint.device_id, "allowed": False,
+        }, blocking=True, context=Context())
+        result = await _start(lab, destination="External", trunk_id="work")
+        session = lab.calls.get_session(result["call"]["call_id"])
+        await asyncio.wait_for(caller.invited.wait(), 2)
+        assert not home_provider.invites and not work_provider.invites
+        caller.answer()
+        await asyncio.wait_for(session.terminated.wait(), 2)
+        assert session.termination_intent.reason is TerminalReason.FORBIDDEN
+        assert not home_provider.invites and not work_provider.invites
+        assert len(caller.invites) == 1
+        assert len([request for request in caller.requests if request.method == "BYE"]) == 1
+        assert session.metadata["caller_number"] == "bedroom0"
+        assert session.metadata["called_number_raw"] == "External"
+        assert_call_resources_released(lab)
 
 
 async def test_callback_fork_retires_the_losing_contact_before_starting_b(lab):
