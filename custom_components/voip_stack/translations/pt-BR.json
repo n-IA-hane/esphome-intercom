@@ -176,7 +176,7 @@
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
               "trunk_allow_large_invite_tcp": "Permite TCP antes do primeiro envio se o INVITE UDP compactado atingir 1300 bytes ou a MTU do caminho menos 200 bytes, caso esse limite seja menor. Um registro UDP comum permanece ativo. Fluxos Outbound da RFC 5626 e novas tentativas com autenticação mantêm o transporte inicial.",
-              "trunk_path_mtu": "0 significa desconhecido. Caso contrário, informe de 576 a 65535 bytes para o MTU do caminho SIP, incluindo os cabeçalhos IP e UDP. Isso só pode reduzir o limite das solicitações UDP e não altera os tempos dos pacotes RTP."
+              "trunk_path_mtu": "Use 0 para MTU desconhecida ou informe de 576 a 65535 bytes, incluindo os cabeçalhos IP e UDP. Uma MTU menor antecipa a compactação do INVITE e, se permitido, a escolha de TCP. Mensagens SIP maiores ainda podem ser enviadas por UDP em fragmentos IP."
             }
           }
         }
@@ -748,7 +748,7 @@
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
                 "trunk_allow_large_invite_tcp": "Permite TCP antes do primeiro envio se o INVITE UDP compactado atingir 1300 bytes ou a MTU do caminho menos 200 bytes, caso esse limite seja menor. Um registro UDP comum permanece ativo. Fluxos Outbound da RFC 5626 e novas tentativas com autenticação mantêm o transporte inicial.",
-                "trunk_path_mtu": "0 significa desconhecido. Caso contrário, informe de 576 a 65535 bytes para o MTU do caminho SIP, incluindo os cabeçalhos IP e UDP. Isso só pode reduzir o limite das solicitações UDP e não altera os tempos dos pacotes RTP."
+                "trunk_path_mtu": "Use 0 para MTU desconhecida ou informe de 576 a 65535 bytes, incluindo os cabeçalhos IP e UDP. Uma MTU menor antecipa a compactação do INVITE e, se permitido, a escolha de TCP. Mensagens SIP maiores ainda podem ser enviadas por UDP em fragmentos IP."
               }
             }
           }

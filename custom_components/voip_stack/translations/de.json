@@ -176,7 +176,7 @@
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
               "trunk_allow_large_invite_tcp": "Erlaubt TCP vor dem ersten Versand, wenn der kompakte UDP-INVITE 1300 Byte oder die kleinere Grenze aus Pfad-MTU minus 200 Byte erreicht. Eine normale UDP-Registrierung bleibt aktiv. Outbound-Verbindungen nach RFC 5626 und authentifizierte Wiederholungen behalten ihren Transport.",
-              "trunk_path_mtu": "0 bedeutet unbekannt. Andernfalls 576 bis 65535 Bytes für die SIP-Pfad-MTU einschließlich IP- und UDP-Headern eingeben. Dies kann nur das UDP-Anfragelimit senken und ändert keine RTP-Paketzeiten."
+              "trunk_path_mtu": "Bei unbekannter MTU 0 eingeben, sonst 576 bis 65535 Byte einschließlich IP- und UDP-Headern. Bei kleinerer MTU wird der INVITE früher kompaktiert und bei aktivierter Option früher TCP gewählt. Größere SIP-Nachrichten können über UDP in IP-Fragmenten übertragen werden."
             }
           }
         }
@@ -748,7 +748,7 @@
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
                 "trunk_allow_large_invite_tcp": "Erlaubt TCP vor dem ersten Versand, wenn der kompakte UDP-INVITE 1300 Byte oder die kleinere Grenze aus Pfad-MTU minus 200 Byte erreicht. Eine normale UDP-Registrierung bleibt aktiv. Outbound-Verbindungen nach RFC 5626 und authentifizierte Wiederholungen behalten ihren Transport.",
-                "trunk_path_mtu": "0 bedeutet unbekannt. Andernfalls 576 bis 65535 Bytes für die SIP-Pfad-MTU einschließlich IP- und UDP-Headern eingeben. Dies kann nur das UDP-Anfragelimit senken und ändert keine RTP-Paketzeiten."
+                "trunk_path_mtu": "Bei unbekannter MTU 0 eingeben, sonst 576 bis 65535 Byte einschließlich IP- und UDP-Headern. Bei kleinerer MTU wird der INVITE früher kompaktiert und bei aktivierter Option früher TCP gewählt. Größere SIP-Nachrichten können über UDP in IP-Fragmenten übertragen werden."
               }
             }
           }

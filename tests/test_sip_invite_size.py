@@ -101,14 +101,18 @@ def test_compaction_starts_at_1300_and_stops_after_the_first_sufficient_stage(si
         assert compacted.body == MINIMAL_SDP
 
 
-@pytest.mark.parametrize("size,allowed", [(1299, True), (1300, True), (1469, True), (1470, False)])
-def test_udp_boundaries_measure_the_entire_request_not_just_sdp(size, allowed):
+@pytest.mark.parametrize("size", [1299, 1300, 1469, 1470, 1619, 2190, 65507])
+def test_pinned_udp_can_send_a_complete_invite_that_needs_ip_fragmentation(size):
     raw = _with_size(_request(), size)
-    if allowed:
-        assert choose_invite_transport(raw, policy=InviteSizePolicy(), transport="UDP", flow_bound=True) == "UDP"
-    else:
-        with pytest.raises(InviteSizeError, match="fewer than 1470"):
-            choose_invite_transport(raw, policy=InviteSizePolicy(), transport="UDP", flow_bound=True)
+    assert choose_invite_transport(raw, policy=InviteSizePolicy(), transport="UDP", flow_bound=True) == "UDP"
+
+
+def test_request_larger_than_one_udp_datagram_still_needs_a_reliable_transport():
+    raw = _with_size(_request(), 65508)
+    policy = InviteSizePolicy(allow_large_tcp=True)
+    assert choose_invite_transport(raw, policy=policy, transport="UDP") == "TCP"
+    with pytest.raises(InviteSizeError, match="datagram"):
+        choose_invite_transport(raw, policy=policy, transport="UDP", flow_bound=True)
 
 
 @pytest.mark.parametrize("bound", [False, True])
@@ -119,8 +123,7 @@ def test_tcp_requires_permission_and_cannot_replace_a_binding_flow(bound, permis
     if permission and not bound:
         assert choose_invite_transport(raw, policy=policy, transport="UDP") == "TCP"
     else:
-        with pytest.raises(InviteSizeError):
-            choose_invite_transport(raw, policy=policy, transport="UDP", flow_bound=bound)
+        assert choose_invite_transport(raw, policy=policy, transport="UDP", flow_bound=bound) == "UDP"
     assert choose_invite_transport(raw, policy=policy, transport="TCP", flow_bound=bound) == "TCP"
     assert choose_invite_transport(raw, policy=policy, transport="TLS", flow_bound=bound) == "TLS"
 
@@ -128,10 +131,9 @@ def test_tcp_requires_permission_and_cannot_replace_a_binding_flow(bound, permis
 @pytest.mark.parametrize("ip_headers,maximum", [(20, 1172), (40, 1152), (28, 1164)])
 def test_known_path_mtu_subtracts_the_actual_ip_and_udp_headers(ip_headers, maximum):
     policy = InviteSizePolicy(path_mtu=1200, ip_header_bytes=ip_headers)
-    assert policy.udp_limit_exclusive == maximum + 1
+    assert policy.compact_at == maximum + 1
     assert choose_invite_transport(_with_size(_request(), maximum), policy=policy, transport="UDP", flow_bound=True) == "UDP"
-    with pytest.raises(InviteSizeError):
-        choose_invite_transport(_with_size(_request(), maximum + 1), policy=policy, transport="UDP", flow_bound=True)
+    assert choose_invite_transport(_with_size(_request(), maximum + 1), policy=policy, transport="UDP", flow_bound=True) == "UDP"
     assert compact_invite(_with_size(_request(), maximum + 1), policy=policy).stages
 
 
@@ -262,10 +264,10 @@ def test_invalid_size_configuration_is_rejected_before_transport_use(values):
         normalized_invite_size_config(values)
 
 
-def test_legacy_defaults_and_pmtu_never_raise_the_udp_limit():
+def test_legacy_defaults_and_large_pmtu_keep_the_compaction_target():
     assert normalized_invite_size_config({}) == {"trunk_allow_large_invite_tcp": False, "trunk_path_mtu": 0}
     assert InviteSizePolicy(path_mtu=0) == InviteSizePolicy(path_mtu=None)
-    assert InviteSizePolicy(path_mtu=65535).udp_limit_exclusive == 1470
+    assert InviteSizePolicy(path_mtu=65535).compact_at == 1300
 
 
 def test_known_smaller_path_reliable_margin_only_applies_to_a_permitted_unbound_flow():

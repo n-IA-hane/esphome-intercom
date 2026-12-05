@@ -176,7 +176,7 @@
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
               "trunk_allow_large_invite_tcp": "Povolí TCP před prvním odesláním, pokud zkrácený UDP INVITE dosáhne 1300 bajtů nebo nižšího limitu MTU trasy minus 200 bajtů. Běžná registrace UDP zůstane aktivní. Toky Outbound dle RFC 5626 a opakované požadavky s ověřením používají původní přenos.",
-              "trunk_path_mtu": "0 znamená neznámou hodnotu. Jinak zadejte 576 až 65535 bajtů pro MTU cesty SIP včetně hlaviček IP a UDP. Hodnota může pouze snížit limit požadavku UDP a nemění časování paketů RTP."
+              "trunk_path_mtu": "Zadejte 0 pro neznámou MTU nebo 576 až 65535 bajtů včetně hlaviček IP a UDP. Menší MTU vede k dřívějšímu zkrácení INVITE a při povoleném TCP také k jeho dřívějšímu výběru. Větší zpráva SIP může projít přes UDP jako fragmenty IP."
             }
           }
         }
@@ -748,7 +748,7 @@
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
                 "trunk_allow_large_invite_tcp": "Povolí TCP před prvním odesláním, pokud zkrácený UDP INVITE dosáhne 1300 bajtů nebo nižšího limitu MTU trasy minus 200 bajtů. Běžná registrace UDP zůstane aktivní. Toky Outbound dle RFC 5626 a opakované požadavky s ověřením používají původní přenos.",
-                "trunk_path_mtu": "0 znamená neznámou hodnotu. Jinak zadejte 576 až 65535 bajtů pro MTU cesty SIP včetně hlaviček IP a UDP. Hodnota může pouze snížit limit požadavku UDP a nemění časování paketů RTP."
+                "trunk_path_mtu": "Zadejte 0 pro neznámou MTU nebo 576 až 65535 bajtů včetně hlaviček IP a UDP. Menší MTU vede k dřívějšímu zkrácení INVITE a při povoleném TCP také k jeho dřívějšímu výběru. Větší zpráva SIP může projít přes UDP jako fragmenty IP."
               }
             }
           }

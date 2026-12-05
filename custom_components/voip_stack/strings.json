@@ -176,7 +176,7 @@
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
               "trunk_allow_large_invite_tcp": "Allow TCP before the first send if the compacted UDP INVITE reaches 1300 bytes, or the path MTU minus 200 when smaller. An ordinary UDP registration stays active. RFC 5626 Outbound flows and authenticated retries keep their transport.",
-              "trunk_path_mtu": "0 means unknown. Otherwise enter 576 to 65535 bytes for the signaling path MTU, including IP and UDP headers. This can only lower the UDP request budget; it does not change RTP packet timing."
+              "trunk_path_mtu": "Use 0 for an unknown MTU or enter 576 to 65535 bytes including IP and UDP headers. A smaller MTU triggers earlier INVITE compaction and, if enabled, earlier TCP selection. A larger SIP message can still travel over UDP in IP fragments."
             }
           }
         }
@@ -748,7 +748,7 @@
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
                 "trunk_allow_large_invite_tcp": "Allow TCP before the first send if the compacted UDP INVITE reaches 1300 bytes, or the path MTU minus 200 when smaller. An ordinary UDP registration stays active. RFC 5626 Outbound flows and authenticated retries keep their transport.",
-                "trunk_path_mtu": "0 means unknown. Otherwise enter 576 to 65535 bytes for the signaling path MTU, including IP and UDP headers. This can only lower the UDP request budget; it does not change RTP packet timing."
+                "trunk_path_mtu": "Use 0 for an unknown MTU or enter 576 to 65535 bytes including IP and UDP headers. A smaller MTU triggers earlier INVITE compaction and, if enabled, earlier TCP selection. A larger SIP message can still travel over UDP in IP fragments."
               }
             }
           }

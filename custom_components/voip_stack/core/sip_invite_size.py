@@ -13,11 +13,10 @@ import ipaddress
 import re
 
 from . import sip
-from .sip_transport import SIP_UDP_SAFE_REQUEST_BYTES
+from .sip_transport import SIP_UDP_MAX_REQUEST_BYTES, SIP_UDP_SAFE_REQUEST_BYTES
 
 
 INVITE_COMPACT_AT = SIP_UDP_SAFE_REQUEST_BYTES
-TRUNK_UDP_LIMIT_EXCLUSIVE = 1470
 TRUNK_ALLOW_LARGE_INVITE_TCP = "trunk_allow_large_invite_tcp"
 TRUNK_PATH_MTU = "trunk_path_mtu"
 _DIRECTIONS = {"a=sendrecv", "a=sendonly", "a=recvonly", "a=inactive"}
@@ -65,18 +64,11 @@ class InviteSizePolicy:
             raise ValueError("path MTU does not leave room for a UDP payload")
 
     @property
-    def udp_limit_exclusive(self) -> int:
-        """1470 is forbidden; an exact PMTU-sized IP datagram is permitted."""
-        if not self.path_mtu:
-            return TRUNK_UDP_LIMIT_EXCLUSIVE
-        return min(
-            TRUNK_UDP_LIMIT_EXCLUSIVE,
-            self.path_mtu - self.ip_header_bytes - 8 + 1,
-        )
-
-    @property
     def compact_at(self) -> int:
-        return min(INVITE_COMPACT_AT, self.udp_limit_exclusive)
+        """Start at the SIP target or one byte beyond a smaller path's UDP capacity."""
+        if self.path_mtu:
+            return min(INVITE_COMPACT_AT, self.path_mtu - self.ip_header_bytes - 8 + 1)
+        return INVITE_COMPACT_AT
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,11 +113,13 @@ def choose_invite_transport(
             threshold = min(threshold, policy.path_mtu - 200)
         if len(request) >= threshold:
             return "TCP"
-    if len(request) < policy.udp_limit_exclusive:
+    # A UDP-only or already used flow can carry a fragmented IP datagram.
+    # Keep challenges and in-dialog requests on that flow.
+    if len(request) <= SIP_UDP_MAX_REQUEST_BYTES:
         return "UDP"
     raise InviteSizeError(
-        f"SIP INVITE is {len(request)} bytes; this UDP flow requires fewer than "
-        f"{policy.udp_limit_exclusive} bytes"
+        f"SIP INVITE is {len(request)} bytes; UDP datagram payload limit is "
+        f"{SIP_UDP_MAX_REQUEST_BYTES} bytes"
     )
 
 

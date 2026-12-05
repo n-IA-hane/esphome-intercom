@@ -229,10 +229,12 @@ Preserving registered UDP is an interoperability choice, similar to
 rather than an exception granted by
 [RFC 3261 section 18.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-18.1.1).
 For trunk INVITEs, diagnosis uses the size of the complete request including
-Digest. At 1,300 bytes the driver tries equivalent compact forms. A trunk UDP
-request must fit below 1,470 bytes and within any smaller configured path MTU.
-If the limit is exceeded, check the actual audio/video policy and whether the
-provider accepts a separate TCP connection. A phone's local camera switch
+Digest. At 1,300 bytes, or earlier on a small known path MTU, the driver
+tries equivalent compact forms. An INVITE larger than the path MTU can
+travel as one UDP datagram in several IP fragments. If REGISTER and OPTIONS
+work but the provider never sees a video INVITE, compare the captures at
+both ends for missing fragments, including on the authenticated retry.
+A phone's local camera switch
 still permits reception of remote video. See [Large SIP invitations](SIP_TRUNK.md#large-sip-invitations).
 
 For other initially UDP requests, `reason=message_size` means the request

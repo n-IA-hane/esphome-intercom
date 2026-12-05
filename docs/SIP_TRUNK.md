@@ -171,21 +171,22 @@ unselected codec.
 ### Large SIP invitations
 
 Restricting the codec list to the peer's actual capabilities keeps SDP offers
-smaller. It does not replace SIP transport handling: authentication headers can
-also make an INVITE grow beyond the safe UDP size.
+smaller. Authentication headers and video descriptions can still make an
+INVITE too large to fit one IP packet.
 
-At 1300 bytes, the complete trunk INVITE is compacted in stages using equivalent
-SIP and SDP forms. Below that target it keeps the extended form. Compaction
+The PBX starts compacting the complete trunk INVITE at 1300 bytes, or earlier
+if it exceeds the capacity of one packet on a smaller configured path MTU.
+Until then it keeps the extended form. Compaction
 preserves caller names, routing, media directions, codec order and video sections.
 Authentication is calculated over the final body, including `auth-int` retries.
 For Opus, an oversized offer can omit the two explicit mono defaults while
 retaining its bitrate limit and any stereo preference. [RFC 7587, section 6.1](https://www.rfc-editor.org/rfc/rfc7587.html#section-6.1)
 
-A trunk UDP request must remain below 1470 bytes. Under **Advanced settings**,
-**Known signaling path MTU (bytes)** can lower that limit to the path MTU minus
-its IP and UDP headers. Leave it at `0` when unknown. This setting concerns SIP
-signaling and does not change RTP packet timing or media codecs.
-
+When UDP is selected, the PBX sends the entire SIP message as one UDP
+datagram. IP can fragment it to cross a smaller link and the receiving host
+reassembles it. This also applies when a 401 or 407 challenge makes the
+second INVITE larger than the first. In **Advanced settings**, set **Known
+signaling path MTU (bytes)** to the IP MTU, or leave it at `0` when unknown.
 
 By default a registered UDP trunk sends the initial INVITE and its
 authenticated retry on the registration socket. **Allow TCP for large
@@ -196,8 +197,8 @@ over TCP. After compaction the TCP threshold is 1300 bytes, or the known
 path MTU minus 200 bytes if that is smaller.
 
 An RFC 5626 Outbound flow stays pinned. Once an INVITE has been sent, its
-authenticated retry uses the same transport. A request exceeding the
-permitted UDP size on a pinned flow fails before transmission. Explicit TCP
+authenticated retry uses the same transport. Each SIP request still has
+to fit in one UDP datagram. Explicit TCP
 and TLS trunks keep their configured transport. [Transport diagnostics](troubleshooting.md#a-call-fails-before-an-outbound-invite-appears) · [RFC 3261, section 18.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-18.1.1)
 
 ### Route incoming calls to a particular phone
