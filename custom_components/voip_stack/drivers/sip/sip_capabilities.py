@@ -21,7 +21,7 @@ async def probe_contact(registrar: SipRegistrar, manager: SipEndpointManager, us
     bindings = registrar.registered_contacts(username)
     binding = next((item for item in bindings if generation is None
         or item.capability_generation == generation), None)
-    if binding is None or binding.capabilities_fresh:
+    if binding is None or (binding.capabilities_fresh and not binding.capability_probe_due):
         return False
     generation = binding.capability_generation
     flow_key = binding.flow_key
@@ -46,7 +46,8 @@ async def probe_contact(registrar: SipRegistrar, manager: SipEndpointManager, us
     if current is None:
         return False
     observed = time.monotonic()
-    duration = min(CONTACT_OPTIONS_TTL, max(0.0, current.expires_at - time.time()))
+    lease = max(0.0, current.expires_at - time.time())
+    duration = min(CONTACT_OPTIONS_TTL, lease)
     if duration <= 0:
         return False
     current.capabilities = capabilities
@@ -56,4 +57,5 @@ async def probe_contact(registrar: SipRegistrar, manager: SipEndpointManager, us
     current.capability_source_generation = generation
     current.capability_source_flow = flow_key
     current.capability_source_user_agent = user_agent
+    current.schedule_capability_renewal(observed, lease)
     return True

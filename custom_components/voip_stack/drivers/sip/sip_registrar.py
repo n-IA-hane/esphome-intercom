@@ -109,6 +109,7 @@ class SipRegistration:
     capability_generation: str = field(default_factory=lambda: uuid.uuid4().hex)
     capability_observed_at: float = 0
     capability_valid_until: float = 0
+    capability_refresh_at: float = 0
     capability_probe_due: bool = True
     capability_source_generation: str = ""
     capability_source_flow: tuple = ()
@@ -132,6 +133,16 @@ class SipRegistration:
                 "observed_at": self.capability_observed_at, "valid_until": self.capability_valid_until,
             }
         return result
+
+    def schedule_capability_renewal(self, now: float, remaining_lease: float) -> None:
+        """Renew a usable observation before expiry if the Contact will outlive it."""
+        self.capability_refresh_at = 0
+        remaining = self.capability_valid_until - now
+        if remaining <= 0 or remaining_lease <= remaining + 1:
+            return
+        valid_for = self.capability_valid_until - self.capability_observed_at
+        lead = min(30.0, valid_for / 10)
+        self.capability_refresh_at = max(now, self.capability_valid_until - lead)
 
     @property
     def flow_key(self) -> tuple:
@@ -1134,8 +1145,10 @@ class SipRegistrar:
                         updated_binding.capability_source_flow = previous_binding.capability_source_flow
                         updated_binding.capability_source_user_agent = previous_binding.capability_source_user_agent
                         if updated_binding.capability_valid_until:
-                            updated_binding.capability_valid_until = min(updated_binding.capability_valid_until,
-                                time.monotonic() + max(0, updated_binding.expires_at - time.time()))
+                            now = time.monotonic()
+                            lease = max(0, updated_binding.expires_at - time.time())
+                            updated_binding.capability_valid_until = min(updated_binding.capability_valid_until, now + lease)
+                            updated_binding.schedule_capability_renewal(now, lease)
                 next_registrations[key] = updated_binding
 
         self.registrations = next_registrations
@@ -1219,8 +1232,12 @@ class SipRegistrar:
             if binding.capability_valid_until and binding.capability_valid_until <= monotonic:
                 binding.capabilities = None
                 binding.capability_observed_at = binding.capability_valid_until = 0
+                binding.capability_refresh_at = 0
                 binding.capability_probe_due = True
                 stale.add(binding.username)
+            elif binding.capability_refresh_at and binding.capability_refresh_at <= monotonic:
+                binding.capability_refresh_at = 0
+                binding.capability_probe_due = True
         if expired or stale:
             self._contacts_changed({old[key].username for key in expired} | stale)
         still_registered = {
@@ -1240,6 +1257,8 @@ class SipRegistrar:
         deadlines = [registration.expires_at for registration in self.registrations.values()]
         deadlines.extend(now + max(0, registration.capability_valid_until - monotonic)
                          for registration in self.registrations.values() if registration.capability_valid_until)
+        deadlines.extend(now + max(0, registration.capability_refresh_at - monotonic)
+                         for registration in self.registrations.values() if registration.capability_refresh_at)
         return min(deadlines, default=None)
 
     def options_source_current(self, evidence: ContactOptionsEvidence) -> bool:
@@ -1263,7 +1282,7 @@ class SipRegistrar:
         bindings = [binding for binding in self.registered_contacts(username)
                     if binding.source_host == host and binding.source_port == int(port)
                     and binding.transport.upper() == transport.upper()]
-        if len(bindings) > 1 and contact_uri:
+        if contact_uri:
             bindings = [binding for binding in bindings if binding.contact_uri == contact_uri
                         or binding.advertised_contact_uri == contact_uri]
         if len(bindings) != 1:
@@ -1281,6 +1300,7 @@ class SipRegistrar:
                     and binding.capability_observed_at == evidence.observed_at):
                 binding.capabilities = None
                 binding.capability_observed_at = binding.capability_valid_until = 0
+                binding.capability_refresh_at = 0
                 binding.capability_probe_due = False
                 self._contacts_changed({binding.username})
                 return

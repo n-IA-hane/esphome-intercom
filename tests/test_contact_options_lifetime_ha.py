@@ -75,6 +75,31 @@ async def test_unusable_options_leave_no_restriction_or_media_owner(registration
     assert registrar.registered_roster_entries()[0].sip_contacts.media.options is None
 
 
+async def test_renewal_keeps_the_old_contact_offer_usable_until_the_reply(registration):
+    registrar, binding, manager, clock = registration
+    generation = binding.capability_generation
+    assert await sip_capabilities.probe_contact(registrar, manager, "desk", generation, current_owners=lambda: True)
+    original_deadline = binding.capability_valid_until
+    assert registrar.next_expiration_at() == clock.wall + 270
+    clock.wall += 270
+    clock.mono += 270
+    registrar.expire()
+    before_refresh = registrar.registered_roster_entries()[0].sip_contacts.media.options
+    assert before_refresh is not None and before_refresh.fresh()
+    reply = manager.async_options.return_value
+    manager.async_options.return_value = None
+    assert not await sip_capabilities.probe_contact(registrar, manager, "desk", generation, current_owners=lambda: True)
+    assert binding.capabilities_fresh and binding.capability_valid_until == original_deadline
+    assert registrar.next_expiration_at() == clock.wall + 30
+    clock.wall += 30
+    clock.mono += 30
+    registrar.expire()
+    assert registrar.registered_roster_entries()[0].sip_contacts.media.options is None
+    manager.async_options.return_value = reply
+    assert await sip_capabilities.probe_contact(registrar, manager, "desk", generation, current_owners=lambda: True)
+    assert binding.capability_valid_until == clock.mono + 300
+
+
 async def test_authenticated_register_refresh_keeps_the_original_observation_deadline(registration):
     registrar, _binding, manager, clock = registration
     registrar.registrations.clear()
@@ -129,6 +154,9 @@ def test_two_contacts_keep_distinct_pcm_facts_and_do_not_inherit_the_accounts_na
 
 def test_incoming_contact_projects_only_its_account_and_binding(registration, monkeypatch):
     registrar, binding, _manager, _clock = registration
+    assert registrar.incoming_contact(
+        "desk", binding.source_host, binding.source_port, "UDP", contact_uri="sip:other@127.0.0.9:5061"
+    ) is None
     sibling = replace(binding, contact_uri='sip:desk@127.0.0.10:5062', source_host='127.0.0.10',
         source_port=5062, capability_generation='sibling')
     registrar.registrations[('desk', sibling.contact_uri)] = sibling

@@ -48,9 +48,8 @@ def schedule_capability_probe(hass, username):
             runtime.capability_probes.pop(key, None)
     for binding in bindings:
         key = (user, binding.capability_generation)
-        if binding.capabilities_fresh or key in runtime.capability_probes:
+        if key in runtime.capability_probes or (binding.capabilities_fresh and not binding.capability_probe_due):
             continue
-        binding.capability_probe_due = False
         task = create_runtime_task(hass, async_probe(hass, username, binding.capability_generation))
         runtime.capability_probes[key] = task
 
