@@ -175,7 +175,7 @@
             },
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-              "trunk_allow_large_invite_tcp": "Permite TCP antes do primeiro envio se o INVITE UDP compactado atingir 1300 bytes ou a MTU do caminho menos 200 bytes, caso esse limite seja menor. Um registro UDP comum permanece ativo. Fluxos Outbound da RFC 5626 e novas tentativas com autenticação mantêm o transporte inicial.",
+              "trunk_allow_large_invite_tcp": "Útil quando uma videochamada falha ao iniciar. As descrições dos codecs de vídeo e a autenticação podem tornar o SIP INVITE maior que um pacote IP. Se o provedor oferecer TCP, esta opção permite ao PBX escolhê-lo antes do primeiro envio de um INVITE que continue grande após a compactação. O registro permanece em UDP. Áudio e vídeo usam RTP. Quando desativada, os INVITEs grandes seguem por UDP em fragmentos IP, que algumas redes descartam.",
               "trunk_path_mtu": "Use 0 para MTU desconhecida ou informe de 576 a 65535 bytes, incluindo os cabeçalhos IP e UDP. Uma MTU menor antecipa a compactação do INVITE e, se permitido, a escolha de TCP. Mensagens SIP maiores ainda podem ser enviadas por UDP em fragmentos IP."
             }
           }
@@ -747,7 +747,7 @@
               },
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-                "trunk_allow_large_invite_tcp": "Permite TCP antes do primeiro envio se o INVITE UDP compactado atingir 1300 bytes ou a MTU do caminho menos 200 bytes, caso esse limite seja menor. Um registro UDP comum permanece ativo. Fluxos Outbound da RFC 5626 e novas tentativas com autenticação mantêm o transporte inicial.",
+                "trunk_allow_large_invite_tcp": "Útil quando uma videochamada falha ao iniciar. As descrições dos codecs de vídeo e a autenticação podem tornar o SIP INVITE maior que um pacote IP. Se o provedor oferecer TCP, esta opção permite ao PBX escolhê-lo antes do primeiro envio de um INVITE que continue grande após a compactação. O registro permanece em UDP. Áudio e vídeo usam RTP. Quando desativada, os INVITEs grandes seguem por UDP em fragmentos IP, que algumas redes descartam.",
                 "trunk_path_mtu": "Use 0 para MTU desconhecida ou informe de 576 a 65535 bytes, incluindo os cabeçalhos IP e UDP. Uma MTU menor antecipa a compactação do INVITE e, se permitido, a escolha de TCP. Mensagens SIP maiores ainda podem ser enviadas por UDP em fragmentos IP."
               }
             }

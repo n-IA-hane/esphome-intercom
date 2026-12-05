@@ -175,7 +175,7 @@
             },
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-              "trunk_allow_large_invite_tcp": "Allow TCP before the first send if the compacted UDP INVITE reaches 1300 bytes, or the path MTU minus 200 when smaller. An ordinary UDP registration stays active. RFC 5626 Outbound flows and authenticated retries keep their transport.",
+              "trunk_allow_large_invite_tcp": "Useful when a video call fails during setup. Video codec descriptions and authentication can make the SIP INVITE larger than one IP packet. If the provider supports TCP, this option lets the PBX choose it for an INVITE still large after compaction, before its first send. Registration stays on UDP. Audio and video use RTP. When disabled, large INVITEs use UDP with IP fragmentation, which some networks discard.",
               "trunk_path_mtu": "Use 0 for an unknown MTU or enter 576 to 65535 bytes including IP and UDP headers. A smaller MTU triggers earlier INVITE compaction and, if enabled, earlier TCP selection. A larger SIP message can still travel over UDP in IP fragments."
             }
           }
@@ -747,7 +747,7 @@
               },
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-                "trunk_allow_large_invite_tcp": "Allow TCP before the first send if the compacted UDP INVITE reaches 1300 bytes, or the path MTU minus 200 when smaller. An ordinary UDP registration stays active. RFC 5626 Outbound flows and authenticated retries keep their transport.",
+                "trunk_allow_large_invite_tcp": "Useful when a video call fails during setup. Video codec descriptions and authentication can make the SIP INVITE larger than one IP packet. If the provider supports TCP, this option lets the PBX choose it for an INVITE still large after compaction, before its first send. Registration stays on UDP. Audio and video use RTP. When disabled, large INVITEs use UDP with IP fragmentation, which some networks discard.",
                 "trunk_path_mtu": "Use 0 for an unknown MTU or enter 576 to 65535 bytes including IP and UDP headers. A smaller MTU triggers earlier INVITE compaction and, if enabled, earlier TCP selection. A larger SIP message can still travel over UDP in IP fragments."
               }
             }

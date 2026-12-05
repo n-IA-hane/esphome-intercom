@@ -175,7 +175,7 @@
             },
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-              "trunk_allow_large_invite_tcp": "Povolí TCP před prvním odesláním, pokud zkrácený UDP INVITE dosáhne 1300 bajtů nebo nižšího limitu MTU trasy minus 200 bajtů. Běžná registrace UDP zůstane aktivní. Toky Outbound dle RFC 5626 a opakované požadavky s ověřením používají původní přenos.",
+              "trunk_allow_large_invite_tcp": "Může pomoci, pokud videohovor selže při navazování. Popisy video kodeků a ověřování mohou zvětšit SIP INVITE nad velikost jednoho IP paketu. Pokud poskytovatel podporuje TCP, může je ústředna zvolit před prvním odesláním INVITE, který zůstane velký i po zkrácení. Registrace zůstává na UDP, zvuk a video používají RTP. Při vypnuté volbě se velké INVITE odesílají přes UDP v IP fragmentech, které některé sítě zahazují.",
               "trunk_path_mtu": "Zadejte 0 pro neznámou MTU nebo 576 až 65535 bajtů včetně hlaviček IP a UDP. Menší MTU vede k dřívějšímu zkrácení INVITE a při povoleném TCP také k jeho dřívějšímu výběru. Větší zpráva SIP může projít přes UDP jako fragmenty IP."
             }
           }
@@ -747,7 +747,7 @@
               },
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-                "trunk_allow_large_invite_tcp": "Povolí TCP před prvním odesláním, pokud zkrácený UDP INVITE dosáhne 1300 bajtů nebo nižšího limitu MTU trasy minus 200 bajtů. Běžná registrace UDP zůstane aktivní. Toky Outbound dle RFC 5626 a opakované požadavky s ověřením používají původní přenos.",
+                "trunk_allow_large_invite_tcp": "Může pomoci, pokud videohovor selže při navazování. Popisy video kodeků a ověřování mohou zvětšit SIP INVITE nad velikost jednoho IP paketu. Pokud poskytovatel podporuje TCP, může je ústředna zvolit před prvním odesláním INVITE, který zůstane velký i po zkrácení. Registrace zůstává na UDP, zvuk a video používají RTP. Při vypnuté volbě se velké INVITE odesílají přes UDP v IP fragmentech, které některé sítě zahazují.",
                 "trunk_path_mtu": "Zadejte 0 pro neznámou MTU nebo 576 až 65535 bajtů včetně hlaviček IP a UDP. Menší MTU vede k dřívějšímu zkrácení INVITE a při povoleném TCP také k jeho dřívějšímu výběru. Větší zpráva SIP může projít přes UDP jako fragmenty IP."
               }
             }

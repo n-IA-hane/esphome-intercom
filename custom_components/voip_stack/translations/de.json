@@ -175,7 +175,7 @@
             },
             "data_description": {
               "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-              "trunk_allow_large_invite_tcp": "Erlaubt TCP vor dem ersten Versand, wenn der kompakte UDP-INVITE 1300 Byte oder die kleinere Grenze aus Pfad-MTU minus 200 Byte erreicht. Eine normale UDP-Registrierung bleibt aktiv. Outbound-Verbindungen nach RFC 5626 und authentifizierte Wiederholungen behalten ihren Transport.",
+              "trunk_allow_large_invite_tcp": "Hilfreich, wenn ein Videoanruf beim Aufbau scheitert. Video-Codecbeschreibungen und Authentifizierung können den SIP-INVITE größer als ein IP-Paket machen. Unterstützt der Anbieter TCP, kann die Telefonanlage vor dem ersten Versand TCP wählen, wenn der INVITE nach der Kompaktierung noch groß ist. Die Registrierung bleibt auf UDP. Audio und Video verwenden RTP. Bei deaktivierter Option werden große INVITEs über UDP in IP-Fragmenten gesendet, die manche Netze verwerfen.",
               "trunk_path_mtu": "Bei unbekannter MTU 0 eingeben, sonst 576 bis 65535 Byte einschließlich IP- und UDP-Headern. Bei kleinerer MTU wird der INVITE früher kompaktiert und bei aktivierter Option früher TCP gewählt. Größere SIP-Nachrichten können über UDP in IP-Fragmenten übertragen werden."
             }
           }
@@ -747,7 +747,7 @@
               },
               "data_description": {
                 "trunk_options_interval": "0 disables periodic OPTIONS probes.",
-                "trunk_allow_large_invite_tcp": "Erlaubt TCP vor dem ersten Versand, wenn der kompakte UDP-INVITE 1300 Byte oder die kleinere Grenze aus Pfad-MTU minus 200 Byte erreicht. Eine normale UDP-Registrierung bleibt aktiv. Outbound-Verbindungen nach RFC 5626 und authentifizierte Wiederholungen behalten ihren Transport.",
+                "trunk_allow_large_invite_tcp": "Hilfreich, wenn ein Videoanruf beim Aufbau scheitert. Video-Codecbeschreibungen und Authentifizierung können den SIP-INVITE größer als ein IP-Paket machen. Unterstützt der Anbieter TCP, kann die Telefonanlage vor dem ersten Versand TCP wählen, wenn der INVITE nach der Kompaktierung noch groß ist. Die Registrierung bleibt auf UDP. Audio und Video verwenden RTP. Bei deaktivierter Option werden große INVITEs über UDP in IP-Fragmenten gesendet, die manche Netze verwerfen.",
                 "trunk_path_mtu": "Bei unbekannter MTU 0 eingeben, sonst 576 bis 65535 Byte einschließlich IP- und UDP-Headern. Bei kleinerer MTU wird der INVITE früher kompaktiert und bei aktivierter Option früher TCP gewählt. Größere SIP-Nachrichten können über UDP in IP-Fragmenten übertragen werden."
               }
             }
