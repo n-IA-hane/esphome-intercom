@@ -148,6 +148,11 @@ class Phone(asyncio.DatagramProtocol):
 
 
 PHONE_PASSWORD = 'isolated-test-only'
+PHONE_CAPABILITIES = (
+    b"v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Linear PCM phone\r\n"
+    b"c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
+    b"m=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/16000/1\r\na=ptime:20\r\na=sendrecv\r\n"
+)
 
 
 async def register_shared_phone(lab, index, *, network=False):
@@ -167,7 +172,9 @@ async def register_shared_phone(lab, index, *, network=False):
             if message.is_response and message.header('Call-ID') == identity and message.header('CSeq').endswith(' REGISTER'):
                 responses.put_nowait(message)
             elif message.method == 'OPTIONS':
-                peer.respond(message, remote, 200)
+                # This reference phone decodes L16/16000. An empty 200 would
+                # identify it as an unknown endpoint and invite baseline codecs.
+                peer.respond(message, remote, 200, PHONE_CAPABILITIES)
             else:
                 previous(raw, remote)
         peer.datagram_received = receive
@@ -194,6 +201,12 @@ async def register_shared_phone(lab, index, *, network=False):
         password=PHONE_PASSWORD, method='REGISTER', uri=uri)
     assert (await exchange(2, authorization))[0] == 200
     assert registrar.registered_contacts(username)
+    if network:
+        # A REGISTER response may arrive before the separate OPTIONS response.
+        # Build the fixture's directory only after this Contact has replied.
+        async with asyncio.timeout(3):
+            while not any(binding.capabilities for binding in registrar.registered_contacts(username)):
+                await asyncio.sleep(.01)
 
 
 @pytest.fixture
