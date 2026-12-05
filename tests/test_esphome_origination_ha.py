@@ -54,6 +54,8 @@ async def esp_phones(trunks, monkeypatch):
     entry = config_entry(runtime.hass)
     existing = {str(item.data.get('trunk_id') or item.subentry_id) for item in trunk_subentries(entry)}
     for identity, config in runtime.runtime.trunk_configs.items():
+        # Both independent providers decode and verify 16 kHz linear RTP.
+        config['trunk_audio_codecs'] = ['L16']
         if identity not in existing:
             runtime.hass.config_entries.async_add_subentry(entry, ConfigSubentry(
                 subentry_type='trunk', title=identity, unique_id='trunk:'+identity,
@@ -304,13 +306,11 @@ async def test_cancelled_command_never_reserves_or_rejects_a_late_registered_inv
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)
-@pytest.mark.parametrize('failure', ['old_firmware', 'unavailable_line', 'invalid_target'])
+@pytest.mark.parametrize('failure', ['unavailable_line', 'invalid_target'])
 async def test_invalid_esp_override_does_not_start_any_call(trunks, esp_phones, failure):
     phone = esp_phones[0]
     destination = 'External'
-    if failure == 'old_firmware':
-        trunks.hass.services.async_remove('esphome', phone.route_id+'_start_call_on_line')
-    elif failure == 'unavailable_line':
+    if failure == 'unavailable_line':
         await sip_trunks(trunks.hass)['home'].stop()
     else:
         destination = 'bad\r\nHeader'
@@ -319,13 +319,35 @@ async def test_invalid_esp_override_does_not_start_any_call(trunks, esp_phones, 
             'device_id': phone.endpoint.device_id, 'destination': destination, 'trunk_id': 'home'}, blocking=True)
     assert not phone.delivered and not trunks.calls.sessions
     assert not any(peer.invites for peer in trunks.phones)
-    if failure == 'old_firmware':
-        await trunks.hass.services.async_call('esphome', phone.route_id+'_start_call', {'dest': 'External'}, blocking=True)
-        await connected(phone)
-        assert phone.ordinary_args == [{'dest': 'External'}]
-        assert len(trunks.phones[1].invites) == 1 and not trunks.phones[0].invites
-        await phone.client.terminate()
-        await idle(trunks)
+
+
+@pytest.mark.parametrize('trunks', [True], indirect=True)
+async def test_registered_esp_without_line_action_can_ring_as_sip_or_originate_natively(trunks, esp_phones):
+    phone = esp_phones[0]
+    trunks.hass.services.async_remove('esphome', phone.route_id + '_start_call_on_line')
+    result = await trunks.hass.services.async_call('voip_stack', 'call', {
+        'device_id': phone.endpoint.device_id, 'destination': 'External', 'trunk_id': 'home'},
+        blocking=True, return_response=True)
+    assert result['call']['state'] == 'calling' and not phone.delivered
+    async with asyncio.timeout(2):
+        while True:
+            raw, address = await phone.client.queue.get()
+            invitation = sip.parse_message(raw)
+            if invitation.method == 'INVITE':
+                break
+    assert sip.parse_sip_uri(invitation.uri).user == phone.identity
+    assert not invitation.header('Answer-Mode')
+    assert not any(peer.invites for peer in trunks.phones)
+    phone.client.transport.sendto(sip.build_uas_response(invitation, 486, 'Busy Here', to_tag='unavailable'), address)
+    await idle(trunks)
+    assert not any(peer.invites for peer in trunks.phones)
+
+    await trunks.hass.services.async_call('esphome', phone.route_id+'_start_call', {'dest': 'External'}, blocking=True)
+    await connected(phone)
+    assert phone.ordinary_args == [{'dest': 'External'}]
+    assert len(trunks.phones[1].invites) == 1 and not trunks.phones[0].invites
+    await phone.client.terminate()
+    await idle(trunks)
 
 
 @pytest.mark.parametrize('trunks', [True], indirect=True)

@@ -289,11 +289,18 @@ def negotiate_phone_events(phone, monkeypatch, rate):
 
 @pytest.mark.parametrize("rate", [8000, 16000, 48000])
 async def test_outgoing_automation_shares_audio_owner_and_receives_reply_after_rtp_digits(lab, monkeypatch, rate):
-    from .test_automation_originate_ha import dial, tts_fixture
+    from .test_automation_originate_ha import PHONE_CAPABILITIES, dial, register_shared_phone, tts_fixture
     from custom_components.voip_stack.core.dtmf import build_telephone_event_payload
 
     await register_native_services(lab.hass)
     phone = lab.phones[0]
+    if rate == 48000:
+        # This peer accepts 16 kHz speech and uses a different, offered clock
+        # for keypad events. Advertise the 48 kHz mapping on its own Contact.
+        phone.capabilities = PHONE_CAPABILITIES.replace(b"RTP/AVP 96\r\n", b"RTP/AVP 96 97\r\n").replace(
+            b"a=ptime:", b"a=rtpmap:97 L16/48000/1\r\na=ptime:")
+        await register_shared_phone(lab, 0, network=True, expires=0)
+        await register_shared_phone(lab, 0, network=True)
     negotiate_phone_events(phone, monkeypatch, rate)
     stream = tts_fixture(monkeypatch, lab)
     context = Context()

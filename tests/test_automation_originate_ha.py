@@ -57,6 +57,7 @@ def assert_call_resources_released(lab):
 class Phone(asyncio.DatagramProtocol):
     def __init__(self, rtp_socket):
         self.rtp_socket = rtp_socket
+        self.capabilities = PHONE_CAPABILITIES
         self.transport = None
         self.invites = []
         self.requests = []
@@ -117,7 +118,7 @@ class Phone(asyncio.DatagramProtocol):
             return
         self.requests.append(request)
         if request.method == "OPTIONS":
-            self.respond(request, address, 200, PHONE_CAPABILITIES)
+            self.respond(request, address, 200, self.capabilities)
         elif request.method == "INVITE":
             self.invites.append(request)
             self.last_request, self.remote = request, address
