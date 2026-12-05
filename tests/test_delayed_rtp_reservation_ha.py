@@ -88,8 +88,18 @@ async def test_initial_delayed_offer_is_bound_before_sdp_without_decoders(trunks
         assert participant.sip_call_id == call_id
         assert participant.driver.current() and participant.media is None
         port = int(re.search(rb"m=audio (\d+)", response.body)[1])
-        payload_type = int(re.search(rb"a=rtpmap:(\d+) L16/16000", response.body)[1])
-        raw = rtp.build_packet(rtp.RtpPacket(payload_type, 617, 1000, 0x10203040, b"\x12\x34" * 160))
+        # This authenticated INVITE has no SDP and a different source socket
+        # from the other registered phone on the account. Its first offer is
+        # the automatic baseline, regardless of the sibling's L16 capabilities.
+        from custom_components.voip_stack.core.codec_policy import available_audio_codecs
+
+        mappings = sdp.offered_pcm_formats(response.body)
+        installed = set(available_audio_codecs())
+        assert [fmt.encoding for fmt in mappings] == [
+            name for name in ("OPUS", "G722", "PCMA", "PCMU") if name in installed
+        ]
+        payload_type = next(fmt.payload_type for fmt in mappings if fmt.encoding == "PCMA")
+        raw = rtp.build_packet(rtp.RtpPacket(payload_type, 617, 1000, 0x10203040, b"\xd5" * 160))
         await lab.hass.loop.sock_sendto(media, raw, ("127.0.0.1", port))
         await asyncio.sleep(0)
         try:
@@ -448,7 +458,7 @@ async def test_delayed_call_keeps_published_source_and_first_rtp_both_directions
     media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     media.bind(("127.0.0.2", 0))
     media.setblocking(False)
-    account = sip_test_account(lab, "bedroom1")
+    account = sip_test_account(lab, "bedroom1", audio_codecs=("L16",))
     caller = SipCallClient(local_ip="127.0.0.2", local_name="Delayed reservation caller",
         local_uri_user=account.username, username=account.username, password=account.password,
         local_sip_port=0, local_rtp_port=media.getsockname()[1],

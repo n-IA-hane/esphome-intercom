@@ -41,7 +41,7 @@ async def test_offerless_udp_pickup_keeps_admitted_leg_and_advertised_socket(
         **entry.data,
         "parking": {**entry.data["parking"], "enabled": True},
     })
-    account = sip_test_account(runtime, "bedroom0")
+    account = sip_test_account(runtime, "bedroom0", audio_codecs=("L16",))
     peer = runtime.phones[0]
     picker = SipCallClient(
         local_ip="127.0.0.1",

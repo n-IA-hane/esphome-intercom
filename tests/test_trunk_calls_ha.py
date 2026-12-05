@@ -36,11 +36,20 @@ from .support.sip_invite_auth import send_authenticated_invite
 pytestmark = pytest.mark.ha
 
 
-def sip_test_account(lab, endpoint_id):
+def sip_test_account(lab, endpoint_id, *, audio_codecs=None):
     """Give this specific fixture phone credentials for the ordinary INVITE challenge."""
     from custom_components.voip_stack.drivers.sip.sip_registrar import SipAccount
 
     phone = lab.runtime.endpoints.require(endpoint_id)
+    if audio_codecs is not None:
+        from custom_components.voip_stack.ha.configuration.entry import config_entry
+        from custom_components.voip_stack.ha.configuration.phone_config import phone_subentry_by_endpoint_id
+
+        entry = config_entry(lab.hass)
+        subentry = phone_subentry_by_endpoint_id(entry, endpoint_id)
+        lab.hass.config_entries.async_update_subentry(
+            entry, subentry, data={**subentry.data, "audio_codecs": list(audio_codecs)}
+        )
     registrar = _integration_services(lab.hass).get("registrar")
     account = SipAccount(phone.username, phone.name, "isolated-test-only")
     registrar.enabled = True

@@ -24,8 +24,7 @@ from .routing.call_forwarder import bind_forward_admission
 from .conference_ringing import ConferenceRingRuntime, ring_configured_conference_members
 from ..configuration.config import trunk_config, trunk_enabled
 from ...core import sdp as sip_sdp
-from ...core.audio_capabilities import HA_AUDIO_CAPABILITIES
-from ...core.audio_format import HA_SIP_PCM_RX_FORMATS, HA_SIP_PCM_TX_FORMATS
+from ...drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 from ..runtime.entry import call_runtime_artifacts as call_registry
 from .routing.endpoint_routing import EndpointRouteResolver
 from ...pbx.call.phases import LegKind, LegPhase
@@ -138,16 +137,20 @@ class EndpointCallRouting:
             )
             return None
         try:
-            offer_sdp = media_negotiator.build_offer_directional(
+            profile = sip_target_rtp_audio_profile(
+                initial.offer_contact, codec_policy=initial.codec_policy, trunk=trunk
+            )
+            offer_sdp = media_negotiator.render_offer(
+                profile.plan,
                 self.invite_runtime.local_ip,
                 self.invite_runtime.local_ip,
                 ports.ports[0],
-                list(HA_SIP_PCM_TX_FORMATS),
-                list(HA_SIP_PCM_RX_FORMATS),
-                include_common_codecs=True,
-                codec_policy=initial.codec_policy,
+                audio_direction="sendrecv",
                 audio_rtcp=initial.audio_rtcp_min_interval > 0,
-                local_capabilities=HA_AUDIO_CAPABILITIES,
+                video_port=0,
+                video_formats=(),
+                video_direction="inactive",
+                codec_policy=initial.codec_policy,
             )
         except sip_sdp.SdpError:
             await EndpointTerminationHandler(hass).terminate_reason(

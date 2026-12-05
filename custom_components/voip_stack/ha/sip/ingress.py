@@ -58,6 +58,9 @@ class SipIngressPolicy:
     ) -> SipInitialInvite | SipRequestResult:
         """Bind admission to a configured trunk, owned local call or Digest account."""
         from ..runtime.entry import call_runtime_artifacts, endpoint_directory, runtime_data, sip_trunks
+        from ...core.sip import SipError, name_addr_uri
+        from ...drivers.sip.peer_capabilities import contact_audio_facts
+        from ...drivers.sip.sip_listener import SipInitialInvite
 
         if "audio_rtcp_min_interval" in self.config:
             invite = replace(invite, audio_rtcp_min_interval=float(self.config["audio_rtcp_min_interval"]))
@@ -69,10 +72,25 @@ class SipIngressPolicy:
                 document_for=find_document_participant, listener_hosts={self.local_ip, "127.0.0.1", "::1"},
                 listener_port=int(self.config["sip_port"]))
 
-        return ingress.authorize_initial_invite(request, invite, addr, transport,
+        admitted = ingress.authorize_initial_invite(request, invite, addr, transport,
             registrar=self.registrar, configs=configs, trunks=sip_trunks(self.hass),
             classify=self.classify, owned_source=owned_source,
             account_endpoint=lambda username: endpoint_directory(self.hass).by_username(username))
+        if not isinstance(admitted, SipInitialInvite):
+            return admitted
+        contact = None
+        if admitted.authenticated_username and not admitted.received_via_trunk:
+            offered_contact = request.header("Contact")
+            try:
+                uri = name_addr_uri(offered_contact) if offered_contact else ""
+            except SipError:
+                uri = None
+            if uri is not None:
+                contact = self.registrar.incoming_contact(
+                    admitted.authenticated_username, addr[0], addr[1], transport, contact_uri=uri
+                )
+        compatibility, evidence = contact_audio_facts(contact, peer_user_agent=request.header("User-Agent") or None)
+        return replace(admitted, offer_contact=contact, audio_compatibility=compatibility, audio_evidence=evidence)
 
     def identity_for_invite(self, request: SipMessage, initial: SipInitialInvite) -> SipInitialInvite:
         from ..configuration.config import trunk_config
