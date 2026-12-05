@@ -225,9 +225,12 @@ Preserving registered UDP is an interoperability choice, similar to
 [Asterisk's default `disable_tcp_switch=yes`](https://docs.asterisk.org/Latest_API/API_Documentation/Module_Configuration/res_pjsip/),
 rather than an exception granted by
 [RFC 3261 section 18.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-18.1.1).
-Large UDP messages can still require IP fragmentation; network
-paths that discard fragments need a reachable TCP/TLS setup. The SDP, codec
-preferences and UDP datagram size limit remain unchanged.
+For trunk INVITEs, diagnosis uses the size of the complete request including
+Digest. At 1,300 bytes the driver tries equivalent compact forms. A trunk UDP
+request must fit below 1,470 bytes and within any smaller configured path MTU.
+If the limit is exceeded, check the actual audio/video policy and whether the
+provider accepts a separate TCP connection. A phone's local camera switch
+still permits reception of remote video. See [Large SIP invitations](SIP_TRUNK.md#large-sip-invitations).
 
 For other initially UDP requests, `reason=message_size` means the request
 exceeded 1300 bytes and triggered a TCP attempt. This can happen when video

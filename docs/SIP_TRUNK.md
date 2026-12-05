@@ -134,11 +134,12 @@ codecs**. These selections apply to incoming and outgoing calls on that line.
 Each trunk has independent settings; local ESP and browser calls keep their
 own capabilities.
 
-The initial selections preserve the existing codec negotiation. Select only
-the encodings supported by your provider or PBX. For example, a voice-only
-provider might require PCMA and PCMU with no video codecs selected. A PBX
-connection may also support G.722 or Opus. Follow the peer's configuration,
-rather than assuming every provider supports the same list.
+With automatic settings, VoIP Stack offers the installed codecs from Opus,
+G.722, PCMA and PCMU, in that order. On a new call it prefers the best common
+codec in both directions. Set the trunk list to the order your provider requires.
+For example, a voice-only provider may require PCMA and PCMU with video disabled.
+An explicit list, including one inherited from the account configuration, keeps
+its restrictions on every attempt.
 
 - At least one audio codec must be selected. A call also needs an actual
   codec in common with the peer and the local media path. Selecting a codec

@@ -112,6 +112,18 @@ The complete action fields, resource budgets and persistence failure contracts
 are documented in `esphome/components/voip_stack/REGISTRATION.md` in the selected
 VoIP component source. Keep that source pinned together with the firmware.
 
+On registration the PBX can learn a SIP Contact's audio formats from OPTIONS.
+Fresh information narrows the initial offer for that Contact. Phones without an
+OPTIONS description use the ordinary offer. For a PCM-only phone that does not
+advertise capabilities, enable L16 explicitly for its account. A 488 rejecting
+a discovery-based offer allows one new initial INVITE within the configured
+policy. A rejected change during an established call keeps the earlier media.
+
+The PBX and phone each state their own preferred receive interval. For example,
+the P4 can receive mono L16 at 48 kHz in 10 ms packets while its microphone
+sends mono L16 at 16 kHz in 20 ms packets. An offer listing both rates does
+not, by itself, say which rate the microphone uses.
+
 Maintained profiles declare independent transmit and receive capabilities;
 keep their actual fallback lists when connecting a conventional PBX. WS3 Audio
 FULL, Box V2 and P4 phone profiles include mono 16 kHz PCM at 20 ms alongside

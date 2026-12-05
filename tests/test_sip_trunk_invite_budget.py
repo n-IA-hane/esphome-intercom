@@ -7,6 +7,8 @@ import re
 import pytest
 
 from .voip_phase1_support import audio_format, sdp, sip, sip_client, sip_trunk
+from custom_components.voip_stack.core.codec_policy import CodecPolicy, available_audio_codecs
+from custom_components.voip_stack.drivers.sip.peer_capabilities import sip_target_rtp_audio_profile
 from custom_components.voip_stack.drivers.sip.trunk_signaling import reuse_registered_trunk_flow
 
 
@@ -28,10 +30,16 @@ def _check_digest(request, header, nonce, qop, algorithm):
     assert values["algorithm"] == algorithm
 
 
-@pytest.mark.parametrize("status", [401, 407])
-@pytest.mark.parametrize("qop", ["auth", "auth-int"])
-@pytest.mark.parametrize("oversize", [False, True])
-async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop, oversize):
+@pytest.mark.parametrize(("status", "qop", "route"), [
+    *((status, qop, route) for status in (401, 407) for qop in ("auth", "auth-int")
+      for route in ("recvonly-video", "oversize-challenge")),
+    (407, "auth", "automatic-audio"),
+    (407, "auth", "configured-audio"),
+])
+async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop, route, record_property):
+    oversize = route == "oversize-challenge"
+    audio_only = route in {"automatic-audio", "configured-audio"}
+    configured = ("G722", "PCMU", "PCMA") if route == "configured-audio" else None
     wire, failures = [], []
     header = "Authorization" if status == 401 else "Proxy-Authorization"
     challenge_name = "WWW-Authenticate" if status == 401 else "Proxy-Authenticate"
@@ -77,6 +85,7 @@ async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop
             enabled=True, transport="udp", server="127.0.0.1", port=port,
             domain="provider.example", username="line", auth_username="line",
             password="fixture-only", expires=300, options_interval=30,
+            audio_codecs=configured,
             media_nat_mode="direct", allow_large_invite_tcp=True,
         ),
         local_ip="127.0.0.1", local_sip_port=5060,
@@ -95,18 +104,24 @@ async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop
         trunk._ensure_receive_task()
         assert await trunk.register(timeout=2) == "registered"
         original_transport = trunk.transport
+        profile = (sip_target_rtp_audio_profile(None, codec_policy=CodecPolicy(audio=configured), trunk=True)
+                   if audio_only else None)
         client = sip_client.SipCallClient(
             local_ip="127.0.0.1", local_name='Reception "North"',
             local_uri_user="original-caller", local_sip_port=trunk._udp_local_port,
             local_rtp_port=41000,
             supported_formats=[audio_format.AudioFormat(16000, frame_ms=20)],
             username="line", password="fixture-only", include_common_codecs=False,
-            local_video_rtp_port=41002, video_formats=(sdp.DEFAULT_VIDEO_FORMATS[-1],),
+            audio_profile=profile,
+            local_video_rtp_port=0 if audio_only else 41002,
+            video_formats=() if audio_only else (sdp.DEFAULT_VIDEO_FORMATS[-1],),
+            video_direction="inactive" if audio_only else "recvonly",
         )
         assert reuse_registered_trunk_flow(trunk, client)
-        target = "sip:0044123400@provider.example;user=phone"
+        user = "+441234567890123" if audio_only else "0044123400"
+        target = f"sip:{user}@provider.example;user=phone"
         result = await client.invite(
-            target="0044123400", remote_host="provider.example", remote_sip_port=5060,
+            target=user, remote_host="provider.example", remote_sip_port=5060,
             request_uri=target, timeout=2,
         )
         assert not failures, failures
@@ -123,7 +138,22 @@ async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop
         else:
             assert result == "in_call"
             first, final = invites[0][0], invites[1][0]
-            assert all(len(raw) < 1470 for _message, _address, raw in invites)
+            for index, (_, _, raw) in enumerate(invites):
+                record_property(("initial", "authenticated")[index] + "_sip_bytes", len(raw))
+            if audio_only:
+                codecs = configured or ("OPUS", "G722", "PCMA", "PCMU")
+                available = set(available_audio_codecs())
+                expected = [name for name in codecs if name in available]
+                for message, _, raw in invites:
+                    assert len(raw) < 1300, f"{route} INVITE is {len(raw)} bytes"
+                    assert b"m=video" not in message.body
+                    assert [fmt.encoding for fmt in sdp.offered_pcm_formats(message.body)] == expected
+                    if "G722" in expected:
+                        assert b"a=rtpmap:9 G722/8000" in message.body
+                record_property("minimum_margin_to_1300", 1300 - max(len(raw) for _, _, raw in invites))
+            else:
+                assert all(len(raw) < 1470 for _message, _address, raw in invites)
+                assert b"m=video" in final.body and b"a=recvonly" in final.body
             assert first.uri == final.uri == target
             assert "SIP/2.0/UDP" in final.header("Via")
             for identity in ("From", "To", "Call-ID", "Contact"):
@@ -131,7 +161,6 @@ async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop
             assert sip.parse_cseq(final.header("CSeq")).number > sip.parse_cseq(first.header("CSeq")).number
             assert final.body == client._pending_invite_body == client._local_sdp_body.encode()
             assert final.header("Content-Length") == str(len(final.body))
-            assert b"m=video" in final.body
             assert await client.terminate(timeout=2) == "remote_hangup"
             byes = [(message, address) for message, address, _raw in wire if message.method == "BYE"]
             assert len(byes) == 1 and byes[0][1] == registered_address
