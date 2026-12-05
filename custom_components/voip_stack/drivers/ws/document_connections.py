@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 from .browser_playback import BrowserPlayback, BROWSER_MEDIA_START_TIMEOUT
 from ...pbx.call.activity import CallActivityKind
-from ...core.audio_format import AudioFormat, BROWSER_CAPTURE_FORMAT
+from ...core.audio_format import BROWSER_CAPTURE_FORMAT, BROWSER_PLAYBACK_FORMAT
 from ...core.transactions import after_commit, on_rollback, preserve
 from ...pbx.call.session import CleanupStage, SessionHandoff
 from ...pbx.call.phases import LegKind, LegPhase
@@ -330,9 +330,13 @@ def prepare_document_endpoint(
         audio = document_audio_port(leg)
         created_audio = audio is None
         if audio is None:
-            audio = bind_document_audio(leg, FrameAudioPort(
-                input_format=BROWSER_CAPTURE_FORMAT,
-                output_format=AudioFormat(48000, "s16le", 1, 20)))
+            audio = bind_document_audio(
+                leg,
+                FrameAudioPort(
+                    input_format=BROWSER_CAPTURE_FORMAT,
+                    output_format=BROWSER_PLAYBACK_FORMAT,
+                ),
+            )
 
             def discard_audio():
                 # The journal detaches the exact index/participation before

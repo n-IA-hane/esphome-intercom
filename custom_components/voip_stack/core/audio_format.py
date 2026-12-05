@@ -91,8 +91,11 @@ class AudioFormat:
         return f"{self.sample_rate}:{self.pcm_format.value}:{self.channels}:{self.frame_ms}"
 
 
-# The browser worklet captures PCM at its native clock, independently of SIP.
+# The document sends a microphone frame every 10 ms so the bridge can forward
+# it immediately. Playback batches 20 ms per WebSocket message (50 per second).
+# The media bridge adapts the independent SIP leg to these document formats.
 BROWSER_CAPTURE_FORMAT = AudioFormat(48000, PcmFormat.S16LE, 1, 10)
+BROWSER_PLAYBACK_FORMAT = AudioFormat(48000, PcmFormat.S16LE, 1, 20)
 
 PREFERRED_FRAME_MS = (10, 16, 20, 32)
 # Packet time preference per sample rate, best first: 10 ms at 48 kHz, where
