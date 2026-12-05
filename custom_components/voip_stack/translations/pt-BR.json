@@ -169,10 +169,14 @@
           "advanced": {
             "name": "Configurações avançadas",
             "data": {
-              "trunk_options_interval": "OPTIONS interval (seconds)"
+              "trunk_options_interval": "OPTIONS interval (seconds)",
+              "trunk_allow_large_invite_tcp": "Permitir TCP para convites grandes",
+              "trunk_path_mtu": "MTU conhecido do caminho SIP (bytes)"
             },
             "data_description": {
-              "trunk_options_interval": "0 disables periodic OPTIONS probes."
+              "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+              "trunk_allow_large_invite_tcp": "Permite um novo fluxo TCP quando um INVITE UDP sem fluxo vinculado ainda precisa de pelo menos 1300 bytes ou excede um limite MTU conhecido menor após a compactação. Fluxos registrados, de saída e já usados permanecem inalterados. Uma solicitação grande demais para seu fluxo falha antes da transmissão.",
+              "trunk_path_mtu": "0 significa desconhecido. Caso contrário, informe de 576 a 65535 bytes para o MTU do caminho SIP, incluindo os cabeçalhos IP e UDP. Isso só pode reduzir o limite das solicitações UDP e não altera os tempos dos pacotes RTP."
             }
           }
         }
@@ -737,10 +741,14 @@
             "advanced": {
               "name": "Configurações avançadas",
               "data": {
-                "trunk_options_interval": "OPTIONS interval (seconds)"
+                "trunk_options_interval": "OPTIONS interval (seconds)",
+                "trunk_allow_large_invite_tcp": "Permitir TCP para convites grandes",
+                "trunk_path_mtu": "MTU conhecido do caminho SIP (bytes)"
               },
               "data_description": {
-                "trunk_options_interval": "0 disables periodic OPTIONS probes."
+                "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+                "trunk_allow_large_invite_tcp": "Permite um novo fluxo TCP quando um INVITE UDP sem fluxo vinculado ainda precisa de pelo menos 1300 bytes ou excede um limite MTU conhecido menor após a compactação. Fluxos registrados, de saída e já usados permanecem inalterados. Uma solicitação grande demais para seu fluxo falha antes da transmissão.",
+                "trunk_path_mtu": "0 significa desconhecido. Caso contrário, informe de 576 a 65535 bytes para o MTU do caminho SIP, incluindo os cabeçalhos IP e UDP. Isso só pode reduzir o limite das solicitações UDP e não altera os tempos dos pacotes RTP."
               }
             }
           }

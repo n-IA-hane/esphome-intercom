@@ -105,9 +105,14 @@ class SipTrunkConfig:
     audio_ordered: bool = True
     video_ordered: bool = True
     audio_configured: bool | None = None
+    allow_large_invite_tcp: bool = False
+    path_mtu: int = 0
 
     def __post_init__(self):
+        from ...core.sip_invite_size import InviteSizePolicy
+
         TRUNK_OPTIONS_FIELD.validate(self.options_interval)
+        InviteSizePolicy(allow_large_tcp=self.allow_large_invite_tcp, path_mtu=self.path_mtu)
         if self.audio_configured is None:
             object.__setattr__(self, "audio_configured", self.audio_codecs is not None)
 

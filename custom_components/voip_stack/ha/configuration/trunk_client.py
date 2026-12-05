@@ -48,6 +48,8 @@ def trunk_client_config(cfg: dict, *, parent=None):
         audio_ordered=codecs.audio_ordered,
         video_ordered=codecs.video_ordered,
         audio_configured=codecs.audio_configured,
+        allow_large_invite_tcp=cfg.get("trunk_allow_large_invite_tcp", False),
+        path_mtu=cfg.get("trunk_path_mtu", 0),
     )
 
 

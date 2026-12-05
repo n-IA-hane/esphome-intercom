@@ -1,0 +1,148 @@
+"""A real registered UDP flow keeps compact authenticated INVITE bytes and SDP."""
+
+import asyncio
+import hashlib
+import re
+
+import pytest
+
+from .voip_phase1_support import audio_format, sdp, sip, sip_client, sip_trunk
+from custom_components.voip_stack.drivers.sip.trunk_signaling import reuse_registered_trunk_flow
+
+
+def _check_digest(request, header, nonce, qop, algorithm):
+    values = dict((key, value.strip('"')) for key, value in re.findall(
+        r'(\w+)=("[^"]*"|[^, ]+)', request.header(header)))
+    def digest(value):
+        raw = value if isinstance(value, bytes) else value.encode()
+        return hashlib.new("sha256" if algorithm == "SHA-256" else "md5", raw).hexdigest()
+    entity = ":" + digest(request.body) if qop == "auth-int" else ""
+    expected = digest(
+        f'{digest("line:provider.example:fixture-only")}:{nonce}:{values["nc"]}:'
+        f'{values["cnonce"]}:{qop}:{digest("INVITE:" + request.uri + entity)}'
+    )
+    assert values["response"] == expected
+    assert values["uri"] == request.uri
+    assert values["nc"] == "00000001"
+    assert values["qop"] == qop
+    assert values["algorithm"] == algorithm
+
+
+@pytest.mark.parametrize("status", [401, 407])
+@pytest.mark.parametrize("qop", ["auth", "auth-int"])
+@pytest.mark.parametrize("oversize", [False, True])
+async def test_trunk_authenticated_invite_fits_the_original_udp_flow(status, qop, oversize):
+    wire, failures = [], []
+    header = "Authorization" if status == 401 else "Proxy-Authorization"
+    challenge_name = "WWW-Authenticate" if status == 401 else "Proxy-Authenticate"
+    nonce = "fixture-provider-nonce-" + ("n" * (1600 if oversize else 24))
+    algorithm = "SHA-256" if qop == "auth-int" else "MD5"
+    challenge = f'Digest realm="provider.example", nonce="{nonce}", opaque="provider-route", algorithm={algorithm}, qop="{qop}"'
+
+    class Provider(asyncio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.transport = transport
+
+        def datagram_received(self, raw, address):
+            try:
+                request = sip.parse_message(raw)
+                wire.append((request, address, raw))
+                if request.method == "ACK":
+                    return
+                if request.method == "INVITE" and not request.header(header):
+                    response = sip.build_uas_response(
+                        request, status, "Unauthorized" if status == 401 else "Proxy Authentication Required",
+                        to_tag="provider-challenge", extra_headers=((challenge_name, challenge),),
+                    )
+                else:
+                    if request.method == "INVITE":
+                        _check_digest(request, header, nonce, qop, algorithm)
+                        assert len(raw) < 1470
+                    extra = (("Contact", f"<sip:line@127.0.0.1:{port}>"), ("Expires", "300")) if request.method == "REGISTER" else ()
+                    response = sip.build_uas_response(
+                        request, 200, "OK", to_tag="provider-dialog",
+                        contact_uri=f"sip:callee@127.0.0.1:{port};transport=udp",
+                        body=request.body if request.method == "INVITE" else b"",
+                        extra_headers=extra,
+                    )
+                self.transport.sendto(response, address)
+            except BaseException as error:
+                failures.append(error)
+
+    loop = asyncio.get_running_loop()
+    peer, _protocol = await loop.create_datagram_endpoint(Provider, local_addr=("127.0.0.1", 0))
+    port = peer.get_extra_info("sockname")[1]
+    trunk = sip_trunk.SipTrunkClient(
+        config=sip_trunk.SipTrunkConfig(
+            enabled=True, transport="udp", server="127.0.0.1", port=port,
+            domain="provider.example", username="line", auth_username="line",
+            password="fixture-only", expires=300, options_interval=30,
+            media_nat_mode="direct", allow_large_invite_tcp=True,
+        ),
+        local_ip="127.0.0.1", local_sip_port=5060,
+    )
+    client = None
+    tcp_attempts = []
+
+    async def reject_tcp(_reader, writer):
+        tcp_attempts.append(writer.get_extra_info("peername"))
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(reject_tcp, "127.0.0.1", port)
+    try:
+        await trunk._connect_udp()
+        trunk._ensure_receive_task()
+        assert await trunk.register(timeout=2) == "registered"
+        original_transport = trunk.transport
+        client = sip_client.SipCallClient(
+            local_ip="127.0.0.1", local_name='Reception "North"',
+            local_uri_user="original-caller", local_sip_port=trunk._udp_local_port,
+            local_rtp_port=41000,
+            supported_formats=[audio_format.AudioFormat(16000, frame_ms=20)],
+            username="line", password="fixture-only", include_common_codecs=False,
+            local_video_rtp_port=41002, video_formats=(sdp.DEFAULT_VIDEO_FORMATS[-1],),
+        )
+        assert reuse_registered_trunk_flow(trunk, client)
+        target = "sip:0044123400@provider.example;user=phone"
+        result = await client.invite(
+            target="0044123400", remote_host="provider.example", remote_sip_port=5060,
+            request_uri=target, timeout=2,
+        )
+        assert not failures, failures
+        invites = [(message, address, raw) for message, address, raw in wire if message.method == "INVITE"]
+        assert len(invites) == (1 if oversize else 2)
+        assert not tcp_attempts
+        registered_address = next(address for message, address, _raw in wire if message.method == "REGISTER")
+        assert all(address == registered_address for _message, address, _raw in invites)
+        assert client.signaling_transport == "UDP"
+        assert trunk.transport is original_transport
+        if oversize:
+            assert result == "transport_unreachable"
+            assert not any(message.header(header) for message, _address, _raw in invites)
+        else:
+            assert result == "in_call"
+            first, final = invites[0][0], invites[1][0]
+            assert all(len(raw) < 1470 for _message, _address, raw in invites)
+            assert first.uri == final.uri == target
+            assert "SIP/2.0/UDP" in final.header("Via")
+            for identity in ("From", "To", "Call-ID", "Contact"):
+                assert final.header(identity) == first.header(identity)
+            assert sip.parse_cseq(final.header("CSeq")).number > sip.parse_cseq(first.header("CSeq")).number
+            assert final.body == client._pending_invite_body == client._local_sdp_body.encode()
+            assert final.header("Content-Length") == str(len(final.body))
+            assert b"m=video" in final.body
+            assert await client.terminate(timeout=2) == "remote_hangup"
+            byes = [(message, address) for message, address, _raw in wire if message.method == "BYE"]
+            assert len(byes) == 1 and byes[0][1] == registered_address
+        await client.close()
+        assert not trunk._outbound_dialogs
+        assert trunk.transport is original_transport and trunk.ready
+        assert not failures, failures
+    finally:
+        if client is not None:
+            await client.close()
+        await trunk.stop()
+        server.close()
+        await server.wait_closed()
+        peer.close()

@@ -91,10 +91,12 @@ def normalized_trunk_config(data) -> dict:
               for key, supported in (("trunk_audio_codecs", AUDIO_CODECS), ("trunk_video_codecs", VIDEO_CODECS))
               if data.get(key) is not None}
     from ...drivers.sip.sip_registration_policy import TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD
+    from ...core.sip_invite_size import normalized_invite_size_config
     options = ({TRUNK_OPTIONS_INTERVAL: TRUNK_OPTIONS_FIELD.validate(data[TRUNK_OPTIONS_INTERVAL])}
                if TRUNK_OPTIONS_INTERVAL in data else {})
     return {
         **options,
+        **normalized_invite_size_config(data),
         **normalized_did_config(data),
         **normalized_outbound_identity_config(data),
         "trunk_inbound_account": identity_text(data.get("trunk_inbound_account", ""), "inbound account"),

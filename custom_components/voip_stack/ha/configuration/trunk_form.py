@@ -16,6 +16,11 @@ from homeassistant.helpers.selector import (
 from .config_validation import entry_route_mappings as _entry_route_mappings
 from .codec_policy_form import codec_form_fields, normalize_codec_form
 from ...core.codec_capabilities import preload_codec_capabilities
+from ...core.sip_invite_size import (
+    TRUNK_ALLOW_LARGE_INVITE_TCP,
+    TRUNK_PATH_MTU,
+    normalized_invite_size_config,
+)
 from homeassistant.data_entry_flow import section
 from ...drivers.sip.trunk_identity import trusted_networks
 from .const import (
@@ -82,6 +87,7 @@ def _disabled_trunk_data(data: dict, existing: Mapping[str, Any]) -> dict:
     data.update(
         {
             TRUNK_OPTIONS_INTERVAL: TRUNK_OPTIONS_FIELD.validate(existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)),
+            **normalized_invite_size_config(existing),
             **normalized_outbound_identity_config(existing),
             "trunk_inbound_account": existing.get("trunk_inbound_account", ""),
             "trunk_outbound_media_address": existing.get("trunk_outbound_media_address", ""),
@@ -175,6 +181,10 @@ class TrunkFormMixin:
                     vol.Required(TRUNK_OPTIONS_INTERVAL, default=existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default)):
                         NumberSelector(NumberSelectorConfig(min=TRUNK_OPTIONS_FIELD.minimum,
                             max=TRUNK_OPTIONS_FIELD.maximum, step=1, mode="box", unit_of_measurement="s")),
+                    vol.Required(TRUNK_ALLOW_LARGE_INVITE_TCP, default=existing.get(TRUNK_ALLOW_LARGE_INVITE_TCP, False)):
+                        BooleanSelector(),
+                    vol.Required(TRUNK_PATH_MTU, default=existing.get(TRUNK_PATH_MTU, 0)):
+                        NumberSelector(NumberSelectorConfig(min=0, max=65535, step=1, mode="box", unit_of_measurement="B")),
                 }), {"collapsed": True}),
                 **did_form_fields(existing),
                 vol.Optional("trunk_media_nat", default=existing.get("trunk_media_nat") or (
@@ -257,6 +267,17 @@ class TrunkFormMixin:
                 user_input[TRUNK_OPTIONS_INTERVAL] = TRUNK_OPTIONS_FIELD.validate(
                     advanced.get(TRUNK_OPTIONS_INTERVAL, user_input.get(TRUNK_OPTIONS_INTERVAL,
                         existing.get(TRUNK_OPTIONS_INTERVAL, TRUNK_OPTIONS_FIELD.default))))
+            except (ValueError, TypeError, AttributeError):
+                errors["advanced"] = "advanced_policy_invalid"
+            try:
+                invite_size_values = {
+                    key: advanced.get(key, user_input.get(key, existing.get(key, default)))
+                    for key, default in ((TRUNK_ALLOW_LARGE_INVITE_TCP, False), (TRUNK_PATH_MTU, 0))
+                }
+                mtu = invite_size_values[TRUNK_PATH_MTU]
+                if isinstance(mtu, float) and mtu.is_integer():
+                    invite_size_values[TRUNK_PATH_MTU] = int(mtu)
+                user_input.update(normalized_invite_size_config(invite_size_values))
             except (ValueError, TypeError, AttributeError):
                 errors["advanced"] = "advanced_policy_invalid"
             try:

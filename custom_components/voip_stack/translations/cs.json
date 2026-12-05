@@ -169,10 +169,14 @@
           "advanced": {
             "name": "Pokročilé nastavení",
             "data": {
-              "trunk_options_interval": "OPTIONS interval (seconds)"
+              "trunk_options_interval": "OPTIONS interval (seconds)",
+              "trunk_allow_large_invite_tcp": "Povolit TCP pro velké pozvánky",
+              "trunk_path_mtu": "Známá MTU cesty SIP (bajty)"
             },
             "data_description": {
-              "trunk_options_interval": "0 disables periodic OPTIONS probes."
+              "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+              "trunk_allow_large_invite_tcp": "Povolí nový tok TCP, pokud nesvázaný požadavek UDP INVITE i po zkrácení vyžaduje alespoň 1300 bajtů nebo překračuje menší známý limit MTU. Registrované, odchozí a již použité toky se nemění. Příliš velký požadavek bude odmítnut před odesláním.",
+              "trunk_path_mtu": "0 znamená neznámou hodnotu. Jinak zadejte 576 až 65535 bajtů pro MTU cesty SIP včetně hlaviček IP a UDP. Hodnota může pouze snížit limit požadavku UDP a nemění časování paketů RTP."
             }
           }
         }
@@ -737,10 +741,14 @@
             "advanced": {
               "name": "Pokročilé nastavení",
               "data": {
-                "trunk_options_interval": "OPTIONS interval (seconds)"
+                "trunk_options_interval": "OPTIONS interval (seconds)",
+                "trunk_allow_large_invite_tcp": "Povolit TCP pro velké pozvánky",
+                "trunk_path_mtu": "Známá MTU cesty SIP (bajty)"
               },
               "data_description": {
-                "trunk_options_interval": "0 disables periodic OPTIONS probes."
+                "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+                "trunk_allow_large_invite_tcp": "Povolí nový tok TCP, pokud nesvázaný požadavek UDP INVITE i po zkrácení vyžaduje alespoň 1300 bajtů nebo překračuje menší známý limit MTU. Registrované, odchozí a již použité toky se nemění. Příliš velký požadavek bude odmítnut před odesláním.",
+                "trunk_path_mtu": "0 znamená neznámou hodnotu. Jinak zadejte 576 až 65535 bajtů pro MTU cesty SIP včetně hlaviček IP a UDP. Hodnota může pouze snížit limit požadavku UDP a nemění časování paketů RTP."
               }
             }
           }

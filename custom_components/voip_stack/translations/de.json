@@ -169,10 +169,14 @@
           "advanced": {
             "name": "Erweiterte Einstellungen",
             "data": {
-              "trunk_options_interval": "OPTIONS interval (seconds)"
+              "trunk_options_interval": "OPTIONS interval (seconds)",
+              "trunk_allow_large_invite_tcp": "TCP für große Einladungen erlauben",
+              "trunk_path_mtu": "Bekannte Pfad-MTU für SIP (Bytes)"
             },
             "data_description": {
-              "trunk_options_interval": "0 disables periodic OPTIONS probes."
+              "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+              "trunk_allow_large_invite_tcp": "Erlaubt einen neuen TCP-Fluss, wenn eine ungebundene UDP-INVITE nach der Kompaktierung noch mindestens 1300 Bytes benötigt oder ein kleineres bekanntes MTU-Limit überschreitet. Registrierte, ausgehende und bereits verwendete Flüsse bleiben unverändert. Eine zu große Anfrage wird vor der Übertragung abgewiesen.",
+              "trunk_path_mtu": "0 bedeutet unbekannt. Andernfalls 576 bis 65535 Bytes für die SIP-Pfad-MTU einschließlich IP- und UDP-Headern eingeben. Dies kann nur das UDP-Anfragelimit senken und ändert keine RTP-Paketzeiten."
             }
           }
         }
@@ -737,10 +741,14 @@
             "advanced": {
               "name": "Erweiterte Einstellungen",
               "data": {
-                "trunk_options_interval": "OPTIONS interval (seconds)"
+                "trunk_options_interval": "OPTIONS interval (seconds)",
+                "trunk_allow_large_invite_tcp": "TCP für große Einladungen erlauben",
+                "trunk_path_mtu": "Bekannte Pfad-MTU für SIP (Bytes)"
               },
               "data_description": {
-                "trunk_options_interval": "0 disables periodic OPTIONS probes."
+                "trunk_options_interval": "0 disables periodic OPTIONS probes.",
+                "trunk_allow_large_invite_tcp": "Erlaubt einen neuen TCP-Fluss, wenn eine ungebundene UDP-INVITE nach der Kompaktierung noch mindestens 1300 Bytes benötigt oder ein kleineres bekanntes MTU-Limit überschreitet. Registrierte, ausgehende und bereits verwendete Flüsse bleiben unverändert. Eine zu große Anfrage wird vor der Übertragung abgewiesen.",
+                "trunk_path_mtu": "0 bedeutet unbekannt. Andernfalls 576 bis 65535 Bytes für die SIP-Pfad-MTU einschließlich IP- und UDP-Headern eingeben. Dies kann nur das UDP-Anfragelimit senken und ändert keine RTP-Paketzeiten."
               }
             }
           }

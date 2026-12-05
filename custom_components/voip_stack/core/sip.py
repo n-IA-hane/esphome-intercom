@@ -1063,7 +1063,10 @@ def _render_headers(headers: Iterable[tuple[str, str]], body: bytes) -> str:
     return CRLF.join(out)
 
 
-def build_request(method: str, uri: str | SipUri, headers: Iterable[tuple[str, str]], body: bytes = b"") -> bytes:
+def build_request(
+    method: str, uri: str | SipUri, headers: Iterable[tuple[str, str]],
+    body: bytes = b"", *, compact_headers: bool = False,
+) -> bytes:
     method = method.upper()
     if method not in SUPPORTED_METHODS:
         raise SipError(f"unsupported SIP method {method}")
@@ -1072,6 +1075,8 @@ def build_request(method: str, uri: str | SipUri, headers: Iterable[tuple[str, s
         raise SipError("SIP request URI must not use name-address syntax")
     parse_sip_uri(uri_text)
     body = body or b""
+    if compact_headers:
+        headers = ((_COMPACT_HEADER_NAMES.get(key.lower(), key), value) for key, value in headers)
     head = f"{method} {uri_text} {SIP_VERSION}{CRLF}{_render_headers(headers, body)}"
     return head.encode("utf-8") + b"\r\n\r\n" + body
 

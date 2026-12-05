@@ -169,10 +169,14 @@
           "advanced": {
             "name": "Impostazioni avanzate",
             "data": {
-              "trunk_options_interval": "Intervallo OPTIONS (secondi)"
+              "trunk_options_interval": "Intervallo OPTIONS (secondi)",
+              "trunk_allow_large_invite_tcp": "Consenti TCP per inviti grandi",
+              "trunk_path_mtu": "MTU noto del percorso SIP (byte)"
             },
             "data_description": {
-              "trunk_options_interval": "0 disabilita le richieste OPTIONS periodiche."
+              "trunk_options_interval": "0 disabilita le richieste OPTIONS periodiche.",
+              "trunk_allow_large_invite_tcp": "Consenti un nuovo flow TCP se un INVITE UDP senza flow vincolato resta di almeno 1300 byte o supera un limite MTU noto più piccolo dopo la compattazione. I flow registrati, outbound o già usati restano invariati. Una richiesta troppo grande per il proprio flow viene rifiutata prima della trasmissione.",
+              "trunk_path_mtu": "0 indica un MTU sconosciuto. Altrimenti inserisci da 576 a 65535 byte per il percorso SIP, inclusi gli header IP e UDP. Può solo ridurre il limite delle richieste UDP e non modifica i tempi dei pacchetti RTP."
             }
           }
         }
@@ -737,10 +741,14 @@
             "advanced": {
               "name": "Impostazioni avanzate",
               "data": {
-                "trunk_options_interval": "Intervallo OPTIONS (secondi)"
+                "trunk_options_interval": "Intervallo OPTIONS (secondi)",
+                "trunk_allow_large_invite_tcp": "Consenti TCP per inviti grandi",
+                "trunk_path_mtu": "MTU noto del percorso SIP (byte)"
               },
               "data_description": {
-                "trunk_options_interval": "0 disabilita le richieste OPTIONS periodiche."
+                "trunk_options_interval": "0 disabilita le richieste OPTIONS periodiche.",
+                "trunk_allow_large_invite_tcp": "Consenti un nuovo flow TCP se un INVITE UDP senza flow vincolato resta di almeno 1300 byte o supera un limite MTU noto più piccolo dopo la compattazione. I flow registrati, outbound o già usati restano invariati. Una richiesta troppo grande per il proprio flow viene rifiutata prima della trasmissione.",
+                "trunk_path_mtu": "0 indica un MTU sconosciuto. Altrimenti inserisci da 576 a 65535 byte per il percorso SIP, inclusi gli header IP e UDP. Può solo ridurre il limite delle richieste UDP e non modifica i tempi dei pacchetti RTP."
               }
             }
           }

@@ -15,9 +15,18 @@ def reuse_registered_trunk_flow(
     """Borrow a registered flow; closing the call releases only its dialog."""
     if trunk is not None and getattr(trunk, "config", None) is not None:
         from ...core.codec_policy import CodecPolicy
-        client.set_codec_policy(CodecPolicy(trunk.config.audio_codecs, trunk.config.video_codecs,
-            getattr(trunk.config, "audio_ordered", True), getattr(trunk.config, "video_ordered", True),
-            getattr(trunk.config, "audio_configured", None)))
+        from ...core.sip_invite_size import InviteSizePolicy
+
+        client.invite_size_policy = InviteSizePolicy(
+            allow_large_tcp=getattr(trunk.config, "allow_large_invite_tcp", False),
+            path_mtu=getattr(trunk.config, "path_mtu", 0),
+        )
+        # A committed offer plan already carries the effective route/profile.
+        # Legacy callers still inherit the trunk's policy at this boundary.
+        if getattr(client, "audio_offer_plan", None) is None:
+            client.set_codec_policy(CodecPolicy(trunk.config.audio_codecs, trunk.config.video_codecs,
+                getattr(trunk.config, "audio_ordered", True), getattr(trunk.config, "video_ordered", True),
+                getattr(trunk.config, "audio_configured", None)))
         client.media_ip = trunk.config.outbound_media_address or client.local_ip
         if getattr(trunk.config, "server", ""):
             client.initial_next_hop = (trunk.config.server, int(trunk.config.port))
