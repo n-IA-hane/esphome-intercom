@@ -135,6 +135,24 @@ def test_known_path_mtu_subtracts_the_actual_ip_and_udp_headers(ip_headers, maxi
     assert compact_invite(_with_size(_request(), maximum + 1), policy=policy).stages
 
 
+@pytest.mark.parametrize(("params", "compacted_params"), [
+    ("stereo=0;sprop-stereo=0;maxaveragebitrate=28000", "maxaveragebitrate=28000"),
+    ("stereo=1;sprop-stereo=0;useinbandfec=1", "stereo=1;useinbandfec=1"),
+    ("stereo=0;sprop-stereo=0", None),
+    ("stereo=1;stereo=0", "stereo=1;stereo=0"),
+])
+def test_large_invite_omits_only_unambiguous_opus_mono_defaults(params, compacted_params):
+    opus = f"a=fmtp:111 {params}\r\n".encode()
+    video = b"a=fmtp:96 stereo=0;profile-level-id=42e01f\r\n"
+    body = MULTIMEDIA_SDP.replace(b"a=fmtp:111 minptime=10;useinbandfec=1\r\n", opus)
+    body = body.replace(b"a=fmtp:96 packetization-mode=1;profile-level-id=42e01f\r\n", video)
+    result = compact_invite(_with_size(_request(body), 2500))
+    expected = [] if compacted_params is None else [f"a=fmtp:111 {compacted_params}".encode()]
+    assert [line for line in result.body.splitlines() if line.startswith(b"a=fmtp:111 ")] == expected
+    assert video in result.body
+    assert b"a=rtpmap:9 G722/8000\r\n" in result.body
+
+
 def test_all_compaction_stages_preserve_identity_nat_codec_order_and_recvonly_video():
     raw = _with_size(_request(MULTIMEDIA_SDP), 2600)
     compacted = compact_invite(raw)
@@ -175,7 +193,8 @@ def test_distinct_media_addresses_and_session_recvonly_override_survive():
     body = MULTIMEDIA_SDP.replace(b"a=sendrecv\r\nm=audio", b"a=recvonly\r\nm=audio")
     body = body.replace(b"m=video 40002 RTP/AVP 96 26\r\nc=IN IP4 198.51.100.10", b"m=video 40002 RTP/AVP 96 26\r\nc=IN IP4 203.0.113.20")
     result = compact_invite(_with_size(_request(body), 2600))
-    assert result.body.count(b"c=") == 2
+    connections = [line for line in result.body.splitlines() if line.startswith(b"c=")]
+    assert connections == [b"c=IN IP4 198.51.100.10", b"c=IN IP4 203.0.113.20"]
     assert b"a=sendrecv\r\n" in result.body
     assert _media_contract(result.body) == _media_contract(body)
 
@@ -243,6 +262,7 @@ def test_invalid_size_configuration_is_rejected_before_transport_use(values):
 
 def test_legacy_defaults_and_pmtu_never_raise_the_udp_limit():
     assert normalized_invite_size_config({}) == {"trunk_allow_large_invite_tcp": False, "trunk_path_mtu": 0}
+    assert InviteSizePolicy(path_mtu=0) == InviteSizePolicy(path_mtu=None)
     assert InviteSizePolicy(path_mtu=65535).udp_limit_exclusive == 1470
 
 

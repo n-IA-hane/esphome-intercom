@@ -47,6 +47,15 @@ async def _read_request(reader):
 def _media_contract(body):
     """Resolve inherited defaults before comparing the two serialized offers."""
     _connection, _direction, sections = parse_media_sections(body)
+    for section in sections:
+        for payload in map(int, section["formats"]):
+            mapping = section_rtpmap(section, payload)
+            if mapping and mapping[0].upper() == "OPUS":
+                # RFC 7587 §6.1 makes both mono preferences zero when omitted.
+                # Compare every parameter, including bitrate and stereo opt-ins.
+                parameters = section["fmtp"].get(payload, "")
+                explicit = dict(param.strip().split("=", 1) for param in parameters.split(";") if param)
+                section["fmtp"][payload] = {"stereo": "0", "sprop-stereo": "0", **explicit}
     return [(
         section["media"], section["port"], section["transport"],
         section["connection_ip"], section["direction"], section["formats"],

@@ -23,7 +23,7 @@ TRUNK_PATH_MTU = "trunk_path_mtu"
 _DIRECTIONS = {"a=sendrecv", "a=sendonly", "a=recvonly", "a=inactive"}
 _STAGES = (
     "token_whitespace", "sdp_session_name", "sdp_connection", "sdp_rtcp",
-    "sdp_direction", "compact_headers", "static_rtpmap",
+    "sdp_direction", "opus_mono_defaults", "compact_headers", "static_rtpmap",
 )
 
 
@@ -53,6 +53,8 @@ class InviteSizePolicy:
             or (self.path_mtu != 0 and not 576 <= self.path_mtu <= 65535)
         ):
             raise ValueError("path MTU must be zero or an integer from 576 to 65535")
+        if self.path_mtu == 0:
+            object.__setattr__(self, "path_mtu", None)
         if (
             isinstance(self.ip_header_bytes, bool)
             or not isinstance(self.ip_header_bytes, int)
@@ -101,7 +103,7 @@ def choose_invite_transport(
     request: bytes, *, policy: InviteSizePolicy, transport: str,
     flow_bound: bool = False,
 ) -> str:
-    """Choose before send; a registered, outbound or sent flow is binding.
+    """Choose before the first send unless the SIP next hop is already pinned.
 
     TCP/TLS already selected by configuration remains selected. No permission
     authorizes moving a bound flow, or trying UDP after an oversized TCP send.
@@ -236,6 +238,32 @@ def _static_rtpmap(parts: list[list[str]]) -> None:
                 media.remove(mappings[0])
 
 
+def _opus_mono_defaults(parts: list[list[str]]) -> None:
+    """Omitted stereo and sprop-stereo both mean zero under RFC 7587 §6.1."""
+    for media in parts[1:]:
+        fields = media[0].split()
+        if fields[0] != "m=audio":
+            continue
+        for payload in fields[3:]:
+            prefix = f"a=rtpmap:{payload} "
+            mappings = [line[len(prefix):].lower() for line in media if line.startswith(prefix)]
+            if mappings != ["opus/48000/2"]:
+                continue
+            prefix = f"a=fmtp:{payload} "
+            lines = [line for line in media if line.startswith(prefix)]
+            if len(lines) != 1:
+                continue
+            line = lines[0]
+            params = line[len(prefix):].split(";")
+            keys = [param.partition("=")[0].strip().lower() for param in params]
+            if len(set(keys)) != len(keys) or '"' in line:
+                continue
+            retained = [param for param in params if param.strip().lower() not in {"stereo=0", "sprop-stereo=0"}]
+            if len(retained) < len(params):
+                index = media.index(line)
+                media[index:index + 1] = [prefix + ";".join(retained)] if retained else []
+
+
 def _compact_sdp(body: bytes, stage: str) -> bytes:
     parts = _sdp_parts(body)
     if not parts[0] or parts[0][0] != "v=0":
@@ -249,6 +277,8 @@ def _compact_sdp(body: bytes, stage: str) -> bytes:
         _implicit_rtcp(parts)
     elif stage == "sdp_direction":
         _default_direction(parts)
+    elif stage == "opus_mono_defaults":
+        _opus_mono_defaults(parts)
     elif stage == "static_rtpmap":
         _static_rtpmap(parts)
     if parts == before:

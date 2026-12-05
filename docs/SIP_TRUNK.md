@@ -178,26 +178,27 @@ At 1300 bytes, the complete trunk INVITE is compacted in stages using equivalent
 SIP and SDP forms. Below that target it keeps the extended form. Compaction
 preserves caller names, routing, media directions, codec order and video sections.
 Authentication is calculated over the final body, including `auth-int` retries.
+For Opus, an oversized offer can omit the two explicit mono defaults while
+retaining its bitrate limit and any stereo preference. [RFC 7587, section 6.1](https://www.rfc-editor.org/rfc/rfc7587.html#section-6.1)
 
 A trunk UDP request must remain below 1470 bytes. Under **Advanced settings**,
 **Known signaling path MTU (bytes)** can lower that limit to the path MTU minus
 its IP and UDP headers. Leave it at `0` when unknown. This setting concerns SIP
 signaling and does not change RTP packet timing or media codecs.
 
-A call using the trunk's current UDP registration sends its initial INVITE and
-authenticated retries on that socket. An outbound flow or a flow already used
-by the INVITE also remains binding. An invitation that cannot fit that flow's
-budget fails before transmission instead of relying on fragmentation.
 
-**Allow TCP for large invitations** is disabled by default. Enable it only when
-the peer supports a new TCP flow: an unbound UDP invitation still at or above
-1300 bytes, or beyond a smaller known MTU budget, after compaction can then
-select TCP before its first send. This permission never replaces a binding
-registration or outbound flow, changes the
-transport during an authenticated retry, or resends a transmitted request on a
-second transport. Explicit TCP and TLS settings stay on their configured
-transport. See [transport diagnostics](troubleshooting.md#a-call-fails-before-an-outbound-invite-appears).
-See [RFC 3261, section 18.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-18.1.1).
+By default a registered UDP trunk sends the initial INVITE and its
+authenticated retry on the registration socket. **Allow TCP for large
+invitations** lets the PBX choose a separate TCP connection before the first
+INVITE is sent, even with an ordinary UDP registration. The registration
+continues on UDP. Enable this setting only for a provider that accepts calls
+over TCP. After compaction the TCP threshold is 1300 bytes, or the known
+path MTU minus 200 bytes if that is smaller.
+
+An RFC 5626 Outbound flow stays pinned. Once an INVITE has been sent, its
+authenticated retry uses the same transport. A request exceeding the
+permitted UDP size on a pinned flow fails before transmission. Explicit TCP
+and TLS trunks keep their configured transport. [Transport diagnostics](troubleshooting.md#a-call-fails-before-an-outbound-invite-appears) · [RFC 3261, section 18.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-18.1.1)
 
 ### Route incoming calls to a particular phone
 

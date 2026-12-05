@@ -35,15 +35,15 @@ library package name alone. Unsupported descriptions receive an explicit refusal
 
 ## Standard descriptions and directional preferences
 
-An SDP `sendrecv` description must contain formats that can genuinely be sent and
-received. Transmit and receive preferences can differ within the negotiated set.
-For a new leg, transmission uses the receiver's first feasible mapping in its
-offer or answer. Saved codec order filters enabled codecs and orders local offers;
-it does not force a transmitter to override the receiver's preference. Explicit
-compatibility ordering and established mappings retain their separate contracts.
-An answer can retain several acceptable primary mappings when needed for that
-contract. The receiving side accepts the mappings it declared; it does not assume
-that every packet uses the first mapping. See [RFC 3264 sections 5.1, 6.1 and 7](https://www.rfc-editor.org/rfc/rfc3264.html#section-6.1).
+For an ordinary new two-way call, the PBX selects the highest-ranked mapping
+that both parties can encode and decode. The automatic offer contains the
+available codecs from Opus, G.722, PCMA and PCMU, in that order. A codec list
+set for the account or trunk restricts and ranks the choices on that leg.
+Explicit directional capabilities can select a different mapping in each
+direction. Compatibility profiles can also request peer ordering. An
+established leg prefers its current mapping while it remains feasible.
+The receiver accepts the payloads it negotiated, including alternatives in
+the answer. [SDP offer/answer, sections 5.1, 6.1 and 7](https://www.rfc-editor.org/rfc/rfc3264.html#section-6.1)
 
 The maintained full profiles prefer 16 kHz speech in 20 ms packets for microphone
 transmission and 48 kHz in 10 ms packets for speaker reception. They also implement
@@ -74,15 +74,19 @@ its signaling flow. Codec geometry, receive preferences and fixed packet-time
 support are separate facts. A receiver's `ptime` does not prove the sender's packet
 set. Incomplete evidence is not promoted into a complete declaration.
 
-Contact replacement, credential changes and expiry invalidate the associated
-evidence. One registered client must not inherit another client's capabilities
-merely because both use the same account.
+The initial offer to a registered Contact can be narrowed using a fresh
+OPTIONS response from its signaling flow. The observation expires within five
+minutes or at the end of the registration lease, whichever comes first.
+Replacing the Contact or its credentials invalidates the observation. On a
+488 to this narrowed offer, the caller can retry once with the normal offer
+for that account. The retry still honors its codec restrictions. An ordinary
+trunk uses its configured list or the automatic baseline.
 
 The HA card is a local client of an account using the integration's existing
-WebSocket media transport. Its actual PCM edge supports 48 kHz. That local edge
-has its own real capability declaration; the SIP leg still follows the same
-negotiator and bridge planner. Voice applications can keep their natural 16 kHz
-format without reducing a browser or telephone stream unnecessarily.
+WebSocket media transport. The browser sends 48 kHz, 16-bit mono PCM in 10 ms
+frames and receives the same PCM format in 20 ms frames. The PBX converts
+and reframes the media for the independently negotiated phone leg. A voice
+application can receive 16 kHz while a browser or telephone uses 48 kHz.
 
 ## Payload mappings and renegotiation
 

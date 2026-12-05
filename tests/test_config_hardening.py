@@ -142,6 +142,7 @@ def _load_disabled_trunk_data():
         "Mapping": dict,
         "Any": object,
         "normalize_codec_form": normalize_codec_form,
+        "normalized_invite_size_config": _load_intercom_module("core.sip_invite_size").normalized_invite_size_config,
         **const_namespace,
     }
     exec(
