@@ -115,6 +115,18 @@ async def test_queue_state_uses_native_member_order_over_account_creation_order(
     assert state["policy"]["agent_order"] == manager.resolve(identity).members == ("Bravo", "Alpha")
 
 
+async def test_queue_edit_cannot_replace_missing_configured_durations_with_runtime_defaults(native_queue):
+    lab, row, manager = native_queue
+    data = dict(row.data)
+    data.pop("policy", None)
+    lab.hass.config_entries.async_update_subentry(lab.entry, row, data=data)
+    with pytest.raises(ServiceValidationError, match="Missing configured queue durations"):
+        await lab.hass.services.async_call("voip_stack", "configure_queue",
+            {"queue": data["group_id"], "retry_delay": 4}, blocking=True)
+    assert dict(row.data) == data
+    assert manager.policy(data["group_id"]).agent_order == tuple(data["members"])
+
+
 async def test_queue_toggle_preserves_pending_native_edits_and_surviving_agent_intent(native_queue):
     from custom_components.voip_stack.switch import NativeServiceEnabledSwitch
 
