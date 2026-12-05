@@ -23,7 +23,7 @@ from ..sdp_audio_facts import (
     offered_dtmf_formats,
     answer_audio_projection,
 )
-from ..codec_policy import CodecPolicy, DEFAULT_AUDIO_CODECS
+from ..codec_policy import CodecPolicy, DEFAULT_AUDIO_CODECS, BASELINE_AUDIO_CODECS
 from ..audio_capabilities import AudioCapabilities
 from ..audio_format import AudioFormat
 from ..sdp_composer import SdpOfferDescription, serialize_offer
@@ -35,7 +35,7 @@ from . import leg
 from ..rtp_capabilities import PeerEvidence
 from .capability import MediaCompatibility
 from ..rtp_payload_map import PayloadMap, PayloadConflict, TELEPHONE_EVENT
-from ..rtp_codecs import DEFAULT_OPUS_RECEIVE_FMTP
+from ..rtp_codecs import CODECS, DEFAULT_OPUS_RECEIVE_FMTP
 
 LegContract = leg.LegContract
 Refusal = leg.Refusal
@@ -130,6 +130,7 @@ def policy_for_leg(
     codec_policy: CodecPolicy | None = None,
     capabilities: AudioCapabilities | None = None,
     compatibility: MediaCompatibility = MediaCompatibility(),
+    evidence: PeerEvidence | None = None,
 ) -> leg.LegPolicy:
     """Convert explicit preferences and capabilities into the leg engine's input."""
     send = tuple(send_formats)
@@ -159,9 +160,9 @@ def policy_for_leg(
         if capabilities is not None
         else 1200,
         encodings=frozenset(allowed),
-        codec_order=tuple(enabled)
-        if enabled is not None and codec_policy.audio_ordered
-        else (),
+        codec_order=(tuple(enabled)
+                     if enabled is not None and codec_policy.audio_ordered and codec_policy.audio_configured
+                     else DEFAULT_AUDIO_CODECS),
         codec_policy_explicit=bool(codec_policy.audio_configured)
         if codec_policy is not None
         else False,
@@ -169,6 +170,9 @@ def policy_for_leg(
         receive_capabilities=receive if capabilities is None else None,
         capabilities=capabilities,
         compatibility=compatibility,
+        evidence=evidence,
+        send_preferred=send,
+        receive_preferred=receive,
     )
 
 
@@ -183,6 +187,7 @@ def answer_offer(
     established: LegContract | None = None,
     receive_capabilities: Sequence[AudioFormat] | None = None,
     previous_payloads: PayloadMap | None = None,
+    evidence: PeerEvidence | None = None,
 ) -> LegContract | Refusal:
     """Choose one local answer from actual local capabilities and a remote offer."""
     remote_sdp = SdpDocument.parse(remote_sdp)
@@ -192,6 +197,7 @@ def answer_offer(
         codec_policy=codec_policy,
         capabilities=capabilities,
         compatibility=compatibility,
+        evidence=evidence,
     )
     if receive_capabilities is not None:
         policy = replace(policy, receive_capabilities=tuple(receive_capabilities))
@@ -213,6 +219,7 @@ def apply_answer(
     local_offer_direction: str | None = None,
     established: LegContract | None = None,
     previous_payloads: PayloadMap | None = None,
+    evidence: PeerEvidence | None = None,
 ) -> LegContract | Refusal:
     """Apply an answer to its exact offer, or to supplied capabilities for compatibility."""
     remote_sdp = SdpDocument.parse(remote_sdp)
@@ -237,6 +244,7 @@ def apply_answer(
                 codec_policy=codec_policy,
                 capabilities=capabilities,
                 compatibility=compatibility,
+                evidence=evidence,
             ),
             format_direction=format_direction,
             send_preferred=send_formats,
@@ -318,7 +326,13 @@ def create_offer(
         codec_policy=codec_policy,
         capabilities=capabilities,
         compatibility=compatibility,
+        evidence=evidence,
     )
+    if evidence is not None and evidence.receives:
+        peer_receivers = [RtpPcmFormat(96, *item.mapping,
+            item.times.explicit[0] if item.times.explicit else policy.default_packet_ms)
+            for item in evidence.receives]
+        policy = leg.receiver_preference_policy(policy, peer_receivers)
     from .offers import create_complete_offer
 
     return create_complete_offer(
@@ -340,8 +354,9 @@ def sip_offer_plan(
     compatibility=MediaCompatibility(),
     symmetric_preferences=False,
     match_received_codec=False,
+    baseline: bool = False,
 ):
-    """Plan a SIP offer from normalized preferences over the backend capabilities."""
+    """Plan a SIP offer; an explicit fallback baseline never overrides manual policy."""
     from ..audio_capabilities import HA_AUDIO_CAPABILITIES
     from ..audio_format import (
         HA_SIP_PCM_TX_FORMATS,
@@ -349,6 +364,23 @@ def sip_offer_plan(
         HA_TRUNK_AUDIO_FORMATS,
     )
 
+    unknown_peer = evidence is None or not (
+        evidence.sends or evidence.receives or evidence.complete
+        or evidence.send_geometry_complete or evidence.receive_geometry_complete)
+    manual = codec_policy is not None and codec_policy.audio_configured
+    profile_codecs = tuple(dict.fromkeys(mapping[0] for mapping in compatibility.optional_mappings))
+    if profile_codecs and not manual and codec_policy is not None and codec_policy.audio is not None:
+        codec_policy = replace(codec_policy,
+            audio=tuple(dict.fromkeys((*codec_policy.audio, *profile_codecs))))
+    if (not manual and (baseline or unknown_peer and compatibility.audio_preference is None
+                        and not profile_codecs)):
+        allowed = (codec_policy.audio if codec_policy is not None and codec_policy.audio is not None
+                   else DEFAULT_AUDIO_CODECS)
+        codec_policy = replace(codec_policy or CodecPolicy(),
+            audio=tuple(codec for codec in (*BASELINE_AUDIO_CODECS, *profile_codecs) if codec in allowed),
+            audio_ordered=True, audio_configured=False)
+        if baseline:
+            evidence = None
     send = HA_TRUNK_AUDIO_FORMATS if symmetric_preferences else HA_SIP_PCM_TX_FORMATS
     receive = HA_TRUNK_AUDIO_FORMATS if symmetric_preferences else HA_SIP_PCM_RX_FORMATS
     plan = create_offer(
@@ -443,6 +475,34 @@ def build_offer_directional(
     )
 
 
+def offer_for_direction(plan: OfferPlan, direction: str) -> OfferPlan:
+    """Project an admitted plan without rebuilding codecs or payload numbers."""
+    if direction in {"sendrecv", "inactive"}:
+        return plan
+    if direction not in {"sendonly", "recvonly"}:
+        raise ValueError("Invalid offered audio direction")
+    formats = plan.send_formats if direction == "sendonly" else plan.receive_formats
+    if not formats:
+        raise ValueError("The admitted offer has no formats for the requested direction")
+    clocks = {8000, *(fmt.sample_rate for fmt in formats)}
+    primary: dict[tuple[str, int, int], RtpPcmFormat] = {}
+    for fmt in formats:
+        primary.setdefault((fmt.encoding, fmt.sample_rate, fmt.channels), fmt)
+    auxiliary = tuple(fmt for fmt in plan.formats if fmt.sample_rate in clocks
+                      and (spec := CODECS.get(fmt.encoding)) is not None and spec.auxiliary)
+    formats = (*primary.values(), *auxiliary)
+    mappings = {(fmt.encoding, fmt.sample_rate, fmt.channels) for fmt in formats}
+    events = tuple(event for event in plan.events if event.sample_rate in clocks)
+    mappings.update((TELEPHONE_EVENT, event.sample_rate, 1) for event in events)
+    return replace(plan,
+        payloads=tuple((number, mapping) for number, mapping in plan.payloads if mapping in mappings),
+        formats=formats, events=events,
+        send_formats=plan.send_formats if direction == "sendonly" else (),
+        receive_formats=plan.receive_formats if direction == "recvonly" else (),
+        packet_ms=formats[0].frame_ms if direction == "sendonly" else plan.packet_ms,
+        maximum_ms=0 if direction == "sendonly" else plan.maximum_ms)
+
+
 def render_offer(
     plan: OfferPlan,
     origin_ip: str,
@@ -457,6 +517,7 @@ def render_offer(
     codec_policy: CodecPolicy | None,
 ) -> str:
     """Apply the remaining video policy and render one selected offer plan."""
+    plan = offer_for_direction(plan, audio_direction)
     video = _unique_video_payloads(video_formats)
     if codec_policy is not None:
         video = codec_policy.video_formats(video)

@@ -150,21 +150,24 @@ def plan_bridge_offer(
     common=True,
     compatibility=MediaCompatibility(),
     match_received_codec=False,
+    plan: leg.OfferPlan | None = None,
 ):
     """Rank a relay opportunity inside one destination's real capability plan."""
-    plan = negotiator.create_offer(
-        send_formats,
-        receive_formats,
-        evidence,
-        codec_policy=codec_policy,
-        capabilities=HA_AUDIO_CAPABILITIES,
-        send_rtp_formats=send_rtp_formats,
-        recv_rtp_formats=receive_rtp_formats,
-        common=common,
-        compatibility=compatibility,
-    )
-    plan = replace(plan, match_received_codec=match_received_codec)
-    if not plan.send_formats or (
+    if plan is None:
+        plan = negotiator.create_offer(
+            send_formats,
+            receive_formats,
+            evidence,
+            codec_policy=codec_policy,
+            capabilities=HA_AUDIO_CAPABILITIES,
+            send_rtp_formats=send_rtp_formats,
+            recv_rtp_formats=receive_rtp_formats,
+            common=common,
+            compatibility=compatibility,
+        )
+        plan = replace(plan, match_received_codec=match_received_codec)
+    compatibility = plan.compatibility
+    if not plan.send_formats or compatibility.audio_preference is not None or (
         codec_policy is not None and codec_policy.audio_ordered
     ):
         return plan
@@ -247,6 +250,7 @@ def plan_caller_audio(
     receive_capabilities: tuple[AudioFormat, ...] = (),
     capabilities: AudioCapabilities | None = None,
     compatibility=MediaCompatibility(),
+    evidence: PeerEvidence | None = None,
 ) -> BridgeAudioPlan:
     """B2/B3: refine a free caller with the existing leg negotiator, or retain it.
 
@@ -293,6 +297,7 @@ def plan_caller_audio(
             else HA_AUDIO_CAPABILITIES
         ),
         compatibility=compatibility,
+        evidence=evidence,
     )
     if send_capabilities:
         # B2 searches only configured TX alternatives; admission stays dynamic.

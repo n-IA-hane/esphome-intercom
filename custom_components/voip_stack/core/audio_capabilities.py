@@ -99,11 +99,20 @@ class AudioCapabilities:
             return False
 
     def max_receive_packet_ms(self, fmt: RtpPcmFormat) -> int | float:
+        """Return the bounded internal decoder interval, including its guard."""
+        return min(1000, self._receive_packet_limit(fmt))
+
+    def advertised_receive_packet_ms(self, fmt: RtpPcmFormat) -> int | float:
+        """Advertise operational limits, not the generic 1000ms input guard."""
+        maximum = self.max_receive_packet_ms(fmt)
+        return 0 if maximum == 1000 and self._receive_packet_limit(fmt) > 1000 else maximum
+
+    def _receive_packet_limit(self, fmt: RtpPcmFormat) -> int | float:
         if fmt.encoding == "OPUS":
             return 120
         spec = CODECS.get(fmt.encoding)
         if spec is not None and spec.frame_duration_ms and spec.max_frame_octets:
-            return min(1000 // spec.frame_duration_ms, self.receive_payload_bytes // spec.max_frame_octets) * spec.frame_duration_ms
+            return (self.receive_payload_bytes // spec.max_frame_octets) * spec.frame_duration_ms
         width = OCTETS_PER_SAMPLE.get(
             fmt.encoding, 0
         )
@@ -112,12 +121,7 @@ class AudioCapabilities:
         # Millisecond envelope is conservative and always representable for the
         # selected PCM geometry. G722 additionally requires whole RTP ticks.
         samples_per_ms = fmt.sample_rate / 1000
-        maximum = min(
-            1000,
-            math.floor(
-                self.receive_payload_bytes / (samples_per_ms * fmt.channels * width)
-            ),
-        )
+        maximum = math.floor(self.receive_payload_bytes / (samples_per_ms * fmt.channels * width))
         while maximum > 0 and not _whole(samples_per_ms * maximum):
             maximum -= 1
         return max(fmt.frame_ms, maximum)

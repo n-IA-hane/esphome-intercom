@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from .rtp_codecs import CODECS
 
 DEFAULT_AUDIO_CODECS = ("OPUS", "G722", "PCMA", "PCMU", "L16", "L24", "PCM")
+BASELINE_AUDIO_CODECS = ("OPUS", "G722", "PCMA", "PCMU")
 AUDIO_CODECS = DEFAULT_AUDIO_CODECS + tuple(name for name in CODECS if name not in DEFAULT_AUDIO_CODECS)
 VIDEO_CODECS = ("H264", "VP8", "JPEG", "H263", "H263P", "H265")
 

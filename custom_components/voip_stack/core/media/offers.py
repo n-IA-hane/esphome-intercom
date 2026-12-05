@@ -9,7 +9,7 @@ from ..codec_policy import DEFAULT_AUDIO_CODECS
 from ..sdp_types import RtpDtmfFormat, RtpPcmFormat
 from ..rtp_codecs import CODECS
 from .capability import constrain_formats
-from .leg import OfferPlan
+from .leg import OfferPlan, audio_preference_rank
 from ..packet_time import PacketTimes, ReceiverBounds, STANDARD_LADDER_MS, choose_transmit_packet_ms
 from ..rtp_payload_map import PayloadMap, TELEPHONE_EVENT
 
@@ -134,6 +134,10 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
                           direction="sendrecv",
                           capabilities=None, previous=None, codec_policy=None, evidence=None):
     """Plan one full or explicitly constrained offer; never guess missing codecs."""
+    native = policy.compatibility.audio_preference
+    if native is not None and capabilities is not None:
+        send_formats = tuple(dict.fromkeys((*native.send_formats, *send_formats)))
+        receive_formats = tuple(dict.fromkeys((*native.receive_formats, *receive_formats)))
     # A sendrecv m-line advertises formats usable in either direction. Local
     # preferences remain directional; private flow flags do not grant codecs.
     if audio_rtp_formats is not None:
@@ -178,12 +182,12 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
     if known_send:
         receives = _declared_catalog(receives, peer_sends, explicit=recv_rtp_formats is not None,
                                     capabilities=capabilities, receive=True)
-    for values, declaration in ((sends, evidence.receives if evidence else ()),
+    for values, declaration, receiving in ((sends, evidence.receives if evidence else (), False),
                                 (receives, tuple(item for item in evidence.sends if item.times.fixed)
-                                 if evidence else ())):
+                                 if evidence else (), True)):
         ranking = {item.mapping: index for index, item in enumerate(declaration)}
         values.sort(key=lambda fmt: (
-            policy.codec_order.index(fmt.encoding) if fmt.encoding in policy.codec_order else len(policy.codec_order),
+            *audio_preference_rank(policy, fmt, receive=receiving),
             ranking.get(_key(fmt), len(ranking))))
     receive_keys = {_key(fmt) for fmt in receives}
     if direction == "sendrecv":
@@ -207,7 +211,11 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         ordered = [*supplied_order, *(key for key in dict.fromkeys(_key(fmt) for fmt in chosen) if key not in supplied_order)]
     else:
         ordered = list(dict.fromkeys(_key(fmt) for fmt in chosen))
-    if policy.codec_order:
+    if native is not None:
+        representatives = {_key(fmt): fmt for fmt in (*receives, *sends)}
+        ordered.sort(key=lambda mapping: audio_preference_rank(policy,
+            representatives[mapping], receive=True))
+    elif policy.codec_order:
         ordered.sort(key=lambda mapping: policy.codec_order.index(mapping[0])
                      if mapping[0] in policy.codec_order else len(policy.codec_order))
     if not ordered:
@@ -225,11 +233,11 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         return {pcm.frame_ms for pcm in formats if pcm_geometry(pcm) == geometry}
 
     def receive_limit(fmt):
-        envelope = (capabilities.max_receive_packet_ms(fmt) if capabilities is not None
+        envelope = (capabilities.advertised_receive_packet_ms(fmt) if capabilities is not None
                     else max(fixed_times(fmt, receive_formats), default=0))
-        return min(envelope, fmt.max_frame_ms) if fmt.max_frame_ms else envelope
+        return min((value for value in (envelope, fmt.max_frame_ms) if value), default=0)
 
-    maximum = min((receive_limit(fmt) for fmt in advertised_receive), default=0)
+    maximum = min((limit for fmt in advertised_receive if (limit := receive_limit(fmt))), default=0)
     if known_send and maximum:
         declared_times = {item.mapping: item.times.explicit for item in peer_sends}
         active_receive = [fmt for fmt in active_receive
@@ -254,7 +262,7 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         local = receive_formats if receive else send_formats
         if capabilities is None and packet_ms not in fixed_times(fmt, local):
             return False
-        if receive and packet_ms > receive_limit(fmt):
+        if receive and (limit := receive_limit(fmt)) and packet_ms > limit:
             return False
         return receiver.supports_rtp(replace(fmt, frame_ms=packet_ms), receive=receive)
 
@@ -307,4 +315,4 @@ def create_complete_offer(policy, send_formats, receive_formats, *, send_rtp_for
         (f"S1 offered {len(primary)} enabled primary mappings", f"R1 ask {packet_ms or 'unspecified'} ms"),
         formats=(*primary, *aux_formats), send_formats=mapped_sends, receive_formats=mapped_receives,
         events=tuple(RtpDtmfFormat(numbers[(TELEPHONE_EVENT, clock, 1)], clock) for clock in events),
-        maximum_ms=maximum, compatibility=policy.compatibility)
+        maximum_ms=maximum, compatibility=policy.compatibility, evidence=evidence)

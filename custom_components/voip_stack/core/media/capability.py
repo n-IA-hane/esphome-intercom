@@ -9,8 +9,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from ..sdp_types import RtpPcmFormat
+from ..audio_format import AudioFormat
 
 from ..rtp_capabilities import DirectionCapability
 from ..rtp_payload_map import RtpMapping
@@ -29,9 +31,24 @@ def constrain_formats(
 class AnswerOrder(StrEnum):
     """Precedence for the first outbound mapping of a bidirectional answer."""
 
+    COMMON = "common"
     LOCAL = "local"
     PEER = "peer"
     PEER_IF_UNCONFIGURED = "peer_if_unconfigured"
+
+
+@dataclass(frozen=True, slots=True)
+class DirectionalAudioPreference:
+    """Local PCM priorities, separate from a peer's capabilities.
+
+    An adapter may supply a local profile. The engine can also combine a
+    standard receiver preference with its own receive recommendation; that
+    derivation never claims two native directions from a sendrecv SDP.
+    """
+
+    send_formats: tuple[AudioFormat, ...] = ()
+    receive_formats: tuple[AudioFormat, ...] = ()
+    source: Literal["local_profile", "receiver_policy"] = "local_profile"
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,5 +61,5 @@ class MediaCompatibility:
 
     optional_mappings: tuple[RtpMapping, ...] = ()
     payload_preferences: tuple[tuple[RtpMapping, int], ...] = ()
-    # New legs follow the receiver; saved codec order still orders local offers.
-    answer_order: AnswerOrder = AnswerOrder.PEER
+    answer_order: AnswerOrder = AnswerOrder.COMMON
+    audio_preference: DirectionalAudioPreference | None = None

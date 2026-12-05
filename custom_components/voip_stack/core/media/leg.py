@@ -11,21 +11,24 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 from ..audio_capabilities import AudioCapabilities, HA_AUDIO_CAPABILITIES
-from ..audio_format import AudioFormat, MAX_SAMPLE_RATE, PcmFormat
+from ..audio_format import AudioFormat, MAX_SAMPLE_RATE, PcmFormat, UDP_SAFE_PAYLOAD_BYTES
 from ..codec_capabilities import codec_available
+from ..codec_policy import DEFAULT_AUDIO_CODECS
 from ..sdp_audio_facts import is_rtp_pcm_mappable, offered_dtmf_formats, offered_pcm_formats
 from ..sdp_parser import parse_sdp
 from ..sdp_types import RtpDtmfDirection, RtpDtmfFormat, RtpPcmFormat
 from ..rtp_codecs import DEFAULT_OPUS_RECEIVE_FMTP
 from ..rtp_codecs import CODECS
-from .capability import AnswerOrder, MediaCompatibility
+from .capability import AnswerOrder, DirectionalAudioPreference, MediaCompatibility
 from ..packet_time import PacketTimes, ReceiverBounds, choose_transmit_packet_ms
 from ..rtp_payload_map import TELEPHONE_EVENT, RtpMapping, PayloadMap
+from ..rtp_capabilities import PeerEvidence
 
 # Decoded PCM preferences may include the valid sample width.
 Geometry = tuple[int, int] | tuple[int, int, int]
 
 OPUS_FRAMES = PacketTimes(explicit=(2.5, 5, 10, 20, 40, 60))
+OPUS_RECEIVE_FRAMES = PacketTimes(explicit=tuple(2.5 * count for count in range(1, 49)))
 ANY_DURATION = PacketTimes()
 
 
@@ -47,6 +50,10 @@ class LegPolicy:
     capabilities: AudioCapabilities | None = HA_AUDIO_CAPABILITIES
     codec_policy_explicit: bool = False
     compatibility: MediaCompatibility = MediaCompatibility()
+    evidence: PeerEvidence | None = None
+    send_preferred: tuple[AudioFormat, ...] = ()
+    receive_preferred: tuple[AudioFormat, ...] = ()
+    receive_preference_bytes: int = UDP_SAFE_PAYLOAD_BYTES
 
 
 PHONE_POLICY = LegPolicy(
@@ -149,7 +156,9 @@ def _choose_local_time(fmt: RtpPcmFormat, policy: LegPolicy, bounds: ReceiverBou
     spec = CODECS[fmt.encoding]
     choice = choose_transmit_packet_ms(
         spec, fmt.sample_rate, fmt.channels,
-        producible=fixed if fixed is not None else (OPUS_FRAMES if fmt.encoding == "OPUS" else ANY_DURATION),
+        producible=(fixed if fixed is not None else
+                    OPUS_RECEIVE_FRAMES if fmt.encoding == "OPUS" and receive else
+                    OPUS_FRAMES if fmt.encoding == "OPUS" else ANY_DURATION),
         default_ms=default_ms or spec.assumed_packet_ms or policy.default_packet_ms, receiver=bounds,
         budget=(policy.capabilities or HA_AUDIO_CAPABILITIES).receive_payload_bytes if receive else policy.budget,
     )
@@ -168,7 +177,111 @@ def _receivable_as_offered(fmt: RtpPcmFormat, policy: LegPolicy) -> bool:
 
 
 def _codec_rank(policy: LegPolicy, fmt: RtpPcmFormat) -> int:
-    return policy.codec_order.index(fmt.encoding) if fmt.encoding in policy.codec_order else len(policy.codec_order)
+    order = policy.codec_order or DEFAULT_AUDIO_CODECS
+    return order.index(fmt.encoding) if fmt.encoding in order else len(order)
+
+
+def _native_formats(policy: LegPolicy, *, receive: bool) -> tuple[AudioFormat, ...]:
+    preference = policy.compatibility.audio_preference
+    if preference is None:
+        return ()
+    return preference.receive_formats if receive else preference.send_formats
+
+
+def _native_rank(policy: LegPolicy, fmt: RtpPcmFormat, *, receive: bool) -> int | None:
+    if fmt.encoding not in {"L16", "L24", "PCM"}:
+        return None
+    return next((index for index, pcm in enumerate(_native_formats(policy, receive=receive))
+                 if _fixed_times(fmt, (pcm,)).explicit), None)
+
+
+def audio_preference_rank(policy: LegPolicy, fmt: RtpPcmFormat, *, receive: bool) -> tuple[int, int, int, int]:
+    """Rank a feasible mapping with manual policy before explicit native PCM."""
+    native = _native_rank(policy, fmt, receive=receive)
+    geometry = _rank(policy.receive_rank if receive else policy.send_rank, fmt)
+    if policy.codec_policy_explicit:
+        return 0, _codec_rank(policy, fmt), native if native is not None else 1000, geometry
+    return (0, 0, native, geometry) if native is not None else (1, _codec_rank(policy, fmt), 0, geometry)
+
+
+def _common_selection(policy: LegPolicy, formats, established: LegContract | None) -> bool:
+    return (established is None and policy.compatibility.answer_order is AnswerOrder.COMMON
+            and not _directionally_disjoint(policy)
+            and not any(_native_rank(policy, fmt, receive=receive) is not None
+                        for fmt in formats for receive in (False, True)))
+
+
+def _peer_formats(policy: LegPolicy, formats, *, sending: bool):
+    evidence = policy.evidence
+    if evidence is None:
+        return list(formats)
+    known = (evidence.complete or
+             (evidence.receive_geometry_complete if sending else evidence.send_geometry_complete))
+    if not known:
+        return list(formats)
+    allowed = {item.mapping for item in (evidence.receives if sending else evidence.sends)}
+    return [fmt for fmt in formats if _mapping(fmt) in allowed]
+
+
+def _directionally_disjoint(policy: LegPolicy) -> bool:
+    evidence = policy.evidence
+    if evidence is None or not (evidence.complete or
+            evidence.send_geometry_complete and evidence.receive_geometry_complete):
+        return False
+    sends = {item.mapping for item in evidence.sends}
+    receives = {item.mapping for item in evidence.receives}
+    return bool(sends and receives and not sends.intersection(receives))
+
+
+def _local_packet_ms(policy: LegPolicy, fmt: RtpPcmFormat, *, receive: bool) -> float:
+    native = _native_formats(policy, receive=receive)
+    preference = policy.compatibility.audio_preference
+    if receive and (not native or fmt.encoding not in {"L16", "L24", "PCM"}
+                    and preference is not None and preference.source == "receiver_policy"):
+        return policy.receive_preferred[0].frame_ms if policy.receive_preferred else 0
+    preferred = native or (policy.receive_preferred if receive else policy.send_preferred)
+    times = _fixed_times(fmt, preferred)
+    return times.explicit[0] if times is not None and times.explicit else 0
+
+
+def receiver_preference_policy(policy: LegPolicy, formats) -> LegPolicy:
+    """Use a standard native-PCM receiver preference with our own RX policy.
+
+    This never claims a peer microphone format. Its full SDP receive capacity
+    remains available; the small payload budget only ranks our requested PCM.
+    """
+    existing = policy.compatibility.audio_preference
+    if existing is not None and existing.source == "local_profile":
+        return policy
+    policy = replace(policy, compatibility=replace(policy.compatibility, audio_preference=None))
+    if not formats:
+        return policy
+    preferred = formats[0]
+    if preferred.encoding not in {"L16", "L24", "PCM"} or not _usable(preferred, policy):
+        return policy
+    native_send = next((pcm for pcm in policy.send_preferred
+                       if pcm.sample_rate >= 16000 and _fixed_times(preferred, (pcm,)).explicit), None)
+    if native_send is None:
+        return policy
+    recommended = []
+    backend = policy.capabilities or HA_AUDIO_CAPABILITIES
+    for index, pcm in enumerate(policy.receive_preferred):
+        encoding = "L16" if pcm.pcm_format is PcmFormat.S16LE else "L24"
+        wire = RtpPcmFormat(96, encoding, pcm.sample_rate, pcm.channels, pcm.frame_ms)
+        fixed = _fixed_times(wire, policy.receive_capabilities)
+        if fixed is not None and not fixed.explicit:
+            continue
+        choice = choose_transmit_packet_ms(CODECS[encoding], pcm.sample_rate, pcm.channels,
+            producible=fixed if fixed is not None else ANY_DURATION,
+            default_ms=policy.default_packet_ms, receiver=ReceiverBounds(),
+            budget=policy.receive_preference_bytes)
+        requested = replace(pcm, frame_ms=choice.packet_ms) if choice is not None else pcm
+        if backend.supports_rtp(replace(wire, frame_ms=requested.frame_ms), receive=True):
+            recommended.append((requested.frame_ms != policy.default_packet_ms, index, requested))
+    recommended.sort(key=lambda row: row[:2])
+    preference = DirectionalAudioPreference(send_formats=(native_send,),
+        receive_formats=tuple(dict.fromkeys(row[2] for row in recommended)), source="receiver_policy")
+    return replace(policy, compatibility=replace(policy.compatibility, audio_preference=preference))
 
 
 def _prefer_peer_transmit(policy: LegPolicy, established: LegContract | None) -> bool:
@@ -176,7 +289,7 @@ def _prefer_peer_transmit(policy: LegPolicy, established: LegContract | None) ->
     order = policy.compatibility.answer_order
     return established is None and (order is AnswerOrder.PEER or (
         order is AnswerOrder.PEER_IF_UNCONFIGURED
-        and not policy.codec_policy_explicit and not policy.codec_order))
+        and not policy.codec_policy_explicit))
 
 
 def _same_payload(left: RtpPcmFormat, right: RtpPcmFormat) -> bool:
@@ -185,10 +298,11 @@ def _same_payload(left: RtpPcmFormat, right: RtpPcmFormat) -> bool:
 
 
 def _receive_maximum(fmt: RtpPcmFormat, policy: LegPolicy) -> float:
-    maximum = (policy.capabilities or HA_AUDIO_CAPABILITIES).max_receive_packet_ms(fmt)
+    maximum = (policy.capabilities or HA_AUDIO_CAPABILITIES).advertised_receive_packet_ms(fmt)
     fixed = _fixed_times(fmt, policy.receive_capabilities)
     if fixed is not None:
-        return min(maximum, max(fixed.explicit, default=0))
+        fixed_maximum = max(fixed.explicit, default=0)
+        return min(maximum, fixed_maximum) if maximum else fixed_maximum
     return maximum
 
 
@@ -288,25 +402,31 @@ def answer_offer(
                if _usable(fmt, policy, send=needs_send, receive=needs_receive)]
     if not offered:
         return Refusal("no offered codec is enabled and available", tuple(trace))
-    peer_receives = peer_sends = offered
+    policy = receiver_preference_policy(policy, offered if needs_send else ())
+    peer_receives = _peer_formats(policy, offered, sending=True)
+    peer_sends = _peer_formats(policy, offered, sending=False)
+    if (needs_send and not peer_receives) or (needs_receive and not peer_sends):
+        return Refusal("the offer omits a declared peer audio direction", tuple(trace))
     def kept(fmt: RtpPcmFormat, side: RtpPcmFormat | None) -> bool:
         return side is not None and _same_payload(fmt, side)
 
     in_use_send = established.send if established else None
     in_use_receive = established.receive if established else None
-    candidates = offered
+    candidates = peer_receives if needs_send else peer_sends
+    common_selection = needs_send and needs_receive and _common_selection(policy, offered, established)
     if needs_send and _prefer_peer_transmit(policy, established):
-        send_candidates = candidates
+        send_candidates = (sorted(candidates, key=lambda fmt: _codec_rank(policy, fmt))
+                           if policy.codec_policy_explicit else candidates)
         trace.append("P1 prefer the peer's first feasible offered mapping")
     else:
         send_candidates = sorted(candidates, key=lambda fmt: (
-            not kept(fmt, in_use_send), _codec_rank(policy, fmt),
-            _rank(policy.send_rank if needs_send else policy.receive_rank, fmt), offered.index(fmt)))
+            not kept(fmt, in_use_send), *audio_preference_rank(policy, fmt, receive=not needs_send), offered.index(fmt)))
     for candidate in send_candidates:
         retained = kept(candidate, in_use_send)
         transmit = _choose_local_time(candidate, policy, ReceiverBounds(
             ptime=candidate.frame_ms, maxptime=candidate.max_frame_ms, minimum=candidate.min_frame_ms),
-            default_ms=in_use_send.frame_ms if retained else 0, receive=not needs_send)
+            default_ms=in_use_send.frame_ms if retained else _local_packet_ms(policy, candidate, receive=not needs_send),
+            receive=not needs_send)
         if transmit is None:
             trace.append(f"S1/T3 {candidate.encoding}/{candidate.sample_rate}: no producible format within the receiver bounds")
             continue
@@ -314,14 +434,16 @@ def answer_offer(
             trace.append("N1 kept the mapping in use to send")
         if needs_receive:
             receive_candidates = sorted(peer_sends, key=lambda fmt: (
-                not kept(fmt, in_use_receive), _codec_rank(policy, fmt),
-                _rank(policy.receive_rank, fmt), offered.index(fmt)))
+                not kept(fmt, in_use_receive), *audio_preference_rank(policy, fmt, receive=True), offered.index(fmt)))
         else:
             receive_candidates = [candidate]
         for receive_from in receive_candidates:
+            if common_selection and _mapping(receive_from) != _mapping(candidate):
+                continue
             asked = _choose_local_time(receive_from, policy, ReceiverBounds(),
                 receive=needs_receive,
-                default_ms=in_use_receive.frame_ms if kept(receive_from, in_use_receive) else 0)
+                default_ms=(in_use_receive.frame_ms if kept(receive_from, in_use_receive)
+                            else _local_packet_ms(policy, receive_from, receive=True)))
             if asked is None:
                 trace.append(f"R1 {receive_from.encoding}/{receive_from.sample_rate}: nothing receivable")
                 continue
@@ -332,7 +454,7 @@ def answer_offer(
             receiver = _local_receiver(receive_from, asked.packet_ms, policy)
             auxiliary = receive_auxiliary_formats(remote_sdp, receiver, policy)
             receives = tuple(_local_receiver(fmt, asked.packet_ms, policy)
-                for fmt in peer_sends if (received := _choose_local_time(fmt, policy,
+                for fmt in offered if (received := _choose_local_time(fmt, policy,
                     ReceiverBounds(ptime=asked.packet_ms), receive=True)) is not None
                     and received.packet_ms == asked.packet_ms)
             sends = tuple(replace(fmt, frame_ms=choice.packet_ms)
@@ -340,7 +462,8 @@ def answer_offer(
                     ReceiverBounds(ptime=fmt.frame_ms, maxptime=fmt.max_frame_ms,
                                    minimum=fmt.min_frame_ms))) is not None)
             if needs_send and needs_receive:
-                common = {_mapping(fmt) for fmt in sends} & {_mapping(fmt) for fmt in receives}
+                common = ({_mapping(fmt) for fmt in receives} if _directionally_disjoint(policy)
+                          else {_mapping(fmt) for fmt in sends} & {_mapping(fmt) for fmt in receives})
                 if _mapping(candidate) not in common or _mapping(receiver) not in common:
                     continue
                 sends = tuple(fmt for fmt in sends if _mapping(fmt) in common)
@@ -348,7 +471,7 @@ def answer_offer(
             if receives:
                 # maxptime is media scoped. Every admitted mapping must hold
                 # that advertised maximum, including non-primary alternatives.
-                maximum = min(fmt.max_frame_ms for fmt in receives)
+                maximum = min((fmt.max_frame_ms for fmt in receives if fmt.max_frame_ms), default=0)
                 receives = tuple(replace(fmt, max_frame_ms=maximum) for fmt in receives)
                 receiver = replace(receiver, max_frame_ms=maximum)
             events = negotiate_dtmf(remote_sdp, send_clock_rate=candidate.sample_rate,
@@ -416,27 +539,34 @@ def apply_answer(local_offer_sdp, answer_sdp, policy: LegPolicy, *,
     if not answered:
         return Refusal("the answer lists no enabled and available codec" if local is None
                        else "the answer lists no codec of the offer", tuple(trace))
+    policy = receiver_preference_policy(policy, answered if needs_send else ())
     if local is None:
         send_preferred = send_preferred or policy.send_capabilities or ()
         receive_preferred = receive_preferred or policy.receive_capabilities or ()
+        send_preferred = tuple(dict.fromkeys((*_native_formats(policy, receive=False), *send_preferred)))
+        receive_preferred = tuple(dict.fromkeys((*_native_formats(policy, receive=True), *receive_preferred)))
         if policy.capabilities is not None:
             send_preferred = policy.capabilities.expand(list(send_preferred), answered)
             receive_preferred = policy.capabilities.expand(list(receive_preferred), answered, receive=True)
-    peer_receives = [fmt for fmt in answered if permits(fmt, sending=True)]
-    peer_sends = [fmt for fmt in answered if permits(fmt, sending=False)]
+    peer_receives = _peer_formats(policy,
+        [fmt for fmt in answered if permits(fmt, sending=True)], sending=True)
+    peer_sends = _peer_formats(policy,
+        [fmt for fmt in answered if permits(fmt, sending=False)], sending=False)
     if (needs_send and not peer_receives) or (needs_receive and not peer_sends):
         return Refusal("the answer omits a required audio direction", tuple(trace))
     directional = bool(peer_receives) and bool(peer_sends)
+    common_selection = needs_send and needs_receive and _common_selection(policy, answered, established)
     if local is None and not needs_send:
         send_candidates = sorted(answered, key=lambda fmt: (
             _preferred_receiver(fmt, policy, receive_preferred)[0], answered.index(fmt)))
     elif directional and _prefer_peer_transmit(policy, established):
-        send_candidates = peer_receives
+        send_candidates = (sorted(peer_receives, key=lambda fmt: _codec_rank(policy, fmt))
+                           if policy.codec_policy_explicit else peer_receives)
         trace.append("P1 prefer the peer's first feasible answered mapping")
     elif directional:
         send_candidates = sorted(peer_receives, key=lambda fmt: (
             established is not None and _mapping(fmt) != _mapping(established.send),
-            _codec_rank(policy, fmt), _rank(policy.send_rank, fmt), answered.index(fmt)))
+            *audio_preference_rank(policy, fmt, receive=False), answered.index(fmt)))
     else:
         # RFC 3264 6.1: the offerer should send with the first format of the answer.
         send_candidates = answered
@@ -453,10 +583,12 @@ def apply_answer(local_offer_sdp, answer_sdp, policy: LegPolicy, *,
         if directional:
             receive_candidates = sorted(peer_sends, key=lambda fmt: (
                 established is not None and _mapping(fmt) != _mapping(established.receive),
-                _codec_rank(policy, fmt), _rank(policy.receive_rank, fmt), answered.index(fmt)))
+                *audio_preference_rank(policy, fmt, receive=True), answered.index(fmt)))
         else:
             receive_candidates = [candidate]
         for receive_from in receive_candidates:
+            if common_selection and _mapping(receive_from) != _mapping(candidate):
+                continue
             if local is None:
                 if needs_receive:
                     _ranked, receiver = _preferred_receiver(receive_from, policy, receive_preferred)
@@ -538,6 +670,7 @@ class OfferPlan:
     maximum_ms: float = 0
     compatibility: MediaCompatibility = MediaCompatibility()
     match_received_codec: bool = False
+    evidence: PeerEvidence | None = None
 
     @property
     def audio(self) -> tuple[RtpMapping, ...]:
