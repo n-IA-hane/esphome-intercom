@@ -80,14 +80,14 @@ async def answered_driver(answer, offer=OFFER):
         await client.close()
 
 
-@pytest.mark.parametrize("answer,offer", [(ANSWER, OFFER),
-    (LINEAR_ANSWER, OFFER.replace("m=audio 40020", "m=audio 40018"))], ids=["mixed", "linear"])
-async def test_receiver_first_answer_mapping_wins_while_saved_policy_orders_offer(answer, offer):
+@pytest.mark.parametrize("answer,offer,payload,encoding,rate", [(ANSWER, OFFER, 9, "G722", 8000),
+    (LINEAR_ANSWER, OFFER.replace("m=audio 40020", "m=audio 40018"), 96, "L16", 48000)], ids=["mixed", "linear"])
+async def test_receiver_first_answer_mapping_wins_while_saved_policy_orders_offer(answer, offer, payload, encoding, rate):
     result = await answered_driver(answer, offer)
     assert POLICY.audio_ordered and POLICY.audio_configured
     assert (result.send_format.payload_type, result.send_format.encoding,
         result.send_format.sample_rate, result.send_format.frame_ms, result.send_format.max_frame_ms) == (
-            96, "L16", 48000, 10, 20)
+            payload, encoding, rate, 10, 20)
     assert any((fmt.payload_type, fmt.encoding, fmt.sample_rate, fmt.frame_ms) == (97, "L16", 16000, 20)
         for fmt in result.recv_formats)
 
@@ -105,8 +105,10 @@ def test_answer_preference_keeps_configured_codec_allowlist_and_receiver_bound(e
 async def test_another_receiver_can_prefer_its_16000_mapping_without_forcing_both_directions():
     answer = ANSWER.replace("RTP/AVP 96 9 97 108 109", "RTP/AVP 97 9 96 108 109")
     result = await answered_driver(answer)
+    # This fixture has a saved manual G722-before-L16 order. Reordering the
+    # answer cannot override it; automatic receiver preferences are separate.
     assert (result.send_format.payload_type, result.send_format.encoding,
-        result.send_format.sample_rate, result.send_format.frame_ms) == (97, "L16", 16000, 10)
+        result.send_format.sample_rate, result.send_format.frame_ms) == (9, "G722", 8000, 10)
     assert any(fmt.sample_rate == 48000 and fmt.frame_ms == 20 for fmt in result.recv_formats)
 
 
@@ -146,7 +148,7 @@ def test_incoming_receiver_preference_uses_the_same_original_media_offer():
     assert result is not None
     assert (result.send_format.payload_type, result.send_format.encoding,
         result.send_format.sample_rate, result.send_format.frame_ms, result.send_format.max_frame_ms) == (
-            96, "L16", 48000, 10, 20)
+            9, "G722", 8000, 10, 20)
     assert any((fmt.encoding, fmt.sample_rate, fmt.frame_ms) == ("L16", 16000, 20)
         for fmt in result.recv_formats)
 

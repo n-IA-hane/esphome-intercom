@@ -55,10 +55,10 @@ def test_dahua_answer_order_yields_to_explicit_policy_and_established_binding():
     selected = apply()
     assert selected is not None
     assert selected.send.payload_type == 0
-    assert selected.recv.payload_type == 97
+    assert selected.recv.payload_type == 0
     explicit = apply(codec_policy=codec_policy.CodecPolicy(audio=("PCM", "PCMU")))
     assert explicit is not None and explicit.send.payload_type == 97
-    established = apply(established=replace(selected, send=selected.recv))
+    established = apply(established=replace(explicit, send=explicit.recv))
     assert established is not None and established.send.payload_type == 97
 
 
@@ -265,7 +265,7 @@ async def test_browser_runtime_preserves_negotiated_fractional_playout_clock(mon
 
 
 async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_tx_pt=97, delayed_playback=False,
-                               dtmf_reconfigure=False, dtmf_interrupt=""):
+                               dtmf_reconfigure=False, dtmf_interrupt="", answer_prefers_pcm=False):
     """Independent SDP and PCM bytes reproduce the reporter's PT97/0 mismatch."""
     from contextlib import AsyncExitStack
     from .socket_document_test_inputs import connected_socket_document, socket_call_runtime
@@ -321,7 +321,10 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                 body = (
                     "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=Door\r\n"
                     "c=IN IP4 127.0.0.1\r\nt=0 0\r\n"
-                    f"m=audio {remote_port} RTP/AVP 0 {pcm_tx_pt if user_agent else pcm_rx_pt} {100 if user_agent else 99}\r\n"
+                    f"m=audio {remote_port} RTP/AVP "
+                    + (f"{pcm_tx_pt} 0 " if answer_prefers_pcm else
+                       f"0 {pcm_tx_pt if user_agent else pcm_rx_pt} ")
+                    + f"{100 if user_agent else 99}\r\n"
                     + (f"a=rtpmap:{pcm_tx_pt} PCM/16000\r\na=rtpmap:0 PCMU/8000\r\n" if user_agent else
                        f"a=rtpmap:0 PCMU/8000\r\na=rtpmap:{pcm_rx_pt} PCM/16000\r\n")
                     + f"a=rtpmap:{100 if user_agent else 99} telephone-event/8000\r\n"
@@ -334,11 +337,17 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
     transport, _ = await loop.create_datagram_endpoint(DoorStation, local_addr=("127.0.0.1", 0))
     pcmu = sdp.RtpPcmFormat(0, "PCMU", 8000, 1, 20)
     formats = _load_intercom_module("audio_format").HA_TRUNK_AUDIO_FORMATS
+    from custom_components.voip_stack.core.codec_policy import CodecPolicy
+
+    # This Standard negative explicitly preserves its offered L16 alias to
+    # verify that an unapproved PCM answer cannot reinterpret that payload.
+    standard_policy = None if user_agent else CodecPolicy(audio=("PCMU", "L16"))
     client = sip_client.SipCallClient(
         local_ip="127.0.0.1", local_name="Browser", local_sip_port=0,
         local_rtp_port=local_port, media_reservation=reservation, supported_send_formats=list(formats),
         supported_recv_formats=list(formats), include_common_codecs=True,
         peer_user_agent=user_agent, match_received_codec=symmetric, local_video_rtp_port=41002,
+        codec_policy=standard_policy,
         video_formats=(sdp.RtpVideoFormat(
             payload_type=105, profile_level_id="42001f",
             packetization_mode=0, level_asymmetry_allowed=False,
@@ -464,12 +473,13 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
 
         from aiohttp import WSMsgType
 
-        # Nonzero, frame-distinct microphone samples exercise the real browser
-        # PCM -> RTP PCMU encoder. The receiver is the UDP socket advertised in
-        # the VTO answer, independently decoding mu-law without our codec helper.
+        # Nonzero, frame-distinct microphone samples cross the real encoder.
+        # Both signed PCM and mu-law are decoded independently below.
+        pcm_output = bool(user_agent and (symmetric or answer_prefers_pcm))
+        expected_rate = 16000 if pcm_output else 8000
         expected_frames = [
-            tuple(int(5500 * math.sin(2 * math.pi * (430 + frame * 37) * i / 8000))
-                  for i in range(160))
+            tuple(int(5500 * math.sin(2 * math.pi * (430 + frame * 37) * i / expected_rate))
+                  for i in range(expected_rate // 50))
             for frame in range(8)
         ]
 
@@ -497,8 +507,8 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
 
         async def microphone_and_door():
             for _index in range(len(expected_frames)):
-                # The automatic contact receives PCM while it sends PCMU;
-                # the manual contact receives PCMU. Neither may alter TX.
+                # The peer's active input encoder cannot silently replace
+                # the destination contract chosen from its SDP answer.
                 await send(
                     97 if user_agent else 0,
                     struct.pack("<320h", *([1000] * 320)) if user_agent else b"\xce" * 160,
@@ -527,12 +537,13 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                 arrival_times.append(loop.time())
                 outgoing_packets.append(packet)
                 assert address == ("127.0.0.1", local_port)
-                if symmetric:
+                if pcm_output:
                     assert packet.payload_type == pcm_tx_pt  # Answer mapping, not RX97.
                     assert len(packet.payload) == 640
                     decoded = struct.unpack("<320h", packet.payload)
-                    assert all(abs(value - expected[-1]) <= 3 for value in decoded[64:])
                     assert browser.json[0]["tx_format"] == "48000:s16le:1:10"
+                    if symmetric:
+                        assert all(abs(value - expected[-1]) <= 3 for value in decoded[64:])
                 else:
                     assert packet.payload_type == 0
                     assert len(packet.payload) == 160
@@ -541,13 +552,13 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                         u = value ^ 0xff
                         magnitude = (((u & 15) << 3) + 132) << ((u >> 4) & 7)
                         decoded.append(132 - magnitude if u & 128 else magnitude - 132)
-                    # The 48k microphone crosses the real FIR before mu-law.
-                    # Fit only its phase, then retain the independent frequency,
-                    # level and mu-law quantization budget after filter startup.
+                if not symmetric:
+                    # Preserve the frequency/level/error gates and the same
+                    # 8ms FIR startup allowance for either independent decoder.
                     frequency = 430 + frame_index * 37
-                    stable = decoded[64:]
-                    sine = [math.sin(2 * math.pi * frequency * index / 8000) for index in range(len(stable))]
-                    cosine = [math.cos(2 * math.pi * frequency * index / 8000) for index in range(len(stable))]
+                    stable = decoded[expected_rate * 8 // 1000:]
+                    sine = [math.sin(2 * math.pi * frequency * index / expected_rate) for index in range(len(stable))]
+                    cosine = [math.cos(2 * math.pi * frequency * index / expected_rate) for index in range(len(stable))]
                     aa, bb = sum(value * value for value in sine), sum(value * value for value in cosine)
                     ab = sum(left * right for left, right in zip(sine, cosine))
                     ay = sum(left * right for left, right in zip(sine, stable))
@@ -556,7 +567,7 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                     assert abs(math.hypot(a, b) - 5500) <= 128
                     assert math.sqrt(sum((value - a * left - b * right) ** 2
                         for value, left, right in zip(stable, sine, cosine)) / len(stable)) <= 128
-                    assert sum(sample * sample for sample in decoded) / 160 > 10_000_000
+                    assert sum(sample * sample for sample in decoded) / len(decoded) > 10_000_000
                 decoded_frames.append(tuple(decoded))
                 received = await document_signal()
                 assert len(received) == expected_bytes
@@ -568,11 +579,16 @@ async def _exercise_dahua_call(monkeypatch, user_agent, *, symmetric=False, pcm_
                 await asyncio.gather(producer, return_exceptions=True)
         for before, after in zip(outgoing_packets, outgoing_packets[1:]):
             assert (after.sequence - before.sequence) % 65536 == 1
-            assert (after.timestamp - before.timestamp) % (1 << 32) == (320 if symmetric else 160)
+            assert (after.timestamp - before.timestamp) % (1 << 32) == (320 if pcm_output else 160)
             assert after.ssrc == before.ssrc
         # Prevent an implementation that bursts all frames immediately.
         assert .10 <= arrival_times[-1] - arrival_times[0] < .8
-        assert client.dialog.send_format == pcmu
+        if answer_prefers_pcm:
+            assert (client.dialog.send_format.payload_type, client.dialog.send_format.encoding,
+                client.dialog.send_format.sample_rate, client.dialog.send_format.frame_ms) == (
+                    pcm_tx_pt, "PCM", 16000, 20)
+        else:
+            assert client.dialog.send_format == pcmu
 
         if symmetric:
             # The telephone-event clock stays 8 kHz while audio now uses
@@ -769,6 +785,13 @@ async def test_registered_and_manual_dahua_transmit_identical_nonzero_pcmu(monke
         with monkeypatch.context() as patcher:
             captured.append(await _exercise_dahua_call(patcher, user_agent))
     assert captured[0] == captured[1]
+
+
+@pytest.mark.asyncio
+async def test_profiled_pcm_first_receiver_has_independent_nonzero_pcm_in_both_directions(monkeypatch):
+    decoded = await _exercise_dahua_call(monkeypatch, "Dahua UAC/V4.511.0.0",
+        answer_prefers_pcm=True)
+    assert len(decoded) == 8 and all(len(frame) == 320 and any(frame) for frame in decoded)
 
 
 @pytest.mark.asyncio

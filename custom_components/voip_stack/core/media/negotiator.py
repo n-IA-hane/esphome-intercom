@@ -173,6 +173,8 @@ def policy_for_leg(
         evidence=evidence,
         send_preferred=send,
         receive_preferred=receive,
+        codec_order_explicit=bool(codec_policy is not None and codec_policy.audio_configured
+                                  and codec_policy.audio_ordered),
     )
 
 

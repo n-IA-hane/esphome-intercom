@@ -54,6 +54,7 @@ class LegPolicy:
     send_preferred: tuple[AudioFormat, ...] = ()
     receive_preferred: tuple[AudioFormat, ...] = ()
     receive_preference_bytes: int = UDP_SAFE_PAYLOAD_BYTES
+    codec_order_explicit: bool = False
 
 
 PHONE_POLICY = LegPolicy(
@@ -199,7 +200,7 @@ def audio_preference_rank(policy: LegPolicy, fmt: RtpPcmFormat, *, receive: bool
     """Rank a feasible mapping with manual policy before explicit native PCM."""
     native = _native_rank(policy, fmt, receive=receive)
     geometry = _rank(policy.receive_rank if receive else policy.send_rank, fmt)
-    if policy.codec_policy_explicit:
+    if policy.codec_order_explicit:
         return 0, _codec_rank(policy, fmt), native if native is not None else 1000, geometry
     return (0, 0, native, geometry) if native is not None else (1, _codec_rank(policy, fmt), 0, geometry)
 
@@ -416,7 +417,7 @@ def answer_offer(
     common_selection = needs_send and needs_receive and _common_selection(policy, offered, established)
     if needs_send and _prefer_peer_transmit(policy, established):
         send_candidates = (sorted(candidates, key=lambda fmt: _codec_rank(policy, fmt))
-                           if policy.codec_policy_explicit else candidates)
+                           if policy.codec_order_explicit else candidates)
         trace.append("P1 prefer the peer's first feasible offered mapping")
     else:
         send_candidates = sorted(candidates, key=lambda fmt: (
@@ -561,7 +562,7 @@ def apply_answer(local_offer_sdp, answer_sdp, policy: LegPolicy, *,
             _preferred_receiver(fmt, policy, receive_preferred)[0], answered.index(fmt)))
     elif directional and _prefer_peer_transmit(policy, established):
         send_candidates = (sorted(peer_receives, key=lambda fmt: _codec_rank(policy, fmt))
-                           if policy.codec_policy_explicit else peer_receives)
+                           if policy.codec_order_explicit else peer_receives)
         trace.append("P1 prefer the peer's first feasible answered mapping")
     elif directional:
         send_candidates = sorted(peer_receives, key=lambda fmt: (
