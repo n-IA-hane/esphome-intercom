@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import logging
 from typing import Protocol
 
-from ...pbx.application import ApplicationCall, ApplicationPlayback
+from ...pbx.application import ApplicationCall
 from ...pbx.call.application import AudioStream
 from ...pbx.call.activity import CallActivityKind
 from ...pbx.call.causes import TerminalReason
@@ -63,23 +63,12 @@ class Parking:
     call: ApplicationCall
     services: ParkingServices
     settings: ParkingSettings
-    playback: ApplicationPlayback | None = None
 
     def start_music(self) -> None:
         """Start one owned playback loop, retaining silence on content failure."""
-        if (not self.settings.hold_media or not self.call.has_media
-                or self.playback is not None and self.playback.current):
-            return
         def unavailable(error: Exception) -> None:
             _LOGGER.warning("Parking hold audio is unavailable; retaining the call in silence: %s", error)
-        self.playback = self.call.repeat(lambda: self.services.audio(self.settings.hold_media),
-            on_error=unavailable, name="parking-hold-audio")
-
-    async def stop_music(self) -> None:
-        """Stop and drain only this application's captured playback lease."""
-        playback, self.playback = self.playback, None
-        if playback is not None:
-            await playback.stop()
+        self.call.start_hold_music(self.settings.hold_media, self.services.audio, on_error=unavailable, name="parking-hold-audio")
 
     async def run(self) -> None:
         """Answer, provide optional content and arm the accepted return policy."""
@@ -114,14 +103,14 @@ class Parking:
             await self.call.terminate(TerminationIntent(TerminalReason.TIMEOUT,
                 detail="parking_timeout"))
             return
-        await self.stop_music()
+        await self.call.stop_hold_music()
         self.call.require_current()
         await claim.redirect(destination, timeout)
 
     async def close(self) -> None:
         """Release this reservation and drain this policy's playback."""
         self.services.release()
-        await self.stop_music()
+        await self.call.stop_hold_music()
 
     def stopping(self, _reason: str) -> None:
         """Leave physical drain to the exact application cleanup owner."""

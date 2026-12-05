@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import dataclass
 from typing import Protocol
 
-from ...pbx.application import ApplicationCall, ApplicationPlayback
+from ...pbx.application import ApplicationCall
 from ...pbx.call.application import AudioStream
 from ...pbx.call.causes import TerminalReason
 from ...pbx.call.observations import CallState
@@ -72,24 +72,14 @@ class QueueServices(Protocol):
 class Queue:
     call: ApplicationCall
     services: QueueServices
-    playback: ApplicationPlayback | None = None
     detached: bool = False
     closing_reason: str = ""
 
     def start_music(self) -> None:
         """Start at most one owned hold-content producer."""
         policy = self.services.snapshot().policy
-        if (not policy.hold_media or not self.call.has_media
-                or self.playback is not None and self.playback.current):
-            return
-        self.playback = self.call.repeat(lambda: self.services.audio(policy.hold_media),
+        self.call.start_hold_music(policy.hold_media, self.services.audio,
             on_error=self.services.audio_unavailable, name="queue-hold-media")
-
-    async def stop_music(self) -> None:
-        """Drain only the captured playback lease."""
-        playback, self.playback = self.playback, None
-        if playback is not None:
-            await playback.stop()
 
     async def resume(self) -> None:
         """Resume the retained waiting application after an uncommitted route."""
@@ -109,7 +99,7 @@ class Queue:
 
     async def close(self) -> None:
         """Release policy resources and observe the captured departure once."""
-        await self.stop_music()
+        await self.call.stop_hold_music()
         reason = self.closing_reason
         if reason == "forwarded":
             self.detached = True

@@ -195,7 +195,7 @@ class ParkingCall(LocalCallApplication):
     async def stop_music(self) -> None:
         """Drain this policy's playback without replacing its physical source."""
         if self.policy is not None:
-            await self.policy.stop_music()
+            await self.policy.call.stop_hold_music()
 
     def start_music(self) -> None:
         """Delegate optional content to the composed parking policy."""

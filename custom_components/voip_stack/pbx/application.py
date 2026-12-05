@@ -62,22 +62,6 @@ class ApplicationRejected(RuntimeError):
     """An otherwise current policy requested an unavailable operation."""
 
 
-class ApplicationPlayback:
-    """A policy may stop its producer, without obtaining the media or Call."""
-
-    __slots__ = ("__lease",)
-
-    def __init__(self, lease: PlaybackHandle) -> None:
-        self.__lease = lease
-
-    @property
-    def current(self) -> bool:
-        return self.__lease.current
-
-    async def stop(self) -> None:
-        await self.__lease.stop()
-
-
 class ApplicationDigits:
     """The application's exact acquisition, with no mutable owner access."""
 
@@ -115,7 +99,7 @@ class ApplicationCall:
     and control; no new application, generation or control can renew this lease.
     """
 
-    __slots__ = ("__host", "__control", "__route", "__events", "__facts", "__routing")
+    __slots__ = ("__host", "__control", "__route", "__events", "__facts", "__routing", "__hold_music")
 
     def __init__(self, host: ApplicationHost, *, events: Iterable[CallActivityKind] = (),
                  routing: ApplicationRoutePort | None = None) -> None:
@@ -126,6 +110,7 @@ class ApplicationCall:
         self.__host, self.__control = host, receipt.control
         self.__route = receipt.route_token
         self.__routing = routing
+        self.__hold_music: PlaybackHandle | None = None
         self.__events = frozenset(events)
         session = receipt.session
         self.__facts = ApplicationFacts(session.call_id, session.generation,
@@ -297,10 +282,21 @@ class ApplicationCall:
         finally:
             await playback.stop()
 
-    def repeat(self, source: Callable[[], AudioStream], *,
-               on_error: Callable[[Exception], None], name: str) -> ApplicationPlayback:
-        return ApplicationPlayback(self.__committed_media().output_playback.start(self.__host,
-            source, repeat=True, on_error=on_error, name=name))
+    def start_hold_music(
+        self, reference: str, audio: Callable[[str], AudioStream], *,
+        on_error: Callable[[Exception], None], name: str,
+    ) -> None:
+        if not reference or not self.has_media or (self.__hold_music is not None and self.__hold_music.current):
+            return
+        self.__hold_music = self.__committed_media().output_playback.start(
+            self.__host, lambda: audio(reference), repeat=True, on_error=on_error, name=name
+        )
+
+    async def stop_hold_music(self) -> None:
+        """Drain the original lease even if a successor starts during the wait."""
+        playback, self.__hold_music = self.__hold_music, None
+        if playback is not None:
+            await playback.stop()
 
     def discard_output(self) -> None:
         # A cancelled action is not allowed to clear a successor's output.

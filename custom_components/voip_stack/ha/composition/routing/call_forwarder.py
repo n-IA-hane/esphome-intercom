@@ -75,10 +75,6 @@ class _ForwardRouteFailure(PlanAdmissionError):
     """The selected destination refused before the offer worker was started."""
 
 
-def _route_preflight(operation):
-    return operation()
-
-
 def _routing_refusal(message, key, *, cause, **values):
     return _ForwardRouteFailure(cause, message, code=key, values=values)
 
@@ -409,28 +405,13 @@ class _ForwardAdmission:
             )
         return current_forward
 
-    async def prepare_route_inputs(self, artifacts, call_artifacts, previous, resolver):
+    async def prepare_route_inputs(self, artifacts, previous, resolver):
         hass = self.runtime.hass
         call_id = self.request.call_id
-        if registry_external_call_denied(self.runtime.config, self.registry, call_id):
-            # Reject before cancelling an existing ringing attempt or claiming its
-            # route. The normal generation checks below still guard this await.
-            try:
-                access_peers = await _async_build_peer_snapshot(hass)
-                self.require_current()
-                access_roster = _roster_from_peers(
-                    hass, access_peers, _registered_roster_entries(hass)
-                )
-                self.check_external_route(
-                    _route_preflight(
-                        lambda: resolver.route(self.request.destination, access_roster)
-                    )
-                )
-            except BaseException:
-                raise
-        # Reject concurrent owners before discovery, then finish preparation before
-        # retiring the previous leg and changing our own committed topology.
+        # Both access checks use the same directory observation before any
+        # previous offer is retired. A later handoff revalidates its own owner.
         peers = await _async_build_peer_snapshot(hass)
+        self.require_current()
         context = self.validate_snapshot()
         if artifacts.task_for(call_id, "forward") is not previous:
             raise _admission_error(
@@ -438,9 +419,12 @@ class _ForwardAdmission:
                 "call_changed_during_operation",
                 call_id=call_id,
             )
-        check_selection(hass, self.request.selection, lambda:
-            resolver.route(self.request.destination, _roster_from_peers(
-                hass, peers, _registered_roster_entries(hass))))
+        if (registry_external_call_denied(self.runtime.config, self.registry, call_id)
+                or self.request.selection.local_destinations_only):
+            entries = _roster_from_peers(hass, peers, _registered_roster_entries(hass))
+            decision = resolver.route(self.request.destination, entries)
+            self.check_external_route(decision)
+            check_selection(hass, self.request.selection, decision)
         self.validate_pending_dial()
         return peers, context
 
@@ -519,8 +503,7 @@ class _ForwardAdmission:
             peers,
             _registered_roster_entries(hass),
         )
-        selected_destination = _route_preflight(lambda: self.request.resolved_decision
-            or route_resolver.route(destination, roster_entries))
+        selected_destination = self.request.resolved_decision or route_resolver.route(destination, roster_entries)
         selected_destination = admit_selection(hass, self.request.selection, selected_destination)
 
         from ...runtime.entry import active_plan
@@ -563,7 +546,7 @@ class _ForwardAdmission:
                     cause=refusal.cause)
             return resolution.decision
 
-        decision = _route_preflight(lambda: resolve_destination(destination, selected_destination))
+        decision = resolve_destination(destination, selected_destination)
         if self.pickup_claim is not None:
             self.validate_pickup()
         self.check_external_route(decision)
@@ -715,13 +698,8 @@ class _ForwardAdmission:
                 and call_artifacts.pending_invite is None and call_artifacts.caller_invite is None):
             raise _admission_error("The call has no forwardable participation",
                 "call_not_forwardable", call_id=call_id)
-        resolver = _route_preflight(
-            lambda: self.runtime.route_resolver.for_call(
-                call_id, trunk_id=request.trunk_id
-            )
-        )
-        peers, context = await self.prepare_route_inputs(
-            artifacts, call_artifacts, previous, resolver)
+        resolver = self.runtime.route_resolver.for_call(call_id, trunk_id=request.trunk_id)
+        peers, context = await self.prepare_route_inputs(artifacts, previous, resolver)
         source, submitted = await self.capture_source(context)
         if submitted is not None:
             return submitted
